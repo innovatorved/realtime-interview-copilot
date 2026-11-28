@@ -1,0 +1,508 @@
+"use client";
+
+import { Loader2, Save, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { type ByokStatus, type SttProvider, setByok } from "@/lib/byok-local";
+import { cn } from "@/lib/utils";
+import {
+  DG_DEFAULT_BASE,
+  DG_DEFAULT_MODEL,
+  DG_MODEL_OPTIONS,
+  OAI_DEFAULT_BASE,
+  OAI_STT_DEFAULT_MODEL,
+  OAI_STT_MODEL_OPTIONS,
+  scrubInlineSecrets,
+} from "./constants";
+
+interface SttSettingsSectionProps {
+  status: ByokStatus | null;
+  onStatusChange: (status: ByokStatus) => void;
+  onError: (message: string | null) => void;
+  onInfo: (message: string | null) => void;
+}
+
+export function SttSettingsSection({
+  status,
+  onStatusChange,
+  onError,
+  onInfo,
+}: SttSettingsSectionProps) {
+  const [providerTab, setProviderTab] = useState<SttProvider>("openai");
+  const [useLlmKey, setUseLlmKey] = useState(true);
+  const [oaiSttBase, setOaiSttBase] = useState(OAI_DEFAULT_BASE);
+  const [oaiSttToken, setOaiSttToken] = useState("");
+  const [oaiModelSelect, setOaiModelSelect] = useState(OAI_STT_DEFAULT_MODEL);
+  const [oaiModelCustom, setOaiModelCustom] = useState("");
+  const [oaiLanguage, setOaiLanguage] = useState("");
+
+  const [dgBase, setDgBase] = useState(DG_DEFAULT_BASE);
+  const [dgToken, setDgToken] = useState("");
+  const [dgModelSelect, setDgModelSelect] = useState(DG_DEFAULT_MODEL);
+  const [dgModelCustom, setDgModelCustom] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!status) return;
+    setProviderTab(status.sttProvider || "openai");
+
+    if (status.openaiStt) {
+      setUseLlmKey(status.openaiStt.useLlmKey);
+      if (!status.openaiStt.useLlmKey && status.openaiStt.baseUrl) {
+        setOaiSttBase(status.openaiStt.baseUrl);
+      } else if (status.openaiStt.useLlmKey) {
+        setOaiSttBase(OAI_DEFAULT_BASE);
+      }
+      if (status.openaiStt.model) {
+        const known = OAI_STT_MODEL_OPTIONS.find(
+          (o) => o.value === status.openaiStt?.model,
+        );
+        if (known && known.value !== "__custom__") {
+          setOaiModelSelect(status.openaiStt.model);
+          setOaiModelCustom("");
+        } else {
+          setOaiModelSelect("__custom__");
+          setOaiModelCustom(status.openaiStt.model);
+        }
+      }
+      setOaiLanguage(status.openaiStt.language || "");
+    } else {
+      setUseLlmKey(true);
+      setOaiSttBase(OAI_DEFAULT_BASE);
+      setOaiModelSelect(OAI_STT_DEFAULT_MODEL);
+      setOaiModelCustom("");
+      setOaiLanguage("");
+    }
+
+    if (status.deepgram) {
+      if (status.deepgram.baseUrl) setDgBase(status.deepgram.baseUrl);
+      if (status.deepgram.model) {
+        const known = DG_MODEL_OPTIONS.find(
+          (o) => o.value === status.deepgram?.model,
+        );
+        if (known && known.value !== "__custom__") {
+          setDgModelSelect(status.deepgram.model);
+          setDgModelCustom("");
+        } else {
+          setDgModelSelect("__custom__");
+          setDgModelCustom(status.deepgram.model);
+        }
+      }
+    }
+  }, [status]);
+
+  const hasSavedSeparateSttKey = Boolean(
+    status?.openaiStt &&
+      !status.openaiStt.useLlmKey &&
+      status.openaiStt.tokenLast4,
+  );
+
+  const resolvedOaiModel = () =>
+    oaiModelSelect === "__custom__"
+      ? oaiModelCustom.trim() || OAI_STT_DEFAULT_MODEL
+      : oaiModelSelect.trim() || OAI_STT_DEFAULT_MODEL;
+
+  const resolvedDgModel = () =>
+    dgModelSelect === "__custom__"
+      ? dgModelCustom.trim() || undefined
+      : dgModelSelect.trim() || undefined;
+
+  const handleSaveOpenAiStt = async () => {
+    onError(null);
+    onInfo(null);
+
+    if (oaiModelSelect === "__custom__" && !oaiModelCustom.trim()) {
+      onError("Enter a custom OpenAI STT model name (or choose a preset).");
+      return;
+    }
+    if (!useLlmKey && !hasSavedSeparateSttKey && !oaiSttToken.trim()) {
+      onError(
+        "Enter an OpenAI Speech-to-Text API key or enable reusing your LLM key.",
+      );
+      return;
+    }
+    if (!useLlmKey && !oaiSttBase.trim()) {
+      onError("Enter a valid OpenAI STT Base URL.");
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const res = await setByok({
+        sttProvider: "openai",
+        openaiStt: {
+          useLlmKey,
+          token: useLlmKey ? undefined : oaiSttToken.trim(),
+          baseUrl: useLlmKey
+            ? undefined
+            : oaiSttBase.trim() || OAI_DEFAULT_BASE,
+          model: resolvedOaiModel(),
+          language: oaiLanguage.trim() || undefined,
+        },
+      });
+      if (!res.ok) {
+        onError(res.error);
+      } else {
+        onInfo(
+          useLlmKey && !res.status.openai
+            ? "OpenAI Speech-to-Text selected. Save an AI Provider key to complete setup."
+            : "OpenAI Speech-to-Text saved locally.",
+        );
+        setOaiSttToken("");
+        onStatusChange(res.status);
+      }
+    } catch (err) {
+      onError(
+        scrubInlineSecrets(err instanceof Error ? err.message : String(err)),
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRemoveOpenAiStt = async () => {
+    onError(null);
+    onInfo(null);
+    const res = await setByok({ openaiStt: null });
+    if (!res.ok) onError(res.error);
+    else {
+      onInfo("Separate OpenAI STT configuration removed.");
+      onStatusChange(res.status);
+    }
+  };
+
+  const handleSaveDeepgram = async () => {
+    onError(null);
+    onInfo(null);
+
+    if (!status?.deepgram && !dgToken.trim()) {
+      onError("Enter your Deepgram API key.");
+      return;
+    }
+    if (dgModelSelect === "__custom__" && !dgModelCustom.trim()) {
+      onError("Enter a custom Deepgram model name (or choose a preset).");
+      return;
+    }
+    if (!dgBase.trim()) {
+      onError("Enter a Deepgram Base URL.");
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const res = await setByok({
+        sttProvider: "deepgram",
+        deepgram: {
+          token: dgToken.trim(),
+          baseUrl: dgBase.trim(),
+          model: resolvedDgModel(),
+        },
+      });
+      if (!res.ok) {
+        onError(res.error);
+      } else {
+        onInfo("Deepgram Speech-to-Text saved locally.");
+        setDgToken("");
+        onStatusChange(res.status);
+      }
+    } catch (err) {
+      onError(
+        scrubInlineSecrets(err instanceof Error ? err.message : String(err)),
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRemoveDeepgram = async () => {
+    onError(null);
+    onInfo(null);
+    const res = await setByok({ deepgram: null });
+    if (!res.ok) onError(res.error);
+    else {
+      onInfo("Deepgram settings removed.");
+      onStatusChange(res.status);
+    }
+  };
+
+  return (
+    <section className="w-full">
+      <header className="mb-5 flex flex-wrap items-start justify-between gap-2 border-b border-border-subtle pb-4">
+        <div>
+          <h2 className="text-[15px] font-semibold text-text-primary">
+            Speech-to-Text
+          </h2>
+          <p className="mt-0.5 text-xs text-text-secondary">
+            Streams system audio and mic dictation directly from your device.
+          </p>
+        </div>
+        {status?.sttProvider === "deepgram" && status.deepgram ? (
+          <span className="eco-pill">
+            <span className="h-1.5 w-1.5 rounded-full bg-accent" />
+            Deepgram · {status.deepgram.model || DG_DEFAULT_MODEL} · ••••
+            {status.deepgram.tokenLast4}
+          </span>
+        ) : status?.sttProvider === "openai" &&
+          status.openaiStt?.effectiveKeyConfigured ? (
+          <span className="eco-pill">
+            <span className="h-1.5 w-1.5 rounded-full bg-accent" />
+            {status.openaiStt.model}
+            {status.openaiStt.useLlmKey
+              ? " · LLM key"
+              : status.openaiStt.tokenLast4
+                ? ` · ••••${status.openaiStt.tokenLast4}`
+                : ""}
+          </span>
+        ) : (
+          <span className="eco-pill eco-pill--amber">Not configured</span>
+        )}
+      </header>
+
+      <div className="space-y-5">
+        <div
+          role="tablist"
+          aria-label="Speech-to-Text provider"
+          className="grid grid-cols-2 gap-1 rounded-lg border border-border-default bg-surface-inset p-1"
+        >
+          {(
+            [
+              { id: "openai", label: "OpenAI / Compatible" },
+              { id: "deepgram", label: "Deepgram" },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={providerTab === item.id}
+              onClick={() => setProviderTab(item.id)}
+              className={cn(
+                "flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                providerTab === item.id
+                  ? "border border-border-default bg-surface-elevated text-text-primary"
+                  : "text-text-tertiary hover:text-text-secondary",
+              )}
+            >
+              <span>{item.label}</span>
+              {status?.sttProvider === item.id && (
+                <span
+                  className="h-1.5 w-1.5 rounded-full bg-accent"
+                  title="Active STT provider"
+                />
+              )}
+            </button>
+          ))}
+        </div>
+
+        {providerTab === "openai" ? (
+          <div className="space-y-4">
+            <label className="flex items-start gap-2.5 rounded-md border border-border-default bg-surface-elevated px-3 py-2.5 text-xs cursor-pointer">
+              <input
+                type="checkbox"
+                checked={useLlmKey}
+                onChange={(e) => setUseLlmKey(e.target.checked)}
+                className="mt-0.5 h-3.5 w-3.5 rounded border-border-strong accent-primary cursor-pointer"
+              />
+              <span className="space-y-0.5">
+                <span className="block font-medium text-text-primary">
+                  Use same OpenAI API key &amp; Base URL as LLM
+                </span>
+                <span className="block text-[11px] text-text-tertiary">
+                  {status?.openai
+                    ? `Currently linked to ${status.openai.host} (••••${status.openai.tokenLast4}).`
+                    : "Configure your AI Provider key to share it automatically."}
+                </span>
+              </span>
+            </label>
+
+            {!useLlmKey && (
+              <div className="space-y-3 rounded-md border border-border-subtle bg-surface-inset p-3.5">
+                <div className="space-y-1.5">
+                  <Label htmlFor="oai-stt-base">OpenAI STT Base URL</Label>
+                  <Input
+                    id="oai-stt-base"
+                    value={oaiSttBase}
+                    onChange={(e) => setOaiSttBase(e.target.value)}
+                    placeholder={OAI_DEFAULT_BASE}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="oai-stt-key">OpenAI STT API Key</Label>
+                  <Input
+                    id="oai-stt-key"
+                    type="password"
+                    value={oaiSttToken}
+                    onChange={(e) => setOaiSttToken(e.target.value)}
+                    placeholder={
+                      hasSavedSeparateSttKey
+                        ? `Saved (••••${status?.openaiStt?.tokenLast4}) — leave blank to keep`
+                        : "sk-..."
+                    }
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="oai-stt-model">STT Model</Label>
+                <select
+                  id="oai-stt-model"
+                  value={oaiModelSelect}
+                  onChange={(e) => setOaiModelSelect(e.target.value)}
+                  className="flex h-9 w-full rounded-md border border-border-default bg-surface-elevated px-3 text-[13px] text-text-primary focus-visible:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {OAI_STT_MODEL_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+                {oaiModelSelect === "__custom__" && (
+                  <Input
+                    value={oaiModelCustom}
+                    onChange={(e) => setOaiModelCustom(e.target.value)}
+                    placeholder="e.g. whisper-large-v3-turbo"
+                    className="mt-1.5"
+                  />
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="oai-stt-lang">Language (optional)</Label>
+                <Input
+                  id="oai-stt-lang"
+                  value={oaiLanguage}
+                  onChange={(e) => setOaiLanguage(e.target.value)}
+                  placeholder="en (leave blank for auto)"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-4">
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => void handleSaveOpenAiStt()}
+                disabled={saving}
+                className="bg-primary text-on-primary hover:bg-primary-pressed"
+              >
+                {saving ? (
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Save className="mr-1.5 h-3.5 w-3.5" />
+                )}
+                Save
+              </Button>
+              {status?.openaiStt && !status.openaiStt.useLlmKey && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void handleRemoveOpenAiStt()}
+                >
+                  <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                  Remove separate key
+                </Button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="dg-base">Base URL</Label>
+              <Input
+                id="dg-base"
+                value={dgBase}
+                onChange={(e) => setDgBase(e.target.value)}
+                placeholder={DG_DEFAULT_BASE}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="dg-model">Model</Label>
+              <select
+                id="dg-model"
+                value={dgModelSelect}
+                onChange={(e) => setDgModelSelect(e.target.value)}
+                className="flex h-9 w-full rounded-md border border-border-default bg-surface-elevated px-3 text-[13px] text-text-primary focus-visible:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {DG_MODEL_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+              {dgModelSelect === "__custom__" && (
+                <Input
+                  value={dgModelCustom}
+                  onChange={(e) => setDgModelCustom(e.target.value)}
+                  placeholder="e.g. nova-3-medical"
+                  className="mt-1.5"
+                />
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="dg-key">Deepgram API Key</Label>
+              <Input
+                id="dg-key"
+                type="password"
+                value={dgToken}
+                onChange={(e) => setDgToken(e.target.value)}
+                placeholder={
+                  status?.deepgram
+                    ? `Saved (••••${status.deepgram.tokenLast4}) — leave blank to keep`
+                    : "Paste your Deepgram API key"
+                }
+                autoComplete="off"
+                spellCheck={false}
+              />
+              {status?.deepgram && (
+                <p className="text-[11px] text-text-tertiary">
+                  Saved key:{" "}
+                  <code className="font-mono">
+                    ••••{status.deepgram.tokenLast4}
+                  </code>
+                  . Leave blank to keep it while updating model or URL.
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-4">
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => void handleSaveDeepgram()}
+                disabled={saving}
+                className="bg-primary text-on-primary hover:bg-primary-pressed"
+              >
+                {saving ? (
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Save className="mr-1.5 h-3.5 w-3.5" />
+                )}
+                Save
+              </Button>
+              {status?.deepgram && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void handleRemoveDeepgram()}
+                >
+                  <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                  Remove
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

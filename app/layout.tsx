@@ -1,14 +1,28 @@
 import type { Metadata, Viewport } from "next";
+import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
-import TitleBar from "@/components/TitleBar";
+
+const geistSans = Geist({
+  subsets: ["latin"],
+  variable: "--font-geist-sans",
+  display: "swap",
+});
+
+const geistMono = Geist_Mono({
+  subsets: ["latin"],
+  variable: "--font-geist-mono",
+  display: "swap",
+});
+
 import { AppBackdropProvider } from "@/components/AppBackdropContext";
-import { TabProvider } from "@/components/TabContext";
-import { TranscriptionProvider } from "@/components/TranscriptionContext";
-import { InterviewContextProvider } from "@/components/InterviewContextProvider";
-import { CopilotSessionProvider } from "@/components/CopilotSessionProvider";
-import { AskChatProvider } from "@/components/AskChatProvider";
 import AppErrorBoundary from "@/components/AppErrorBoundary";
+import { AskChatProvider } from "@/components/AskChatProvider";
+import { CopilotSessionProvider } from "@/components/CopilotSessionProvider";
+import { InterviewContextProvider } from "@/components/InterviewContextProvider";
 import { PostHogProvider } from "@/components/PostHogProvider";
+import { TabProvider } from "@/components/TabContext";
+import TitleBar from "@/components/TitleBar";
+import { TranscriptionProvider } from "@/components/TranscriptionContext";
 import { APP_DISPLAY_NAME } from "@/lib/constant";
 import { PROD_CSP } from "@/lib/csp";
 
@@ -35,7 +49,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
+    <html lang="en" className={`${geistSans.variable} ${geistMono.variable}`}>
       <head>
         <link rel="icon" href="/icons/favicon.ico" />
         {/*

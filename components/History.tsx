@@ -1,21 +1,23 @@
 "use client";
 
-import { useState, useCallback, useRef, useEffect } from "react";
 import {
-  Search,
-  Trash2,
-  FileDown,
+  BookOpen,
+  Check,
   ChevronLeft,
   ChevronRight,
-  BookOpen,
+  Copy,
   Download,
+  FileDown,
+  Search,
+  Trash2,
 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import SafeMarkdown from "@/components/SafeMarkdown";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
-import type { SavedNote, PaginationInfo } from "@/lib/types";
+import type { PaginationInfo, SavedNote } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import SafeMarkdown from "@/components/SafeMarkdown";
 
 interface HistoryProps {
   notes: SavedNote[];
@@ -40,13 +42,27 @@ export default function History({
   isExporting,
 }: HistoryProps) {
   const [searchQuery, setSearchQuery] = useState("");
-  const [expandedNote, setExpandedNote] = useState<string | null>(null);
+  const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
   const [selectedNotes, setSelectedNotes] = useState<Set<string>>(new Set());
   const [activeTag, setActiveTag] = useState<string>("");
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [notePendingDelete, setNotePendingDelete] = useState<string | null>(
     null,
   );
   const searchTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const activeNote =
+    notes.find((n) => n.id === activeNoteId) ?? notes[0] ?? null;
+
+  useEffect(() => {
+    if (notes.length === 0) {
+      setActiveNoteId(null);
+      return;
+    }
+    if (!activeNoteId || !notes.some((n) => n.id === activeNoteId)) {
+      setActiveNoteId(notes[0].id);
+    }
+  }, [notes, activeNoteId]);
 
   const handleSearchChange = useCallback(
     (value: string) => {
@@ -79,9 +95,21 @@ export default function History({
     onExport(format, ids);
   };
 
+  const handleCopy = async (note: SavedNote) => {
+    try {
+      await navigator.clipboard.writeText(note.content);
+      setCopiedId(note.id);
+      setTimeout(() => {
+        setCopiedId((prev) => (prev === note.id ? null : prev));
+      }, 1500);
+    } catch {
+      /* clipboard unavailable */
+    }
+  };
+
   const formatDate = (dateStr: string) => {
     const d = new Date(dateStr);
-    if (isNaN(d.getTime())) return dateStr;
+    if (Number.isNaN(d.getTime())) return dateStr;
     const now = new Date();
     const diff = now.getTime() - d.getTime();
     const mins = Math.floor(diff / 60000);
@@ -102,65 +130,48 @@ export default function History({
   const tags = ["Copilot", "Summarizer"];
 
   return (
-    <div className="animate-fade-in-up mx-auto max-w-4xl space-y-0 px-4 py-4">
-      <div className="flex items-center justify-between shrink-0 pb-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border-default bg-accent-muted">
-            <BookOpen className="h-4 w-4 text-accent-text" />
-          </div>
-          <div className="min-w-0">
-            <h2 className="text-base font-semibold leading-tight text-text-primary">
-              Saved notes
-            </h2>
-            <p className="truncate font-mono text-[10px] uppercase tracking-[0.04em] text-text-tertiary">
+    <div className="flex h-full min-h-0 w-full overflow-hidden bg-surface-base text-text-primary">
+      {/* Full-Height Fixed Left Notes Sidebar */}
+      <aside
+        aria-label="Saved notes list"
+        className="flex h-full w-[280px] shrink-0 flex-col border-r border-border-default bg-surface-raised"
+      >
+        <div className="shrink-0 space-y-2.5 border-b border-border-subtle px-3.5 py-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <h1 className="text-[15px] font-semibold tracking-[-0.02em] text-text-primary">
+              Notes
+            </h1>
+            <span className="font-mono text-[10px] text-text-tertiary">
               {pagination.total} saved
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1 shrink-0">
-          {selectedNotes.size > 0 && (
-            <span className="text-[10px] text-neutral-500 mr-1">
-              {selectedNotes.size} selected
             </span>
-          )}
-          <Button
-            variant="secondary"
-            size="sm"
-            className="h-8 gap-1.5 px-3 text-xs"
-            onClick={() => handleExport("markdown")}
-            disabled={isExporting || notes.length === 0}
-            title="Export Markdown"
-          >
-            <FileDown className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Markdown</span>
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            className="h-8 gap-1.5 px-3 text-xs"
-            onClick={() => handleExport("pdf")}
-            disabled={isExporting || notes.length === 0}
-            title="Export PDF"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">PDF</span>
-          </Button>
-        </div>
-      </div>
+          </div>
 
-      <div className="sticky top-0 z-10 flex shrink-0 flex-col gap-2 space-y-2 border-b border-border-subtle bg-surface-base pb-3">
-        <div className="flex gap-2">
-          <div className="relative flex-1 min-w-0">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-500" />
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-tertiary" />
             <Input
               value={searchQuery}
               onChange={(e) => handleSearchChange(e.target.value)}
-              placeholder="Search…"
-              className="h-9 pl-9 text-sm"
+              placeholder="Search notes…"
+              className="h-8 pl-8 text-xs"
             />
           </div>
-          <div className="flex flex-wrap items-center gap-1">
+
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTag("");
+                onSearch(searchQuery, "");
+              }}
+              className={cn(
+                "rounded-md border px-2 py-1 text-[10px] font-medium transition-colors cursor-pointer",
+                activeTag === ""
+                  ? "border-border-default bg-surface-active text-text-primary"
+                  : "border-transparent text-text-tertiary hover:bg-surface-overlay hover:text-text-secondary",
+              )}
+            >
+              All
+            </button>
             {tags.map((tag) => (
               <button
                 key={tag}
@@ -171,11 +182,11 @@ export default function History({
                   onSearch(searchQuery, next);
                 }}
                 className={cn(
-                  "rounded-lg px-2.5 py-1.5 text-[10px] font-medium transition-all border",
+                  "rounded-md border px-2 py-1 text-[10px] font-medium transition-colors cursor-pointer",
                   activeTag === tag
                     ? (tagColors[tag] ??
-                        "bg-neutral-500/10 text-neutral-400 border-neutral-500/20")
-                    : "border-transparent text-text-tertiary hover:bg-surface-overlay",
+                        "border-border-default bg-surface-active text-text-primary")
+                    : "border-transparent text-text-tertiary hover:bg-surface-overlay hover:text-text-secondary",
                 )}
               >
                 {tag}
@@ -183,227 +194,266 @@ export default function History({
             ))}
           </div>
         </div>
-      </div>
 
-      <div className="space-y-3">
-        {isLoading && notes.length === 0 ? (
-          <div className="space-y-3">
-            {[...Array(3)].map((_, i) => (
-              <div
-                key={i}
-                className="surface-panel animate-skeleton p-4 space-y-3"
-              >
-                <div className="flex items-center gap-2">
-                  <div className="h-4 w-16 bg-white/[0.06] rounded-md" />
-                  <div className="h-3 w-20 bg-white/[0.04] rounded-md" />
-                </div>
-                <div className="space-y-2">
-                  <div className="h-3 w-full bg-white/[0.04] rounded" />
-                  <div className="h-3 w-4/5 bg-white/[0.04] rounded" />
-                  <div className="h-3 w-2/3 bg-white/[0.04] rounded" />
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : notes.length === 0 ? (
-          <div className="surface-panel border-dashed p-10 text-center">
-            <p className="text-sm font-medium text-text-secondary">
-              No notes yet
-            </p>
-            <p className="mt-1 text-xs text-text-tertiary">
-              Save answers from Copilot or Ask AI to see them here
-            </p>
-          </div>
-        ) : (
-          notes.map((note, idx) => {
-            const isExpanded = expandedNote === note.id;
-            const isSelected = selectedNotes.has(note.id);
-            const previewLen = 200;
-            return (
-              <div
-                key={note.id}
-                className={cn(
-                  "group cursor-pointer border-b border-border-subtle px-2 py-3 transition-colors hover:bg-surface-overlay focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  isSelected && "bg-accent-muted/50",
-                )}
-                style={{ animationDelay: `${idx * 40}ms` }}
-                onClick={() => setExpandedNote(isExpanded ? null : note.id)}
-                role="button"
-                tabIndex={0}
-                aria-expanded={isExpanded}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    setExpandedNote(isExpanded ? null : note.id);
-                  }
-                }}
-              >
-                <div className="mb-2 flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                    <span
-                      className={cn(
-                        "inline-flex items-center rounded-md px-2 py-0.5 text-[10px] font-medium border shrink-0",
-                        tagColors[note.tag] ??
-                          "bg-neutral-500/10 text-neutral-400 border-neutral-500/20",
-                      )}
-                    >
-                      {note.tag}
-                    </span>
-                    <span className="text-[10px] text-text-tertiary">
-                      {formatDate(note.createdAt)}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1 opacity-0 transition-opacity shrink-0 group-hover:opacity-100">
-                    <button
-                      role="checkbox"
-                      aria-checked={isSelected}
-                      className="p-1.5 rounded-lg hover:bg-white/[0.06] text-neutral-500 hover:text-neutral-300 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleSelect(note.id);
-                      }}
-                      onKeyDown={(e) => e.stopPropagation()}
-                      title="Select for export"
-                    >
-                      <div
-                        className={`w-3.5 h-3.5 rounded border transition-colors ${
-                          isSelected
-                            ? "bg-emerald-500 border-emerald-500"
-                            : "border-neutral-600"
-                        }`}
-                      />
-                    </button>
-                    <button
-                      className="p-1.5 rounded-lg hover:bg-red-500/10 text-neutral-500 hover:text-red-400 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setNotePendingDelete(note.id);
-                      }}
-                      onKeyDown={(e) => e.stopPropagation()}
-                      title="Delete note"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-
+        {/* Scrollable Note List */}
+        <div className="flex-1 overflow-y-auto custom-scrollbar divide-y divide-border-subtle">
+          {isLoading && notes.length === 0 ? (
+            <div className="space-y-3 p-3.5">
+              {[0, 1, 2, 3].map((i) => (
                 <div
+                  key={i}
+                  className="animate-skeleton space-y-2 rounded-md p-2.5"
+                >
+                  <div className="h-3 w-16 rounded bg-white/[0.06]" />
+                  <div className="h-3 w-full rounded bg-white/[0.04]" />
+                  <div className="h-3 w-3/4 rounded bg-white/[0.04]" />
+                </div>
+              ))}
+            </div>
+          ) : notes.length === 0 ? (
+            <div className="px-4 py-10 text-center">
+              <p className="text-xs font-medium text-text-secondary">
+                No notes yet
+              </p>
+              <p className="mt-1 text-[11px] text-text-tertiary">
+                Save answers from Copilot or Ask AI to see them here.
+              </p>
+            </div>
+          ) : (
+            notes.map((note) => {
+              const isActive = activeNote?.id === note.id;
+              const isSelected = selectedNotes.has(note.id);
+              const firstLine =
+                note.content
+                  .split("\n")
+                  .map((l) => l.replace(/^#+\s*/, "").trim())
+                  .find(Boolean) ?? "Untitled note";
+
+              return (
+                <div
+                  key={note.id}
                   className={cn(
-                    "text-sm text-text-primary leading-relaxed transition-all",
-                    !isExpanded && "line-clamp-3",
+                    "relative group flex items-start gap-2 px-3.5 py-3 transition-colors",
+                    isActive
+                      ? "bg-surface-active before:absolute before:left-0 before:top-2 before:bottom-2 before:w-0.5 before:rounded-full before:bg-accent"
+                      : "hover:bg-surface-overlay",
                   )}
                 >
-                  {isExpanded ? (
-                    <div className="prose prose-invert prose-sm max-w-none">
-                      <SafeMarkdown>{note.content}</SafeMarkdown>
-                    </div>
-                  ) : (
-                    <p className="whitespace-pre-wrap break-words">
-                      {note.content.slice(0, previewLen)}
-                      {note.content.length > previewLen ? "…" : ""}
-                    </p>
-                  )}
-                </div>
-
-                {note.content.length > previewLen && (
                   <button
                     type="button"
-                    className="mt-1.5 text-[10px] font-medium text-accent-text transition-colors hover:text-accent"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setExpandedNote(isExpanded ? null : note.id);
-                    }}
-                    onKeyDown={(e) => e.stopPropagation()}
+                    onClick={() => setActiveNoteId(note.id)}
+                    className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded cursor-pointer"
                   >
-                    {isExpanded ? "Show less" : "Show more"}
+                    <div className="mb-1.5 flex items-center gap-1.5">
+                      <span
+                        className={cn(
+                          "inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-[10px] font-medium",
+                          tagColors[note.tag] ??
+                            "border-border-default bg-surface-overlay text-text-secondary",
+                        )}
+                      >
+                        {note.tag}
+                      </span>
+                      <span className="truncate font-mono text-[10px] text-text-tertiary">
+                        {formatDate(note.createdAt)}
+                      </span>
+                    </div>
+                    <p className="line-clamp-2 text-xs leading-relaxed text-text-primary">
+                      {firstLine}
+                    </p>
                   </button>
-                )}
+                  <input
+                    type="checkbox"
+                    checked={isSelected}
+                    onChange={() => toggleSelect(note.id)}
+                    aria-label="Select note for export"
+                    title="Select for export"
+                    className={cn(
+                      "mt-0.5 h-3.5 w-3.5 shrink-0 cursor-pointer accent-accent transition-opacity",
+                      isSelected
+                        ? "opacity-100"
+                        : "opacity-0 group-hover:opacity-100 focus:opacity-100",
+                    )}
+                  />
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Footer: Pagination + Export */}
+        <div className="mt-auto shrink-0 space-y-2 border-t border-border-subtle px-3.5 py-2.5">
+          {pagination.totalPages > 1 && (
+            <div className="flex items-center justify-between gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 w-7 p-0"
+                disabled={pagination.page <= 1}
+                onClick={() => onPageChange(pagination.page - 1)}
+                aria-label="Previous page"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </Button>
+              <span className="font-mono text-[10px] text-text-tertiary">
+                {pagination.page} / {pagination.totalPages}
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 w-7 p-0"
+                disabled={pagination.page >= pagination.totalPages}
+                onClick={() => onPageChange(pagination.page + 1)}
+                aria-label="Next page"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          )}
+
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="h-7 flex-1 gap-1.5 text-[11px]"
+              onClick={() => handleExport("markdown")}
+              disabled={isExporting || notes.length === 0}
+              title={
+                selectedNotes.size > 0
+                  ? `Export ${selectedNotes.size} selected as Markdown`
+                  : "Export all as Markdown"
+              }
+            >
+              <FileDown className="h-3 w-3" />
+              <span>
+                {selectedNotes.size > 0
+                  ? `MD (${selectedNotes.size})`
+                  : "Markdown"}
+              </span>
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="h-7 flex-1 gap-1.5 text-[11px]"
+              onClick={() => handleExport("pdf")}
+              disabled={isExporting || notes.length === 0}
+              title={
+                selectedNotes.size > 0
+                  ? `Export ${selectedNotes.size} selected as PDF`
+                  : "Export all as PDF"
+              }
+            >
+              <Download className="h-3 w-3" />
+              <span>
+                {selectedNotes.size > 0 ? `PDF (${selectedNotes.size})` : "PDF"}
+              </span>
+            </Button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Full-Height Full-Width Borderless Reading Pane */}
+      <div className="h-full min-h-0 min-w-0 flex-1 overflow-y-auto custom-scrollbar">
+        {activeNote ? (
+          <div className="w-full space-y-6 px-7 py-6 sm:px-10 sm:py-7">
+            <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-4">
+              <div className="flex items-center gap-2.5">
+                <span
+                  className={cn(
+                    "inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-medium",
+                    tagColors[activeNote.tag] ??
+                      "border-border-default bg-surface-overlay text-text-secondary",
+                  )}
+                >
+                  {activeNote.tag}
+                </span>
+                <span className="font-mono text-xs text-text-tertiary">
+                  {formatDate(activeNote.createdAt)}
+                </span>
               </div>
-            );
-          })
+
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  className="h-7 gap-1.5 text-xs"
+                  onClick={() => void handleCopy(activeNote)}
+                >
+                  {copiedId === activeNote.id ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-accent-text" />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      Copy
+                    </>
+                  )}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 gap-1.5 text-xs text-destructive hover:bg-destructive-muted hover:text-destructive"
+                  onClick={() => setNotePendingDelete(activeNote.id)}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete
+                </Button>
+              </div>
+            </header>
+
+            <article className="prose prose-invert prose-sm max-w-none leading-relaxed text-text-primary">
+              <SafeMarkdown>{activeNote.content}</SafeMarkdown>
+            </article>
+          </div>
+        ) : (
+          <div className="flex h-full flex-col items-center justify-center px-6 text-center">
+            <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-border-default bg-surface-raised">
+              <BookOpen className="h-4 w-4 text-text-tertiary" />
+            </div>
+            <p className="text-sm font-medium text-text-secondary">
+              No note selected
+            </p>
+            <p className="mt-1 text-xs text-text-tertiary">
+              Save answers from Copilot or Ask AI and select them on the left to
+              read or export.
+            </p>
+          </div>
         )}
       </div>
-
-      {pagination.totalPages > 1 && (
-        <div className="flex items-center justify-center gap-2 shrink-0 pt-2">
-          <Button
-            variant="secondary"
-            size="sm"
-            className="h-8 w-8 p-0"
-            disabled={pagination.page <= 1}
-            onClick={() => onPageChange(pagination.page - 1)}
-          >
-            <ChevronLeft className="w-4 h-4" />
-          </Button>
-          <div className="flex items-center gap-1">
-            {Array.from(
-              { length: Math.min(5, pagination.totalPages) },
-              (_, i) => {
-                let page: number;
-                if (pagination.totalPages <= 5) {
-                  page = i + 1;
-                } else if (pagination.page <= 3) {
-                  page = i + 1;
-                } else if (pagination.page >= pagination.totalPages - 2) {
-                  page = pagination.totalPages - 4 + i;
-                } else {
-                  page = pagination.page - 2 + i;
-                }
-                return (
-                  <button
-                    key={page}
-                    onClick={() => onPageChange(page)}
-                    className={`h-8 w-8 rounded-md text-xs font-medium transition-all ${
-                      page === pagination.page
-                        ? "border border-accent/20 bg-accent-muted text-accent-text"
-                        : "text-text-tertiary hover:bg-surface-overlay hover:text-text-secondary"
-                    }`}
-                  >
-                    {page}
-                  </button>
-                );
-              },
-            )}
-          </div>
-          <Button
-            variant="secondary"
-            size="sm"
-            className="h-8 w-8 p-0"
-            disabled={pagination.page >= pagination.totalPages}
-            onClick={() => onPageChange(pagination.page + 1)}
-          >
-            <ChevronRight className="w-4 h-4" />
-          </Button>
-        </div>
-      )}
 
       <Modal
         isOpen={notePendingDelete !== null}
         onClose={() => setNotePendingDelete(null)}
-        title="Delete this note?"
+        title="Delete note?"
       >
-        <p>This note will be permanently deleted. This can&apos;t be undone.</p>
-        <div className="mt-4 flex justify-end gap-2">
+        <p className="text-xs leading-relaxed text-text-secondary">
+          This permanently removes the saved note from your account.
+        </p>
+        <div className="mt-5 flex justify-end gap-2">
           <Button
-            variant="secondary"
+            type="button"
+            variant="ghost"
             size="sm"
             onClick={() => setNotePendingDelete(null)}
           >
             Cancel
           </Button>
           <Button
+            type="button"
             variant="destructive"
             size="sm"
             onClick={() => {
-              if (notePendingDelete) onDelete(notePendingDelete);
-              setSelectedNotes((prev) => {
-                if (!notePendingDelete || !prev.has(notePendingDelete)) {
-                  return prev;
-                }
-                const next = new Set(prev);
-                next.delete(notePendingDelete);
-                return next;
-              });
+              if (notePendingDelete) {
+                onDelete(notePendingDelete);
+              }
               setNotePendingDelete(null);
             }}
           >

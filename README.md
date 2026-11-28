@@ -59,23 +59,6 @@ See the [Provider Setup Guide](./docs/providers.md) for OpenAI-compatible exampl
 | Toggle Ask drawer (compact) | ⌥A | Alt+A |
 | Cancel / close | Esc | Esc |
 
-## Development
-
-Requires Node 22+ and Bun 1.3+.
-
-```bash
-git clone https://github.com/innovatorved/realtime-interview-copilot.git
-cd realtime-interview-copilot
-bun install
-bun run electron:dev
-```
-
-Build installers:
-
-```bash
-bun run electron:build
-```
-
 ## Links
 
 - [Releases](https://github.com/innovatorved/realtime-interview-copilot/releases/latest)
