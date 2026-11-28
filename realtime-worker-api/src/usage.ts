@@ -20,7 +20,7 @@
  */
 
 import type { DrizzleD1Database } from "drizzle-orm/d1";
-import { and, count, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { usageEvent, user as userTable } from "./db/schema";
 import type * as schemaTypes from "./db/schema";
@@ -346,32 +346,54 @@ export async function getUsagePerModel(
   }));
 }
 
+function parseUsageMetadata(metadata: string | null): Record<string, unknown> | null {
+  if (!metadata) return null;
+  try {
+    const parsed = JSON.parse(metadata);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function inferLlmProvider(
+  model: string | null,
+  meta: Record<string, unknown> | null,
+): "openai" | "openaiCompatible" {
+  if (meta) {
+    if (meta.provider === "openai") return "openai";
+    if (meta.provider === "openai_compatible") return "openaiCompatible";
+    if (typeof meta.host === "string") {
+      const h = meta.host.trim().toLowerCase();
+      if (h === "api.openai.com") return "openai";
+      if (h.length > 0) return "openaiCompatible";
+    }
+  }
+  if (model) {
+    const m = model.toLowerCase();
+    if (m.startsWith("gpt-") || /^o[134](-|$)/.test(m)) return "openai";
+  }
+  return "openaiCompatible";
+}
+
 function inferSttProvider(
   action: string,
   model: string | null,
-  metadata: string | null,
+  meta: Record<string, unknown> | null,
 ): "openai" | "deepgram" | null {
-  if (metadata) {
-    try {
-      const parsed = JSON.parse(metadata) as Record<string, unknown>;
-      if (parsed && typeof parsed === "object") {
-        if (
-          parsed.provider === "openai" ||
-          parsed.provider === "openai_compatible"
-        ) {
-          return "openai";
-        }
-        if (parsed.provider === "deepgram") {
-          return "deepgram";
-        }
-        if (typeof parsed.host === "string") {
-          const h = parsed.host.toLowerCase();
-          if (h.includes("deepgram")) return "deepgram";
-          if (h.includes("openai")) return "openai";
-        }
-      }
-    } catch {
-      /* ignore malformed metadata */
+  if (meta) {
+    if (meta.provider === "openai" || meta.provider === "openai_compatible") {
+      return "openai";
+    }
+    if (meta.provider === "deepgram") {
+      return "deepgram";
+    }
+    if (typeof meta.host === "string") {
+      const h = meta.host.toLowerCase();
+      if (h.includes("deepgram")) return "deepgram";
+      if (h.includes("openai")) return "openai";
     }
   }
   if (action === "deepgram_key") return "deepgram";
@@ -387,18 +409,27 @@ function inferSttProvider(
   return null;
 }
 
+export interface ByokUsage30d {
+  completions30d: number;
+  sttSessions30d: number;
+  audioSeconds30d: number;
+  errorEvents30d: number;
+  llmSplit: { openai: number; openaiCompatible: number };
+  sttSplit: { openai: number; deepgram: number };
+  topModels: Array<{ model: string; action: string; events: number }>;
+  topHosts: Array<{ host: string; events: number }>;
+}
+
 /**
- * 30-day BYOK provider split (OpenAI vs Deepgram STT) and top models across
- * all tracked actions for the admin overview dashboard.
+ * 30-day BYOK telemetry summary (completions, STT sessions, audio seconds,
+ * error count, LLM/STT provider splits, top models, and top hosts) for the
+ * admin control plane.
  */
 export async function getByokUsage30d(
   db: Db,
   since: Date,
-): Promise<{
-  sttSplit: { openai: number; deepgram: number };
-  topModels: Array<{ model: string; action: string; events: number }>;
-}> {
-  const [sttRows, modelRows] = await Promise.all([
+): Promise<ByokUsage30d> {
+  const [aiRows, errorRow, modelRows] = await Promise.all([
     db
       .select({
         action: usageEvent.action,
@@ -409,9 +440,18 @@ export async function getByokUsage30d(
       .where(
         and(
           gte(usageEvent.createdAt, since),
-          inArray(usageEvent.action, ["stt_session", "ask_mic", "deepgram_key"]),
+          inArray(usageEvent.action, [
+            "completion",
+            "stt_session",
+            "ask_mic",
+            "deepgram_key",
+          ]),
         ),
       ),
+    db
+      .select({ errors: count() })
+      .from(usageEvent)
+      .where(and(gte(usageEvent.createdAt, since), ne(usageEvent.status, "ok"))),
     db
       .select({
         model: usageEvent.model,
@@ -425,11 +465,39 @@ export async function getByokUsage30d(
       .limit(15),
   ]);
 
+  let completions30d = 0;
+  let sttSessions30d = 0;
+  let audioSeconds30d = 0;
+  const llmSplit = { openai: 0, openaiCompatible: 0 };
   const sttSplit = { openai: 0, deepgram: 0 };
-  for (const row of sttRows) {
-    const provider = inferSttProvider(row.action, row.model, row.metadata);
-    if (provider === "openai") sttSplit.openai += 1;
-    else if (provider === "deepgram") sttSplit.deepgram += 1;
+  const hostCounts = new Map<string, number>();
+
+  for (const row of aiRows) {
+    const meta = parseUsageMetadata(row.metadata);
+
+    if (typeof meta?.host === "string") {
+      const host = meta.host.trim().toLowerCase();
+      if (host.length > 0) {
+        hostCounts.set(host, (hostCounts.get(host) ?? 0) + 1);
+      }
+    }
+
+    if (row.action === "completion") {
+      completions30d += 1;
+      const llmProvider = inferLlmProvider(row.model, meta);
+      llmSplit[llmProvider] += 1;
+    } else {
+      if (row.action === "stt_session" || row.action === "ask_mic") {
+        sttSessions30d += 1;
+      }
+      const secs = Number(meta?.audioSeconds ?? 0);
+      if (Number.isFinite(secs) && secs > 0) {
+        audioSeconds30d += Math.floor(secs);
+      }
+      const sttProvider = inferSttProvider(row.action, row.model, meta);
+      if (sttProvider === "openai") sttSplit.openai += 1;
+      else if (sttProvider === "deepgram") sttSplit.deepgram += 1;
+    }
   }
 
   const topModels = modelRows
@@ -443,5 +511,19 @@ export async function getByokUsage30d(
       events: Number(r.events ?? 0),
     }));
 
-  return { sttSplit, topModels };
+  const topHosts = Array.from(hostCounts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 10)
+    .map(([host, events]) => ({ host, events }));
+
+  return {
+    completions30d,
+    sttSessions30d,
+    audioSeconds30d,
+    errorEvents30d: Number(errorRow[0]?.errors ?? 0),
+    llmSplit,
+    sttSplit,
+    topModels,
+    topHosts,
+  };
 }

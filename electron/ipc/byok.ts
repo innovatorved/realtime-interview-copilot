@@ -2,7 +2,7 @@ import * as crypto from "crypto";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
-import { app, ipcMain } from "electron";
+import { app, ipcMain, safeStorage } from "electron";
 
 type SttProvider = "openai" | "deepgram";
 type ReasoningEffort = "off" | "low" | "medium" | "high";
@@ -174,12 +174,52 @@ function machineSalt(): Buffer {
   return crypto.createHash("sha256").update(parts.join("|")).digest();
 }
 
+const SAFE_KEY_PREFIX = "SAFE1:";
+
+function writeMasterSecret(file: string, secret: Buffer): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  if (safeStorage.isEncryptionAvailable()) {
+    const encrypted = safeStorage.encryptString(secret.toString("base64"));
+    const payload = `${SAFE_KEY_PREFIX}${encrypted.toString("base64")}`;
+    fs.writeFileSync(file, payload, { encoding: "utf8", mode: 0o600 });
+  } else {
+    fs.writeFileSync(file, secret, { mode: 0o600 });
+  }
+}
+
 function loadOrCreateSecret(): Buffer {
   const file = KEY_FILE();
   try {
     if (fs.existsSync(file)) {
       const raw = fs.readFileSync(file);
-      if (raw.length >= 32) return raw;
+      const asUtf8 = raw.toString("utf8");
+      if (asUtf8.startsWith(SAFE_KEY_PREFIX)) {
+        if (safeStorage.isEncryptionAvailable()) {
+          const payloadB64 = asUtf8.slice(SAFE_KEY_PREFIX.length);
+          const decryptedB64 = safeStorage.decryptString(
+            Buffer.from(payloadB64, "base64"),
+          );
+          const secret = Buffer.from(decryptedB64, "base64");
+          if (secret.length >= 32) return secret;
+        } else {
+          console.error(
+            "[byok] OS keychain unavailable to decrypt SAFE1 key file",
+          );
+        }
+      } else if (raw.length >= 32) {
+        // Legacy raw 32-byte key: upgrade transparently to SAFE1 OS Keychain wrap.
+        if (safeStorage.isEncryptionAvailable()) {
+          try {
+            writeMasterSecret(file, raw);
+          } catch (upgradeErr) {
+            console.error(
+              "[byok] key upgrade failed:",
+              upgradeErr instanceof Error ? upgradeErr.message : upgradeErr,
+            );
+          }
+        }
+        return raw;
+      }
     }
   } catch (err) {
     console.error(
@@ -189,8 +229,7 @@ function loadOrCreateSecret(): Buffer {
   }
   const secret = crypto.randomBytes(32);
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, secret, { mode: 0o600 });
+    writeMasterSecret(file, secret);
   } catch (err) {
     console.error(
       "[byok] write key failed:",

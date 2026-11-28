@@ -63,54 +63,11 @@ export function classifyErrorCode(err: unknown): string {
   return "unknown_error";
 }
 
-function humanizeQuotaExceeded(resetAt?: string | null): string {
-  if (resetAt) {
-    try {
-      const date = new Date(resetAt);
-      if (!Number.isNaN(date.getTime())) {
-        return `You've reached your usage limit. Your quota resets on ${date.toLocaleDateString(undefined, { month: "short", day: "numeric" })}.`;
-      }
-    } catch {
-      /* fall through */
-    }
-  }
-  return "You've reached your usage limit for this billing cycle. Please try again later.";
-}
-
-function isQuotaExceededPayload(data: unknown): boolean {
-  if (!data || typeof data !== "object") return false;
-  const obj = data as Record<string, unknown>;
-  if (obj.code === "quota_exceeded" || obj.error === "quota_exceeded") {
-    return true;
-  }
-  if (
-    typeof obj.error === "string" &&
-    /quota[_\s-]?exceeded/i.test(obj.error)
-  ) {
-    return true;
-  }
-  return false;
-}
-
 /** Parse a failed API JSON body and return a friendly message when possible. */
 export async function parseApiErrorResponse(res: Response): Promise<string> {
   try {
     const data = (await res.clone().json()) as Record<string, unknown>;
-    if (isQuotaExceededPayload(data)) {
-      const resetAt =
-        typeof data.resetAt === "string"
-          ? data.resetAt
-          : typeof data.cycleResetAt === "string"
-            ? data.cycleResetAt
-            : null;
-      return humanizeQuotaExceeded(resetAt);
-    }
     if (typeof data.error === "string" && data.error.trim()) {
-      if (/quota[_\s-]?exceeded/i.test(data.error)) {
-        return humanizeQuotaExceeded(
-          typeof data.resetAt === "string" ? data.resetAt : null,
-        );
-      }
       return scrubSecrets(data.error);
     }
   } catch {
@@ -129,12 +86,9 @@ export async function parseApiErrorResponse(res: Response): Promise<string> {
  */
 export function humanizeHttpStatus(
   status: number,
-  opts: { kind?: "no-input" | "generic" | "ask-ai" | "quota_exceeded" } = {},
+  opts: { kind?: "no-input" | "generic" | "ask-ai" } = {},
 ): string {
   const { kind = "generic" } = opts;
-  if (kind === "quota_exceeded" || status === 402) {
-    return humanizeQuotaExceeded();
-  }
   if (kind === "ask-ai") {
     if (status === 0) {
       return "Type a question or attach a screenshot to get started.";
@@ -181,9 +135,6 @@ export function humanizeError(err: unknown): string {
   if (err instanceof Error) {
     if (err.name === "AbortError") return "";
     const msg = scrubSecrets(err.message);
-    if (/quota[_\s-]?exceeded/i.test(msg)) {
-      return humanizeQuotaExceeded();
-    }
     const match = msg.match(/(?:status:\s*|^HTTP\s+)(\d{3})/i);
     if (match) {
       const status = Number.parseInt(match[1], 10);

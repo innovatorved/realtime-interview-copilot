@@ -14,7 +14,6 @@ import {
 } from "drizzle-orm";
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import { liveSession, session, usageEvent, user } from "../../../db/schema";
-import { ADMIN_FETCH_TIMEOUT_MS } from "../constants";
 import { likeEscaped, parseLimit, parseOffset, parseAdminQuery, sanitizeSearch } from "../helpers";
 import { liveSessionTerminateSchema } from "../schemas";
 import { liveSessionsQuerySchema, requiredIdQuerySchema } from "../query-schemas";
@@ -26,7 +25,7 @@ import type { AdminDeps } from "../types";
 const STALE_AFTER_MS = 2 * 60 * 60_000;
 
 export function liveSessionEndpoints(deps: AdminDeps) {
-  const { isAdmin, opts, recordAudit, resolveActiveAiConfig } = deps;
+  const { isAdmin, opts, recordAudit } = deps;
   return {
     adminListLiveSessions: createAuthEndpoint(
       "/self-hosted-admin/live-sessions",
@@ -144,8 +143,6 @@ export function liveSessionEndpoints(deps: AdminDeps) {
         const [row] = await db.select().from(liveSession).where(eq(liveSession.id, id));
         if (!row) throw new APIError("NOT_FOUND", { message: "Session not found" });
 
-        // We can't filter by JSON column directly, so we LIKE over
-        // metadata. The leading `"sessionId":"` is enough to disambiguate.
         const sessionMetaPattern = `%"sessionId":"${id}"%`;
         const events = await db
           .select({
@@ -192,8 +189,6 @@ export function liveSessionEndpoints(deps: AdminDeps) {
             userId: liveSession.userId,
             userEmail: liveSession.userEmail,
             endedAt: liveSession.endedAt,
-            deepgramKeyId: liveSession.deepgramKeyId,
-            deepgramProjectId: liveSession.deepgramProjectId,
           })
           .from(liveSession)
           .where(eq(liveSession.id, sessionId));
@@ -202,43 +197,9 @@ export function liveSessionEndpoints(deps: AdminDeps) {
 
         const now = new Date();
 
-        // Step 1 — revoke the upstream Deepgram key when a legacy server-minted
-        // key is bound to the session. For BYOK sessions (`deepgramKeyId` is
-        // null/empty), skip the Deepgram DELETE call cleanly with no error.
-        let deepgramRevoked = false;
-        let deepgramError: string | null = null;
-        if (row.deepgramKeyId && row.deepgramProjectId) {
-          try {
-            const cfg = await resolveActiveAiConfig();
-            if (!cfg.deepgramKey) {
-              deepgramError = "deepgram_master_key_missing";
-            } else {
-              const resp = await fetch(
-                `https://api.deepgram.com/v1/projects/${encodeURIComponent(row.deepgramProjectId)}/keys/${encodeURIComponent(row.deepgramKeyId)}`,
-                {
-                  method: "DELETE",
-                  headers: {
-                    Authorization: `Token ${cfg.deepgramKey}`,
-                    accept: "application/json",
-                  },
-                  signal: AbortSignal.timeout(ADMIN_FETCH_TIMEOUT_MS),
-                },
-              );
-              // 200/204 = revoked, 404 = already gone (TTL elapsed)
-              deepgramRevoked = resp.ok || resp.status === 404;
-              if (!deepgramRevoked) {
-                deepgramError = `HTTP ${resp.status}`;
-              }
-            }
-          } catch (e) {
-            deepgramError = e instanceof Error ? e.message : String(e);
-            console.warn("[SelfHostedAdmin] deepgram revoke failed:", deepgramError);
-          }
-        }
-
-        // Step 2 — mark the session ended in our DB so the dashboard
-        // updates and the candidate can't reuse the same sessionId to
-        // mint a fresh key.
+        // Mark the live_session ended in DB and revoke auth sessions when requested.
+        // AI/STT keys live locally on the user's device, so no upstream key revocation
+        // call is issued.
         await db
           .update(liveSession)
           .set({
@@ -249,9 +210,6 @@ export function liveSessionEndpoints(deps: AdminDeps) {
           })
           .where(eq(liveSession.id, sessionId));
 
-        // Step 3 — optionally revoke the user's auth sessions so a
-        // suspect candidate can't simply press Start again. Default true
-        // because that's the intent 99% of the time.
         const shouldRevoke = revokeAuthSessions !== false;
         if (shouldRevoke) {
           try {
@@ -272,9 +230,6 @@ export function liveSessionEndpoints(deps: AdminDeps) {
             action: "live_session_terminate",
             sessionId,
             reason: reason ?? null,
-            deepgramKeyId: row.deepgramKeyId,
-            deepgramRevoked,
-            deepgramError,
             authSessionsRevoked: shouldRevoke,
             adminEmail,
           },
@@ -284,8 +239,8 @@ export function liveSessionEndpoints(deps: AdminDeps) {
           ok: true,
           sessionId,
           endedAt: now.toISOString(),
-          deepgramRevoked,
-          deepgramError,
+          deepgramRevoked: false,
+          deepgramError: null,
           authSessionsRevoked: shouldRevoke,
         });
       },

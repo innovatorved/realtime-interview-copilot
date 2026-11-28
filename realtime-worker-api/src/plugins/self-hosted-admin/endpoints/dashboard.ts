@@ -1,18 +1,19 @@
-/** Identity (admin/me + app-config) + dashboard summary endpoints. */
+/** Identity (admin/me + app-config) + control-plane overview & health endpoints. */
 
-import { count, eq, gte } from "drizzle-orm";
+import { and, count, desc, eq, gte, isNull } from "drizzle-orm";
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import {
-  adminConfig,
   auditEvent,
+  liveSession,
   securityEvent,
   session,
   user,
 } from "../../../db/schema";
 import adminCfg from "../../../config.json";
-import { DEFAULT_GEMINI_MODEL, isCustomActive, resolveProvider } from "../../../config-cache";
 import { getByokUsage30d } from "../../../usage";
 import type { AdminDeps } from "../types";
+
+const LIVE_SESSION_STALE_MS = 2 * 60 * 60_000;
 
 export function dashboardEndpoints(deps: AdminDeps) {
   const { isAdmin, opts } = deps;
@@ -49,70 +50,87 @@ export function dashboardEndpoints(deps: AdminDeps) {
         const dayAgo = new Date(now.getTime() - 86_400_000);
         const weekAgo = new Date(now.getTime() - 7 * 86_400_000);
         const thirtyDaysAgo = new Date(now.getTime() - 30 * 86_400_000);
+        const liveStaleCutoff = new Date(now.getTime() - LIVE_SESSION_STALE_MS);
 
         const [
           [{ totalUsers }],
-          [{ newUsers24h }],
-          [{ newUsersWeek }],
+          [{ approvedUsers }],
           [{ pendingApproval }],
           [{ bannedUsers }],
+          [{ newUsers24h }],
+          [{ newUsersWeek }],
           [{ activeSessions }],
+          [{ activeLiveSessions }],
           [{ totalAuditEvents }],
           [{ securityBlocks24h }],
-          configRows,
+          pendingUsers,
           byokUsage,
         ] = await Promise.all([
           db.select({ totalUsers: count() }).from(user),
+          db.select({ approvedUsers: count() }).from(user).where(eq(user.isApproved, true)),
+          db
+            .select({ pendingApproval: count() })
+            .from(user)
+            .where(and(eq(user.isApproved, false), eq(user.isBanned, false))),
+          db.select({ bannedUsers: count() }).from(user).where(eq(user.isBanned, true)),
           db.select({ newUsers24h: count() }).from(user).where(gte(user.createdAt, dayAgo)),
           db.select({ newUsersWeek: count() }).from(user).where(gte(user.createdAt, weekAgo)),
-          db.select({ pendingApproval: count() }).from(user).where(eq(user.isApproved, false)),
-          db.select({ bannedUsers: count() }).from(user).where(eq(user.isBanned, true)),
           db.select({ activeSessions: count() }).from(session).where(gte(session.expiresAt, now)),
+          db
+            .select({ activeLiveSessions: count() })
+            .from(liveSession)
+            .where(
+              and(
+                isNull(liveSession.endedAt),
+                gte(liveSession.lastSeenAt, liveStaleCutoff),
+              ),
+            ),
           db.select({ totalAuditEvents: count() }).from(auditEvent),
-          db.select({ securityBlocks24h: count() }).from(securityEvent).where(gte(securityEvent.createdAt, dayAgo)),
-          db.select().from(adminConfig),
+          db
+            .select({ securityBlocks24h: count() })
+            .from(securityEvent)
+            .where(gte(securityEvent.createdAt, dayAgo)),
+          db
+            .select({
+              id: user.id,
+              name: user.name,
+              email: user.email,
+              createdAt: user.createdAt,
+            })
+            .from(user)
+            .where(and(eq(user.isApproved, false), eq(user.isBanned, false)))
+            .orderBy(desc(user.createdAt))
+            .limit(8),
           getByokUsage30d(db, thirtyDaysAgo).catch(() => ({
+            completions30d: 0,
+            sttSessions30d: 0,
+            audioSeconds30d: 0,
+            errorEvents30d: 0,
+            llmSplit: { openai: 0, openaiCompatible: 0 },
             sttSplit: { openai: 0, deepgram: 0 },
             topModels: [],
+            topHosts: [],
           })),
         ]);
-
-        const cfgMap = new Map(configRows.map((r) => [r.key, r.value]));
-        const envRuntime = (opts.runtimeInfo?.() as Record<string, unknown>) ?? {};
-
-        const customModelName = cfgMap.get("custom_model_name") || "";
-        const customBaseUrl = cfgMap.get("custom_base_url") || "";
-        const customApiKey = cfgMap.get("custom_api_key") || "";
-        const useCustomModel = isCustomActive(cfgMap);
-
-        const runtime = {
-          ...envRuntime,
-          keyMode: "byok_local" as const,
-          byokUsage,
-          provider: resolveProvider(cfgMap),
-          geminiModel: cfgMap.get("gemini_model") || envRuntime.geminiModel || DEFAULT_GEMINI_MODEL,
-          geminiKeyConfigured: Boolean(cfgMap.get("gemini_key") || envRuntime.geminiKeyConfigured),
-          deepgramKeyConfigured: Boolean(cfgMap.get("deepgram_key") || envRuntime.deepgramKeyConfigured),
-          geminiKeySource: cfgMap.has("gemini_key") ? "dashboard" : envRuntime.geminiKeyConfigured ? "env" : "none",
-          deepgramKeySource: cfgMap.has("deepgram_key") ? "dashboard" : envRuntime.deepgramKeyConfigured ? "env" : "none",
-          customModelName,
-          customBaseUrl: customBaseUrl ? customBaseUrl.replace(/\/+$/, "") : "",
-          customApiKeyConfigured: Boolean(customApiKey),
-          useCustomModel,
-        };
 
         return ctx.json({
           stats: {
             totalUsers,
-            newUsers24h,
-            newUsersWeek,
+            approvedUsers,
             pendingApproval,
             bannedUsers,
+            newUsers24h,
+            newUsersWeek,
             activeSessions,
+            activeLiveSessions,
             totalAuditEvents,
             securityBlocks24h,
           },
-          runtime,
+          pendingUsers,
+          runtime: {
+            keyMode: "byok_local" as const,
+            byokUsage,
+          },
         });
       },
     ),
@@ -126,8 +144,6 @@ export function dashboardEndpoints(deps: AdminDeps) {
         const weeks = 8;
         const now = new Date();
         const weekMs = 7 * 86_400_000;
-        // Week boundaries are computed in UTC so buckets align exactly
-        // with the `weekStart` labels rendered by the dashboard.
         const startTs = new Date(
           Date.UTC(
             now.getUTCFullYear(),
@@ -139,8 +155,6 @@ export function dashboardEndpoints(deps: AdminDeps) {
         const startEpoch = Math.floor(startTs.getTime() / 1000);
         const weekSecs = 7 * 24 * 60 * 60;
 
-        // Bucket in JS rather than SQL integer division — same result,
-        // but immune to driver/type quirks and trivially testable.
         const rawResult = await opts.d1
           .prepare(`SELECT createdAt FROM user WHERE createdAt >= ?1`)
           .bind(startEpoch)

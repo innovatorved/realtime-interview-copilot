@@ -51,16 +51,7 @@ const OAI_DEFAULT_MODEL = "gpt-4o-mini";
 const OAI_DEFAULT_MAX_TOKENS = 1024;
 const OAI_MODEL_CHIPS = ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "o4-mini"];
 
-const GROQ_DEFAULT_BASE = "https://api.groq.com/openai/v1";
-const GROQ_DEFAULT_MODEL = "llama-3.3-70b-versatile";
-const GROQ_MODEL_CHIPS = [
-  "llama-3.3-70b-versatile",
-  "meta-llama/llama-4-scout-17b-16e-instruct",
-  "llama-3.1-8b-instant",
-  "qwen/qwen3-32b",
-];
-
-type LlmPreset = "openai" | "groq" | "custom";
+type LlmPreset = "openai" | "compatible";
 
 const REASONING_OPTIONS: { value: ReasoningEffort; label: string }[] = [
   { value: "off", label: "Off (default)" },
@@ -77,10 +68,6 @@ const OAI_STT_MODEL_OPTIONS = [
   },
   { value: "gpt-4o-transcribe", label: "gpt-4o-transcribe (highest accuracy)" },
   { value: "whisper-1", label: "whisper-1 (legacy / compatible)" },
-  {
-    value: "whisper-large-v3-turbo",
-    label: "whisper-large-v3-turbo (Groq Free Tier)",
-  },
   { value: "__custom__", label: "Custom…" },
 ];
 
@@ -612,13 +599,10 @@ export default function SettingsPanel() {
   );
 
   const normalizedBase = oaiBase.trim().replace(/\/+$/, "");
-  const activePreset: LlmPreset = customPresetSelected
-    ? "custom"
-    : normalizedBase === GROQ_DEFAULT_BASE
-      ? "groq"
-      : normalizedBase === OAI_DEFAULT_BASE
-        ? "openai"
-        : "custom";
+  const activePreset: LlmPreset =
+    customPresetSelected || normalizedBase !== OAI_DEFAULT_BASE
+      ? "compatible"
+      : "openai";
 
   const applyPreset = (preset: LlmPreset) => {
     setTestResult(null);
@@ -628,20 +612,13 @@ export default function SettingsPanel() {
       if (!OAI_MODEL_CHIPS.includes(oaiModel.trim())) {
         setOaiModel(OAI_DEFAULT_MODEL);
       }
-    } else if (preset === "groq") {
-      setCustomPresetSelected(false);
-      setOaiBase(GROQ_DEFAULT_BASE);
-      if (!GROQ_MODEL_CHIPS.includes(oaiModel.trim())) {
-        setOaiModel(GROQ_DEFAULT_MODEL);
-      }
     } else {
       setCustomPresetSelected(true);
+      if (normalizedBase === OAI_DEFAULT_BASE) {
+        setOaiBase("");
+      }
     }
   };
-
-  const activeModelChips =
-    activePreset === "groq" ? GROQ_MODEL_CHIPS : OAI_MODEL_CHIPS;
-  const isGroqBase = normalizedBase === GROQ_DEFAULT_BASE;
 
   return (
     <div className="mx-auto max-w-2xl space-y-5 px-4 py-6 text-text-primary">
@@ -680,7 +657,8 @@ export default function SettingsPanel() {
               ). Your keys, live audio, transcripts, screenshots, prompts, and
               AI/STT calls{" "}
               <strong className="text-text-primary">
-                go directly from your device to OpenAI, Groq, or Deepgram
+                go directly from your device to OpenAI, OpenAI-compatible
+                providers, or Deepgram
               </strong>{" "}
               — never through Worker or Admin servers.
             </>
@@ -692,67 +670,13 @@ export default function SettingsPanel() {
               </code>{" "}
               for development. Keys, audio, transcripts, and prompts{" "}
               <strong className="text-text-primary">
-                go directly to OpenAI, Groq, or Deepgram
+                go directly to OpenAI, OpenAI-compatible providers, or Deepgram
               </strong>{" "}
               — never through Worker or Admin servers. Use the desktop app for
               AES-256-GCM disk encryption.
             </>
           )}
         </p>
-      </section>
-
-      {/* Free $0 Setup Helper */}
-      <section className="surface-panel p-4 space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="flex items-center gap-1.5 text-xs font-semibold text-text-primary">
-            <Sparkles className="h-3.5 w-3.5 text-accent-text shrink-0" />
-            Try Free ($0 Setup): Groq + Deepgram
-          </h2>
-          <button
-            type="button"
-            onClick={() => applyPreset("groq")}
-            className="rounded border border-accent/30 bg-accent-muted px-2 py-0.5 text-[10px] font-medium text-accent-text hover:bg-accent/20 transition-colors cursor-pointer"
-          >
-            Use Groq preset
-          </button>
-        </div>
-        <ol className="list-decimal space-y-1 pl-4 text-[11px] leading-relaxed text-text-secondary">
-          <li>
-            Get a free LLM key from{" "}
-            <a
-              href="https://console.groq.com/keys"
-              target="_blank"
-              rel="noreferrer"
-              className="text-accent-text underline underline-offset-2 hover:opacity-90"
-            >
-              console.groq.com/keys
-            </a>
-            , choose{" "}
-            <strong className="text-text-primary">Groq · Free Tier</strong>{" "}
-            below, and save.
-          </li>
-          <li>
-            For live speech-to-text, either claim Deepgram&apos;s{" "}
-            <strong className="text-text-primary">$200 free credit</strong> at{" "}
-            <a
-              href="https://console.deepgram.com"
-              target="_blank"
-              rel="noreferrer"
-              className="text-accent-text underline underline-offset-2 hover:opacity-90"
-            >
-              console.deepgram.com
-            </a>{" "}
-            (<code className="font-mono text-[10px]">nova-3</code>) for instant
-            streaming, or select{" "}
-            <strong className="text-text-primary">OpenAI Speech-to-Text</strong>{" "}
-            with <strong className="text-text-primary">Reuse LLM key</strong>{" "}
-            (auto-selects{" "}
-            <code className="font-mono text-[10px]">
-              whisper-large-v3-turbo
-            </code>{" "}
-            on Groq).
-          </li>
-        </ol>
       </section>
 
       {error && (
@@ -781,8 +705,8 @@ export default function SettingsPanel() {
               LLM (OpenAI-compatible)
             </h2>
             <p className="mt-0.5 text-[11px] text-text-tertiary">
-              Works with OpenAI, OpenRouter, Groq, Together, LM Studio, or
-              Ollama-compatible endpoints.
+              Works with OpenAI, OpenRouter, Together, LM Studio, Ollama, or any
+              OpenAI-compatible endpoint.
             </p>
           </div>
           {status?.openai && (
@@ -794,30 +718,16 @@ export default function SettingsPanel() {
 
         <div className="space-y-3.5">
           <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Label>Provider Preset</Label>
-              {activePreset === "groq" && (
-                <a
-                  href="https://console.groq.com/keys"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-[11px] text-accent-text underline underline-offset-2 hover:opacity-90"
-                >
-                  Get free Groq key
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-              )}
-            </div>
+            <Label>Provider Mode</Label>
             <div
               role="tablist"
-              aria-label="LLM provider preset"
-              className="grid grid-cols-3 gap-1 rounded-lg border border-border-default bg-surface-inset p-1"
+              aria-label="LLM provider mode"
+              className="grid grid-cols-2 gap-1 rounded-lg border border-border-default bg-surface-inset p-1"
             >
               {(
                 [
                   { id: "openai", label: "OpenAI" },
-                  { id: "groq", label: "Groq · Free Tier" },
-                  { id: "custom", label: "Custom / Local" },
+                  { id: "compatible", label: "OpenAI-Compatible" },
                 ] as const
               ).map((preset) => (
                 <button
@@ -848,27 +758,25 @@ export default function SettingsPanel() {
                 setCustomPresetSelected(false);
                 setOaiBase(e.target.value);
               }}
-              placeholder={OAI_DEFAULT_BASE}
+              placeholder={
+                activePreset === "compatible"
+                  ? "https://your-provider.example.com/v1"
+                  : OAI_DEFAULT_BASE
+              }
             />
             <p className="text-[10px] text-text-tertiary">
-              {activePreset === "custom" ? (
+              {activePreset === "compatible" ? (
                 <>
-                  OpenAI-compatible root, e.g. OpenRouter (
-                  <code className="font-mono">
-                    https://openrouter.ai/api/v1
-                  </code>
-                  ), Together, Ollama (
-                  <code className="font-mono">http://localhost:11434/v1</code>),
-                  or LM Studio.
+                  Compatible with any OpenAI-format provider or local runtime
+                  (e.g.{" "}
+                  <code className="font-mono">http://localhost:11434/v1</code>{" "}
+                  for Ollama or LM Studio).
                 </>
               ) : (
                 <>
-                  API root URL, e.g.{" "}
-                  <code className="font-mono">https://api.openai.com/v1</code>{" "}
-                  or{" "}
-                  <code className="font-mono">
-                    https://api.groq.com/openai/v1
-                  </code>
+                  OpenAI API root (
+                  <code className="font-mono">https://api.openai.com/v1</code>
+                  ).
                 </>
               )}
             </p>
@@ -880,28 +788,34 @@ export default function SettingsPanel() {
               id="oai-model"
               value={oaiModel}
               onChange={(e) => setOaiModel(e.target.value)}
-              placeholder={isGroqBase ? GROQ_DEFAULT_MODEL : OAI_DEFAULT_MODEL}
+              placeholder={
+                activePreset === "compatible"
+                  ? "gpt-4o-mini, llama-3.3-70b-versatile, qwen2.5-coder"
+                  : OAI_DEFAULT_MODEL
+              }
             />
-            <div className="flex flex-wrap gap-1.5 pt-0.5">
-              {activeModelChips.map((chip) => {
-                const selected = oaiModel.trim() === chip;
-                return (
-                  <button
-                    key={chip}
-                    type="button"
-                    onClick={() => setOaiModel(chip)}
-                    className={cn(
-                      "rounded-md border px-2 py-0.5 font-mono text-[10px] transition-colors cursor-pointer",
-                      selected
-                        ? "border-accent/40 bg-accent-muted text-accent-text"
-                        : "border-border-default bg-surface-elevated text-text-secondary hover:text-text-primary",
-                    )}
-                  >
-                    {chip}
-                  </button>
-                );
-              })}
-            </div>
+            {activePreset === "openai" && (
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                {OAI_MODEL_CHIPS.map((chip) => {
+                  const selected = oaiModel.trim() === chip;
+                  return (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => setOaiModel(chip)}
+                      className={cn(
+                        "rounded-md border px-2 py-0.5 font-mono text-[10px] transition-colors cursor-pointer",
+                        selected
+                          ? "border-accent/40 bg-accent-muted text-accent-text"
+                          : "border-border-default bg-surface-elevated text-text-secondary hover:text-text-primary",
+                      )}
+                    >
+                      {chip}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1080,7 +994,7 @@ export default function SettingsPanel() {
                 : "text-text-tertiary hover:text-text-secondary",
             )}
           >
-            <span>OpenAI Speech-to-Text</span>
+            <span>OpenAI / Compatible</span>
             {status?.sttProvider === "openai" && (
               <span
                 className="h-1.5 w-1.5 rounded-full bg-accent"
@@ -1126,9 +1040,7 @@ export default function SettingsPanel() {
                 </span>
                 <span className="block text-[11px] text-text-tertiary">
                   {status?.openai
-                    ? status.openai.host === "api.groq.com"
-                      ? `Linked to api.groq.com (••••${status.openai.tokenLast4}) — auto-uses whisper-large-v3-turbo.`
-                      : `Currently linked to ${status.openai.host} (••••${status.openai.tokenLast4}).`
+                    ? `Currently linked to ${status.openai.host} (••••${status.openai.tokenLast4}).`
                     : "Configure your LLM key above to share it automatically."}
                 </span>
               </span>
@@ -1230,21 +1142,6 @@ export default function SettingsPanel() {
           </div>
         ) : (
           <div className="space-y-3.5">
-            <p className="rounded-md border border-border-subtle bg-surface-elevated px-3 py-2 text-[11px] leading-relaxed text-text-secondary">
-              Deepgram offers{" "}
-              <strong className="text-text-primary">$200 in free credit</strong>{" "}
-              at{" "}
-              <a
-                href="https://console.deepgram.com"
-                target="_blank"
-                rel="noreferrer"
-                className="text-accent-text underline underline-offset-2 hover:opacity-90"
-              >
-                console.deepgram.com
-              </a>{" "}
-              with <code className="font-mono text-[10px]">nova-3</code> for the
-              fastest real-time WebSocket transcription.
-            </p>
             <div className="space-y-1.5">
               <Label htmlFor="dg-base">Base URL</Label>
               <Input

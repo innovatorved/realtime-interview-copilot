@@ -17,7 +17,17 @@ type ScreenAccessStatus =
   | "restricted"
   | "unknown";
 
+type ScreenCaptureResult =
+  | { success: true; dataUrl: string }
+  | { success: false; error: string };
+
 const MAX_CAPTURE_EDGE = 1920;
+const SHORTCUT_CAPTURE_TTL_MS = 5000;
+
+let pendingShortcutCapture: {
+  result: ScreenCaptureResult;
+  capturedAt: number;
+} | null = null;
 
 /** macOS gates screen capture behind a TCC permission; everywhere else
  *  capture is unconditionally allowed. We treat lookup failures as
@@ -34,12 +44,51 @@ export function getScreenAccess(): ScreenAccessStatus {
   }
 }
 
+async function captureWindowDisplay(
+  w: BrowserWindow | null,
+): Promise<ScreenCaptureResult> {
+  try {
+    const targetDisplay =
+      w && !w.isDestroyed()
+        ? screen.getDisplayMatching(w.getBounds())
+        : screen.getPrimaryDisplay();
+    const { width, height } = targetDisplay.size;
+    const longEdge = Math.max(width, height, 1);
+    const scale =
+      longEdge > MAX_CAPTURE_EDGE ? MAX_CAPTURE_EDGE / longEdge : 1;
+    const targetW = Math.max(1, Math.round(width * scale));
+    const targetH = Math.max(1, Math.round(height * scale));
+    const sources = await desktopCapturer.getSources({
+      types: ["screen"],
+      thumbnailSize: {
+        width: targetW,
+        height: targetH,
+      },
+    });
+
+    const targetId = String(targetDisplay.id);
+    const primary =
+      sources.find((s) => String(s.display_id) === targetId) ??
+      sources.find((s) => s.display_id) ??
+      sources[0];
+    if (!primary || primary.thumbnail.isEmpty()) {
+      return { success: false, error: "No screen source available" };
+    }
+
+    const jpegBuf = primary.thumbnail.toJPEG(82);
+    const dataUrl = `data:image/jpeg;base64,${jpegBuf.toString("base64")}`;
+    return { success: true, dataUrl };
+  } catch (err) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
 /** Register screen-related IPC handlers + the "capture and ask" global
  *  hotkey. Channel names and payload shapes are preserved verbatim. */
 export function registerScreenIpc(getWindow: WindowAccessor): void {
-  // Screen Recording permission + silent snapshot capture for "Ask AI with
-  // screenshot". On macOS, a single getSources() call triggers the native
-  // permission dialog the first time, then subsequent calls are silent.
   ipcMain.handle("screen:get-access", () => getScreenAccess());
 
   ipcMain.handle("screen:open-settings", async () => {
@@ -57,8 +106,6 @@ export function registerScreenIpc(getWindow: WindowAccessor): void {
   });
 
   ipcMain.handle("screen:trigger-prompt", async () => {
-    // Calling getSources() is what causes macOS to display the permission
-    // prompt the first time. We discard the result.
     try {
       await desktopCapturer.getSources({
         types: ["screen"],
@@ -71,61 +118,39 @@ export function registerScreenIpc(getWindow: WindowAccessor): void {
   });
 
   ipcMain.handle("screen:capture", async () => {
-    // Silent full-screen snapshot. Unlike getDisplayMedia() this is a
-    // one-shot frame grab; on macOS 13+ it does not engage the continuous
-    // recording indicator for longer than the single frame.
-    try {
-      const w = getWindow();
-      const targetDisplay = w
-        ? screen.getDisplayMatching(w.getBounds())
-        : screen.getPrimaryDisplay();
-      const { width, height } = targetDisplay.size;
-      const longEdge = Math.max(width, height, 1);
-      const scale =
-        longEdge > MAX_CAPTURE_EDGE ? MAX_CAPTURE_EDGE / longEdge : 1;
-      const targetW = Math.max(1, Math.round(width * scale));
-      const targetH = Math.max(1, Math.round(height * scale));
-      const sources = await desktopCapturer.getSources({
-        types: ["screen"],
-        thumbnailSize: {
-          width: targetW,
-          height: targetH,
-        },
-      });
-
-      const targetId = String(targetDisplay.id);
-      const primary =
-        sources.find((s) => String(s.display_id) === targetId) ??
-        sources.find((s) => s.display_id) ??
-        sources[0];
-      if (!primary || primary.thumbnail.isEmpty()) {
-        return { success: false as const, error: "No screen source available" };
+    if (pendingShortcutCapture) {
+      const pending = pendingShortcutCapture;
+      pendingShortcutCapture = null;
+      if (Date.now() - pending.capturedAt <= SHORTCUT_CAPTURE_TTL_MS) {
+        return pending.result;
       }
-
-      const jpegBuf = primary.thumbnail.toJPEG(82);
-      const dataUrl = `data:image/jpeg;base64,${jpegBuf.toString("base64")}`;
-      return { success: true as const, dataUrl };
-    } catch (err) {
-      return {
-        success: false as const,
-        error: err instanceof Error ? err.message : String(err),
-      };
     }
+    return captureWindowDisplay(getWindow());
   });
 }
 
-/** Register the global hotkey that captures the screen and focuses the
- *  Ask AI tab. Works even when another app (Zoom, browser, etc.) has
- *  focus, so the user can trigger from the interview without switching
- *  windows. */
+/** Register the global hotkey that captures the screen BEFORE showing/focusing
+ *  the window, then triggers Ask AI with the screenshot pre-attached. */
 export function registerCaptureAndAskShortcut(getWindow: WindowAccessor): void {
   try {
     globalShortcut.register("CommandOrControl+Shift+1", () => {
-      const w = getWindow();
-      if (!w) return;
-      if (!w.isVisible()) w.show();
-      w.focus();
-      w.webContents.send("screen:capture-and-ask");
+      void (async () => {
+        const w = getWindow();
+        if (!w || w.isDestroyed()) return;
+
+        const captured = await captureWindowDisplay(w);
+        if (w.isDestroyed()) return;
+
+        pendingShortcutCapture = {
+          result: captured,
+          capturedAt: Date.now(),
+        };
+
+        if (w.isMinimized()) w.restore();
+        if (!w.isVisible()) w.show();
+        w.focus();
+        w.webContents.send("screen:capture-and-ask");
+      })();
     });
   } catch (err) {
     console.error("Failed to register global shortcut:", err);

@@ -143,9 +143,9 @@ export function TermsPrivacyModal({
                 <strong className="text-text-primary">
                   Session &amp; Feature Telemetry:
                 </strong>{" "}
-                Live session start/stop timestamps, feature usage counts
+                Live session start/stop timestamps and feature usage counts
                 (recording, screen capture, Ask AI, mode switch, terms
-                acceptance), and quota accounting.
+                acceptance).
               </li>
               <li>
                 <strong className="text-text-primary">

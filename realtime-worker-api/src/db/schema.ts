@@ -61,6 +61,7 @@ export const userInterviewContext = sqliteTable("user_interview_context", {
   updatedAt: integer("updatedAt", { mode: "timestamp" }).notNull(),
 });
 
+/** @deprecated Legacy D1 table retained for schema compatibility only; unused in BYOK runtime. */
 export const quotaBalance = sqliteTable("quota_balance", {
   userId: text("userId")
     .primaryKey()
@@ -186,9 +187,7 @@ export const adminConfig = sqliteTable("admin_config", {
 });
 
 /**
- * Per-user LLM generation parameter overrides. Any NULL column means
- * "inherit the global default from admin_config". Written only by admins
- * via /self-hosted-admin/user-model-params.
+ * @deprecated Legacy D1 table retained for schema compatibility only; unused in BYOK runtime.
  */
 export const userModelParams = sqliteTable("user_model_params", {
   userId: text("userId")

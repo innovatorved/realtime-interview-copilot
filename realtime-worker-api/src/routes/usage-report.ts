@@ -1,11 +1,10 @@
-/** /api/usage/report — client-side BYOK usage telemetry & quota reporting.
+/** /api/usage/report — client-side BYOK usage telemetry reporting.
  *
  *  Records anonymized usage metrics (provider, model, host, char counts,
  *  audio duration, latency, error code) without ever persisting prompt bodies
  *  or API keys. Rejects payloads containing secret key patterns. */
 
 import { z } from "zod";
-import { getDb } from "../db";
 import { jsonResponse } from "../lib/http";
 import { SAFE_SESSION_ID_RE } from "../lib/ids";
 import {
@@ -13,7 +12,6 @@ import {
   getAuthenticatedUser,
   isAuthed,
 } from "../middleware/auth";
-import { consumeQuota } from "../services/quota.service";
 import { recordUsage } from "../usage";
 import type { Env } from "../env";
 
@@ -140,29 +138,6 @@ export async function handleUsageReport(
         }
       })(),
     );
-  }
-
-  if (data.status === "ok") {
-    if (data.action === "completion") {
-      ctx.waitUntil(
-        consumeQuota(getDb(env), env, authResult.id, "completion", {
-          completions: 1,
-        }).catch((e) =>
-          console.warn("[Worker] usage-report quota consume failed:", e),
-        ),
-      );
-    } else if (
-      (data.action === "stt_session" || data.action === "ask_mic") &&
-      data.audioSeconds > 0
-    ) {
-      ctx.waitUntil(
-        consumeQuota(getDb(env), env, authResult.id, "deepgram_seconds", {
-          seconds: data.audioSeconds,
-        }).catch((e) =>
-          console.warn("[Worker] usage-report quota consume failed:", e),
-        ),
-      );
-    }
   }
 
   return jsonResponse({ ok: true });

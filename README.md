@@ -4,23 +4,19 @@ Desktop app for live interview assistance. It captures system audio, transcribes
 
 ## Direct Local Architecture
 
-Every LLM and Speech-to-Text API call runs **directly from your machine** (executed in Electron's Node main process on desktop, with zero CORS issues) using your own locally stored keys encrypted with **AES-256-GCM** (`byok.enc`).
+Every LLM and Speech-to-Text API call runs **directly from your machine** (executed in Electron's Node main process on desktop, with zero CORS issues) using your own locally stored keys encrypted with **AES-256-GCM** (`byok.enc`, protected via OS keychain `safeStorage` where supported).
 
-Your API keys, audio streams, live transcripts, screenshots, and prompts **never pass through the backend Worker or Admin servers**. The hosted Worker handles only VedGupta SSO sign-in, account license/approval verification, optional cloud-saved Notes & Interview Context, and metadata-only usage counts.
+Your API keys, audio streams, live transcripts, screenshots, and prompts **never pass through the backend Worker or Admin servers**. The hosted Worker handles only VedGupta SSO sign-in, account license/approval verification, optional cloud-saved Notes & Interview Context, and metadata-only usage telemetry.
 
-## Try for Free ($0 Setup — Groq + Deepgram)
+## Configuration (Settings · `⌥S` / `Alt+S`)
 
-Open **Settings** (`⌥S` / `Alt+S`) after signing in:
-
-1. **Free LLM via Groq:**
-   - Create a free API key at [console.groq.com/keys](https://console.groq.com/keys).
-   - Select the **Groq · Free Tier** preset (`https://api.groq.com/openai/v1`).
-   - Pick **`llama-3.3-70b-versatile`** for fast text answers, or **`meta-llama/llama-4-scout-17b-16e-instruct`** if you use screenshot capture (`⌘⇧1` / `Ctrl+Shift+1`), paste your key, and click **Save LLM** → **Test LLM**.
-2. **Free Speech-to-Text (pick either option):**
-   - **Option A — Deepgram ($200 free credit, fastest streaming):** Create a free key at [console.deepgram.com](https://console.deepgram.com), switch Speech-to-Text to **Deepgram**, keep **`nova-3`**, paste your key, and save.
-   - **Option B — 1-Key Setup (Groq Whisper):** Switch Speech-to-Text to **OpenAI Speech-to-Text**, keep **Use same OpenAI API key & Base URL as LLM** checked, and save — it automatically uses **`whisper-large-v3-turbo`** on Groq.
-
-Prefer **OpenAI** or a local model? Choose the **OpenAI** preset (`gpt-4o-mini`, `gpt-4o`, `gpt-4.1-mini`, `o4-mini` + `gpt-4o-mini-transcribe` Realtime WebSocket) or **Custom / Local** (OpenRouter, Together, Ollama `http://localhost:11434/v1`, LM Studio).
+1. **LLM (OpenAI or OpenAI-Compatible):**
+   - **OpenAI:** Base URL `https://api.openai.com/v1` with presets for `gpt-4o-mini`, `gpt-4o`, `gpt-4.1-mini`, and `o4-mini`.
+   - **OpenAI-Compatible:** Any OpenAI-format Base URL and model name (remote APIs or local runtimes such as Ollama `http://localhost:11434/v1` and LM Studio).
+   - Click **Save LLM** → **Test LLM** to verify direct connectivity from your machine.
+2. **Speech-to-Text (STT):**
+   - **OpenAI / Compatible:** Uses OpenAI's Realtime WebSocket transcription API (`gpt-4o-mini-transcribe`, `gpt-4o-transcribe`, `whisper-1`) or `/audio/transcriptions` on custom hosts (with optional **Use same OpenAI API key & Base URL as LLM**).
+   - **Deepgram:** Real-time WebSocket streaming (`nova-3`, `nova-2`, or custom model).
 
 ## Features
 
@@ -76,6 +72,16 @@ Windows builds are unsigned; SmartScreen may prompt on first launch (**More info
 | Cancel mic / close drawer      | Esc                                            | Esc                   |
 
 On first launch, macOS may prompt for **Screen Recording** (system audio) and **Microphone** (Ask AI dictation). In compact mode, a small **Screen access** chip opens System Settings without blocking the overlay.
+
+## Using Free or Third-Party OpenAI-Compatible APIs (e.g., Groq, OpenRouter, Ollama)
+
+Because the **OpenAI-Compatible** mode works with any standard OpenAI endpoint, you can plug in free-tier or local providers without modifying code:
+
+- **Groq (Free Tier):**
+  1. Create a key at [console.groq.com/keys](https://console.groq.com/keys).
+  2. Under **LLM → OpenAI-Compatible**, set Base URL to `https://api.groq.com/openai/v1` and Model to `llama-3.3-70b-versatile` (or `meta-llama/llama-4-scout-17b-16e-instruct` if you use screenshot capture `⌘⇧1` / `Ctrl+Shift+1`).
+  3. For live Speech-to-Text, pair it with **Deepgram** (`console.deepgram.com` free credit, `nova-3`) for fastest real-time streaming — or under **OpenAI / Compatible**, keep **Use same OpenAI API key & Base URL as LLM** checked and pick **Custom…** → `whisper-large-v3-turbo`.
+- **OpenRouter / Together / Local Ollama:** Set Base URL to `https://openrouter.ai/api/v1`, `https://api.together.xyz/v1`, or `http://localhost:11434/v1` with any supported model name.
 
 ## Development
 

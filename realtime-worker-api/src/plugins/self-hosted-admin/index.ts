@@ -2,27 +2,6 @@
  * self-hosted-admin — A Better Auth plugin that replicates Better Auth
  * Infrastructure features (dash + sentinel + audit logs) entirely
  * self-hosted on Cloudflare Workers + D1.
- *
- * Features:
- *   • Schema: adds isBanned, banReason, lastActiveAt to `user`, plus
- *     auditEvent, securityEvent, rateLimitEntry tables.
- *   • Hooks: auto-logs sign-up/sign-in/sign-out audit events, blocks
- *     banned users, enforces rate limits, blocks disposable emails.
- *   • Endpoints: admin-gated APIs at /self-hosted-admin/* for the
- *     admin dashboard to consume.
- *
- * Usage:
- *   import { selfHostedAdmin } from "./plugins/self-hosted-admin";
- *
- *   betterAuth({
- *     plugins: [
- *       selfHostedAdmin({
- *         getDb: () => drizzleDb,
- *         d1: env.DB,
- *         adminEmails: ["admin@example.com"],
- *       }),
- *     ],
- *   })
  */
 
 import type { BetterAuthPlugin } from "better-auth";
@@ -41,27 +20,14 @@ import {
 } from "./internal/audit";
 import { createCheckRateLimit } from "./internal/rate-limit";
 import { createAdminSet } from "./internal/admin-set";
-import { createAiGateway } from "./internal/ai-gateway";
-import { getCachedHealth } from "./internal/health-cache";
-import {
-  createProbeAiGateway,
-  probeCustomModel,
-  probeDeepgram,
-  probeGemini,
-} from "./internal/probes";
-import { aiGatewayEndpoints } from "./endpoints/ai-gateway-routes";
 import { announcementEndpoints } from "./endpoints/announcements";
 import { auditEndpoints } from "./endpoints/audit";
 import { cleanupEndpoints } from "./endpoints/cleanup";
-import { quotaEndpoints } from "./endpoints/quota";
-import { ensureQuotaRow } from "../../services/quota.service";
 import { configEndpoints } from "./endpoints/config";
 import { dashboardEndpoints } from "./endpoints/dashboard";
 import { exportsEndpoints } from "./endpoints/exports";
 import { importantEventsEndpoints } from "./endpoints/important-events";
 import { liveSessionEndpoints } from "./endpoints/live-sessions";
-import { modelParamsEndpoints } from "./endpoints/model-params";
-import { notesEndpoints } from "./endpoints/notes";
 import { sessionEndpoints } from "./endpoints/sessions";
 import { usageEndpoints } from "./endpoints/usage";
 import { userEndpoints } from "./endpoints/users";
@@ -88,9 +54,6 @@ export const selfHostedAdmin = (opts: SelfHostedAdminOptions) => {
   const recordSecurity = createRecordSecurity(opts.getDb);
   const checkRateLimit = createCheckRateLimit(opts.getDb, opts.d1);
   const { isAdmin, invalidateAdminSetCache } = createAdminSet(envAdmins, opts.getDb);
-  const { resolveCfConfig, resolveActiveAiConfig, fetchAiGateway } =
-    createAiGateway(opts.getDb, opts.runtimeInfo);
-  const probeAiGateway = createProbeAiGateway(fetchAiGateway);
 
   const deps: AdminDeps = {
     opts,
@@ -98,14 +61,6 @@ export const selfHostedAdmin = (opts: SelfHostedAdminOptions) => {
     isAdmin,
     invalidateAdminSetCache,
     recordAudit,
-    resolveCfConfig,
-    resolveActiveAiConfig,
-    fetchAiGateway,
-    probeDeepgram,
-    probeGemini,
-    probeCustomModel,
-    probeAiGateway,
-    getCachedHealth,
   };
 
   return {
@@ -263,11 +218,6 @@ export const selfHostedAdmin = (opts: SelfHostedAdminOptions) => {
                 ipAddress: getClientIpFromHeaders(ctx.headers),
                 userAgent: getUserAgentStr(ctx.headers),
               });
-              try {
-                await ensureQuotaRow(opts.getDb(), s.user.id);
-              } catch (e) {
-                console.warn("[SelfHostedAdmin] ensureQuotaRow on signup failed:", e);
-              }
             }
           }),
         },
@@ -288,48 +238,23 @@ export const selfHostedAdmin = (opts: SelfHostedAdminOptions) => {
                 role?: string | null;
                 isBanned?: boolean | null;
                 banned?: boolean | null;
-                isApproved?: boolean | null;
-                approved?: boolean | null;
               };
 
               let isBanned =
                 sessionUser.isBanned === true || sessionUser.banned === true;
               let banReason: string | null = null;
-              let isApproved =
-                sessionUser.isApproved === true ||
-                sessionUser.approved === true ||
-                sessionUser.role === "admin" ||
-                envAdmins.has(sessionUser.email.toLowerCase());
 
               try {
                 const [targetUser] = await db
                   .select({
                     isBanned: user.isBanned,
                     banReason: user.banReason,
-                    isApproved: user.isApproved,
-                    role: user.role,
                   })
                   .from(user)
                   .where(eq(user.id, s.user.id));
-                if (targetUser) {
-                  if (targetUser.isBanned) {
-                    isBanned = true;
-                    banReason = targetUser.banReason ?? null;
-                  }
-                  if (
-                    sessionUser.isApproved === undefined &&
-                    sessionUser.approved === undefined
-                  ) {
-                    isApproved =
-                      targetUser.isApproved === true ||
-                      targetUser.role === "admin" ||
-                      envAdmins.has(sessionUser.email.toLowerCase());
-                  } else if (
-                    sessionUser.isApproved === false ||
-                    sessionUser.approved === false
-                  ) {
-                    isApproved = false;
-                  }
+                if (targetUser?.isBanned) {
+                  isBanned = true;
+                  banReason = targetUser.banReason ?? null;
                 }
               } catch {
                 /* fall back to sessionUser fields */
@@ -370,11 +295,6 @@ export const selfHostedAdmin = (opts: SelfHostedAdminOptions) => {
                 userAgent: getUserAgentStr(ctx.headers),
               });
               try {
-                await ensureQuotaRow(db, s.user.id);
-              } catch (e) {
-                console.warn("[SelfHostedAdmin] ensureQuotaRow on login failed:", e);
-              }
-              try {
                 await db
                   .update(user)
                   .set({ lastActiveAt: new Date() })
@@ -414,16 +334,12 @@ export const selfHostedAdmin = (opts: SelfHostedAdminOptions) => {
       ...sessionEndpoints(deps),
       ...auditEndpoints(deps),
       ...configEndpoints(deps),
-      ...notesEndpoints(deps),
       ...exportsEndpoints(deps),
       ...usageEndpoints(deps),
-      ...aiGatewayEndpoints(deps),
-      ...modelParamsEndpoints(deps),
       ...liveSessionEndpoints(deps),
       ...importantEventsEndpoints(deps),
       ...announcementEndpoints(deps),
       ...cleanupEndpoints(deps),
-      ...quotaEndpoints(deps),
     },
   } satisfies BetterAuthPlugin;
 };

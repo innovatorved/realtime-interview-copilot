@@ -328,6 +328,54 @@ export function startSlicedAudioTranscription(
   const abortController = new AbortController();
   let uploadChain: Promise<void> = Promise.resolve();
 
+  // Lightweight RMS silence gate per 4s slice to suppress Whisper hallucinations
+  // and avoid uploading pure silence.
+  let audioCtx: AudioContext | null = null;
+  let audioSource: MediaStreamAudioSourceNode | null = null;
+  let analyser: AnalyserNode | null = null;
+  let rmsTimer: ReturnType<typeof setInterval> | null = null;
+  let audioMonitorAvailable = false;
+  let peakRmsSinceLastSlice = 0;
+  const SILENCE_RMS_THRESHOLD = 0.012;
+
+  try {
+    const AudioCtxCtor =
+      typeof window !== "undefined"
+        ? (window.AudioContext ??
+          (window as unknown as { webkitAudioContext?: typeof AudioContext })
+            .webkitAudioContext)
+        : undefined;
+    if (AudioCtxCtor) {
+      audioCtx = new AudioCtxCtor();
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => {
+          /* best-effort */
+        });
+      }
+      audioSource = audioCtx.createMediaStreamSource(stream);
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 512;
+      audioSource.connect(analyser);
+      const pcmBuf = new Uint8Array(analyser.fftSize);
+      audioMonitorAvailable = true;
+      rmsTimer = setInterval(() => {
+        if (!analyser || stopped) return;
+        analyser.getByteTimeDomainData(pcmBuf);
+        let sumSq = 0;
+        for (let i = 0; i < pcmBuf.length; i++) {
+          const v = (pcmBuf[i] - 128) / 128;
+          sumSq += v * v;
+        }
+        const rms = Math.sqrt(sumSq / pcmBuf.length);
+        if (rms > peakRmsSinceLastSlice) {
+          peakRmsSinceLastSlice = rms;
+        }
+      }, 100);
+    }
+  } catch {
+    audioMonitorAvailable = false;
+  }
+
   const mimeType =
     typeof MediaRecorder !== "undefined" &&
     MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
@@ -391,8 +439,14 @@ export function startSlicedAudioTranscription(
       if (activeRecorder === recorder) {
         activeRecorder = null;
       }
+      const peakRms = peakRmsSinceLastSlice;
+      peakRmsSinceLastSlice = 0;
+
       if (!stopped) {
         startNextSlice();
+      }
+      if (audioMonitorAvailable && peakRms < SILENCE_RMS_THRESHOLD) {
+        return;
       }
       if (chunks.length > 0) {
         const blob = new Blob(chunks, {
@@ -423,6 +477,27 @@ export function startSlicedAudioTranscription(
       if (sliceTimer !== null) {
         clearTimeout(sliceTimer);
         sliceTimer = null;
+      }
+      if (rmsTimer !== null) {
+        clearInterval(rmsTimer);
+        rmsTimer = null;
+      }
+      try {
+        audioSource?.disconnect();
+      } catch {
+        /* ignore */
+      }
+      try {
+        analyser?.disconnect();
+      } catch {
+        /* ignore */
+      }
+      analyser = null;
+      if (audioCtx) {
+        audioCtx.close().catch(() => {
+          /* ignore */
+        });
+        audioCtx = null;
       }
       abortController.abort();
       if (activeRecorder && activeRecorder.state !== "inactive") {

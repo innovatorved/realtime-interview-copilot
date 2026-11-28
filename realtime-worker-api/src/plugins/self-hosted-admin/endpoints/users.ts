@@ -1,23 +1,17 @@
 /** User CRUD, listing, bulk operations, and export. */
 
-import { and, count, desc, eq, inArray, like, or } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, isNull, or } from "drizzle-orm";
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import {
   account,
   auditEvent,
-  quotaBalance,
+  liveSession,
   savedNote,
   session,
   user,
   userInterviewContext,
-  userModelParams,
 } from "../../../db/schema";
-import { getUserUsageSummary } from "../../../usage";
-import {
-  ensureQuotaRow,
-  getQuotaForUser,
-  toQuotaSummary,
-} from "../../../services/quota.service";
+import { getUsagePerModel, getUserUsageSummary } from "../../../usage";
 import { likeEscaped, parseLimit, parseOffset, parseAdminQuery, sanitizeSearch } from "../helpers";
 import {
   bulkApproveSchema,
@@ -28,6 +22,8 @@ import {
 } from "../schemas";
 import { listUsersQuerySchema, requiredUserIdQuerySchema } from "../query-schemas";
 import type { AdminDeps } from "../types";
+
+const LIVE_SESSION_STALE_MS = 2 * 60 * 60_000;
 
 export function userEndpoints(deps: AdminDeps) {
   const { isAdmin, opts, recordAudit } = deps;
@@ -51,6 +47,7 @@ export function userEndpoints(deps: AdminDeps) {
           name: user.name,
           email: user.email,
           emailVerified: user.emailVerified,
+          role: user.role,
           isApproved: user.isApproved,
           isBanned: user.isBanned,
           banReason: user.banReason,
@@ -69,30 +66,18 @@ export function userEndpoints(deps: AdminDeps) {
 
         const where = conditions.length > 0 ? and(...conditions) : undefined;
 
-        const [rows, [{ total }]] = await Promise.all([
+        const [users, [{ total }]] = await Promise.all([
           where
             ? db
-                .select({
-                  ...baseSelect,
-                  planTier: quotaBalance.planTier,
-                  consumedCompletions: quotaBalance.consumedCompletions,
-                  monthlyAllowanceCompletions: quotaBalance.monthlyAllowanceCompletions,
-                })
+                .select(baseSelect)
                 .from(user)
-                .leftJoin(quotaBalance, eq(user.id, quotaBalance.userId))
                 .where(where)
                 .orderBy(desc(user.createdAt))
                 .limit(limit)
                 .offset(offset)
             : db
-                .select({
-                  ...baseSelect,
-                  planTier: quotaBalance.planTier,
-                  consumedCompletions: quotaBalance.consumedCompletions,
-                  monthlyAllowanceCompletions: quotaBalance.monthlyAllowanceCompletions,
-                })
+                .select(baseSelect)
                 .from(user)
-                .leftJoin(quotaBalance, eq(user.id, quotaBalance.userId))
                 .orderBy(desc(user.createdAt))
                 .limit(limit)
                 .offset(offset),
@@ -100,29 +85,6 @@ export function userEndpoints(deps: AdminDeps) {
             ? db.select({ total: count() }).from(user).where(where)
             : db.select({ total: count() }).from(user),
         ]);
-
-        const users = rows.map((row) => {
-          const {
-            planTier,
-            consumedCompletions,
-            monthlyAllowanceCompletions,
-            ...userRow
-          } = row;
-          return {
-            ...userRow,
-            quota:
-              planTier != null ||
-              consumedCompletions != null ||
-              monthlyAllowanceCompletions != null
-                ? {
-                    planTier: planTier ?? null,
-                    consumedCompletions: consumedCompletions ?? null,
-                    monthlyAllowanceCompletions:
-                      monthlyAllowanceCompletions ?? null,
-                  }
-                : null,
-          };
-        });
 
         return ctx.json({ users, total });
       },
@@ -221,15 +183,16 @@ export function userEndpoints(deps: AdminDeps) {
         const [targetUser] = await db.select().from(user).where(eq(user.id, userId));
         if (!targetUser) throw new APIError("NOT_FOUND", { message: "User not found" });
 
-        const usageSince = new Date(Date.now() - 30 * 86_400_000);
+        const now = Date.now();
+        const usageSince = new Date(now - 30 * 86_400_000);
+        const liveStaleCutoff = new Date(now - LIVE_SESSION_STALE_MS);
+
         const [
           sessions,
-          notes,
-          interviewContext,
+          [{ activeLiveSessions }],
           recentAudit,
-          modelParamsRow,
           usageSummary,
-          existingQuota,
+          perModel,
         ] = await Promise.all([
           db
             .select({
@@ -243,10 +206,22 @@ export function userEndpoints(deps: AdminDeps) {
             .where(eq(session.userId, userId))
             .orderBy(desc(session.createdAt))
             .limit(10),
-          db.select({ total: count() }).from(savedNote).where(eq(savedNote.userId, userId)),
-          db.select().from(userInterviewContext).where(eq(userInterviewContext.userId, userId)),
-          db.select().from(auditEvent).where(eq(auditEvent.userId, userId)).orderBy(desc(auditEvent.createdAt)).limit(20),
-          db.select().from(userModelParams).where(eq(userModelParams.userId, userId)),
+          db
+            .select({ activeLiveSessions: count() })
+            .from(liveSession)
+            .where(
+              and(
+                eq(liveSession.userId, userId),
+                isNull(liveSession.endedAt),
+                gte(liveSession.lastSeenAt, liveStaleCutoff),
+              ),
+            ),
+          db
+            .select()
+            .from(auditEvent)
+            .where(eq(auditEvent.userId, userId))
+            .orderBy(desc(auditEvent.createdAt))
+            .limit(20),
           getUserUsageSummary(db, userId, usageSince).catch((e) => {
             console.warn("[admin] usage summary failed", e);
             return {
@@ -254,33 +229,23 @@ export function userEndpoints(deps: AdminDeps) {
               perAction: [],
             };
           }),
-          getQuotaForUser(db, userId),
+          getUsagePerModel(db, usageSince, userId).catch((e) => {
+            console.warn("[admin] usage perModel failed", e);
+            return [];
+          }),
         ]);
-        const modelParamsOverride = modelParamsRow[0]
-          ? {
-              maxOutputTokens: modelParamsRow[0].maxOutputTokens,
-              temperature: modelParamsRow[0].temperature,
-              topP: modelParamsRow[0].topP,
-              thinkingBudget: modelParamsRow[0].thinkingBudget,
-              updatedAt: modelParamsRow[0].updatedAt,
-            }
-          : null;
-
-        const quotaRow = existingQuota ?? (await ensureQuotaRow(db, userId));
 
         return ctx.json({
           user: targetUser,
           sessions,
-          notesCount: notes[0]?.total ?? 0,
-          hasInterviewContext: !!interviewContext[0],
+          activeLiveSessions,
           recentAuditEvents: recentAudit,
-          modelParamsOverride,
-          quota: toQuotaSummary(quotaRow, (opts.env ?? {}) as import("../../../env").Env),
           usage: {
             window: "30d",
             since: usageSince.toISOString(),
             totals: usageSummary.totals,
             perAction: usageSummary.perAction,
+            perModel,
           },
         });
       },

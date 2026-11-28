@@ -4,61 +4,10 @@ import adminCfg from "../../config.json";
 
 export const DISPOSABLE_DOMAINS = new Set(adminCfg.sentinel.disposableDomains);
 export const RATE_LIMIT_WINDOW_MS = adminCfg.sentinel.rateLimits.windowMs;
-export const ALLOWED_CONFIG_KEYS = adminCfg.allowedConfigKeys as readonly string[];
 
 export const MAX_QUERY_LEN = 120;
 export const MAX_LIMIT = 100;
 export const DEFAULT_LIMIT = 50;
-
-export const HEALTH_CACHE_TTL_MS = 30_000;
-
-/** Upstream fetches performed on behalf of an admin should never hang a request. */
-export const ADMIN_FETCH_TIMEOUT_MS = 10_000;
-
-export const SECRET_KEY_SUFFIXES = [
-  "_key",
-  "_token",
-  "_api_key",
-  "_secret",
-] as const;
-
-export const THINKING_BUDGETS = ["off", "low", "medium", "high"] as const;
-
-/** Allow-list prevents SSRF / header injection by forwarding only known keys. */
-export const AI_GATEWAY_LOG_QUERY_KEYS = [
-  "page",
-  "per_page",
-  "start_date",
-  "end_date",
-  "provider",
-  "model",
-  "model_type",
-  "success",
-  "cached",
-  "search",
-  "order_by",
-  "order_by_direction",
-  "direction",
-  "min_duration",
-  "max_duration",
-  "min_cost",
-  "max_cost",
-  "min_tokens_in",
-  "max_tokens_in",
-  "min_tokens_out",
-  "max_tokens_out",
-  "min_total_tokens",
-  "max_total_tokens",
-  "feedback",
-  "meta_info",
-] as const;
-
-export const SUMMARY_WINDOW_MS: Record<string, number> = {
-  "1h": 3_600_000,
-  "24h": 86_400_000,
-  "7d": 7 * 86_400_000,
-  "30d": 30 * 86_400_000,
-};
 
 export const USAGE_WINDOW_MS: Record<string, number> = {
   "1h": 3_600_000,

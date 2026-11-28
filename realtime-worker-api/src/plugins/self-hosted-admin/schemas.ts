@@ -2,12 +2,10 @@
 
 import { z } from "zod";
 import {
-  ALLOWED_CONFIG_KEYS,
   ANNOUNCEMENT_AUDIENCE,
   ANNOUNCEMENT_KIND,
   ANNOUNCEMENT_SEVERITY,
   ANNOUNCEMENT_STATUS,
-  THINKING_BUDGETS,
 } from "./constants";
 
 const safeIdSchema = z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/);
@@ -27,39 +25,6 @@ export const revokeSessionSchema = z.object({ sessionId: safeIdSchema });
 
 export const revokeAllSessionsSchema = z.object({ userId: safeIdSchema });
 
-const configKeyEnum = z.enum(ALLOWED_CONFIG_KEYS as [string, ...string[]]);
-
-// 4000 chars covers real-world API keys (e.g. multi-segment JWTs, long
-// signed tokens used by some self-hosted gateways) and lets us inline a
-// moderate model name / URL without surprise 400s. 500 was too tight —
-// users routinely hit it with longer custom-provider tokens and got a
-// confusing schema-validation error instead of "saved".
-export const updateConfigSchema = z.object({
-  key: configKeyEnum,
-  value: z.string().min(1).max(4000),
-});
-
-export const deleteConfigSchema = z.object({ key: configKeyEnum });
-
-export const testModelSchema = z.object({
-  modelName: z.string().min(1).max(200).optional(),
-  baseUrl: z.string().url().max(500).optional(),
-  apiKey: z.string().max(4000).optional(),
-});
-
-/** Body for the convenience POST /self-hosted-admin/openai-config endpoint.
- *  Writes the three `custom_*` admin_config rows in one shot so the admin
- *  dashboard doesn't have to make three sequential `update-config` calls
- *  (and so they can never get into a partial state where, say, model+url
- *  are set but the key is missing). Defaults intentionally target
- *  api.openai.com so a dashboard "Add OpenAI" button with just an API key
- *  works out of the box. */
-export const openaiConfigSchema = z.object({
-  apiKey: z.string().min(1).max(4000).optional(),
-  baseUrl: z.string().url().max(500).optional(),
-  model: z.string().min(1).max(200).optional(),
-});
-
 export const bulkUserIdsSchema = z.object({
   userIds: z.array(safeIdSchema).min(1).max(100),
 });
@@ -75,65 +40,11 @@ export const bulkBanSchema = z.object({
   banReason: z.string().max(500).optional(),
 });
 
-export const adminDeleteNoteSchema = z.object({ noteId: safeIdSchema });
-
-export const revealConfigSchema = z.object({ key: configKeyEnum });
-
-export const modelParamsBodySchema = z.object({
-  maxOutputTokens: z.number().int().min(1).max(32768).optional(),
-  temperature: z.number().min(0).max(2).optional(),
-  topP: z.number().min(0).max(1).optional(),
-  thinkingBudget: z.enum(THINKING_BUDGETS).optional(),
-});
-
-/** Per-user body: same 4 params, but each may be explicitly null to "clear"
- *  that override. userId is required. */
-export const userModelParamsBodySchema = z.object({
-  userId: safeIdSchema,
-  maxOutputTokens: z.number().int().min(1).max(32768).nullable().optional(),
-  temperature: z.number().min(0).max(2).nullable().optional(),
-  topP: z.number().min(0).max(1).nullable().optional(),
-  thinkingBudget: z.enum(THINKING_BUDGETS).nullable().optional(),
-});
-
-export const userModelParamsDeleteSchema = z.object({ userId: safeIdSchema });
-
-const QUOTA_PLAN_TIERS = [
-  "legacy_unlimited",
-  "free_tier",
-  "early_access",
-  "unlimited",
-] as const;
-
-export const quotaUpsertSchema = z.object({
-  userId: safeIdSchema,
-  planTier: z.enum(QUOTA_PLAN_TIERS).optional(),
-  monthlyAllowanceSeconds: z.number().int().min(0).nullable().optional(),
-  monthlyAllowanceCompletions: z.number().int().min(0).nullable().optional(),
-  overageAllowed: z.boolean().optional(),
-  consumedSeconds: z.number().int().min(0).optional(),
-  consumedCompletions: z.number().int().min(0).optional(),
-});
-
-export type QuotaUpsert = z.infer<typeof quotaUpsertSchema>;
-
-export const quotaResetCycleSchema = z.object({ userId: safeIdSchema });
-
-export const quotaListQuerySchema = z.object({
-  limit: z.coerce.number().int().min(1).max(200).optional(),
-  offset: z.coerce.number().int().min(0).optional(),
-  q: z.string().max(200).optional(),
-  tier: z.string().max(64).optional(),
-});
-
-export type QuotaListQuery = z.infer<typeof quotaListQuerySchema>;
-
 export const liveSessionTerminateSchema = z.object({
   sessionId: safeIdSchema,
   reason: z.string().max(200).optional(),
   revokeAuthSessions: z.boolean().optional(),
 });
-
 
 /** Enforce http/https on CTA URLs so an admin (or compromised admin
  *  account) cannot ship a `javascript:` or `data:` URL into every user's

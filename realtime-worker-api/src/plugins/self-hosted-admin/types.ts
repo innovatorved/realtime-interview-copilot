@@ -45,26 +45,6 @@ export interface SelfHostedAdminOptions {
     maxSignupsPerHour?: number;
     blockDisposableEmails?: boolean;
   };
-  runtimeInfo?: () => Record<string, unknown>;
-  /** Invoked whenever admin_config is written/deleted so KV caches can flush. */
-  onConfigChange?: () => Promise<void> | void;
-}
-
-export interface HealthCheckResult {
-  ok: boolean;
-  latencyMs: number;
-  error?: string;
-  lastProbe: string;
-  source?: string;
-  configured?: boolean;
-  accountConfigured?: boolean;
-  gatewayConfigured?: boolean;
-}
-
-export interface CfGatewayConfig {
-  accountId: string;
-  gatewayId: string;
-  apiToken: string;
 }
 
 /** Internal helpers passed to every endpoint group. */
@@ -81,35 +61,4 @@ export interface AdminDeps {
     userAgent?: string | null;
     metadata?: Record<string, unknown>;
   }) => Promise<void>;
-  resolveCfConfig: () => Promise<CfGatewayConfig>;
-  resolveActiveAiConfig: () => Promise<{
-    geminiModel: string;
-    geminiKey: string;
-    geminiKeySource: string;
-    deepgramKey: string;
-    deepgramKeySource: string;
-    customModelName: string;
-    customBaseUrl: string;
-    customApiKey: string;
-    useCustom: boolean;
-    provider: "gemini" | "openai";
-  }>;
-  fetchAiGateway: (
-    cfg: CfGatewayConfig,
-    pathSuffix: string,
-    query?: URLSearchParams,
-  ) => Promise<{ ok: boolean; status: number; body: unknown }>;
-  probeDeepgram: (apiKey: string) => Promise<HealthCheckResult>;
-  probeGemini: (
-    cf: CfGatewayConfig,
-    modelName: string,
-    apiKey: string,
-  ) => Promise<HealthCheckResult>;
-  probeCustomModel: (
-    modelName: string,
-    baseUrl: string,
-    apiKey: string,
-  ) => Promise<HealthCheckResult>;
-  probeAiGateway: (cf: CfGatewayConfig) => Promise<HealthCheckResult>;
-  getCachedHealth: (key: string) => HealthCheckResult | null;
 }

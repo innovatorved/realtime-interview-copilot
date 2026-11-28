@@ -44,11 +44,6 @@ let inflight: Promise<ByokRuntime> | null = null;
 const LS_KEY = "byok.runtime.v1";
 const DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1";
 const DEFAULT_OPENAI_STT_MODEL = "gpt-4o-mini-transcribe";
-const OPENAI_ONLY_STT_MODELS = new Set([
-  "gpt-4o-mini-transcribe",
-  "gpt-4o-transcribe",
-  "whisper-1",
-]);
 
 function hasElectron(): boolean {
   return typeof window !== "undefined" && !!window.electronAPI?.byok;
@@ -447,13 +442,7 @@ export function resolveSttConfig(cfg: ByokRuntime): ResolvedSttConfig {
     );
   }
   const host = safeHost(baseUrl);
-  let model = stt?.model?.trim() || DEFAULT_OPENAI_STT_MODEL;
-  if (
-    host === "api.groq.com" &&
-    (!stt?.model?.trim() || OPENAI_ONLY_STT_MODELS.has(model))
-  ) {
-    model = "whisper-large-v3-turbo";
-  }
+  const model = stt?.model?.trim() || DEFAULT_OPENAI_STT_MODEL;
   return {
     provider: "openai",
     token,

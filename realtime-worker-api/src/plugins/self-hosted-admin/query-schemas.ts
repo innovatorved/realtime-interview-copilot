@@ -2,7 +2,6 @@
 
 import { z } from "zod";
 import {
-  AI_GATEWAY_LOG_QUERY_KEYS,
   ANNOUNCEMENT_KIND,
   ANNOUNCEMENT_STATUS,
   IMPORTANT_EVENT_ACTIONS,
@@ -17,8 +16,6 @@ const paginationQuerySchema = z.object({
 
 export const usageWindowQuerySchema = z.enum(["1h", "24h", "7d", "30d", "90d"]).optional();
 
-const summaryWindowQuerySchema = z.enum(["1h", "24h", "7d", "30d"]).optional();
-
 export const requiredUserIdQuerySchema = z.object({
   userId: safeIdSchema,
 });
@@ -29,10 +26,6 @@ export const requiredIdQuerySchema = z.object({
 
 export const listUsersQuerySchema = paginationQuerySchema.extend({
   filter: z.enum(["pending", "banned", "approved"]).optional(),
-});
-
-export const listNotesQuerySchema = paginationQuerySchema.extend({
-  userId: safeIdSchema.optional(),
 });
 
 export const listSessionsQuerySchema = paginationQuerySchema;
@@ -74,7 +67,6 @@ export const usageTimeseriesQuerySchema = z.object({
   userId: safeIdSchema.optional(),
 });
 
-
 export const announcementsListQuerySchema = paginationQuerySchema.extend({
   status: z.enum(ANNOUNCEMENT_STATUS).optional(),
   kind: z.enum(ANNOUNCEMENT_KIND).optional(),
@@ -109,31 +101,3 @@ export function resolveImportantEventActions(raw: string | undefined): string[] 
     ? actionsRaw.filter((a) => (IMPORTANT_EVENT_ACTIONS as readonly string[]).includes(a))
     : [...IMPORTANT_EVENT_ACTIONS];
 }
-
-export const aiGatewayLogDetailQuerySchema = requiredIdQuerySchema;
-
-export const aiGatewaySummaryQuerySchema = z.object({
-  window: summaryWindowQuerySchema,
-});
-
-export const providersHealthQuerySchema = z.object({
-  deep: z.enum(["0", "1", "true", "false"]).optional(),
-});
-
-const gatewayLogFieldSchemas = Object.fromEntries(
-  AI_GATEWAY_LOG_QUERY_KEYS.map((key) => [key, z.string().max(200).optional()]),
-) as Record<(typeof AI_GATEWAY_LOG_QUERY_KEYS)[number], z.ZodOptional<z.ZodString>>;
-
-export const aiGatewayLogsQuerySchema = z.object({
-  ...gatewayLogFieldSchemas,
-  userId: safeIdSchema.optional(),
-  userEmail: z.string().max(254).optional(),
-});
-
-export type AiGatewayLogsQuery = z.infer<typeof aiGatewayLogsQuerySchema>;
-
-export const AI_GATEWAY_LOGS_QUERY_FIELDS = [
-  ...AI_GATEWAY_LOG_QUERY_KEYS,
-  "userId",
-  "userEmail",
-] as const;

@@ -7,7 +7,6 @@ import {
   DISPOSABLE_DOMAINS,
   MAX_LIMIT,
   MAX_QUERY_LEN,
-  SECRET_KEY_SUFFIXES,
   USAGE_WINDOW_MS,
 } from "./constants";
 import { usageWindowQuerySchema } from "./query-schemas";
@@ -66,22 +65,6 @@ export function likeEscaped(column: AnyColumn, rawTerm: string): SQL {
     .replace(/%/g, "\\%")
     .replace(/_/g, "\\_");
   return sql`${column} LIKE ${`%${safe}%`} ESCAPE '\\'`;
-}
-
-export function isSecretConfigKey(key: string): boolean {
-  return SECRET_KEY_SUFFIXES.some((s) => key.endsWith(s));
-}
-
-export function maskSecret(value: string): string {
-  if (!value) return "";
-  if (value.length <= 8) return "••••";
-  return `${value.slice(0, 4)}…${value.slice(-4)}`;
-}
-
-/** Detect masked placeholders (from GET /config or the admin UI) so we never
- *  persist them as real secrets. */
-export function isDisplayMaskedSecret(value: string): boolean {
-  return value.includes("…") || value.includes("...");
 }
 
 function formatZodError(error: import("zod").ZodError): string {

@@ -6,7 +6,6 @@ import { getDb, Env } from "./db";
 import * as schema from "./db/schema";
 import { hashPassword, verifyPassword } from "./crypto";
 import { selfHostedAdmin } from "./plugins/self-hosted-admin";
-import { DEFAULT_GEMINI_MODEL, invalidateConfigCache } from "./config-cache";
 
 /**
  * Canonical list of browser origins we accept. Shared with the worker's CORS
@@ -313,22 +312,11 @@ export const auth = (env: Env) => {
         d1: env.DB,
         env,
         adminEmails,
-        onConfigChange: () => invalidateConfigCache(env),
         sentinel: {
           maxLoginAttemptsPerHour: 0,
           maxSignupsPerHour: 0,
           blockDisposableEmails: true,
         },
-        runtimeInfo: () => ({
-          geminiModel: env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL,
-          geminiKey: env.GOOGLE_GENERATIVE_AI_API_KEY?.trim() || "",
-          deepgramKey: env.DEEPGRAM_API_KEY?.trim() || "",
-          geminiKeyConfigured: Boolean(env.GOOGLE_GENERATIVE_AI_API_KEY?.trim()),
-          deepgramKeyConfigured: Boolean(env.DEEPGRAM_API_KEY?.trim()),
-          cfAccountId: env.CF_ACCOUNT_ID?.trim() || "",
-          cfGatewayId: env.CF_GATEWAY_ID?.trim() || "",
-          cfApiToken: env.CF_API_TOKEN?.trim() || "",
-        }),
       }),
     ],
   });

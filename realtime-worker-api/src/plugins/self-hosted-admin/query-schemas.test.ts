@@ -9,7 +9,7 @@ import {
   resolveImportantEventActions,
   usageSummaryQuerySchema,
 } from "./query-schemas";
-import { openaiConfigSchema } from "./schemas";
+import { adminSetDbAdminsSchema, updateUserSchema } from "./schemas";
 
 describe("admin query schemas", () => {
   it("parses list-users pagination and filter", () => {
@@ -32,7 +32,6 @@ describe("admin query schemas", () => {
     const q = parseAdminQuery(url, usageSummaryQuerySchema, ["window"]);
     assert.equal(q.window, "7d");
   });
-
 
   it("filters important event actions to allow-list", () => {
     const actions = resolveImportantEventActions("completion,invalid_action");
@@ -60,16 +59,25 @@ describe("admin query schemas", () => {
 });
 
 describe("admin body schemas", () => {
-  it("allows partial openai-config without apiKey", () => {
-    const parsed = openaiConfigSchema.safeParse({
-      baseUrl: "https://api.openai.com/v1",
-      model: "gpt-4o-mini",
-    });
-    assert.equal(parsed.success, true);
+  it("validates updateUserSchema", () => {
+    assert.equal(
+      updateUserSchema.safeParse({ userId: "user_1", isApproved: true }).success,
+      true,
+    );
+    assert.equal(
+      updateUserSchema.safeParse({ userId: "bad/id", isApproved: true }).success,
+      false,
+    );
   });
 
-  it("rejects invalid openai baseUrl", () => {
-    const parsed = openaiConfigSchema.safeParse({ baseUrl: "not-a-url" });
-    assert.equal(parsed.success, false);
+  it("validates adminSetDbAdminsSchema emails", () => {
+    assert.equal(
+      adminSetDbAdminsSchema.safeParse({ emails: ["ops@example.com"] }).success,
+      true,
+    );
+    assert.equal(
+      adminSetDbAdminsSchema.safeParse({ emails: ["not-an-email"] }).success,
+      false,
+    );
   });
 });

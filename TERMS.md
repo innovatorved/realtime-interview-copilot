@@ -12,9 +12,9 @@ agree to these Terms of Service and our [Privacy Policy](./PRIVACY.md).
 - Meeting Copilot operates in **Direct Local BYOK mode**. Server-managed AI and
   transcription keys are not provided.
 - You are responsible for supplying your own valid API keys (**OpenAI**,
-  **Groq**, **OpenAI-compatible providers**, or **Deepgram**), keeping them
-  secure on your device, and paying any usage fees, taxes, and overage charges
-  billed by your chosen providers.
+  **OpenAI-compatible providers**, or **Deepgram**), keeping them secure on
+  your device, and paying any usage fees, taxes, and overage charges billed by
+  your chosen providers.
 - All AI completion and speech-to-text calls connect directly from your device
   to your chosen providers. You must comply with the terms of service,
   acceptable use policies, and rate limits of every provider you connect.
@@ -40,8 +40,8 @@ agree to these Terms of Service and our [Privacy Policy](./PRIVACY.md).
 - Administrators may approve, suspend, or revoke accounts and active sessions
   at any time to protect platform integrity or enforce usage policies.
 - You agree not to:
-  - Bypass or attempt to bypass authentication, approval gates, rate limits,
-    or usage quotas.
+  - Bypass or attempt to bypass authentication, approval gates, or rate
+    limits.
   - Reverse-engineer or abuse backend APIs (`realtime-worker-api`) or send
     automated traffic designed to disrupt service.
   - Share, resell, or transfer your SSO access to unauthorized third parties.
@@ -53,8 +53,8 @@ agree to these Terms of Service and our [Privacy Policy](./PRIVACY.md).
 - As detailed in [PRIVACY.md](./PRIVACY.md):
   - **Local Only:** Your API keys (AES-256-GCM encrypted in `byok.enc`), live
     audio streams, live transcripts, screenshots, Q&A turn history, and prompts
-    stay on your device or go directly from your device to the OpenAI, Groq,
-    Deepgram, or custom providers you configure.
+    stay on your device or go directly from your device to the OpenAI,
+    OpenAI-compatible, or Deepgram providers you configure.
   - **Platform Visibility:** The platform collects SSO identity/IP/device
     metadata, session start/stop markers, metadata-only usage telemetry
     (provider/model names, character/duration counts, sanitized error codes),

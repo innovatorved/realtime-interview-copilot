@@ -41,10 +41,7 @@ type = "ratelimit"
 namespace_id = "1001"
 simple = { limit = 30, period = 60 }
 
-# Quota: record consumption in dry-run; enforcement off until billing is ready.
 [vars]
-QUOTA_ENFORCEMENT = "false"
-QUOTA_RECORD_CONSUMPTION = "true"
 ADMIN_EMAILS = "admin@vedgupta.in"
 SSO_BASE_URL = "https://sso.vedgupta.in"
 SSO_CLIENT_ID = "realtime-interview-copilot-app"

@@ -8,11 +8,6 @@ import {
 import { getDb } from "../db";
 import { jsonResponse } from "../lib/http";
 import { getUsageTimeseries, getUserUsageSummary } from "../usage";
-import {
-  ensureQuotaRow,
-  getQuotaForUser,
-  toQuotaSummary,
-} from "../services/quota.service";
 import type { Env } from "../env";
 
 const USAGE_WINDOWS: Record<string, number> = {
@@ -33,14 +28,6 @@ export async function handleUsageMe(
 
   const db = getDb(env);
 
-  if (url.searchParams.get("only") === "quota") {
-    const existingQuota = await getQuotaForUser(db, authResult.id);
-    const quotaRow = existingQuota ?? (await ensureQuotaRow(db, authResult.id));
-    return jsonResponse({
-      quota: toQuotaSummary(quotaRow, env),
-    });
-  }
-
   const windowKey = (url.searchParams.get("window") ?? "30d").trim();
   const windowMs = USAGE_WINDOWS[windowKey];
   if (!windowMs) {
@@ -55,16 +42,10 @@ export async function handleUsageMe(
   // of window size.
   const bucketSeconds = Math.max(60, Math.floor(windowMs / 1000 / 30));
 
-  const [summary, quotaRow, series] = await Promise.all([
+  const [summary, series] = await Promise.all([
     getUserUsageSummary(db, authResult.id, since),
-    (async () => {
-      const existing = await getQuotaForUser(db, authResult.id);
-      return existing ?? (await ensureQuotaRow(db, authResult.id));
-    })(),
     getUsageTimeseries(env.DB, since, bucketSeconds, authResult.id),
   ]);
-
-  const quota = toQuotaSummary(quotaRow, env);
 
   return jsonResponse({
     window: windowKey,
@@ -73,6 +54,5 @@ export async function handleUsageMe(
     totals: summary.totals,
     perAction: summary.perAction,
     timeseries: series,
-    quota,
   });
 }

@@ -9,7 +9,7 @@ import type { Env } from "../env";
 
 const BYOK_RETIRED_BODY = {
   error:
-    "Server-managed AI keys are retired. Please update Meeting Copilot and enter your own OpenAI, Groq, or Deepgram API keys in Settings.",
+    "Server-managed AI keys are retired. Please update Meeting Copilot and enter your own OpenAI, OpenAI-compatible, or Deepgram API keys in Settings.",
   code: "BYOK_REQUIRED",
   updateRequired: true,
 } as const;

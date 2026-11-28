@@ -11,16 +11,17 @@ providers, and what platform/telemetry data is collected by the backend.
 
 ## 1. Summary (Direct Local BYOK Architecture)
 
-- **Bring Your Own Keys (BYOK):** You enter your own **OpenAI**, **Groq**,
+- **Bring Your Own Keys (BYOK):** You enter your own **OpenAI**,
   **OpenAI-compatible**, or **Deepgram** API keys in **Settings** (`⌥S` / `Alt+S`).
 - **Local Key Storage:** In the desktop app, keys are encrypted at rest on
   your machine using **AES-256-GCM** (`byok.enc` + `byok.key` in Electron's
-  `userData` directory). In browser mode, keys are stored in `localStorage`.
-  Keys **never** go to Worker or Admin servers.
+  `userData` directory, protected by OS keychain encryption via Electron
+  `safeStorage` where supported). In browser mode, keys are stored in
+  `localStorage`. Keys **never** go to Worker or Admin servers.
 - **Direct-to-Provider AI & Audio:** Audio streams, live transcripts,
   screenshots, prompts, and AI answers travel directly between your device
   (via Electron's Node main process for HTTP calls and direct WebSockets for
-  streaming STT) and the **OpenAI**, **Groq**, **Deepgram**, or custom
+  streaming STT) and the **OpenAI**, **OpenAI-compatible**, or **Deepgram**
   endpoints you configure.
 - **Platform Access & Telemetry:** The platform backend
   (`realtime-worker-api`) handles only VedGupta SSO authentication, account
@@ -33,7 +34,7 @@ providers, and what platform/telemetry data is collected by the backend.
 
 The following never leave your machine to Worker or Admin servers:
 
-- **API keys & tokens** (OpenAI, Groq, OpenAI-compatible, and Deepgram keys).
+- **API keys & tokens** (OpenAI, OpenAI-compatible, and Deepgram keys).
 - **Live system audio and microphone audio** (streamed directly to your
   configured Speech-to-Text provider).
 - **Live transcripts** generated during Copilot or Ask AI dictation.
@@ -49,33 +50,30 @@ The following never leave your machine to Worker or Admin servers:
 When you run a session or send a prompt, your machine connects directly over
 HTTPS / WSS to the provider you configured in **Settings**:
 
-### 3.1 Speech-to-Text (OpenAI, Groq, or Deepgram)
+### 3.1 Speech-to-Text (OpenAI, OpenAI-Compatible, or Deepgram)
 
 - **OpenAI Speech-to-Text (`api.openai.com`):** Uses OpenAI's Realtime
   WebSocket transcription API (24 kHz PCM16) with your own OpenAI key (or
   reuses your configured LLM key).
-- **Groq / OpenAI-compatible STT (`api.groq.com` & custom hosts):** Uploads
-  audio directly from Electron's main process to `/audio/transcriptions` (e.g.
-  `whisper-large-v3-turbo` on Groq).
+- **OpenAI-Compatible STT (custom `baseUrl`):** Uploads audio directly from
+  Electron's main process to `/audio/transcriptions` using your configured
+  model name.
 - **Deepgram (`api.deepgram.com`):** Streams audio directly over WebSocket
-  using your own Deepgram API key (`nova-3`, `nova-2`).
+  using your own Deepgram API key (`nova-3`, `nova-2`, or custom model).
 - **Retention & Policies:** Governed by your chosen provider's terms and
   privacy policy:
   - OpenAI: https://openai.com/policies/privacy-policy and
     https://openai.com/policies/api-data-usage-policies
-  - Groq: https://groq.com/privacy-policy/ and
-    https://groq.com/terms-of-use/
   - Deepgram: https://deepgram.com/privacy and
     https://deepgram.com/terms-of-service
 
-### 3.2 LLM Completions (OpenAI, Groq, or OpenAI-Compatible)
+### 3.2 LLM Completions (OpenAI or OpenAI-Compatible)
 
 - **What:** Your question or transcript snippet, any interview context you
   provide, and any screenshot you explicitly attach.
-- **To:** Your configured OpenAI-compatible `baseUrl` (e.g.
-  `https://api.openai.com/v1`, `https://api.groq.com/openai/v1`, OpenRouter,
-  Together, Ollama, or LM Studio), authenticated directly from your device with
-  your own key.
+- **To:** Your configured OpenAI or OpenAI-compatible `baseUrl` (e.g.
+  `https://api.openai.com/v1` or any compatible third-party/local endpoint),
+  authenticated directly from your device with your own key.
 - **Retention & Policies:** Governed by the provider you configure.
 
 ---
