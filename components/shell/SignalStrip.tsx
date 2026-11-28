@@ -12,6 +12,7 @@ const signalColors: Record<TabType, string> = {
   copilot: "bg-signal-copilot",
   "ask-ai": "bg-signal-ask",
   notes: "bg-signal-notes",
+  settings: "bg-accent",
 };
 
 export function SignalStrip({ activeTab, className }: SignalStripProps) {

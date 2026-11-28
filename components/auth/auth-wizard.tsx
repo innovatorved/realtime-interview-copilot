@@ -5,6 +5,13 @@ import { useRouter } from "next/navigation";
 import posthog from "posthog-js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LogoMark } from "@/components/brand/v-logo";
+import {
+  acceptCurrentTerms,
+  CURRENT_TERMS_VERSION,
+  hasAcceptedCurrentTerms,
+  markCurrentTermsTracked,
+  TermsPrivacyModal,
+} from "@/components/legal/TermsPrivacyModal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
@@ -12,6 +19,7 @@ import { authClient, setStoredSessionToken } from "@/lib/auth-client";
 import { APP_DISPLAY_NAME, BACKEND_API_URL } from "@/lib/constant";
 import { authTokens as TOKEN } from "@/lib/design-tokens";
 import { RIC_CLIENT_HEADER } from "@/lib/ric-fetch";
+import { trackEvent } from "@/lib/session-tracking";
 
 interface AuthWizardProps {
   initialStep?: "welcome" | "signup" | "signin";
@@ -31,7 +39,16 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
   const [awaitingBrowser, setAwaitingBrowser] = useState(false);
   const [showManualTicket, setShowManualTicket] = useState(false);
   const [manualTicket, setManualTicket] = useState("");
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [termsModalOpen, setTermsModalOpen] = useState(false);
+  const termsAcceptedRef = useRef(false);
   const exchangingRef = useRef(false);
+
+  useEffect(() => {
+    const accepted = hasAcceptedCurrentTerms();
+    termsAcceptedRef.current = accepted;
+    setTermsAccepted(accepted);
+  }, []);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [modalTitle, setModalTitle] = useState("");
@@ -64,10 +81,26 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
     }
   }, [onSuccess, router]);
 
+  const handleTermsChecked = useCallback((checked: boolean) => {
+    termsAcceptedRef.current = checked;
+    setTermsAccepted(checked);
+    if (checked) {
+      acceptCurrentTerms();
+    }
+  }, []);
+
   const exchangeTicket = useCallback(
     async (rawTicket: string) => {
       const cleaned = rawTicket.trim();
       if (!cleaned || exchangingRef.current) return;
+      if (!termsAcceptedRef.current && !hasAcceptedCurrentTerms()) {
+        showModal(
+          "Terms & Data Policy required",
+          "Please accept the Terms & Data Policy before completing sign-in.",
+          "error",
+        );
+        return;
+      }
       exchangingRef.current = true;
       setLoading(true);
       try {
@@ -111,6 +144,11 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
           method: "vedgupta_sso",
           email: userEmail,
         });
+        acceptCurrentTerms();
+        trackEvent("terms_accepted", {
+          metadata: { termsVersion: CURRENT_TERMS_VERSION },
+        });
+        markCurrentTermsTracked();
         setAwaitingBrowser(false);
         setLoading(false);
         exchangingRef.current = false;
@@ -151,6 +189,15 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
   }, [exchangeTicket, showModal]);
 
   const handleStartSso = async () => {
+    if (!termsAcceptedRef.current) {
+      showModal(
+        "Terms & Data Policy required",
+        "Please review and accept the Terms & Data Policy before signing in.",
+        "info",
+      );
+      return;
+    }
+    acceptCurrentTerms();
     setAwaitingBrowser(true);
     const startUrl = `${BACKEND_API_URL}/api/sso/desktop/start`;
     await openUrlInSystemBrowser(startUrl);
@@ -161,6 +208,12 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
       className="min-h-screen w-full flex items-center justify-center px-4 py-10"
       style={{ backgroundColor: TOKEN.pageBg }}
     >
+      <TermsPrivacyModal
+        isOpen={termsModalOpen}
+        onClose={() => setTermsModalOpen(false)}
+        onAccept={() => handleTermsChecked(true)}
+      />
+
       <Modal
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
@@ -216,9 +269,33 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
         </div>
 
         <div className="space-y-3.5">
+          <label className="flex items-start gap-2.5 rounded-lg border border-border-default bg-surface-inset px-3 py-2.5 text-[11.5px] leading-snug text-text-secondary cursor-pointer">
+            <input
+              type="checkbox"
+              checked={termsAccepted}
+              onChange={(e) => handleTermsChecked(e.target.checked)}
+              className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-border-default accent-accent cursor-pointer"
+            />
+            <span>
+              I agree to the{" "}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  setTermsModalOpen(true);
+                }}
+                className="font-medium text-accent-text underline underline-offset-2 hover:opacity-90 cursor-pointer"
+              >
+                Terms &amp; Data Policy
+              </button>{" "}
+              (v{CURRENT_TERMS_VERSION}). Local keys, audio &amp; transcripts
+              never go to Admin servers.
+            </span>
+          </label>
+
           <Button
             onClick={() => void handleStartSso()}
-            disabled={loading}
+            disabled={loading || !termsAccepted}
             className="w-full h-9 text-xs font-medium gap-2"
           >
             {loading ? (
@@ -270,7 +347,7 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
                   />
                   <Button
                     type="button"
-                    disabled={!manualTicket.trim() || loading}
+                    disabled={!manualTicket.trim() || loading || !termsAccepted}
                     onClick={() => void exchangeTicket(manualTicket)}
                     className="h-8 px-3 text-xs shrink-0"
                   >

@@ -20,6 +20,11 @@ import { liveSessionTerminateSchema } from "../schemas";
 import { liveSessionsQuerySchema, requiredIdQuerySchema } from "../query-schemas";
 import type { AdminDeps } from "../types";
 
+// Sessions are "stale" if there's been no recorder activity (usage report,
+// tracked event, start/end) in 2 hours, since continuous client heartbeats
+// are removed in client-side BYOK mode.
+const STALE_AFTER_MS = 2 * 60 * 60_000;
+
 export function liveSessionEndpoints(deps: AdminDeps) {
   const { isAdmin, opts, recordAudit, resolveActiveAiConfig } = deps;
   return {
@@ -44,10 +49,6 @@ export function liveSessionEndpoints(deps: AdminDeps) {
         const userId = query.userId;
         const q = sanitizeSearch(query.q ?? null);
 
-        // Sessions are "stale" if there's been no recorder activity
-        // (Deepgram key mint, heartbeat, tracked event, etc.) in 30 minutes —
-        // likely a browser tab or process crash.
-        const STALE_AFTER_MS = 30 * 60_000;
         const staleCutoff = new Date(Date.now() - STALE_AFTER_MS);
 
         const conditions: ReturnType<typeof eq>[] = [];
@@ -84,6 +85,7 @@ export function liveSessionEndpoints(deps: AdminDeps) {
           endReason: liveSession.endReason,
           deepgramKeyId: liveSession.deepgramKeyId,
           eventCount: liveSession.eventCount,
+          metadata: liveSession.metadata,
           userName: user.name,
         };
 
@@ -170,7 +172,7 @@ export function liveSessionEndpoints(deps: AdminDeps) {
         return ctx.json({
           session: row,
           events,
-          staleAfterMs: 30 * 60_000,
+          staleAfterMs: STALE_AFTER_MS,
         });
       },
     ),
@@ -200,9 +202,9 @@ export function liveSessionEndpoints(deps: AdminDeps) {
 
         const now = new Date();
 
-        // Step 1 — revoke the upstream Deepgram key so the recorder's
-        // WebSocket dies on the next audio chunk. This is the actual
-        // kill switch; all the local DB updates below are bookkeeping.
+        // Step 1 — revoke the upstream Deepgram key when a legacy server-minted
+        // key is bound to the session. For BYOK sessions (`deepgramKeyId` is
+        // null/empty), skip the Deepgram DELETE call cleanly with no error.
         let deepgramRevoked = false;
         let deepgramError: string | null = null;
         if (row.deepgramKeyId && row.deepgramProjectId) {

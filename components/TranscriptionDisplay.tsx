@@ -1,12 +1,14 @@
 "use client";
 
-import React, { memo } from "react";
-import { TranscriptionSegment } from "@/lib/types";
+import { memo } from "react";
 import { TranscriptionLine } from "@/components/TranscriptionLine";
+import type { TranscriptionSegment } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 interface TranscriptionDisplayProps {
   segments: TranscriptionSegment[];
+  focusedQuestion?: string;
+  onAnswerLine?: (text: string) => void;
   className?: string;
 }
 
@@ -22,6 +24,8 @@ const MemoizedTranscriptionLine = memo(TranscriptionLine);
 
 export function TranscriptionDisplay({
   segments,
+  focusedQuestion,
+  onAnswerLine,
   className,
 }: TranscriptionDisplayProps) {
   const rendered =
@@ -31,13 +35,20 @@ export function TranscriptionDisplay({
     return null;
   }
 
+  const normalizedFocus = focusedQuestion?.trim() ?? "";
+
   return (
-    <div className={cn("w-full space-y-2", className)}>
+    <div className={cn("w-full space-y-1.5", className)}>
       {rendered.map((segment) => (
         <MemoizedTranscriptionLine
           key={segment.id}
           segment={segment}
           isFinal={segment.isFinal}
+          isFocused={
+            normalizedFocus.length > 0 &&
+            segment.text.trim() === normalizedFocus
+          }
+          onAnswerLine={onAnswerLine}
         />
       ))}
     </div>

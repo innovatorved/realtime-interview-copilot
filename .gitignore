@@ -52,8 +52,8 @@ next-env.d.ts
 
 # electron
 /dist
-/electron/*.js
-/electron/*.js.map
+/electron/**/*.js
+/electron/**/*.js.map
 *.dmg
 *.exe
 *.AppImage

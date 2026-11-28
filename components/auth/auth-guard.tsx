@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { AppAnnouncements } from "@/components/announcements/AppAnnouncements";
 import { useTab } from "@/components/TabContext";
 import { authClient } from "@/lib/auth-client";
-import { onSessionExpired } from "@/lib/auth-events";
+import { onAccessChanged, onSessionExpired } from "@/lib/auth-events";
 import { authTokens as TOKEN } from "@/lib/design-tokens";
 import { AuthWizard } from "./auth-wizard";
 import { WaitingForApproval } from "./waiting-for-approval";
@@ -74,6 +74,15 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     return onSessionExpired(() => setAuthenticated(false));
   }, []);
+
+  // Mid-session license/approval revocation: any Worker control request
+  // returning 403 BANNED_USER / PENDING_APPROVAL refreshes session status
+  // immediately without polling.
+  useEffect(() => {
+    return onAccessChanged(() => {
+      void refetch({ query: { disableCookieCache: true } });
+    });
+  }, [refetch]);
 
   if (!mounted || isPending) {
     return <AuthLoadingShell />;

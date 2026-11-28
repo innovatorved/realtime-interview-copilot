@@ -25,6 +25,7 @@ import {
 } from "./routes/interview-context";
 import { handleExport } from "./routes/export";
 import { handleUsageMe } from "./routes/usage-me";
+import { handleUsageReport } from "./routes/usage-report";
 import {
   handleSessionEnd,
   handleSessionEndAll,
@@ -173,6 +174,10 @@ export default {
 
     if (path === "/api/usage/me" && request.method === "GET") {
       const response = await handleUsageMe(request, env, ctx, url);
+      return withCors(response, request);
+    }
+    if (path === "/api/usage/report" && request.method === "POST") {
+      const response = await handleUsageReport(request, env, ctx);
       return withCors(response, request);
     }
 

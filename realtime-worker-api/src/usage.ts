@@ -20,7 +20,7 @@
  */
 
 import type { DrizzleD1Database } from "drizzle-orm/d1";
-import { and, count, desc, eq, gte, sql } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { usageEvent, user as userTable } from "./db/schema";
 import type * as schemaTypes from "./db/schema";
@@ -35,6 +35,7 @@ export interface StartUsageInit {
   flag?: string | null;
   model?: string | null;
   promptChars?: number;
+  durationMsOverride?: number;
   metadata?: Record<string, unknown>;
 }
 
@@ -43,6 +44,7 @@ export interface FinishUsageInit {
   errorCode?: string | null;
   responseChars?: number;
   model?: string | null;
+  durationMsOverride?: number;
   metadataPatch?: Record<string, unknown>;
 }
 
@@ -80,7 +82,11 @@ export function startUsage(
   const doWrite = async (final: FinishUsageInit) => {
     try {
       const now = new Date();
-      const durationMs = Math.max(0, Date.now() - startedAt);
+      const rawDuration = final.durationMsOverride ?? init.durationMsOverride;
+      const durationMs =
+        rawDuration !== undefined
+          ? clampInt(rawDuration)
+          : Math.max(0, Date.now() - startedAt);
       const mergedMeta = { ...baseMeta, ...(final.metadataPatch ?? {}) };
       const hasMeta = Object.keys(mergedMeta).length > 0;
 
@@ -132,6 +138,7 @@ export function recordUsage(
     flag: extra.flag,
     model: extra.model,
     promptChars: extra.promptChars,
+    durationMsOverride: extra.durationMsOverride,
     metadata: extra.metadata,
   });
   t.finish({
@@ -139,6 +146,7 @@ export function recordUsage(
     errorCode: extra.errorCode,
     responseChars: extra.responseChars,
     model: extra.model,
+    durationMsOverride: extra.durationMsOverride,
     metadataPatch: extra.metadataPatch,
   });
 }
@@ -300,4 +308,140 @@ export async function getUsageTimeseries(
     errors: number;
   }>();
   return results;
+}
+
+/**
+ * Per-(action, model) usage breakdown ordered by event count descending.
+ */
+export async function getUsagePerModel(
+  db: Db,
+  since: Date,
+  userId?: string | null,
+  limit = 25,
+): Promise<
+  Array<{ action: string; model: string | null; events: number; errors: number }>
+> {
+  const where = userId
+    ? and(eq(usageEvent.userId, userId), gte(usageEvent.createdAt, since))
+    : gte(usageEvent.createdAt, since);
+
+  const rows = await db
+    .select({
+      action: usageEvent.action,
+      model: usageEvent.model,
+      events: count(),
+      errors: sql<number>`COALESCE(SUM(CASE WHEN ${usageEvent.status} != 'ok' THEN 1 ELSE 0 END), 0)`,
+    })
+    .from(usageEvent)
+    .where(where)
+    .groupBy(usageEvent.action, usageEvent.model)
+    .orderBy(desc(count()))
+    .limit(limit);
+
+  return rows.map((r) => ({
+    action: r.action,
+    model: r.model ?? null,
+    events: Number(r.events ?? 0),
+    errors: Number(r.errors ?? 0),
+  }));
+}
+
+function inferSttProvider(
+  action: string,
+  model: string | null,
+  metadata: string | null,
+): "openai" | "deepgram" | null {
+  if (metadata) {
+    try {
+      const parsed = JSON.parse(metadata) as Record<string, unknown>;
+      if (parsed && typeof parsed === "object") {
+        if (
+          parsed.provider === "openai" ||
+          parsed.provider === "openai_compatible"
+        ) {
+          return "openai";
+        }
+        if (parsed.provider === "deepgram") {
+          return "deepgram";
+        }
+        if (typeof parsed.host === "string") {
+          const h = parsed.host.toLowerCase();
+          if (h.includes("deepgram")) return "deepgram";
+          if (h.includes("openai")) return "openai";
+        }
+      }
+    } catch {
+      /* ignore malformed metadata */
+    }
+  }
+  if (action === "deepgram_key") return "deepgram";
+  if (model) {
+    const m = model.toLowerCase();
+    if (m.includes("nova") || m.includes("deepgram") || m.includes("flux")) {
+      return "deepgram";
+    }
+    if (m.startsWith("gpt-") || m.includes("whisper") || m.includes("openai")) {
+      return "openai";
+    }
+  }
+  return null;
+}
+
+/**
+ * 30-day BYOK provider split (OpenAI vs Deepgram STT) and top models across
+ * all tracked actions for the admin overview dashboard.
+ */
+export async function getByokUsage30d(
+  db: Db,
+  since: Date,
+): Promise<{
+  sttSplit: { openai: number; deepgram: number };
+  topModels: Array<{ model: string; action: string; events: number }>;
+}> {
+  const [sttRows, modelRows] = await Promise.all([
+    db
+      .select({
+        action: usageEvent.action,
+        model: usageEvent.model,
+        metadata: usageEvent.metadata,
+      })
+      .from(usageEvent)
+      .where(
+        and(
+          gte(usageEvent.createdAt, since),
+          inArray(usageEvent.action, ["stt_session", "ask_mic", "deepgram_key"]),
+        ),
+      ),
+    db
+      .select({
+        model: usageEvent.model,
+        action: usageEvent.action,
+        events: count(),
+      })
+      .from(usageEvent)
+      .where(and(gte(usageEvent.createdAt, since), isNotNull(usageEvent.model)))
+      .groupBy(usageEvent.model, usageEvent.action)
+      .orderBy(desc(count()))
+      .limit(15),
+  ]);
+
+  const sttSplit = { openai: 0, deepgram: 0 };
+  for (const row of sttRows) {
+    const provider = inferSttProvider(row.action, row.model, row.metadata);
+    if (provider === "openai") sttSplit.openai += 1;
+    else if (provider === "deepgram") sttSplit.deepgram += 1;
+  }
+
+  const topModels = modelRows
+    .filter(
+      (r): r is { model: string; action: string; events: number } =>
+        typeof r.model === "string" && r.model.length > 0,
+    )
+    .map((r) => ({
+      model: r.model,
+      action: r.action,
+      events: Number(r.events ?? 0),
+    }));
+
+  return { sttSplit, topModels };
 }

@@ -1,3 +1,4 @@
+import { scrubSecrets } from "@/lib/api-errors";
 import { ricFetch } from "@/lib/ric-fetch";
 
 /**
@@ -17,7 +18,26 @@ export type TrackedAction =
   | "mode_switched"
   | "completion_saved"
   | "session_resumed"
-  | "session_paused_by_user";
+  | "session_paused_by_user"
+  | "terms_accepted";
+
+export interface UsageTelemetryPayload {
+  action: "completion" | "stt_session" | "ask_mic";
+  flag?: "COPILOT" | "SUMMARIZER" | "ASK_AI" | "raw" | null;
+  provider: "openai" | "deepgram" | "openai_compatible";
+  model: string;
+  host?: string | null;
+  promptChars?: number;
+  responseChars?: number;
+  audioSeconds?: number;
+  durationMs?: number;
+  status?: "ok" | "error" | "rate_limited";
+  errorCode?: string | null;
+  sessionId?: string | null;
+  hasImage?: boolean;
+  imageCount?: number;
+  surface?: "full" | "compact" | "electron" | "web";
+}
 
 export interface LiveSessionStartOpts {
   surface?: "web" | "electron";
@@ -154,4 +174,56 @@ export function trackEvent(
   }).catch(() => {
     // Tracking is best-effort.
   });
+}
+
+/**
+ * Report low-traffic metadata-only BYOK usage telemetry to `/api/usage/report`.
+ * Never sends raw keys, prompts, transcripts, or screenshots; best-effort and
+ * never throws.
+ */
+export function reportUsageTelemetry(payload: UsageTelemetryPayload): void {
+  if (typeof window === "undefined") return;
+  try {
+    const cleanModel =
+      scrubSecrets(String(payload.model || "unknown"))
+        .trim()
+        .slice(0, 120) || "unknown";
+    const cleanHost = payload.host
+      ? scrubSecrets(String(payload.host)).trim().slice(0, 120) || null
+      : null;
+    const cleanErrorCode = payload.errorCode
+      ? scrubSecrets(String(payload.errorCode)).trim().slice(0, 64) || null
+      : null;
+
+    const sanitized: UsageTelemetryPayload = {
+      action: payload.action,
+      flag: payload.flag ?? null,
+      provider: payload.provider,
+      model: cleanModel,
+      host: cleanHost,
+      promptChars: Math.max(0, Math.round(payload.promptChars ?? 0)),
+      responseChars: Math.max(0, Math.round(payload.responseChars ?? 0)),
+      audioSeconds: Math.max(0, Math.round(payload.audioSeconds ?? 0)),
+      durationMs: Math.max(0, Math.round(payload.durationMs ?? 0)),
+      status: payload.status ?? "ok",
+      errorCode: cleanErrorCode,
+      sessionId: payload.sessionId ?? null,
+      hasImage: payload.hasImage,
+      imageCount:
+        payload.imageCount !== undefined
+          ? Math.max(0, Math.round(payload.imageCount))
+          : undefined,
+      surface: payload.surface,
+    };
+
+    void ricFetch("/api/usage/report", {
+      method: "POST",
+      body: JSON.stringify(sanitized),
+      keepalive: true,
+    }).catch(() => {
+      // Telemetry is best-effort.
+    });
+  } catch {
+    // Telemetry must never throw.
+  }
 }

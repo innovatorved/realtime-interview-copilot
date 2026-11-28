@@ -1,30 +1,31 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { Button } from "@/components/ui/button";
 import {
-  Minimize2,
+  Download,
+  Eye,
+  EyeOff,
   Maximize2,
-  X,
+  Minimize2,
+  Minus,
   Pin,
   PinOff,
-  Minus,
   Plus,
   Rows3,
-  Download,
-  EyeOff,
-  Eye,
+  Settings,
+  X,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
-import { authClient, signOutAndTrack } from "@/lib/auth-client";
-import { useTab } from "@/components/TabContext";
+import { useEffect, useState } from "react";
 import { useAppBackdrop } from "@/components/AppBackdropContext";
+import { LogoMark } from "@/components/brand/v-logo";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
 import { SignalStrip } from "@/components/shell/SignalStrip";
 import { UserMenu } from "@/components/shell/UserMenu";
 import { WorkspaceTabs } from "@/components/shell/WorkspaceTabs";
-import { LogoMark } from "@/components/brand/v-logo";
+import { useTab } from "@/components/TabContext";
+import { Button } from "@/components/ui/button";
+import { authClient, signOutAndTrack } from "@/lib/auth-client";
 import { APP_DISPLAY_NAME } from "@/lib/constant";
+import { cn } from "@/lib/utils";
 
 export default function TitleBar() {
   const [isAlwaysOnTop, setIsAlwaysOnTop] = useState(true);
@@ -198,6 +199,26 @@ export default function TitleBar() {
               variant="titlebar"
               className="mr-1 hidden sm:flex"
             />
+          )}
+
+          {isApprovedUser && (
+            <Button
+              size="icon"
+              variant="ghost"
+              className={cn(
+                "h-6 w-6",
+                compactMode ? "inline-flex" : "inline-flex md:hidden",
+                activeTab === "settings" && !compactMode && "text-accent-text",
+              )}
+              onClick={() => {
+                if (compactMode) setCompactMode(false);
+                setActiveTab("settings");
+              }}
+              title="Settings (⌥S / Alt+S)"
+              aria-label="Open Settings"
+            >
+              <Settings className="h-3 w-3" />
+            </Button>
           )}
 
           <div

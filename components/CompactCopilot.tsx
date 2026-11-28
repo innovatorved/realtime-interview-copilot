@@ -8,13 +8,27 @@ import {
   useRef,
   useState,
 } from "react";
-import { useAskScreenshotBridge } from "@/components/ask/useAskScreenshotBridge";
-import { useAskKeyboard } from "@/components/ask/useAskKeyboard";
-import { useTranscription } from "@/components/TranscriptionContext";
 import { useSharedAskChat } from "@/components/AskChatProvider";
+import { useAskKeyboard } from "@/components/ask/useAskKeyboard";
+import { useAskScreenshotBridge } from "@/components/ask/useAskScreenshotBridge";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
+import { useInterviewContext } from "@/components/InterviewContextProvider";
+import { useTab } from "@/components/TabContext";
+import { useTranscription } from "@/components/TranscriptionContext";
 import { useAskMic } from "@/hooks/useAskMic";
+import {
+  type CompactLayoutState,
+  resolveCompactHeight,
+} from "@/hooks/useCompactWindowSize";
 import { useMicPushToTalk } from "@/hooks/useMicPushToTalk";
+import { authClient } from "@/lib/auth-client";
+import { MAX_IMAGES } from "@/lib/constant";
+import {
+  detectInterviewQuestion,
+  extractFocusQuestion,
+} from "@/lib/interview-memory";
+import { buildContextBlock, hasAttachedContext } from "@/lib/prompt-context";
+import { sessionDisplayName } from "@/lib/session-display";
 import { FLAGS, type HistoryData } from "@/lib/types";
 import {
   isVisionScreenshotDataUrl,
@@ -26,15 +40,6 @@ import { CompactLiveTranscript } from "./compact/CompactLiveTranscript";
 import { CompactToolbar } from "./compact/CompactToolbar";
 import { OutputPanel } from "./compact/OutputPanel";
 import { useCompactGenerate } from "./compact/useCompactGenerate";
-import {
-  resolveCompactHeight,
-  type CompactLayoutState,
-} from "@/hooks/useCompactWindowSize";
-import { useInterviewContext } from "@/components/InterviewContextProvider";
-import { authClient } from "@/lib/auth-client";
-import { MAX_IMAGES } from "@/lib/constant";
-import { buildContextBlock, hasAttachedContext } from "@/lib/prompt-context";
-import { sessionDisplayName } from "@/lib/session-display";
 
 interface CompactCopilotProps {
   addInSavedData: (data: HistoryData) => void;
@@ -47,9 +52,19 @@ export function CompactCopilot({
   onExitCompact,
   onCompactHeightChange,
 }: CompactCopilotProps) {
+  const { compactMode } = useTab();
   const { interviewNotes, resumeText, jobDescription, setInterviewNotes } =
     useInterviewContext();
-  const { transcribedText, clearTranscription } = useTranscription();
+  const {
+    transcribedText,
+    transcriptionSegments,
+    clearTranscription,
+    sessionState,
+    audioLevel,
+    isSpeaking,
+    utteranceSeq,
+    answerCursorIndex,
+  } = useTranscription();
   const {
     completion,
     setCompletion,
@@ -57,6 +72,17 @@ export function CompactCopilot({
     setFlag: setSessionFlag,
     outputMode,
     setOutputMode,
+    autoAnswer,
+    setAutoAnswer,
+    autoAnswerStatus,
+    focusedQuestion,
+    turns,
+    activeTurnIndex,
+    canGoPrevTurn,
+    canGoNextTurn,
+    goPrevTurn,
+    goNextTurn,
+    clearTurns,
   } = useCopilotSession();
   const [askMode, setAskMode] = useState<boolean>(false);
   const [askInput, setAskInput] = useState<string>("");
@@ -142,6 +168,7 @@ export function CompactCopilot({
 
   const {
     generate,
+    submitQuestion,
     abort: abortGeneration,
     controllerRef: generateControllerRef,
   } = useCompactGenerate({
@@ -165,6 +192,36 @@ export function CompactCopilot({
     },
     [generate],
   );
+
+  const lastAutoAnsweredSeqRef = useRef<number>(utteranceSeq);
+
+  useEffect(() => {
+    if (!compactMode) {
+      lastAutoAnsweredSeqRef.current = utteranceSeq;
+      return;
+    }
+    if (utteranceSeq <= lastAutoAnsweredSeqRef.current) return;
+    lastAutoAnsweredSeqRef.current = utteranceSeq;
+
+    if (!autoAnswer || isLoading || chatIsStreaming || askMode) return;
+    const question = extractFocusQuestion(
+      transcriptionSegments,
+      answerCursorIndex,
+    );
+    if (!question || !detectInterviewQuestion(question)) return;
+    setAskMode(false);
+    void submitQuestion(question, FLAGS.COPILOT);
+  }, [
+    answerCursorIndex,
+    askMode,
+    autoAnswer,
+    chatIsStreaming,
+    compactMode,
+    isLoading,
+    submitQuestion,
+    transcriptionSegments,
+    utteranceSeq,
+  ]);
 
   const handleCaptureScreen = useCallback(async () => {
     if (!window.electronAPI?.screen) return;
@@ -251,7 +308,6 @@ export function CompactCopilot({
       clearAttachedImages,
       isLoading,
       send,
-      setOutputCollapsed,
       setOutputMode,
     ],
   );
@@ -395,11 +451,13 @@ export function CompactCopilot({
     setCompletion("");
     setError(null);
     chatReset();
+    clearTurns();
     setOutputMode("transcript");
     setSessionFlag(FLAGS.COPILOT);
   }, [
     chatReset,
     clearTranscription,
+    clearTurns,
     setCompletion,
     setOutputMode,
     setSessionFlag,
@@ -455,6 +513,12 @@ export function CompactCopilot({
         hasOutput={hasOutput}
         outputCollapsed={outputCollapsed}
         completion={completion}
+        autoAnswer={autoAnswer}
+        autoAnswerStatus={autoAnswerStatus}
+        audioLevel={audioLevel}
+        isSpeaking={isSpeaking}
+        isSessionLive={sessionState === "live"}
+        onToggleAutoAnswer={() => setAutoAnswer(!autoAnswer)}
         onGenerate={(f) => handleGenerate(f)}
         onStop={stop}
         onCaptureScreen={() => void handleCaptureScreen()}
@@ -505,6 +569,13 @@ export function CompactCopilot({
           completion={completion}
           error={error}
           activeFlag={activeFlag}
+          focusedQuestion={focusedQuestion}
+          turnsCount={turns.length}
+          activeTurnIndex={activeTurnIndex}
+          canGoPrevTurn={canGoPrevTurn}
+          canGoNextTurn={canGoNextTurn}
+          onPrevTurn={goPrevTurn}
+          onNextTurn={goNextTurn}
           chatUserLabel={
             session?.user ? sessionDisplayName(session.user) : undefined
           }

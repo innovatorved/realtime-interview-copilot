@@ -7,7 +7,10 @@ import {
   clearStoredSessionToken,
   getStoredSessionToken,
 } from "@/lib/auth-client";
-import { notifySessionExpired } from "@/lib/auth-events";
+import {
+  notifyAccessChanged,
+  notifySessionExpired,
+} from "@/lib/auth-events";
 import { BACKEND_API_URL } from "@/lib/constant";
 
 export const RIC_CLIENT_HEADER = "RIC-Desktop";
@@ -44,6 +47,22 @@ export function ricFetch(
     if (res.status === 401 && !path.startsWith("/api/auth")) {
       clearStoredSessionToken();
       notifySessionExpired();
+    } else if (res.status === 403 && !path.startsWith("/api/auth")) {
+      void res
+        .clone()
+        .json()
+        .then((data: unknown) => {
+          const code =
+            data && typeof data === "object"
+              ? (data as { code?: unknown }).code
+              : undefined;
+          if (code === "BANNED_USER" || code === "PENDING_APPROVAL") {
+            notifyAccessChanged();
+          }
+        })
+        .catch(() => {
+          /* non-JSON 403 */
+        });
     }
     return res;
   });

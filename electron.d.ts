@@ -20,6 +20,109 @@ type UpdaterStatusPayload =
   | { type: "downloaded"; version: string }
   | { type: "error"; message: string };
 
+export type SttProvider = "openai" | "deepgram";
+export type ReasoningEffort = "off" | "low" | "medium" | "high";
+
+export interface DeepgramKeys {
+  token: string;
+  baseUrl: string;
+  model?: string;
+}
+
+export interface OpenAIKeys {
+  token: string;
+  baseUrl: string;
+  modelName: string;
+  maxTokens?: number;
+  reasoningEffort?: ReasoningEffort;
+}
+
+export interface OpenAISttKeys {
+  useLlmKey: boolean;
+  token?: string;
+  baseUrl?: string;
+  model?: string;
+  language?: string;
+}
+
+export interface ByokRuntime {
+  sttProvider?: SttProvider;
+  deepgram?: DeepgramKeys;
+  openai?: OpenAIKeys;
+  openaiStt?: OpenAISttKeys;
+}
+
+export interface ByokStatus {
+  sttProvider: SttProvider;
+  deepgram: {
+    tokenMasked?: string;
+    tokenLast4: string;
+    baseUrl: string;
+    host: string;
+    model?: string;
+  } | null;
+  openai: {
+    tokenMasked?: string;
+    tokenLast4: string;
+    baseUrl: string;
+    host: string;
+    modelName: string;
+    maxTokens?: number;
+    reasoningEffort?: ReasoningEffort;
+  } | null;
+  openaiStt: {
+    useLlmKey: boolean;
+    effectiveKeyConfigured: boolean;
+    tokenMasked?: string;
+    tokenLast4?: string;
+    baseUrl: string;
+    host: string;
+    model: string;
+    language?: string;
+  } | null;
+  encryptionAvailable: boolean;
+}
+
+export interface ByokChatChunk {
+  streamId: string;
+  delta?: string;
+  done?: boolean;
+  error?: string;
+}
+
+export interface ByokChatStreamArgs {
+  streamId: string;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  messages: unknown[];
+  maxTokens?: number;
+  reasoningEffort?: ReasoningEffort;
+}
+
+export interface ByokTestLlmArgs {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
+export interface ByokTestLlmResult {
+  ok: boolean;
+  status?: number;
+  latencyMs?: number;
+  message: string;
+}
+
+export interface ByokTranscribeAudioArgs {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  language?: string;
+  audioBytes: Uint8Array;
+  mimeType: string;
+  fileName: string;
+}
+
 export interface ElectronAPI {
   windowMinimize: () => Promise<void>;
   windowMaximize: () => Promise<boolean>;
@@ -64,6 +167,30 @@ export interface ElectronAPI {
     triggerPrompt: () => Promise<ScreenAccessStatus>;
     capture: () => Promise<ScreenCaptureResult>;
     onCaptureAndAsk: (callback: () => void) => () => void;
+  };
+  byok: {
+    getStatus: () => Promise<ByokStatus>;
+    getRuntime: () => Promise<ByokRuntime>;
+    set: (partial: {
+      sttProvider?: SttProvider;
+      deepgram?: DeepgramKeys | null;
+      openai?: OpenAIKeys | null;
+      openaiStt?: OpenAISttKeys | null;
+    }) => Promise<
+      { ok: true; status: ByokStatus } | { ok: false; error: string }
+    >;
+    clear: () => Promise<{ ok: true }>;
+    chatStream: (
+      args: ByokChatStreamArgs,
+    ) => Promise<
+      { ok: true } | { ok: false; error: string; aborted?: boolean }
+    >;
+    chatAbort: (streamId: string) => Promise<{ ok: true }>;
+    onChatChunk: (cb: (chunk: ByokChatChunk) => void) => () => void;
+    testLlm: (args: ByokTestLlmArgs) => Promise<ByokTestLlmResult>;
+    transcribeAudio: (
+      args: ByokTranscribeAudioArgs,
+    ) => Promise<{ text: string }>;
   };
 }
 

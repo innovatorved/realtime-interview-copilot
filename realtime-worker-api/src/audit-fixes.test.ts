@@ -74,7 +74,7 @@ describe("csrfCheck & withCors", () => {
 });
 
 describe("healthCache", () => {
-  it("indexes probes under both hashed key and provider prefix for /api/health", async () => {
+  it("indexes probes under both hashed key and provider prefix", async () => {
     const key = await healthCacheKey("gemini", ["acct", "gw", "model", "key"]);
     const sample = {
       ok: true,

@@ -1,14 +1,26 @@
 "use client";
 
+import { useCallback, useEffect, useRef, useState } from "react";
+import { classifyErrorCode, scrubSecrets } from "@/lib/api-errors";
+import type { ResolvedSttConfig } from "@/lib/byok-local";
+import { reportUsageTelemetry } from "@/lib/session-tracking";
 import {
   closeDeepgramLive,
-  connectDeepgramLive,
+  connectDeepgramLiveFromByok,
   isDeepgramResultsMessage,
   startDeepgramLiveConnection,
   type DeepgramLiveConnection,
 } from "@/lib/transcription/deepgramLiveConnection";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { fetchAskMicKey } from "./mic/keyFetch";
+import {
+  startOpenAiAudioPcm,
+  type OpenAiAudioPcmHandle,
+} from "@/lib/transcription/openaiAudioPcm";
+import {
+  startOpenAiRealtimeStt,
+  transcribeAudioBlob,
+  type OpenAiRealtimeSttHandle,
+} from "@/lib/transcription/openaiRealtimeStt";
+import { fetchAskMicStt } from "./mic/keyFetch";
 import { createLevelMeter, type LevelMeterHandle } from "./mic/levelMeter";
 import { tryStartMediaRecorder } from "./mic/mimePicker";
 import type { AskMicState } from "./mic/types";
@@ -46,49 +58,20 @@ interface UseAskMicReturn {
   isActive: boolean;
   /** Last error string, or null. Cleared on every fresh `start()`. */
   error: string | null;
-  /**
-   * Live transcript text (finals + the most recent interim chunk). Empty
-   * string before the user has spoken.
-   */
+  /** Live transcript text (finals + the most recent interim chunk). */
   transcript: string;
-  /**
-   * Current input audio level in [0, 1]. Driven by an AnalyserNode RMS so
-   * the consumer can render a live waveform / volume bar — gives the user
-   * proof that the microphone is actually picking up audio (without this
-   * a silently-denied mic permission is indistinguishable from the user
-   * just not talking).
-   */
+  /** Current input audio level in [0, 1]. */
   level: number;
   start: () => Promise<void>;
-  /**
-   * Stop the recording. Waits briefly for Deepgram to flush its trailing
-   * final transcript so the last word isn't dropped. Fires `onFinal` with
-   * the final text and returns it.
-   */
+  /** Stop recording, flush trailing final transcript, fire `onFinal`, and return text. */
   stop: () => Promise<string>;
-  /**
-   * Hard-cancel the recording. Identical to `stop()` in terms of teardown
-   * but does NOT fire `onFinal` and does NOT auto-submit. Used by the
-   * press-and-hold UI when the user drags off the button.
-   */
+  /** Hard-cancel recording without firing `onFinal`. */
   cancel: () => Promise<void>;
 }
 
 /**
- * Realtime-mic transcription for the Ask AI input. Mints a short-lived
- * Deepgram key from `/api/deepgram` (no live-session binding — this is
- * an ad-hoc Q&A flow, not the system-audio interview pipeline) and streams
- * the user's microphone over a Deepgram live websocket.
- *
- * Designed for a press-and-hold mic button:
- *   - `start()`  → request mic, open WS, begin streaming
- *   - `stop()`   → graceful stop; waits ~400ms for Deepgram's trailing
- *                  final transcript, then fires `onFinal` for auto-submit
- *   - `cancel()` → hard teardown without firing `onFinal` (use when the
- *                  user drags off the button mid-press)
- *
- * Also exposes `level` for a live audio-level meter so the user has
- * visible proof their mic is being heard.
+ * Realtime-mic transcription for the Ask AI input using local BYOK credentials
+ * (OpenAI Realtime WS, OpenAI-compatible `/audio/transcriptions`, or Deepgram WS).
  */
 export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
   const { onTranscript, onFinal } = options;
@@ -105,12 +88,19 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
     onFinalRef.current = onFinal;
   }, [onTranscript, onFinal]);
 
-  const connectionRef = useRef<DeepgramLiveConnection | null>(null);
+  const deepgramConnRef = useRef<DeepgramLiveConnection | null>(null);
+  const openAiRtRef = useRef<OpenAiRealtimeSttHandle | null>(null);
+  const openAiPcmRef = useRef<OpenAiAudioPcmHandle | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
+  const recordedMimeRef = useRef<string>("audio/webm");
+  const uploadAbortRef = useRef<AbortController | null>(null);
 
-  // Audio level meter is managed via ref so the hot path doesn't
-  // re-create it on each render.
+  const activeSttRef = useRef<ResolvedSttConfig | null>(null);
+  const recordingStartedAtRef = useRef<number | null>(null);
+  const telemetryReportedRef = useRef<boolean>(false);
+
   const levelMeterRef = useRef<LevelMeterHandle | null>(null);
   if (levelMeterRef.current === null) {
     levelMeterRef.current = createLevelMeter();
@@ -125,19 +115,49 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
     levelMeterRef.current?.start(media, setLevel);
   }, []);
 
-  // Accumulated FINAL chunks only — interim text is appended on top of this
-  // for display but never persisted, so duplicate interim updates can't
-  // cause the transcript to grow unbounded.
   const finalTextRef = useRef<string>("");
   const interimTextRef = useRef<string>("");
-
-  // Each call to start() bumps this. Async work checks `isStale()` to bail
-  // out if a newer session has started. Prevents double-press races where
-  // two parallel WS sessions could otherwise live concurrently.
   const sessionIdRef = useRef<number>(0);
+
+  const reportMicTelemetry = useCallback(
+    (
+      status: "ok" | "error" | "rate_limited" = "ok",
+      errorCode: string | null = null,
+    ) => {
+      if (
+        telemetryReportedRef.current ||
+        !activeSttRef.current ||
+        recordingStartedAtRef.current === null
+      ) {
+        return;
+      }
+      telemetryReportedRef.current = true;
+      const stt = activeSttRef.current;
+      const durationMs = Math.max(0, Date.now() - recordingStartedAtRef.current);
+      reportUsageTelemetry({
+        action: "ask_mic",
+        provider: stt.provider,
+        model: stt.model,
+        host: stt.host || null,
+        audioSeconds: Math.max(0, Math.round(durationMs / 1000)),
+        durationMs,
+        status,
+        errorCode,
+        surface:
+          typeof window !== "undefined" && window.electronAPI
+            ? "electron"
+            : "web",
+      });
+    },
+    [],
+  );
 
   const teardown = useCallback(() => {
     stopLevelMeter();
+    if (uploadAbortRef.current) {
+      uploadAbortRef.current.abort();
+      uploadAbortRef.current = null;
+    }
     if (mediaRecorderRef.current) {
       try {
         mediaRecorderRef.current.stop();
@@ -146,16 +166,25 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
       }
       mediaRecorderRef.current = null;
     }
+    if (openAiPcmRef.current) {
+      openAiPcmRef.current.stop();
+      openAiPcmRef.current = null;
+    }
+    if (openAiRtRef.current) {
+      openAiRtRef.current.close();
+      openAiRtRef.current = null;
+    }
+    if (deepgramConnRef.current) {
+      closeDeepgramLive(deepgramConnRef.current);
+      deepgramConnRef.current = null;
+    }
     if (mediaStreamRef.current) {
       mediaStreamRef.current.getTracks().forEach((t) => {
         t.stop();
       });
       mediaStreamRef.current = null;
     }
-    if (connectionRef.current) {
-      closeDeepgramLive(connectionRef.current);
-      connectionRef.current = null;
-    }
+    recordedChunksRef.current = [];
   }, [stopLevelMeter]);
 
   const composeText = useCallback((): string => {
@@ -169,6 +198,9 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
     teardown();
     finalTextRef.current = "";
     interimTextRef.current = "";
+    activeSttRef.current = null;
+    recordingStartedAtRef.current = null;
+    telemetryReportedRef.current = false;
     setTranscript("");
     setError(null);
     setLevel(0);
@@ -178,16 +210,7 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
 
     setState("fetching-key");
 
-    // Parallelize the two slow handshakes:
-    //   - getUserMedia: cold-path waits on the OS permission prompt
-    //     (~1–2s first time, ~10ms after). Stays sequential AFTER this.
-    //   - /api/deepgram: ~200–500ms round-trip to mint a project key.
-    //
-    // Worst-case savings ≈ ~min(getUserMedia, fetch) ms vs running them
-    // sequentially. If the user denies mic permission, the unused key
-    // expires harmlessly on its short TTL. If the key call fails, we
-    // stop the mic stream we just got.
-    const [mediaResult, keyResult] = await Promise.allSettled([
+    const [mediaResult, sttResult] = await Promise.allSettled([
       navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: true,
@@ -195,14 +218,14 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
           autoGainControl: true,
         },
       }),
-      fetchAskMicKey(),
+      fetchAskMicStt(),
     ]);
 
-    // Handle mic permission outcome first — without a mic there's no
-    // point keeping the key.
     if (mediaResult.status === "rejected") {
       const err = mediaResult.reason;
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = scrubSecrets(
+        err instanceof Error ? err.message : String(err),
+      );
       const isPermission =
         err instanceof Error &&
         (err.name === "NotAllowedError" || err.name === "SecurityError");
@@ -227,163 +250,267 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
       return;
     }
     mediaStreamRef.current = media;
-    // Spin up the level meter immediately — even before the WS opens —
-    // so the user sees their voice register from the very first frame.
-    // This is the single biggest "is anything happening?" signal.
     startLevelMeter(media);
 
-    // Now handle key outcome — mic is already armed; if key failed we
-    // tear it down.
-    if (keyResult.status === "rejected") {
-      const msg =
-        keyResult.reason instanceof Error
-          ? keyResult.reason.message
-          : String(keyResult.reason);
-      setError(`Could not get transcription key. ${msg}`);
+    if (sttResult.status === "rejected") {
+      const msg = scrubSecrets(
+        sttResult.reason instanceof Error
+          ? sttResult.reason.message
+          : String(sttResult.reason),
+      );
+      setError(msg || "Could not load transcription settings.");
       teardown();
       setState("idle");
       return;
     }
-    const apiKey = keyResult.value.key;
+    const stt = sttResult.value;
+    activeSttRef.current = stt;
 
     if (isStale()) {
       teardown();
       return;
     }
 
-    // 3) Open the Deepgram live WS. Config matches the known-working
-    //    TranscriptionContext exactly — `nova-2` + `interim_results` +
-    //    `smart_format` (which already handles punctuation).
     setState("connecting");
-    let conn: DeepgramLiveConnection;
-    try {
-      conn = await connectDeepgramLive(apiKey);
-    } catch (connectErr) {
-      console.error("[useAskMic] Deepgram connect failed:", connectErr);
-      setError("Could not connect to transcription service. Try again.");
-      teardown();
-      setState("idle");
-      return;
-    }
-    connectionRef.current = conn;
 
-    conn.on("open", () => {
-      if (isStale()) {
-        closeDeepgramLive(conn);
-        return;
-      }
-
-      setState("recording");
-
-      // 4) Wire up MediaRecorder with an explicit mimeType so we don't
-      //    inherit whatever the browser felt like today (Safari, in
-      //    particular, picks formats Deepgram can't sniff). 250ms
-      //    timeslice = ~4 chunks/sec, low-latency without flooding.
-      const startResult = tryStartMediaRecorder(
-        media,
-        250,
-        (candidate, err) => {
-          console.warn(
-            "[useAskMic] MediaRecorder rejected mimeType",
-            candidate ?? "(default)",
-            "—",
-            err instanceof Error ? err.message : err,
-          );
-        },
-      );
-      if (!startResult) {
+    // Branch 1: Deepgram BYOK WS
+    if (stt.provider === "deepgram") {
+      let conn: DeepgramLiveConnection;
+      try {
+        conn = await connectDeepgramLiveFromByok({
+          baseUrl: stt.baseUrl,
+          token: stt.token,
+          model: stt.model,
+          pipeline: "mic",
+        });
+      } catch (connectErr) {
         console.error(
-          "[useAskMic] no MediaRecorder mimeType worked, last error not retained",
+          "[useAskMic] Deepgram connect failed:",
+          scrubSecrets(
+            connectErr instanceof Error ? connectErr.message : String(connectErr),
+          ),
         );
-        setError(
-          "Browser cannot start the microphone recorder. Try a different browser or restart the app.",
-        );
+        setError("Could not connect to Deepgram. Check your key in Settings.");
         teardown();
         setState("idle");
         return;
       }
-      const mic = startResult.recorder;
-      mediaRecorderRef.current = mic;
-      mic.ondataavailable = (e) => {
-        if (isStale() || !connectionRef.current) return;
-        if (e.data.size > 0) {
-          try {
-            connectionRef.current.sendMedia(e.data);
-          } catch (sendErr) {
-            console.warn("[useAskMic] WS send failed:", sendErr);
-          }
-        }
-      };
-      mic.onerror = (e) => {
-        console.error("[useAskMic] MediaRecorder error:", e);
-      };
-    });
+      deepgramConnRef.current = conn;
 
-    conn.on("error", (err) => {
-      console.error("[useAskMic] Deepgram WS error:", err);
-      if (connectionRef.current !== conn) return;
-      setError("Transcription connection error. Try again.");
+      conn.on("open", () => {
+        if (isStale()) {
+          closeDeepgramLive(conn);
+          return;
+        }
+        recordingStartedAtRef.current = Date.now();
+        setState("recording");
+
+        const startResult = tryStartMediaRecorder(
+          media,
+          250,
+          (candidate, err) => {
+            console.warn(
+              "[useAskMic] MediaRecorder rejected mimeType",
+              candidate ?? "(default)",
+              "—",
+              err instanceof Error ? err.message : err,
+            );
+          },
+        );
+        if (!startResult) {
+          setError(
+            "Browser cannot start the microphone recorder. Try restarting the app.",
+          );
+          reportMicTelemetry("error", "recorder_start_failed");
+          teardown();
+          setState("idle");
+          return;
+        }
+        const mic = startResult.recorder;
+        mediaRecorderRef.current = mic;
+        mic.ondataavailable = (e) => {
+          if (isStale() || !deepgramConnRef.current) return;
+          if (e.data.size > 0) {
+            try {
+              deepgramConnRef.current.sendMedia(e.data);
+            } catch (sendErr) {
+              console.warn("[useAskMic] WS send failed:", sendErr);
+            }
+          }
+        };
+      });
+
+      conn.on("error", (err) => {
+        console.error(
+          "[useAskMic] Deepgram WS error:",
+          scrubSecrets(err instanceof Error ? err.message : String(err)),
+        );
+        if (deepgramConnRef.current !== conn) return;
+        const code = classifyErrorCode(err);
+        reportMicTelemetry(code === "rate_limited" ? "rate_limited" : "error", code);
+        setError("Transcription connection error. Try again.");
+        teardown();
+        setState("idle");
+      });
+
+      conn.on("close", () => {
+        if (deepgramConnRef.current !== conn) return;
+        if (sessionIdRef.current === thisSession) {
+          setState("idle");
+        }
+      });
+
+      conn.on("message", (data: unknown) => {
+        if (isStale() || !isDeepgramResultsMessage(data)) return;
+        const isFinal = !!data.is_final;
+        const alt = data.channel?.alternatives?.[0] as
+          | DeepgramAlternative
+          | undefined;
+        if (!alt) return;
+
+        const words = Array.isArray(alt.words) ? alt.words : [];
+        const caption =
+          words.length > 0
+            ? words
+                .map((w) => w.punctuated_word ?? w.word)
+                .join(" ")
+                .trim()
+            : (alt.transcript ?? "").trim();
+        if (!caption) return;
+
+        if (isFinal) {
+          finalTextRef.current = finalTextRef.current
+            ? `${finalTextRef.current} ${caption}`
+            : caption;
+          interimTextRef.current = "";
+        } else {
+          interimTextRef.current = caption;
+        }
+
+        const composed = composeText();
+        setTranscript(composed);
+        onTranscriptRef.current?.(composed);
+      });
+
+      startDeepgramLiveConnection(conn);
+      return;
+    }
+
+    // Branch 2: OpenAI Realtime STT (api.openai.com)
+    if (stt.isOfficialOpenAi) {
+      const rt = startOpenAiRealtimeStt({
+        token: stt.token,
+        model: stt.model,
+        language: stt.language,
+        onOpen: () => {
+          if (isStale() || openAiRtRef.current !== rt) {
+            rt.close();
+            return;
+          }
+          recordingStartedAtRef.current = Date.now();
+          setState("recording");
+          void startOpenAiAudioPcm(media, (base64Chunk) => {
+            if (isStale() || openAiRtRef.current !== rt) return;
+            rt.appendAudio(base64Chunk);
+          })
+            .then((pcm) => {
+              if (isStale() || openAiRtRef.current !== rt) {
+                pcm.stop();
+                return;
+              }
+              openAiPcmRef.current = pcm;
+            })
+            .catch((pcmErr) => {
+              if (isStale()) return;
+              const msg = scrubSecrets(
+                pcmErr instanceof Error ? pcmErr.message : String(pcmErr),
+              );
+              reportMicTelemetry("error", classifyErrorCode(pcmErr));
+              setError(`Audio capture failed: ${msg}`);
+              teardown();
+              setState("idle");
+            });
+        },
+        onInterim: (text) => {
+          if (isStale() || openAiRtRef.current !== rt) return;
+          interimTextRef.current = text;
+          const composed = composeText();
+          setTranscript(composed);
+          onTranscriptRef.current?.(composed);
+        },
+        onFinal: (text) => {
+          if (isStale() || openAiRtRef.current !== rt) return;
+          finalTextRef.current = finalTextRef.current
+            ? `${finalTextRef.current} ${text}`
+            : text;
+          interimTextRef.current = "";
+          const composed = composeText();
+          setTranscript(composed);
+          onTranscriptRef.current?.(composed);
+        },
+        onError: (err) => {
+          if (openAiRtRef.current !== rt) return;
+          const msg = scrubSecrets(err.message);
+          console.error("[useAskMic] OpenAI Realtime STT error:", msg);
+          const code = classifyErrorCode(err);
+          reportMicTelemetry(
+            code === "rate_limited" ? "rate_limited" : "error",
+            code,
+          );
+          setError(msg || "Transcription connection error. Try again.");
+          teardown();
+          setState("idle");
+        },
+        onClose: () => {
+          if (openAiRtRef.current !== rt) return;
+          if (sessionIdRef.current === thisSession) {
+            setState("idle");
+          }
+        },
+      });
+      openAiRtRef.current = rt;
+      return;
+    }
+
+    // Branch 3: OpenAI-compatible HTTP `/audio/transcriptions` (single blob on stop)
+    recordedChunksRef.current = [];
+    const startResult = tryStartMediaRecorder(media, 1000, (candidate, err) => {
+      console.warn(
+        "[useAskMic] MediaRecorder rejected mimeType",
+        candidate ?? "(default)",
+        "—",
+        err instanceof Error ? err.message : err,
+      );
+    });
+    if (!startResult) {
+      setError(
+        "Browser cannot start the microphone recorder. Try restarting the app.",
+      );
       teardown();
       setState("idle");
-    });
-
-    conn.on("close", () => {
-      if (connectionRef.current !== conn) return;
-      if (sessionIdRef.current === thisSession) {
-        setState("idle");
+      return;
+    }
+    const mic = startResult.recorder;
+    mediaRecorderRef.current = mic;
+    recordedMimeRef.current = mic.mimeType || "audio/webm";
+    mic.ondataavailable = (e) => {
+      if (!isStale() && e.data.size > 0) {
+        recordedChunksRef.current.push(e.data);
       }
-    });
+    };
+    recordingStartedAtRef.current = Date.now();
+    setState("recording");
+  }, [teardown, composeText, startLevelMeter, reportMicTelemetry]);
 
-    conn.on("message", (data: unknown) => {
-      if (isStale() || !isDeepgramResultsMessage(data)) return;
-      const isFinal = !!data.is_final;
-
-      const alt = data.channel?.alternatives?.[0] as
-        | DeepgramAlternative
-        | undefined;
-      if (!alt) return;
-
-      const words = Array.isArray(alt.words) ? alt.words : [];
-      const caption =
-        words.length > 0
-          ? words
-              .map((w) => w.punctuated_word ?? w.word)
-              .join(" ")
-              .trim()
-          : (alt.transcript ?? "").trim();
-      if (!caption) return;
-
-      if (isFinal) {
-        finalTextRef.current = finalTextRef.current
-          ? `${finalTextRef.current} ${caption}`
-          : caption;
-        interimTextRef.current = "";
-      } else {
-        interimTextRef.current = caption;
-      }
-
-      const composed = composeText();
-      setTranscript(composed);
-      onTranscriptRef.current?.(composed);
-    });
-
-    startDeepgramLiveConnection(conn);
-  }, [teardown, composeText, startLevelMeter]);
-
-  // Wait up to `maxMs` for an additional final to land after the user
-  // releases. Resolves early as soon as a final arrives. Used by `stop()`
-  // so the last word ("…thanks") isn't dropped on quick releases.
   const waitForTrailingFinal = useCallback(
-    async (maxMs: number): Promise<void> => {
-      const conn = connectionRef.current;
-      if (!conn) return;
+    async (maxMs: number, forceWait = false): Promise<void> => {
       const hadInterim = interimTextRef.current.length > 0;
-      if (!hadInterim) return; // nothing pending; no wait
+      if (!hadInterim && !forceWait) return;
       const finalsBefore = finalTextRef.current;
-      const start = Date.now();
+      const startTs = Date.now();
       await new Promise<void>((resolve) => {
         const id = setInterval(() => {
-          const elapsed = Date.now() - start;
+          const elapsed = Date.now() - startTs;
           const finalsChanged = finalTextRef.current !== finalsBefore;
           if (finalsChanged || elapsed >= maxMs) {
             clearInterval(id);
@@ -399,8 +526,118 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
     if (state === "idle") return "";
     setState("stopping");
 
-    // Tell the encoder to flush + close the audio side first. The WS
-    // keeps draining until we call finish().
+    const stt = activeSttRef.current;
+
+    // OpenAI-compatible HTTP single-blob upload on stop
+    if (stt && stt.provider === "openai" && !stt.isOfficialOpenAi) {
+      const mic = mediaRecorderRef.current;
+      mediaRecorderRef.current = null;
+      if (mic && mic.state !== "inactive") {
+        await new Promise<void>((resolve) => {
+          const onStop = () => resolve();
+          mic.addEventListener("stop", onStop, { once: true });
+          try {
+            mic.stop();
+          } catch {
+            resolve();
+          }
+          setTimeout(resolve, 400);
+        });
+      }
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach((t) => {
+          t.stop();
+        });
+        mediaStreamRef.current = null;
+      }
+      stopLevelMeter();
+
+      const chunks = recordedChunksRef.current;
+      recordedChunksRef.current = [];
+      let text = "";
+      if (chunks.length > 0) {
+        const blob = new Blob(chunks, {
+          type: recordedMimeRef.current || "audio/webm",
+        });
+        if (blob.size > 0) {
+          const ac = new AbortController();
+          uploadAbortRef.current = ac;
+          try {
+            text = await transcribeAudioBlob({
+              baseUrl: stt.baseUrl,
+              apiKey: stt.token,
+              model: stt.model,
+              language: stt.language,
+              blob,
+              signal: ac.signal,
+            });
+            reportMicTelemetry("ok", null);
+          } catch (err) {
+            if (!(err instanceof Error && err.name === "AbortError")) {
+              const code = classifyErrorCode(err);
+              reportMicTelemetry(
+                code === "rate_limited" ? "rate_limited" : "error",
+                code,
+              );
+              setError(
+                scrubSecrets(
+                  err instanceof Error
+                    ? err.message
+                    : "Failed to transcribe recording.",
+                ),
+              );
+            }
+          } finally {
+            uploadAbortRef.current = null;
+          }
+        } else {
+          reportMicTelemetry("ok", null);
+        }
+      } else {
+        reportMicTelemetry("ok", null);
+      }
+
+      if (text) {
+        finalTextRef.current = text;
+        interimTextRef.current = "";
+        setTranscript(text);
+        onTranscriptRef.current?.(text);
+      }
+      sessionIdRef.current++;
+      setState("idle");
+      if (text) onFinalRef.current?.(text);
+      return text;
+    }
+
+    // OpenAI Realtime WS stop: flush PCM, commitBuffer(), wait briefly for final
+    if (stt && stt.provider === "openai" && stt.isOfficialOpenAi) {
+      if (openAiPcmRef.current) {
+        openAiPcmRef.current.stop();
+        openAiPcmRef.current = null;
+      }
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach((t) => {
+          t.stop();
+        });
+        mediaStreamRef.current = null;
+      }
+      if (openAiRtRef.current) {
+        openAiRtRef.current.commitBuffer();
+        await waitForTrailingFinal(600, true);
+        openAiRtRef.current.close();
+        openAiRtRef.current = null;
+      }
+      stopLevelMeter();
+      reportMicTelemetry("ok", null);
+
+      const finalText = composeText().trim();
+      sessionIdRef.current++;
+      setState("idle");
+      if (finalText) onFinalRef.current?.(finalText);
+      return finalText;
+    }
+
+    // Deepgram WS stop
     if (mediaRecorderRef.current) {
       try {
         mediaRecorderRef.current.stop();
@@ -416,26 +653,27 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
       mediaStreamRef.current = null;
     }
 
-    // Give Deepgram up to ~150ms to flush a final for any pending interim.
-    // Short enough to feel instant; long enough to catch the trailing
-    // word on a quick release. The wait short-circuits the moment a
-    // final lands, so the worst-case 150ms only applies when there's
-    // genuinely nothing more to wait for.
     await waitForTrailingFinal(150);
 
     stopLevelMeter();
-    if (connectionRef.current) {
-      closeDeepgramLive(connectionRef.current);
-      connectionRef.current = null;
+    if (deepgramConnRef.current) {
+      closeDeepgramLive(deepgramConnRef.current);
+      deepgramConnRef.current = null;
     }
+    reportMicTelemetry("ok", null);
 
-    // Snapshot AFTER the optional flush so we pick up the trailing final.
     const finalText = composeText().trim();
     sessionIdRef.current++;
     setState("idle");
     if (finalText) onFinalRef.current?.(finalText);
     return finalText;
-  }, [composeText, state, stopLevelMeter, waitForTrailingFinal]);
+  }, [
+    composeText,
+    reportMicTelemetry,
+    state,
+    stopLevelMeter,
+    waitForTrailingFinal,
+  ]);
 
   const cancel = useCallback(async (): Promise<void> => {
     if (state === "idle") return;
@@ -448,8 +686,6 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
     setState("idle");
   }, [state, teardown]);
 
-  // Hard teardown on unmount — never leak a mic stream / WS if the user
-  // navigates away mid-recording.
   useEffect(() => {
     return () => {
       // eslint-disable-next-line react-hooks/exhaustive-deps -- invalidate in-flight async on unmount

@@ -19,16 +19,16 @@ import {
   Zap,
 } from "lucide-react";
 import dynamic from "next/dynamic";
-import type { useAskMic } from "@/hooks/useAskMic";
-import type { useMicPushToTalk } from "@/hooks/useMicPushToTalk";
-import { Button } from "@/components/ui/button";
 import { LogoMark } from "@/components/brand/v-logo";
+import { overlayTextShadow } from "@/components/compact/compactTextStyles";
+import { Button } from "@/components/ui/button";
 import { formatShortcut, Kbd } from "@/components/ui/Kbd";
 import { LevelMeter } from "@/components/ui/LevelMeter";
+import type { useAskMic } from "@/hooks/useAskMic";
+import type { useMicPushToTalk } from "@/hooks/useMicPushToTalk";
 import { FLAGS } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { LoadingDots } from "./LoadingDots";
-import { overlayTextShadow } from "@/components/compact/compactTextStyles";
 
 const RecorderTranscriber = dynamic(() => import("@/components/recorder"), {
   ssr: false,
@@ -53,6 +53,12 @@ interface CompactToolbarProps {
   hasOutput: boolean;
   outputCollapsed: boolean;
   completion: string;
+  autoAnswer: boolean;
+  autoAnswerStatus: "off" | "listening" | "speaking" | "thinking";
+  audioLevel: number;
+  isSpeaking: boolean;
+  isSessionLive: boolean;
+  onToggleAutoAnswer: () => void;
   onGenerate: (flag: FLAGS) => void;
   onStop: () => void;
   onCaptureScreen: () => void;
@@ -81,6 +87,12 @@ export function CompactToolbar({
   hasOutput,
   outputCollapsed,
   completion,
+  autoAnswer,
+  autoAnswerStatus,
+  audioLevel,
+  isSpeaking,
+  isSessionLive,
+  onToggleAutoAnswer,
   onGenerate,
   onStop,
   onCaptureScreen,
@@ -100,6 +112,50 @@ export function CompactToolbar({
     >
       <LogoMark size="xs" className="mr-0.5" />
       <RecorderTranscriber compact />
+
+      {isSessionLive && (
+        <LevelMeter
+          level={audioLevel}
+          bars={3}
+          activeClassName={isSpeaking ? "bg-accent" : "bg-text-secondary"}
+          inactiveClassName="bg-border-default"
+          className="h-3 shrink-0"
+        />
+      )}
+
+      <button
+        type="button"
+        aria-pressed={autoAnswer}
+        onClick={onToggleAutoAnswer}
+        title={
+          autoAnswer
+            ? "Hands-free Auto-Answer ON"
+            : "Enable hands-free Auto-Answer (VAD)"
+        }
+        className={cn(
+          "inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors cursor-pointer",
+          autoAnswer
+            ? autoAnswerStatus === "thinking"
+              ? "border-info/35 bg-info/15 text-info"
+              : "border-accent/35 bg-accent-muted text-accent-text"
+            : "border-border-subtle bg-surface-overlay text-text-tertiary hover:text-text-secondary",
+        )}
+      >
+        <span
+          aria-hidden
+          className={cn(
+            "h-1.5 w-1.5 rounded-full",
+            !autoAnswer
+              ? "bg-text-tertiary/60"
+              : autoAnswerStatus === "thinking"
+                ? "animate-pulse bg-info"
+                : autoAnswerStatus === "speaking"
+                  ? "animate-pulse bg-accent"
+                  : "bg-accent",
+          )}
+        />
+        <span>Auto</span>
+      </button>
 
       <Button
         type="button"
@@ -213,11 +269,6 @@ export function CompactToolbar({
         />
       </Button>
 
-      {/* Tap-or-hold mic — single button supports both UX:
-            · TAP (<200ms): start recording, stays live until next tap
-            · HOLD (≥200ms): walkie-talkie, release to send
-          Same gesture is bound globally as Space (Ctrl+Space override
-          when the input has text). */}
       <button
         type="button"
         {...ptt.pointerHandlers}
@@ -327,7 +378,7 @@ export function CompactToolbar({
         {hasContextAttached && (
           <span
             className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-info ring-2 ring-surface-raised"
-            aria-label="Context attached"
+            aria-hidden="true"
           />
         )}
       </Button>
@@ -351,9 +402,6 @@ export function CompactToolbar({
         </span>
       )}
 
-      {/* Dedicated clear-transcription button (only the captured speech,
-          keeps any answer the user is reading). Distinct from the X
-          below which clears everything at once. */}
       {transcribedText.trim() && (
         <Button
           type="button"

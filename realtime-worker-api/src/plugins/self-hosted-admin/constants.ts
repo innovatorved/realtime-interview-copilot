@@ -80,6 +80,7 @@ export const CLIENT_TRACKED_ACTIONS = [
   "completion_saved",
   "session_resumed",
   "session_paused_by_user",
+  "terms_accepted",
 ] as const;
 
 /**
@@ -92,6 +93,8 @@ export const IMPORTANT_EVENT_ACTIONS = [
   "session_started",
   "session_ended",
   "completion",
+  "stt_session",
+  "ask_mic",
   "deepgram_key",
   "note_create",
   "note_delete",

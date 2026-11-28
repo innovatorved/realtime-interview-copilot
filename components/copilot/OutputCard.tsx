@@ -1,24 +1,46 @@
 "use client";
 
+import {
+  BookmarkPlus,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  CornerDownRight,
+  Download,
+} from "lucide-react";
 import { memo, useCallback, useState } from "react";
-import { BookmarkPlus, Check, Copy, Download } from "lucide-react";
-import SafeMarkdown from "@/components/SafeMarkdown";
 import {
   compactTextSurface,
   overlayPanel,
   overlayTextShadow,
 } from "@/components/compact/compactTextStyles";
+import SafeMarkdown from "@/components/SafeMarkdown";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/Kbd";
 
 interface OutputCardProps {
   completion: string;
   onSave: () => void;
+  focusedQuestion?: string;
+  turnsCount?: number;
+  activeTurnIndex?: number;
+  canGoPrevTurn?: boolean;
+  canGoNextTurn?: boolean;
+  onPrevTurn?: () => void;
+  onNextTurn?: () => void;
 }
 
 export const OutputCard = memo(function OutputCard({
   completion,
   onSave,
+  focusedQuestion,
+  turnsCount = 0,
+  activeTurnIndex = 0,
+  canGoPrevTurn = false,
+  canGoNextTurn = false,
+  onPrevTurn,
+  onNextTurn,
 }: OutputCardProps) {
   const [copied, setCopied] = useState(false);
 
@@ -49,16 +71,55 @@ export const OutputCard = memo(function OutputCard({
     URL.revokeObjectURL(url);
   }, [completion]);
 
+  const displayTurnNum =
+    turnsCount > 0 ? Math.min(Math.max(activeTurnIndex + 1, 1), turnsCount) : 0;
+
   return (
     <div
       className={`flex h-full min-h-0 flex-1 flex-col overflow-hidden ${overlayPanel}`}
     >
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-default px-4 py-2">
-        <span
-          className={`min-w-0 truncate pr-2 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-text-tertiary ${overlayTextShadow}`}
-        >
-          Output
-        </span>
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span
+            className={`shrink-0 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-text-tertiary ${overlayTextShadow}`}
+          >
+            Output
+          </span>
+
+          {turnsCount > 0 && onPrevTurn && onNextTurn && (
+            <fieldset
+              className="m-0 inline-flex items-center rounded-md border border-border-default bg-surface-inset px-1 py-0.5"
+              aria-label="Turn history navigation"
+            >
+              <button
+                type="button"
+                onClick={onPrevTurn}
+                disabled={!canGoPrevTurn}
+                title="Previous answer"
+                aria-label="Previous answer"
+                className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] font-medium text-text-secondary transition-colors hover:bg-surface-overlay hover:text-text-primary disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
+              >
+                <ChevronLeft className="h-3 w-3" />
+                <span className="hidden sm:inline">Prev</span>
+              </button>
+              <span className="px-1.5 font-mono text-[10px] tabular-nums text-text-tertiary">
+                {displayTurnNum} / {turnsCount}
+              </span>
+              <button
+                type="button"
+                onClick={onNextTurn}
+                disabled={!canGoNextTurn}
+                title="Next answer"
+                aria-label="Next answer"
+                className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] font-medium text-text-secondary transition-colors hover:bg-surface-overlay hover:text-text-primary disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
+              >
+                <span className="hidden sm:inline">Next</span>
+                <ChevronRight className="h-3 w-3" />
+              </button>
+            </fieldset>
+          )}
+        </div>
+
         <div className="flex shrink-0 items-center gap-1.5">
           {completion.trim() && (
             <>
@@ -108,7 +169,19 @@ export const OutputCard = memo(function OutputCard({
         </div>
       </div>
 
-      <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5 sm:py-5">
+      {focusedQuestion?.trim() && (
+        <div className="flex shrink-0 items-center gap-2 border-b border-border-subtle bg-surface-inset/50 px-4 py-1.5 text-[11px] text-text-secondary">
+          <CornerDownRight
+            className="h-3 w-3 shrink-0 text-accent-text"
+            aria-hidden
+          />
+          <span className="min-w-0 truncate" title={focusedQuestion}>
+            {focusedQuestion}
+          </span>
+        </div>
+      )}
+
+      <div className="custom-scrollbar scroll-fade-y min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5 sm:py-5">
         {!completion ? (
           <div
             className={`flex h-full min-h-[80px] flex-col items-start justify-center px-1 ${overlayTextShadow}`}

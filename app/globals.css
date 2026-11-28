@@ -308,3 +308,63 @@ html {
     background-color: var(--text-tertiary);
   }
 }
+
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes scroll-fade-top {
+  0% {
+    --fade-start: 0px;
+  }
+  6%,
+  100% {
+    --fade-start: 18px;
+  }
+}
+
+@keyframes scroll-fade-bottom {
+  0%,
+  94% {
+    --fade-end: 18px;
+  }
+  100% {
+    --fade-end: 0px;
+  }
+}
+
+.scroll-fade-y {
+  --fade-start: 0px;
+  --fade-end: 0px;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--fade-start),
+    #000 calc(100% - var(--fade-end)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--fade-start),
+    #000 calc(100% - var(--fade-end)),
+    transparent 100%
+  );
+}
+
+@supports (animation-timeline: scroll()) {
+  .scroll-fade-y {
+    animation:
+      scroll-fade-top linear both,
+      scroll-fade-bottom linear both;
+    animation-timeline: scroll(self), scroll(self);
+  }
+}

@@ -1,18 +1,30 @@
 "use client";
 
 /** Owns the single-shot Copilot/Summarizer completion flow for the
- *  compact surface (abort controller, error mapping, PostHog payload,
- *  SSE parsing). */
+ *  compact surface using direct BYOK streaming + 3-tier rolling memory. */
 
 import posthog from "posthog-js";
 import { useCallback, useRef } from "react";
-import { humanizeHttpStatus } from "@/lib/api-errors";
-import { createStreamFlusher } from "@/lib/stream-flush";
+import { useCopilotSession } from "@/components/CopilotSessionProvider";
+import { useTranscription } from "@/components/TranscriptionContext";
 import {
-  humanizeStreamError,
-  isAbortError,
-  streamCompletion,
-} from "@/lib/stream-completion";
+  classifyErrorCode,
+  humanizeError,
+  humanizeHttpStatus,
+  scrubSecrets,
+} from "@/lib/api-errors";
+import { getByok } from "@/lib/byok-local";
+import {
+  buildSmartCopilotMessages,
+  extractFocusQuestion,
+} from "@/lib/interview-memory";
+import { streamChatCompletion } from "@/lib/openai-stream";
+import {
+  COPILOT_SYSTEM_PROMPT_KEY,
+  readPrompt,
+} from "@/lib/prompt-storage";
+import { reportUsageTelemetry } from "@/lib/session-tracking";
+import { createStreamFlusher } from "@/lib/stream-flush";
 import { FLAGS } from "@/lib/types";
 import type { CompactOutputMode } from "./OutputPanel";
 
@@ -29,9 +41,28 @@ interface UseCompactGenerateArgs {
 }
 
 export interface CompactGenerateHandle {
-  generate: (flag: FLAGS) => Promise<void>;
+  generate: (flag: FLAGS, explicitQuestion?: string) => Promise<void>;
+  submitQuestion: (questionText: string, flag?: FLAGS) => Promise<void>;
   abort: () => void;
   controllerRef: React.MutableRefObject<AbortController | null>;
+}
+
+function safeHost(baseUrl: string): string {
+  try {
+    return new URL(baseUrl).host.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+function makeTurnId(): string {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    return crypto.randomUUID();
+  }
+  return `turn-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 export function useCompactGenerate({
@@ -46,6 +77,24 @@ export function useCompactGenerate({
   setOutputMode,
 }: UseCompactGenerateArgs): CompactGenerateHandle {
   const controllerRef = useRef<AbortController | null>(null);
+  const {
+    turns,
+    autoAnswer,
+    setAutoAnswerStatus,
+    setFocusedQuestion,
+    pushCompletedTurn,
+  } = useCopilotSession();
+  const { transcriptionSegments, answerCursorIndex, markAnsweredUpTo } =
+    useTranscription();
+
+  const segmentsRef = useRef(transcriptionSegments);
+  segmentsRef.current = transcriptionSegments;
+  const cursorRef = useRef(answerCursorIndex);
+  cursorRef.current = answerCursorIndex;
+  const turnsRef = useRef(turns);
+  turnsRef.current = turns;
+  const autoAnswerRef = useRef(autoAnswer);
+  autoAnswerRef.current = autoAnswer;
 
   const abort = useCallback(() => {
     if (controllerRef.current) {
@@ -57,44 +106,92 @@ export function useCompactGenerate({
   }, [setActiveFlag, setIsLoading]);
 
   const generate = useCallback(
-    async (flag: FLAGS) => {
+    async (flag: FLAGS, explicitQuestion?: string) => {
       if (isLoading || controllerRef.current) return;
-      const prompt = transcribedText.trim();
 
-      if (!prompt) {
+      const segmentsSnapshot = segmentsRef.current;
+      const cursorSnapshot = cursorRef.current;
+      const focusQuestion =
+        extractFocusQuestion(
+          segmentsSnapshot,
+          cursorSnapshot,
+          explicitQuestion,
+        ) || transcribedText.trim();
+
+      if (!focusQuestion) {
         setError(humanizeHttpStatus(0, { kind: "no-input" }));
         return;
       }
 
       setError(null);
       setCompletion("");
+      setFocusedQuestion(focusQuestion);
       setIsLoading(true);
       setActiveFlag(flag);
       setOutputCollapsed(false);
       setOutputMode("transcript");
+      if (autoAnswerRef.current) {
+        setAutoAnswerStatus("thinking");
+      }
       controllerRef.current = new AbortController();
+
+      const t0 = performance.now();
+      const telemetryFlag =
+        flag === FLAGS.SUMMARIZER ? "SUMMARIZER" : "COPILOT";
 
       posthog.capture("completion_generated", {
         mode: flag === FLAGS.COPILOT ? "copilot" : "summarizer",
         has_context: bg.length > 0,
-        prompt_length: prompt.length,
+        prompt_length: focusQuestion.length,
         has_image: false,
         image_count: 0,
         source: "transcription",
         surface: "compact",
       });
 
+      let configuredModel = "";
+      let configuredHost = "";
+      let configuredProvider: "openai" | "openai_compatible" = "openai";
+      let hasConfig = false;
+      let acc = "";
+
       try {
-        // Accumulate tokens locally; apply to state at a bounded rate.
-        let acc = "";
+        const cfg = await getByok();
+        const o = cfg.openai;
+        if (!o?.token || !o.baseUrl || !o.modelName) {
+          throw new Error(
+            "Configure your OpenAI-compatible API key, base URL, and model in Settings.",
+          );
+        }
+
+        hasConfig = true;
+        configuredModel = o.modelName;
+        configuredHost = safeHost(o.baseUrl);
+        configuredProvider =
+          configuredHost === "api.openai.com" ? "openai" : "openai_compatible";
+
+        const custom = readPrompt(COPILOT_SYSTEM_PROMPT_KEY) || undefined;
+        const messages = buildSmartCopilotMessages({
+          systemPrompt: custom,
+          personaPrompt: bg,
+          segments: segmentsSnapshot,
+          turns: turnsRef.current,
+          answerCursorIndex: cursorSnapshot,
+          explicitQuestion: focusQuestion,
+          flag: flag === FLAGS.SUMMARIZER ? "summarizer" : "copilot",
+        });
+
         const flusher = createStreamFlusher(() => setCompletion(acc));
         try {
-          await streamCompletion({
-            flag,
-            bg,
-            prompt,
+          await streamChatCompletion({
+            baseUrl: o.baseUrl,
+            apiKey: o.token,
+            model: o.modelName,
+            messages,
             signal: controllerRef.current.signal,
-            onChunk: (text) => {
+            maxTokens: o.maxTokens,
+            reasoningEffort: o.reasoningEffort,
+            onDelta: (text) => {
               acc += text;
               flusher.schedule();
             },
@@ -103,24 +200,93 @@ export function useCompactGenerate({
         } finally {
           flusher.dispose();
         }
+
+        if (acc.trim()) {
+          const latestFocus = extractFocusQuestion(
+            segmentsSnapshot,
+            cursorSnapshot,
+          );
+          if (!explicitQuestion || focusQuestion === latestFocus) {
+            markAnsweredUpTo(segmentsSnapshot.length);
+          }
+          pushCompletedTurn({
+            id: makeTurnId(),
+            question: focusQuestion,
+            answer: acc,
+            createdAt: Date.now(),
+          });
+        }
+
+        reportUsageTelemetry({
+          action: "completion",
+          flag: telemetryFlag,
+          provider: configuredProvider,
+          model: configuredModel,
+          host: configuredHost || null,
+          promptChars: focusQuestion.length,
+          responseChars: acc.length,
+          durationMs: Math.round(performance.now() - t0),
+          status: "ok",
+          errorCode: null,
+          hasImage: false,
+          imageCount: 0,
+          surface: "compact",
+        });
       } catch (err: unknown) {
-        if (!isAbortError(err) && err instanceof Error) {
-          console.error("Stream error:", err);
-          setError(humanizeStreamError(err));
-          posthog.captureException(err);
+        if (err instanceof Error && err.name === "AbortError") {
+          return;
+        }
+        const message = scrubSecrets(humanizeError(err));
+        console.error(
+          "Stream error:",
+          scrubSecrets(err instanceof Error ? err.message : String(err)),
+        );
+        setError(message);
+        try {
+          const safeErr =
+            err instanceof Error
+              ? new Error(scrubSecrets(err.message))
+              : new Error(message);
+          posthog.captureException(safeErr);
+        } catch {
+          /* ignore telemetry failure */
+        }
+
+        if (hasConfig) {
+          const code = classifyErrorCode(err);
+          reportUsageTelemetry({
+            action: "completion",
+            flag: telemetryFlag,
+            provider: configuredProvider,
+            model: configuredModel,
+            host: configuredHost || null,
+            promptChars: focusQuestion.length,
+            responseChars: acc.length,
+            durationMs: Math.round(performance.now() - t0),
+            status: code === "rate_limited" ? "rate_limited" : "error",
+            errorCode: code,
+            hasImage: false,
+            imageCount: 0,
+            surface: "compact",
+          });
         }
       } finally {
         setIsLoading(false);
         setActiveFlag(null);
         controllerRef.current = null;
+        setAutoAnswerStatus(autoAnswerRef.current ? "listening" : "off");
       }
     },
     [
       bg,
       isLoading,
+      markAnsweredUpTo,
+      pushCompletedTurn,
       setActiveFlag,
+      setAutoAnswerStatus,
       setCompletion,
       setError,
+      setFocusedQuestion,
       setIsLoading,
       setOutputCollapsed,
       setOutputMode,
@@ -128,5 +294,14 @@ export function useCompactGenerate({
     ],
   );
 
-  return { generate, abort, controllerRef };
+  const submitQuestion = useCallback(
+    async (questionText: string, flag: FLAGS = FLAGS.COPILOT) => {
+      const trimmed = questionText.trim();
+      if (!trimmed) return;
+      await generate(flag, trimmed);
+    },
+    [generate],
+  );
+
+  return { generate, submitQuestion, abort, controllerRef };
 }

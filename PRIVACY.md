@@ -1,126 +1,135 @@
 # Privacy Policy
 
-Realtime Interview Copilot is an open-source desktop application maintained by
-Ved Gupta. This document explains what data the application handles, what
-leaves your device, and what your rights are.
+**Effective / Policy Version:** `2026-11`
+
+Meeting Copilot (Realtime Interview Copilot) is an open-source desktop
+application maintained by Ved Gupta. This document explains what stays strictly
+on your device, what goes directly to your chosen AI and transcription
+providers, and what platform/telemetry data is collected by the backend.
 
 ---
 
-## 1. Summary
+## 1. Summary (Direct Local BYOK Architecture)
 
-- The desktop application itself collects **no analytics, telemetry, or
-  crash data**. There is no silent tracking.
-- To be useful, the app sends the audio it captures to a speech-to-text
-  service (**Deepgram**) and sends your questions — and any screenshots you
-  attach — to a large language model provider (**Google Gemini**, or any
-  OpenAI-compatible model you configure).
-- You control which providers are used and which credentials are used to
-  access them.
-- Your credentials, interview context, saved answers, and preferences are
-  stored locally on your own machine.
+- **Bring Your Own Keys (BYOK):** You enter your own **OpenAI**, **Groq**,
+  **OpenAI-compatible**, or **Deepgram** API keys in **Settings** (`⌥S` / `Alt+S`).
+- **Local Key Storage:** In the desktop app, keys are encrypted at rest on
+  your machine using **AES-256-GCM** (`byok.enc` + `byok.key` in Electron's
+  `userData` directory). In browser mode, keys are stored in `localStorage`.
+  Keys **never** go to Worker or Admin servers.
+- **Direct-to-Provider AI & Audio:** Audio streams, live transcripts,
+  screenshots, prompts, and AI answers travel directly between your device
+  (via Electron's Node main process for HTTP calls and direct WebSockets for
+  streaming STT) and the **OpenAI**, **Groq**, **Deepgram**, or custom
+  endpoints you configure.
+- **Platform Access & Telemetry:** The platform backend
+  (`realtime-worker-api`) handles only VedGupta SSO authentication, account
+  license/approval and ban enforcement, session revocation, optional
+  cloud-saved Notes & Interview Context, and metadata-only usage telemetry.
 
 ---
 
-## 2. What gets sent off your device
+## 2. What Stays 100% Local (Never Sent to Worker / Admin Servers)
 
-When the app is actively running with a live session, the following data is
-transmitted over HTTPS from your machine to third-party APIs:
+The following never leave your machine to Worker or Admin servers:
 
-### 2.1 Audio → Deepgram
+- **API keys & tokens** (OpenAI, Groq, OpenAI-compatible, and Deepgram keys).
+- **Live system audio and microphone audio** (streamed directly to your
+  configured Speech-to-Text provider).
+- **Live transcripts** generated during Copilot or Ask AI dictation.
+- **Screenshots** captured via `⌘⇧1` / `Ctrl+Shift+1` or the camera button
+  (sent only directly to your configured LLM endpoint when you submit a message).
+- **Prompts & generated AI answers** (including custom system prompts and
+  IndexedDB Q&A turn history stored locally).
 
-- **What**: a live audio stream captured from your system output (speakers /
-  headphones).
-- **To**: Deepgram (`api.deepgram.com`) using your own Deepgram API key or an
-  ephemeral key minted by the project's Cloudflare Worker API on your behalf.
-- **Why**: to produce the real-time transcript displayed in the app.
-- **Retention**: governed by Deepgram's policies. Deepgram's terms of service
-  and privacy policy state that streaming audio is processed in real time
-  and that customers can request data-retention controls on their account.
-  See https://deepgram.com/privacy and https://deepgram.com/terms-of-service.
-- **Our access**: the application does not keep a copy of the audio after
-  the session ends. Nothing is uploaded to a server operated by this
-  project.
+---
 
-### 2.2 Prompts + optional screenshots → AI provider
+## 3. Direct-to-Provider Traffic (Third-Party APIs)
 
-- **What**: your typed question, any relevant transcript context you choose
-  to include, and — if you press `⌘⇧1` or click the camera button — a PNG
-  screenshot of your primary display.
-- **To**: one of
-  - **Google Gemini** via `generativelanguage.googleapis.com` (default), or
-  - any **OpenAI-compatible** endpoint you configure (e.g. OpenAI, Azure
-    OpenAI, a self-hosted model, etc.).
-- **Why**: to generate the streaming AI answer shown in the app.
-- **Retention**: governed by the provider you select.
-  - Google Gemini API: https://policies.google.com/privacy and
-    https://ai.google.dev/gemini-api/terms
+When you run a session or send a prompt, your machine connects directly over
+HTTPS / WSS to the provider you configured in **Settings**:
+
+### 3.1 Speech-to-Text (OpenAI, Groq, or Deepgram)
+
+- **OpenAI Speech-to-Text (`api.openai.com`):** Uses OpenAI's Realtime
+  WebSocket transcription API (24 kHz PCM16) with your own OpenAI key (or
+  reuses your configured LLM key).
+- **Groq / OpenAI-compatible STT (`api.groq.com` & custom hosts):** Uploads
+  audio directly from Electron's main process to `/audio/transcriptions` (e.g.
+  `whisper-large-v3-turbo` on Groq).
+- **Deepgram (`api.deepgram.com`):** Streams audio directly over WebSocket
+  using your own Deepgram API key (`nova-3`, `nova-2`).
+- **Retention & Policies:** Governed by your chosen provider's terms and
+  privacy policy:
   - OpenAI: https://openai.com/policies/privacy-policy and
-    https://openai.com/policies/api-data-usage-policies (API inputs are not
-    used to train OpenAI models by default).
-- **Screenshots**: the app never captures a screenshot in the background.
-  Captures are only triggered by an explicit hotkey press or button click,
-  and you can remove the attachment before submitting.
+    https://openai.com/policies/api-data-usage-policies
+  - Groq: https://groq.com/privacy-policy/ and
+    https://groq.com/terms-of-use/
+  - Deepgram: https://deepgram.com/privacy and
+    https://deepgram.com/terms-of-service
 
-### 2.3 Optional backend (`realtime-worker-api`)
+### 3.2 LLM Completions (OpenAI, Groq, or OpenAI-Compatible)
 
-This project also ships a Cloudflare Worker (optional, self-hostable) that
-some users route through in order to avoid distributing API keys. If you use
-a deployment of this worker:
-- Your email address and a hashed password (via Better Auth) are stored in a
-  Cloudflare D1 database operated by whoever hosts that instance.
-- Any configuration keys you save (Deepgram key, Gemini key, custom model
-  credentials) are stored in that same database, scoped to your account.
-- The worker issues short-lived Deepgram keys and proxies completion
-  requests to the configured model. Requests are logged only for rate
-  limiting and abuse prevention; prompt content is not persisted by the
-  worker.
-
-You can avoid this backend entirely by self-hosting it or by configuring
-the desktop app to talk to a different endpoint.
+- **What:** Your question or transcript snippet, any interview context you
+  provide, and any screenshot you explicitly attach.
+- **To:** Your configured OpenAI-compatible `baseUrl` (e.g.
+  `https://api.openai.com/v1`, `https://api.groq.com/openai/v1`, OpenRouter,
+  Together, Ollama, or LM Studio), authenticated directly from your device with
+  your own key.
+- **Retention & Policies:** Governed by the provider you configure.
 
 ---
 
-## 3. What stays local
+## 4. What the Platform Collects (`realtime-worker-api` & Admin)
 
-Stored only on your own machine, in the operating-system-standard
-application-support directory:
-- API keys (via secure storage where the OS supports it).
-- Interview context, notes, saved AI responses, and UI preferences.
-- Any transcripts you explicitly export.
+To manage access, licensing, and diagnostics, the hosted backend records:
 
-No data from step 3 is ever uploaded to servers controlled by this project.
-
-Removing it: uninstall the application and delete the support directory, or
-on macOS run `brew uninstall --zap --cask realtime-interview-copilot`.
+1. **VedGupta SSO Identity & Access Control:**
+   - User ID, email address, display name, IP address, user-agent / device
+     metadata, and session tokens.
+   - Account approval status, ban/suspension controls, and remote session
+     revocation (enforced immediately mid-session when revoked).
+2. **Session & Feature Usage Telemetry (`/api/sessions/*`, `/api/events/track`, `/api/usage/report`):**
+   - Live session start/stop events (no continuous background heartbeats).
+   - Feature event counts (`recording_start`, `recording_stop`,
+     `screen_capture`, `question_asked`, `mode_switched`, `completion_saved`,
+     `terms_accepted`, etc.).
+   - Metadata-only usage records: action (`completion`, `stt_session`,
+     `ask_mic`), provider (`openai`, `deepgram`, `openai_compatible`), model
+     name, host name, prompt/response character counts, audio duration seconds,
+     request duration ms, status (`ok`, `error`, `rate_limited`), and
+     sanitized error codes.
+   - **Secret Scrubbing:** API keys (`sk-...`, `gsk_...`, `Bearer ...`, etc.)
+     are scrubbed client-side and rejected by `/api/usage/report` so keys are
+     never logged.
+3. **Cloud-Saved Workspace Data:**
+   - **Notes** you explicitly save to the Notes tab (`/api/notes`).
+   - **Interview Context** (resume text, job description, interview notes)
+     synced to your account (`/api/interview-context`).
+4. **Application Diagnostics (PostHog):**
+   - When `NEXT_PUBLIC_POSTHOG_KEY` is configured in a release build, PostHog
+     receives pageviews, release version tags, and unhandled app errors /
+     diagnostics (`eu.i.posthog.com` by default). No API keys, audio, or
+     transcript contents are sent to PostHog.
 
 ---
 
-## 4. Cookies, analytics, advertising
+## 5. Deleting Local & Platform Data
 
-None. The desktop application does not use cookies, analytics SDKs,
-advertising identifiers, or fingerprinting. A future release may add opt-in,
-anonymous crash reporting; if so, it will be disabled by default and
-announced in the release notes.
-
----
-
-## 5. Your rights
-
-Because the desktop application stores your data locally and does not
-operate any user-tracking service, you already have full control over it.
-For data held by third-party providers (Deepgram, Gemini, OpenAI, etc.),
-exercise your rights (GDPR / CCPA access, deletion, portability) directly
-with that provider under the account you used.
-
-For data held in a community-run `realtime-worker-api` instance, contact the
-operator of that instance. For the author's reference deployment, contact
-the email below.
+- **Local keys, turns & prompts:** Click **Clear all local keys** in
+  **Settings** or delete the app's `userData` directory (on macOS,
+  `brew uninstall --zap --cask realtime-interview-copilot` also removes app
+  data).
+- **Cloud-saved Notes & Interview Context:** Delete individual notes from the
+  **Notes** tab or clear fields in the **Copilot** context panel.
+- **Account deletion / inquiries:** Contact the maintainer or instance
+  administrator at the address below.
 
 ---
 
 ## 6. Children
 
-The project is not directed at children under 13, and knowingly collects no
+This project is not directed at children under 13 and knowingly collects no
 personal information from them.
 
 ---
@@ -130,21 +139,15 @@ personal information from them.
 - Releases are distributed via GitHub Releases, Homebrew (macOS), and the
   [innovatorved/winget](https://github.com/innovatorved/winget) hub for Windows.
 - macOS builds are ad-hoc signed; Windows builds are currently unsigned
-  (users bypass SmartScreen via "More info → Run anyway").
-- All network traffic uses HTTPS.
-- Reporting security issues: email the address below. Please do not open a
-  public issue for security reports.
+  (SmartScreen: "More info → Run anyway").
+- All network traffic uses HTTPS / WSS (unless you explicitly configure a local
+  `localhost` / `127.0.0.1` OpenAI-compatible server).
+- Reporting security issues: please email the address below instead of opening
+  a public GitHub issue.
 
 ---
 
-## 8. Changes
-
-Material changes to this policy will be noted in the project's release
-notes.
-
----
-
-## 9. Contact
+## 8. Contact
 
 Ved Gupta · vedgupta@protonmail.com ·
 https://github.com/innovatorved/realtime-interview-copilot/issues

@@ -3,18 +3,16 @@
 /**
  * Presentational recorder controls.
  *
- * The Deepgram session, media stream and transcribed text live in
- * `TranscriptionProvider`. This component just renders the buttons /
- * status UI and dispatches start/stop into the provider, so the compact
- * toolbar and the full Copilot are two skins for the same single live
- * session — toggling between them no longer interrupts an active
- * recording.
+ * The live STT session, media stream and transcribed text live in
+ * `TranscriptionProvider`. This component renders the buttons / live
+ * audio level indicator and dispatches start/stop into the provider.
  */
 
-import { Button } from "@/components/ui/button";
 import { Loader2, Mic, MicOffIcon } from "lucide-react";
-import { cn } from "@/lib/utils";
 import { useTranscription } from "@/components/TranscriptionContext";
+import { Button } from "@/components/ui/button";
+import { LevelMeter } from "@/components/ui/LevelMeter";
+import { cn } from "@/lib/utils";
 
 interface RecorderTranscriberProps {
   /**
@@ -37,14 +35,13 @@ export default function RecorderTranscriber({
     isActive,
     isBusy,
     isReconnecting,
+    audioLevel,
+    isSpeaking,
     startSession,
     stopSession,
   } = useTranscription();
 
   if (compact) {
-    // One unified "Starting" state covers both fetching-key and connecting
-    // — they're indistinguishable to the user. State machine the user
-    // sees: Start → Starting → Stop.
     const label =
       sessionState === "live"
         ? "Stop"
@@ -74,7 +71,7 @@ export default function RecorderTranscriber({
         className={cn(
           "h-7 gap-1.5 px-2.5 text-[11px] font-semibold rounded-md border transition-all",
           sessionState === "live"
-            ? "bg-destructive-muted text-destructive border-destructive/30 hover:bg-destructive/20 animate-pulse"
+            ? "bg-destructive-muted text-destructive border-destructive/30 hover:bg-destructive/20"
             : isBusy
               ? "bg-info/10 text-info border-info/25"
               : "bg-accent-muted text-accent-text border-accent/30 hover:bg-accent/20",
@@ -88,6 +85,15 @@ export default function RecorderTranscriber({
           <Mic className="h-3 w-3" aria-hidden />
         )}
         <span className="hidden sm:inline">{label}</span>
+        {sessionState === "live" && (
+          <LevelMeter
+            level={audioLevel}
+            bars={3}
+            activeClassName={isSpeaking ? "bg-accent" : "bg-destructive/80"}
+            inactiveClassName="bg-destructive/25"
+            className="h-3"
+          />
+        )}
       </Button>
     );
   }
@@ -125,7 +131,14 @@ export default function RecorderTranscriber({
       ) : sessionState === "live" ? (
         <>
           <MicOffIcon className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          Stop
+          <span>Stop</span>
+          <LevelMeter
+            level={audioLevel}
+            bars={4}
+            activeClassName={isSpeaking ? "bg-accent" : "bg-destructive/80"}
+            inactiveClassName="bg-destructive/25"
+            className="ml-0.5 h-3"
+          />
         </>
       ) : (
         <>

@@ -1,0 +1,843 @@
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { describe, it } from "node:test";
+import worker from "./index";
+import { handleCompletion } from "./routes/completion";
+import { handleDeepgram, handleDeepgramAsk } from "./routes/deepgram";
+import {
+  CLIENT_TRACKED_ACTIONS,
+  IMPORTANT_EVENT_ACTIONS,
+} from "./plugins/self-hosted-admin/constants";
+import type { Env } from "./env";
+
+function createSqliteD1(): { sqlite: DatabaseSync; d1: D1Database } {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(`
+    CREATE TABLE user (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      emailVerified INTEGER NOT NULL,
+      role TEXT DEFAULT 'user',
+      isApproved INTEGER DEFAULT 0,
+      isBanned INTEGER DEFAULT 0,
+      banReason TEXT,
+      image TEXT,
+      lastActiveAt INTEGER,
+      createdAt INTEGER NOT NULL,
+      updatedAt INTEGER NOT NULL
+    );
+    CREATE TABLE session (
+      id TEXT PRIMARY KEY,
+      expiresAt INTEGER NOT NULL,
+      token TEXT NOT NULL UNIQUE,
+      createdAt INTEGER NOT NULL,
+      updatedAt INTEGER NOT NULL,
+      ipAddress TEXT,
+      userAgent TEXT,
+      userId TEXT NOT NULL REFERENCES user(id)
+    );
+    CREATE TABLE account (
+      id TEXT PRIMARY KEY,
+      accountId TEXT NOT NULL,
+      providerId TEXT NOT NULL,
+      userId TEXT NOT NULL REFERENCES user(id),
+      accessToken TEXT,
+      refreshToken TEXT,
+      idToken TEXT,
+      accessTokenExpiresAt INTEGER,
+      refreshTokenExpiresAt INTEGER,
+      scope TEXT,
+      password TEXT,
+      createdAt INTEGER NOT NULL,
+      updatedAt INTEGER NOT NULL
+    );
+    CREATE TABLE verification (
+      id TEXT PRIMARY KEY,
+      identifier TEXT NOT NULL,
+      value TEXT NOT NULL,
+      expiresAt INTEGER NOT NULL,
+      createdAt INTEGER,
+      updatedAt INTEGER
+    );
+    CREATE TABLE audit_event (
+      id TEXT PRIMARY KEY,
+      eventType TEXT NOT NULL,
+      userId TEXT,
+      userEmail TEXT,
+      ipAddress TEXT,
+      userAgent TEXT,
+      metadata TEXT,
+      createdAt INTEGER NOT NULL
+    );
+    CREATE TABLE security_event (
+      id TEXT PRIMARY KEY,
+      eventType TEXT NOT NULL,
+      ipAddress TEXT,
+      userEmail TEXT,
+      action TEXT NOT NULL,
+      metadata TEXT,
+      createdAt INTEGER NOT NULL
+    );
+    CREATE TABLE rate_limit (
+      id TEXT PRIMARY KEY,
+      key TEXT NOT NULL,
+      count INTEGER NOT NULL DEFAULT 0,
+      windowStart INTEGER NOT NULL,
+      expiresAt INTEGER NOT NULL
+    );
+    CREATE TABLE admin_config (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updatedAt INTEGER NOT NULL
+    );
+    CREATE TABLE user_model_params (
+      userId TEXT PRIMARY KEY,
+      maxOutputTokens INTEGER,
+      temperature REAL,
+      topP REAL,
+      thinkingBudget TEXT,
+      updatedAt INTEGER NOT NULL
+    );
+    CREATE TABLE usage_event (
+      id TEXT PRIMARY KEY,
+      userId TEXT,
+      userEmail TEXT,
+      action TEXT NOT NULL,
+      flag TEXT,
+      model TEXT,
+      promptChars INTEGER DEFAULT 0,
+      responseChars INTEGER DEFAULT 0,
+      durationMs INTEGER DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'ok',
+      errorCode TEXT,
+      ipAddress TEXT,
+      userAgent TEXT,
+      metadata TEXT,
+      createdAt INTEGER NOT NULL
+    );
+    CREATE TABLE live_session (
+      id TEXT PRIMARY KEY,
+      userId TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+      userEmail TEXT,
+      surface TEXT,
+      ipAddress TEXT,
+      userAgent TEXT,
+      startedAt INTEGER NOT NULL,
+      lastSeenAt INTEGER NOT NULL,
+      endedAt INTEGER,
+      endedBy TEXT,
+      endReason TEXT,
+      deepgramKeyId TEXT,
+      deepgramProjectId TEXT,
+      eventCount INTEGER NOT NULL DEFAULT 0,
+      metadata TEXT
+    );
+    CREATE TABLE quota_balance (
+      userId TEXT PRIMARY KEY REFERENCES user(id) ON DELETE CASCADE,
+      planTier TEXT NOT NULL DEFAULT 'legacy_unlimited',
+      monthlyAllowanceSeconds INTEGER,
+      monthlyAllowanceCompletions INTEGER,
+      consumedSeconds INTEGER NOT NULL DEFAULT 0,
+      consumedCompletions INTEGER NOT NULL DEFAULT 0,
+      cycleResetAt INTEGER NOT NULL,
+      overageAllowed INTEGER NOT NULL DEFAULT 1,
+      createdAt INTEGER NOT NULL,
+      updatedAt INTEGER NOT NULL
+    );
+  `);
+
+  const wrapStmt = (sqlStr: string, boundArgs: unknown[] = []) => {
+    const normalize = (v: unknown) => (v === undefined ? null : v);
+    const params = boundArgs.map(normalize) as (string | number | bigint | Uint8Array | null)[];
+    return {
+      bind(...args: unknown[]) {
+        return wrapStmt(sqlStr, args);
+      },
+      async first<T = Record<string, unknown>>(col?: string): Promise<T | null> {
+        const stmt = sqlite.prepare(sqlStr);
+        const row = stmt.get(...params) as Record<string, unknown> | undefined;
+        if (!row) return null;
+        if (col) return (row[col] as T) ?? null;
+        return row as T;
+      },
+      async all<T = Record<string, unknown>>() {
+        const stmt = sqlite.prepare(sqlStr);
+        const results = stmt.all(...params) as T[];
+        return { results, success: true, meta: {} };
+      },
+      async raw<T = unknown[]>(): Promise<T[]> {
+        const stmt = sqlite.prepare(sqlStr);
+        const rows = stmt.all(...params) as Record<string, unknown>[];
+        return rows.map((r) => Object.values(r) as unknown as T);
+      },
+      async run() {
+        const stmt = sqlite.prepare(sqlStr);
+        const info = stmt.run(...params);
+        return {
+          results: [],
+          success: true,
+          meta: { changes: Number(info.changes ?? 0) },
+        };
+      },
+    };
+  };
+
+  const d1 = {
+    prepare(sqlStr: string) {
+      return wrapStmt(sqlStr);
+    },
+    async batch(stmts: ReturnType<typeof wrapStmt>[]) {
+      const out = [];
+      for (const s of stmts) out.push(await s.all());
+      return out;
+    },
+    async exec(sqlStr: string) {
+      sqlite.exec(sqlStr);
+      return { count: 1, duration: 0 };
+    },
+  } as unknown as D1Database;
+
+  return { sqlite, d1 };
+}
+
+function createExecCtx() {
+  const pending: Promise<unknown>[] = [];
+  const ctx = {
+    waitUntil(p: Promise<unknown>) {
+      pending.push(Promise.resolve(p));
+    },
+    passThroughOnException() {},
+  } as unknown as ExecutionContext;
+  return {
+    ctx,
+    flush: async () => {
+      await Promise.all(pending);
+    },
+  };
+}
+
+function seedUserAndSession(
+  sqlite: DatabaseSync,
+  opts: {
+    userId: string;
+    email: string;
+    name: string;
+    role: "admin" | "user";
+    isApproved: boolean;
+    token: string;
+    sessionId: string;
+  },
+) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expSec = nowSec + 3600;
+  sqlite
+    .prepare(
+      `INSERT INTO user (id, name, email, emailVerified, role, isApproved, isBanned, createdAt, updatedAt)
+       VALUES (?, ?, ?, 1, ?, ?, 0, ?, ?)`,
+    )
+    .run(
+      opts.userId,
+      opts.name,
+      opts.email,
+      opts.role,
+      opts.isApproved ? 1 : 0,
+      nowSec,
+      nowSec,
+    );
+  sqlite
+    .prepare(
+      `INSERT INTO session (id, expiresAt, token, createdAt, updatedAt, userId)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .run(opts.sessionId, expSec, opts.token, nowSec, nowSec, opts.userId);
+}
+
+function createTestEnv(
+  d1: D1Database,
+  overrides: Partial<Env> = {},
+): Env {
+  return {
+    DB: d1,
+    BETTER_AUTH_SECRET: "test-secret-with-at-least-thirty-two-chars!!",
+    BETTER_AUTH_URL: "https://realtime-worker-api-prod.vedgupta.in",
+    ADMIN_EMAILS: "admin@vedgupta.in",
+    ...overrides,
+  } as Env;
+}
+
+describe("retired server-paid AI endpoints (410 BYOK_REQUIRED)", () => {
+  it("returns 410 BYOK_REQUIRED from handleCompletion, handleDeepgram, handleDeepgramAsk without calling upstream fetch", async () => {
+    const origFetch = globalThis.fetch;
+    let fetchCalls = 0;
+    globalThis.fetch = (async () => {
+      fetchCalls += 1;
+      throw new Error("Upstream fetch must not be called");
+    }) as typeof fetch;
+
+    try {
+      const { d1 } = createSqliteD1();
+      const env = createTestEnv(d1);
+      const { ctx } = createExecCtx();
+
+      const expected = {
+        error:
+          "Server-managed AI keys are retired. Please update Meeting Copilot and enter your own OpenAI, Groq, or Deepgram API keys in Settings.",
+        code: "BYOK_REQUIRED",
+        updateRequired: true,
+      };
+
+      const compRes = await handleCompletion(
+        new Request("https://realtime-worker-api-prod.vedgupta.in/api/completion", {
+          method: "POST",
+        }),
+        env,
+        ctx,
+      );
+      assert.equal(compRes.status, 410);
+      assert.deepEqual(await compRes.json(), expected);
+
+      const dgRes = await handleDeepgram(
+        new Request("https://realtime-worker-api-prod.vedgupta.in/api/deepgram", {
+          method: "POST",
+        }),
+        env,
+        ctx,
+      );
+      assert.equal(dgRes.status, 410);
+      assert.deepEqual(await dgRes.json(), expected);
+
+      const dgAskRes = await handleDeepgramAsk(
+        new Request("https://realtime-worker-api-prod.vedgupta.in/api/deepgram/ask", {
+          method: "GET",
+        }),
+        env,
+        ctx,
+      );
+      assert.equal(dgAskRes.status, 410);
+      assert.deepEqual(await dgAskRes.json(), expected);
+
+      // Also verify through worker.fetch (with CORS + CSRF headers)
+      const routerRes = await worker.fetch(
+        new Request("https://realtime-worker-api-prod.vedgupta.in/completion", {
+          method: "POST",
+          headers: {
+            Origin: "https://copilot.vedgupta.in",
+            "X-Requested-With": "RIC-Desktop",
+          },
+        }),
+        env,
+        ctx,
+      );
+      assert.equal(routerRes.status, 410);
+      assert.equal(
+        routerRes.headers.get("Access-Control-Allow-Origin"),
+        "https://copilot.vedgupta.in",
+      );
+      assert.deepEqual(await routerRes.json(), expected);
+
+      assert.equal(fetchCalls, 0);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+});
+
+describe("POST /api/usage/report", () => {
+  it("requires auth, rejects secret patterns, records durationMs + metadata, bumps live_session, and consumes quota", async () => {
+    const { sqlite, d1 } = createSqliteD1();
+    const userId = "user-byok-1";
+    const sessionToken = "tok_valid_user_session_123456";
+    seedUserAndSession(sqlite, {
+      userId,
+      email: "user@example.com",
+      name: "Test User",
+      role: "user",
+      isApproved: true,
+      token: sessionToken,
+      sessionId: "auth-sess-1",
+    });
+
+    const liveSessId = "live-sess-byok-1";
+    const nowSec = Math.floor(Date.now() / 1000);
+    sqlite
+      .prepare(
+        `INSERT INTO live_session (id, userId, userEmail, surface, startedAt, lastSeenAt, eventCount)
+         VALUES (?, ?, ?, 'electron', ?, ?, 0)`,
+      )
+      .run(liveSessId, userId, "user@example.com", nowSec - 60, nowSec - 60);
+
+    const limiterKeys: string[] = [];
+    const env = createTestEnv(d1, {
+      COMPLETION_LIMITER: {
+        async limit({ key }: { key: string }) {
+          limiterKeys.push(key);
+          return { success: true };
+        },
+      } as unknown as RateLimit,
+    });
+
+    const authedHeaders = {
+      "Content-Type": "application/json",
+      Origin: "https://copilot.vedgupta.in",
+      "X-Requested-With": "RIC-Desktop",
+      Authorization: `Bearer ${sessionToken}`,
+    };
+
+    // 1. Unauthenticated -> 401
+    {
+      const { ctx } = createExecCtx();
+      const res = await worker.fetch(
+        new Request("https://realtime-worker-api-prod.vedgupta.in/api/usage/report", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "https://copilot.vedgupta.in",
+            "X-Requested-With": "RIC-Desktop",
+          },
+          body: JSON.stringify({
+            action: "completion",
+            provider: "openai",
+            model: "gpt-4o-mini",
+          }),
+        }),
+        env,
+        ctx,
+      );
+      assert.equal(res.status, 401);
+    }
+
+    // 2. Reject secret patterns in model / host / errorCode -> 400
+    for (const badPatch of [
+      { model: "sk-proj1234567890abcdef" },
+      { model: "gsk_1234567890abcdef1234" },
+      { host: "Bearer my-secret-token" },
+      { errorCode: "Token deadbeef12345" },
+      { errorCode: "gsk_leak9876543210abcd" },
+      { errorCode: "openai-insecure-api-key.sk-abc" },
+    ]) {
+      const { ctx } = createExecCtx();
+      const res = await worker.fetch(
+        new Request("https://realtime-worker-api-prod.vedgupta.in/api/usage/report", {
+          method: "POST",
+          headers: authedHeaders,
+          body: JSON.stringify({
+            action: "completion",
+            provider: "openai",
+            model: "gpt-4o-mini",
+            ...badPatch,
+          }),
+        }),
+        env,
+        ctx,
+      );
+      assert.equal(res.status, 400);
+    }
+
+    // 3. Valid completion report -> stores durationMs, metadata, consumes 1 completion
+    {
+      const { ctx, flush } = createExecCtx();
+      const res = await worker.fetch(
+        new Request("https://realtime-worker-api-prod.vedgupta.in/api/usage/report", {
+          method: "POST",
+          headers: authedHeaders,
+          body: JSON.stringify({
+            action: "completion",
+            flag: "COPILOT",
+            provider: "openai",
+            model: "gpt-4o-mini",
+            host: "api.openai.com",
+            promptChars: 512,
+            responseChars: 240,
+            durationMs: 1450,
+            status: "ok",
+            hasImage: true,
+            imageCount: 1,
+            surface: "compact",
+          }),
+        }),
+        env,
+        ctx,
+      );
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), { ok: true });
+      await flush();
+    }
+
+    // 4. Valid stt_session report with sessionId -> bumps live_session & consumes audioSeconds
+    {
+      const { ctx, flush } = createExecCtx();
+      const res = await worker.fetch(
+        new Request("https://realtime-worker-api-prod.vedgupta.in/api/usage/report", {
+          method: "POST",
+          headers: authedHeaders,
+          body: JSON.stringify({
+            action: "stt_session",
+            provider: "deepgram",
+            model: "nova-3",
+            host: "api.deepgram.com",
+            audioSeconds: 45,
+            durationMs: 45_000,
+            status: "ok",
+            sessionId: liveSessId,
+            surface: "electron",
+          }),
+        }),
+        env,
+        ctx,
+      );
+      assert.equal(res.status, 200);
+      await flush();
+    }
+
+    // 5. Error status does NOT consume quota
+    {
+      const { ctx, flush } = createExecCtx();
+      const res = await worker.fetch(
+        new Request("https://realtime-worker-api-prod.vedgupta.in/api/usage/report", {
+          method: "POST",
+          headers: authedHeaders,
+          body: JSON.stringify({
+            action: "completion",
+            provider: "openai",
+            model: "gpt-4o",
+            durationMs: 320,
+            status: "error",
+            errorCode: "rate_limit",
+          }),
+        }),
+        env,
+        ctx,
+      );
+      assert.equal(res.status, 200);
+      await flush();
+    }
+
+    assert.ok(limiterKeys.every((k) => k === `usage_report:${userId}`));
+
+    const usageRows = sqlite
+      .prepare(`SELECT action, model, durationMs, status, metadata FROM usage_event ORDER BY rowid ASC`)
+      .all() as Array<{
+      action: string;
+      model: string;
+      durationMs: number;
+      status: string;
+      metadata: string;
+    }>;
+    assert.equal(usageRows.length, 3);
+    assert.equal(usageRows[0].action, "completion");
+    assert.equal(usageRows[0].durationMs, 1450);
+    const meta0 = JSON.parse(usageRows[0].metadata);
+    assert.equal(meta0.keyMode, "byok_local");
+    assert.equal(meta0.provider, "openai");
+    assert.equal(meta0.hasImage, true);
+    assert.equal(meta0.surface, "compact");
+
+    assert.equal(usageRows[1].action, "stt_session");
+    assert.equal(usageRows[1].durationMs, 45_000);
+    const meta1 = JSON.parse(usageRows[1].metadata);
+    assert.equal(meta1.sessionId, liveSessId);
+    assert.equal(meta1.audioSeconds, 45);
+
+    const lsRow = sqlite
+      .prepare(`SELECT eventCount, lastSeenAt FROM live_session WHERE id = ?`)
+      .get(liveSessId) as { eventCount: number; lastSeenAt: number };
+    assert.equal(lsRow.eventCount, 1);
+    assert.ok(lsRow.lastSeenAt >= nowSec);
+
+    const quotaRow = sqlite
+      .prepare(`SELECT consumedCompletions, consumedSeconds FROM quota_balance WHERE userId = ?`)
+      .get(userId) as { consumedCompletions: number; consumedSeconds: number };
+    assert.equal(quotaRow.consumedCompletions, 1);
+    assert.equal(quotaRow.consumedSeconds, 45);
+  });
+});
+
+describe("self-hosted-admin BYOK updates", () => {
+  it("reports healthy on /self-hosted-admin/health without server keys, returns byokUsage on /overview, perModel on /usage/*, and terminates BYOK live sessions cleanly", async () => {
+    const { sqlite, d1 } = createSqliteD1();
+    const adminId = "admin-1";
+    const adminToken = "tok_admin_session_123456";
+    seedUserAndSession(sqlite, {
+      userId: adminId,
+      email: "admin@vedgupta.in",
+      name: "Admin",
+      role: "admin",
+      isApproved: true,
+      token: adminToken,
+      sessionId: "sess-admin-1",
+    });
+
+    const userId = "user-target-1";
+    seedUserAndSession(sqlite, {
+      userId,
+      email: "candidate@example.com",
+      name: "Candidate",
+      role: "user",
+      isApproved: true,
+      token: "tok_candidate_session_1",
+      sessionId: "sess-candidate-1",
+    });
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    sqlite
+      .prepare(
+        `INSERT INTO usage_event (id, userId, userEmail, action, model, durationMs, status, metadata, createdAt)
+         VALUES
+           ('ev1', ?, 'candidate@example.com', 'stt_session', 'gpt-4o-mini-transcribe', 1000, 'ok', ?, ?),
+           ('ev2', ?, 'candidate@example.com', 'ask_mic', 'nova-3', 800, 'ok', ?, ?),
+           ('ev3', ?, 'candidate@example.com', 'completion', 'gpt-4o-mini', 500, 'error', ?, ?)`,
+      )
+      .run(
+        userId,
+        JSON.stringify({ keyMode: "byok_local", provider: "openai" }),
+        nowSec - 10,
+        userId,
+        JSON.stringify({ keyMode: "byok_local", provider: "deepgram" }),
+        nowSec - 5,
+        userId,
+        JSON.stringify({ keyMode: "byok_local", provider: "openai" }),
+        nowSec - 2,
+      );
+
+    const liveSessId = "live-sess-byok-null-dg";
+    const liveMeta = JSON.stringify({
+      key_mode: "byok_local",
+      stt_provider: "openai",
+      stt_model: "gpt-4o-mini-transcribe",
+      llm_model: "gpt-4o-mini",
+    });
+    sqlite
+      .prepare(
+        `INSERT INTO live_session (id, userId, userEmail, surface, startedAt, lastSeenAt, deepgramKeyId, deepgramProjectId, eventCount, metadata)
+         VALUES (?, ?, 'candidate@example.com', 'electron', ?, ?, NULL, NULL, 2, ?)`,
+      )
+      .run(liveSessId, userId, nowSec - 120, nowSec - 30, liveMeta);
+
+    const env = createTestEnv(d1);
+    const adminHeaders = {
+      Origin: "https://admin.copilot.vedgupta.in",
+      "X-Requested-With": "RIC-Admin",
+      Authorization: `Bearer ${adminToken}`,
+    };
+
+    // 1. /self-hosted-admin/health -> healthy without server keys
+    {
+      const { ctx } = createExecCtx();
+      const res = await worker.fetch(
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/auth/self-hosted-admin/health",
+          { method: "GET", headers: adminHeaders },
+        ),
+        env,
+        ctx,
+      );
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as {
+        status: string;
+        keyMode: string;
+        checks: Record<string, { ok: boolean; latencyMs: number }>;
+      };
+      assert.equal(body.status, "healthy");
+      assert.equal(body.keyMode, "byok_local");
+      assert.equal(body.checks.database.ok, true);
+      assert.equal("geminiKey" in body.checks, false);
+      assert.equal("deepgramKey" in body.checks, false);
+    }
+
+    // 2. /self-hosted-admin/overview -> runtime.keyMode & runtime.byokUsage
+    {
+      const { ctx } = createExecCtx();
+      const res = await worker.fetch(
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/auth/self-hosted-admin/overview",
+          { method: "GET", headers: adminHeaders },
+        ),
+        env,
+        ctx,
+      );
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as {
+        runtime: {
+          keyMode: string;
+          byokUsage: {
+            sttSplit: { openai: number; deepgram: number };
+            topModels: Array<{ model: string; action: string; events: number }>;
+          };
+        };
+      };
+      assert.equal(body.runtime.keyMode, "byok_local");
+      assert.deepEqual(body.runtime.byokUsage.sttSplit, {
+        openai: 1,
+        deepgram: 1,
+      });
+      assert.equal(body.runtime.byokUsage.topModels.length, 3);
+    }
+
+    // 3. /self-hosted-admin/usage/summary and /usage/user include perModel
+    {
+      const { ctx } = createExecCtx();
+      const sumRes = await worker.fetch(
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/auth/self-hosted-admin/usage/summary?window=30d",
+          { method: "GET", headers: adminHeaders },
+        ),
+        env,
+        ctx,
+      );
+      assert.equal(sumRes.status, 200);
+      const sumBody = (await sumRes.json()) as {
+        perModel: Array<{
+          action: string;
+          model: string | null;
+          events: number;
+          errors: number;
+        }>;
+      };
+      assert.equal(sumBody.perModel.length, 3);
+      const compEntry = sumBody.perModel.find((m) => m.action === "completion");
+      assert.deepEqual(compEntry, {
+        action: "completion",
+        model: "gpt-4o-mini",
+        events: 1,
+        errors: 1,
+      });
+
+      const usrRes = await worker.fetch(
+        new Request(
+          `https://realtime-worker-api-prod.vedgupta.in/api/auth/self-hosted-admin/usage/user?userId=${userId}&window=30d`,
+          { method: "GET", headers: adminHeaders },
+        ),
+        env,
+        ctx,
+      );
+      assert.equal(usrRes.status, 200);
+      const usrBody = (await usrRes.json()) as {
+        perModel: Array<{
+          action: string;
+          model: string | null;
+          events: number;
+          errors: number;
+        }>;
+      };
+      assert.equal(usrBody.perModel.length, 3);
+    }
+
+    // 4. /self-hosted-admin/live-sessions -> 2h stale threshold & metadata included
+    {
+      const { ctx } = createExecCtx();
+      const res = await worker.fetch(
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/auth/self-hosted-admin/live-sessions",
+          { method: "GET", headers: adminHeaders },
+        ),
+        env,
+        ctx,
+      );
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as {
+        staleAfterMs: number;
+        sessions: Array<{ id: string; metadata: string | null; status: string }>;
+      };
+      assert.equal(body.staleAfterMs, 2 * 60 * 60_000);
+      assert.equal(body.sessions[0].metadata, liveMeta);
+      assert.equal(body.sessions[0].status, "active");
+    }
+
+    // 5. /self-hosted-admin/live-session-terminate with null deepgramKeyId -> skips Deepgram DELETE, ends session, revokes auth session
+    const origFetch = globalThis.fetch;
+    let fetchCalls = 0;
+    globalThis.fetch = (async () => {
+      fetchCalls += 1;
+      throw new Error("Deepgram DELETE must not be called when deepgramKeyId is null");
+    }) as typeof fetch;
+
+    try {
+      const { ctx } = createExecCtx();
+      const termRes = await worker.fetch(
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/auth/self-hosted-admin/live-session-terminate",
+          {
+            method: "POST",
+            headers: {
+              ...adminHeaders,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              sessionId: liveSessId,
+              reason: "policy_check",
+            }),
+          },
+        ),
+        env,
+        ctx,
+      );
+      assert.equal(termRes.status, 200);
+      const termBody = (await termRes.json()) as {
+        ok: boolean;
+        sessionId: string;
+        deepgramRevoked: boolean;
+        deepgramError: string | null;
+        authSessionsRevoked: boolean;
+      };
+      assert.equal(termBody.ok, true);
+      assert.equal(termBody.sessionId, liveSessId);
+      assert.equal(termBody.deepgramRevoked, false);
+      assert.equal(termBody.deepgramError, null);
+      assert.equal(termBody.authSessionsRevoked, true);
+      assert.equal(fetchCalls, 0);
+
+      const endedRow = sqlite
+        .prepare(`SELECT endedAt, endedBy, endReason FROM live_session WHERE id = ?`)
+        .get(liveSessId) as {
+        endedAt: number | null;
+        endedBy: string | null;
+        endReason: string | null;
+      };
+      assert.ok(endedRow.endedAt !== null);
+      assert.equal(endedRow.endedBy, "admin:admin@vedgupta.in");
+      assert.equal(endedRow.endReason, "policy_check");
+
+      const remainingAuthSessions = sqlite
+        .prepare(`SELECT COUNT(*) as cnt FROM session WHERE userId = ?`)
+        .get(userId) as { cnt: number };
+      assert.equal(remainingAuthSessions.cnt, 0);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it("exposes terms_accepted, stt_session, and ask_mic in action constants", () => {
+    assert.ok((CLIENT_TRACKED_ACTIONS as readonly string[]).includes("terms_accepted"));
+    assert.ok((IMPORTANT_EVENT_ACTIONS as readonly string[]).includes("terms_accepted"));
+    assert.ok((IMPORTANT_EVENT_ACTIONS as readonly string[]).includes("stt_session"));
+    assert.ok((IMPORTANT_EVENT_ACTIONS as readonly string[]).includes("ask_mic"));
+  });
+
+  it("returns healthy with mode byok_local on /api/health without server keys", async () => {
+    const { d1 } = createSqliteD1();
+    const env = createTestEnv(d1);
+    const { ctx } = createExecCtx();
+
+    const res = await worker.fetch(
+      new Request("https://realtime-worker-api-prod.vedgupta.in/api/health", {
+        method: "GET",
+        headers: {
+          Origin: "https://copilot.vedgupta.in",
+          "X-Requested-With": "RIC-Desktop",
+        },
+      }),
+      env,
+      ctx,
+    );
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as {
+      status: string;
+      mode: string;
+      checks: { database: { ok: boolean } };
+    };
+    assert.equal(body.status, "healthy");
+    assert.equal(body.mode, "byok_local");
+    assert.deepEqual(body.checks, { database: { ok: true } });
+  });
+});

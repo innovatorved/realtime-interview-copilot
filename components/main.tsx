@@ -1,33 +1,42 @@
 "use client";
 
-import { Copilot } from "@/components/copilot";
+import { Minimize2 } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
+import { AppBackdrop, useAppBackdrop } from "@/components/AppBackdropContext";
+import { LogoMark } from "@/components/brand/v-logo";
 import { CompactCopilot } from "@/components/CompactCopilot";
+import { Copilot } from "@/components/copilot";
 import History from "@/components/History";
+import { useInterviewContext } from "@/components/InterviewContextProvider";
+import {
+  CURRENT_TERMS_VERSION,
+  hasAcceptedCurrentTerms,
+  hasTrackedCurrentTerms,
+  markCurrentTermsTracked,
+} from "@/components/legal/TermsPrivacyModal";
 import { QuestionAssistant } from "@/components/QuestionAssistant";
 import { ScreenRecordingOnboard } from "@/components/ScreenRecordingOnboard";
-import { AppBackdrop, useAppBackdrop } from "@/components/AppBackdropContext";
+import SettingsPanel from "@/components/SettingsPanel";
 import { AlertBanner } from "@/components/shell/AlertBanner";
 import { SignalStrip } from "@/components/shell/SignalStrip";
 import { UserMenu } from "@/components/shell/UserMenu";
 import { WorkspaceTabs } from "@/components/shell/WorkspaceTabs";
+import { useTab } from "@/components/TabContext";
+import { Button } from "@/components/ui/button";
 import { useCaptureAndAsk } from "@/hooks/useCaptureAndAsk";
 import { useClickThrough } from "@/hooks/useClickThrough";
 import {
-  useCompactWindowSize,
   COMPACT_HEIGHT_IDLE,
+  useCompactWindowSize,
 } from "@/hooks/useCompactWindowSize";
-import { useNotes } from "@/hooks/useNotes";
 import { useExport } from "@/hooks/useExport";
-import { cn } from "@/lib/utils";
+import { useNotes } from "@/hooks/useNotes";
 import { authClient, signOutAndTrack } from "@/lib/auth-client";
+import { getByokStatus, isByokReady } from "@/lib/byok-local";
 import { APP_DISPLAY_NAME } from "@/lib/constant";
 import { sessionDisplayName } from "@/lib/session-display";
-import { useEffect, useState, useCallback, useLayoutEffect } from "react";
-import { useTab } from "@/components/TabContext";
-import { useInterviewContext } from "@/components/InterviewContextProvider";
-import { Minimize2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { LogoMark } from "@/components/brand/v-logo";
+import { trackEvent } from "@/lib/session-tracking";
+import { cn } from "@/lib/utils";
 
 export default function MainPage() {
   const { activeTab, setActiveTab, compactMode, setCompactMode } = useTab();
@@ -111,6 +120,37 @@ export default function MainPage() {
   useEffect(() => {
     fetchNotes(1);
   }, [fetchNotes]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const syncByokGate = () => {
+      void getByokStatus()
+        .then((status) => {
+          if (cancelled) return;
+          if (!isByokReady(status)) {
+            setCompactMode(false);
+            setActiveTab("settings");
+          }
+        })
+        .catch(() => {
+          /* ignore */
+        });
+    };
+    syncByokGate();
+
+    if (hasAcceptedCurrentTerms() && !hasTrackedCurrentTerms()) {
+      trackEvent("terms_accepted", {
+        metadata: { termsVersion: CURRENT_TERMS_VERSION },
+      });
+      markCurrentTermsTracked();
+    }
+
+    window.addEventListener("byok:updated", syncByokGate);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("byok:updated", syncByokGate);
+    };
+  }, [setActiveTab, setCompactMode]);
 
   const handleSaveNote = useCallback(
     async (content: string, tag: string) => {
@@ -260,6 +300,22 @@ export default function MainPage() {
                   onExport={exportNotes}
                   isExporting={isExporting}
                 />
+              </div>
+            </div>
+
+            <div
+              id="panel-settings"
+              role="tabpanel"
+              aria-labelledby="tab-settings"
+              className={cn(
+                "h-full min-h-0 overflow-hidden transition-opacity duration-150",
+                activeTab === "settings"
+                  ? "flex flex-col opacity-100"
+                  : "hidden opacity-0",
+              )}
+            >
+              <div className="min-h-0 flex-1 overflow-y-auto custom-scrollbar px-3 py-3 sm:px-4 sm:py-4">
+                <SettingsPanel />
               </div>
             </div>
           </div>

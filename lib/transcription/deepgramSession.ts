@@ -1,32 +1,44 @@
-/** Plain-TS Deepgram live session for the system-audio interview pipeline.
+/** Plain-TS live transcription session for the system-audio interview pipeline (BYOK).
  *
- *  Owns the full media + WS lifecycle so the React provider can stay a
- *  thin wrapper. The caller drives state via the supplied callbacks
- *  (`onState`, `onError`, `onSegment`, ...) and receives back a
- *  `{ stop }` handle. `stop()` is idempotent and tears down everything
- *  the session opened.
- *
- *  On unexpected WebSocket drops while live, re-mints a key and reconnects
- *  with exponential backoff before surfacing a fatal error. */
+ *  Supports both OpenAI Speech-to-Text (Realtime WebSocket for api.openai.com,
+ *  ~4s WebM `/audio/transcriptions` slices for compatible servers) and Deepgram
+ *  BYOK WebSocket, with VAD utterance signals, exponential reconnect backoff,
+ *  and zero continuous heartbeats. */
 
-import {
-  type DeepgramProjectKeyResponse,
-  closeDeepgramLive,
-  connectDeepgramLive,
-  deepgramReconnectDelayMs,
-  DEEPGRAM_RECONNECT_MAX_ATTEMPTS,
-  isDeepgramResultsMessage,
-  startDeepgramLiveConnection,
-  type DeepgramLiveConnection,
-} from "@/lib/transcription/deepgramLiveConnection";
 import posthog from "posthog-js";
-import { ricFetch } from "@/lib/ric-fetch";
+import { classifyErrorCode, scrubSecrets } from "@/lib/api-errors";
 import {
-  endLiveSession,
-  heartbeatLiveSession,
+  clearByokCache,
+  getByok,
+  resolveSttConfig,
+  type ResolvedSttConfig,
+} from "@/lib/byok-local";
+import {
+  reportUsageTelemetry,
   startLiveSession,
   trackEvent,
 } from "@/lib/session-tracking";
+import {
+  closeDeepgramLive,
+  connectDeepgramLiveFromByok,
+  deepgramReconnectDelayMs,
+  DEEPGRAM_RECONNECT_MAX_ATTEMPTS,
+  isDeepgramResultsMessage,
+  isDeepgramSpeechStartedMessage,
+  isDeepgramUtteranceEndMessage,
+  startDeepgramLiveConnection,
+  type DeepgramLiveConnection,
+} from "@/lib/transcription/deepgramLiveConnection";
+import {
+  startOpenAiAudioPcm,
+  type OpenAiAudioPcmHandle,
+} from "@/lib/transcription/openaiAudioPcm";
+import {
+  startOpenAiRealtimeStt,
+  startSlicedAudioTranscription,
+  type OpenAiRealtimeSttHandle,
+  type SlicedAudioTranscriptionHandle,
+} from "@/lib/transcription/openaiRealtimeStt";
 import type { TranscriptionSegment, TranscriptionWord } from "@/lib/types";
 
 export type SessionState =
@@ -35,8 +47,6 @@ export type SessionState =
   | "connecting"
   | "live"
   | "reconnecting";
-
-const SESSION_HEARTBEAT_INTERVAL_MS = 2 * 60_000;
 
 interface DeepgramWord {
   word: string;
@@ -55,6 +65,9 @@ export interface DeepgramSessionCallbacks {
   onError: (message: string) => void;
   onTranscribedText: (updater: (prev: string) => string) => void;
   onSegment: (segment: TranscriptionSegment) => void;
+  onSpeechActivity?: (speaking: boolean) => void;
+  onUtteranceEnd?: () => void;
+  onMediaStream?: (stream: MediaStream | null) => void;
 }
 
 export interface DeepgramSessionHandle {
@@ -62,23 +75,7 @@ export interface DeepgramSessionHandle {
   getLiveSessionId: () => string | null;
 }
 
-async function mintDeepgramKey(sessionId: string): Promise<string> {
-  const res = await ricFetch(
-    `/api/deepgram?sessionId=${encodeURIComponent(sessionId)}`,
-    { cache: "no-store" },
-  );
-  const object = await res.json();
-  if (typeof object !== "object" || object === null || !("key" in object)) {
-    throw new Error("No api key returned");
-  }
-  const apiKeyResponse = object as DeepgramProjectKeyResponse;
-  if (!apiKeyResponse.key) {
-    throw new Error("Deepgram returned an empty API key");
-  }
-  return apiKeyResponse.key;
-}
-
-/** Start a Deepgram live transcription session. */
+/** Start a BYOK live transcription session (OpenAI STT or Deepgram). */
 export async function startDeepgramSession(
   callbacks: DeepgramSessionCallbacks,
 ): Promise<DeepgramSessionHandle> {
@@ -90,18 +87,28 @@ export async function startDeepgramSession(
     onError,
     onTranscribedText,
     onSegment,
+    onSpeechActivity,
+    onUtteranceEnd,
+    onMediaStream,
   } = callbacks;
 
-  let connection: DeepgramLiveConnection | null = null;
+  let deepgramConn: DeepgramLiveConnection | null = null;
+  let openAiRt: OpenAiRealtimeSttHandle | null = null;
+  let openAiPcm: OpenAiAudioPcmHandle | null = null;
+  let slicedStt: SlicedAudioTranscriptionHandle | null = null;
   let mediaRecorder: MediaRecorder | null = null;
   let mediaStream: MediaStream | null = null;
+
   let liveSessionId: string | null = null;
   let stale = false;
   let currentState: SessionState = "idle";
   let reconnectAttempt = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   let recordingStarted = false;
+  let recordingStartedAtMs: number | null = null;
+  let telemetryReported = false;
+
+  let activeStt: ResolvedSttConfig | null = null;
   let finalizedText = initialText.trim();
   let currentInterimId: string | null = null;
 
@@ -117,23 +124,30 @@ export async function startDeepgramSession(
     }
   }
 
-  function clearHeartbeatTimer() {
-    if (heartbeatTimer !== null) {
-      clearInterval(heartbeatTimer);
-      heartbeatTimer = null;
+  function reportSessionTelemetry(
+    status: "ok" | "error" | "rate_limited" = "ok",
+    errorCode: string | null = null,
+  ) {
+    if (telemetryReported || !activeStt || recordingStartedAtMs === null) {
+      return;
     }
+    telemetryReported = true;
+    const durationMs = Math.max(0, Date.now() - recordingStartedAtMs);
+    reportUsageTelemetry({
+      action: "stt_session",
+      provider: activeStt.provider,
+      model: activeStt.model,
+      host: activeStt.host || null,
+      audioSeconds: Math.max(0, Math.round(durationMs / 1000)),
+      durationMs,
+      status,
+      errorCode,
+      sessionId: liveSessionId,
+      surface: isElectron ? "electron" : "web",
+    });
   }
 
-  function startHeartbeatTimer() {
-    clearHeartbeatTimer();
-    heartbeatTimer = setInterval(() => {
-      if (!stale && liveSessionId) {
-        void heartbeatLiveSession(liveSessionId);
-      }
-    }, SESSION_HEARTBEAT_INTERVAL_MS);
-  }
-
-  function teardownMedia() {
+  function teardownTransport() {
     if (mediaRecorder) {
       try {
         mediaRecorder.stop();
@@ -142,6 +156,27 @@ export async function startDeepgramSession(
       }
       mediaRecorder = null;
     }
+    if (openAiPcm) {
+      openAiPcm.stop();
+      openAiPcm = null;
+    }
+    if (openAiRt) {
+      openAiRt.close();
+      openAiRt = null;
+    }
+    if (slicedStt) {
+      slicedStt.stop();
+      slicedStt = null;
+    }
+    if (deepgramConn) {
+      closeDeepgramLive(deepgramConn);
+      deepgramConn = null;
+    }
+  }
+
+  function teardownMediaStream() {
+    onMediaStream?.(null);
+    onSpeechActivity?.(false);
     if (mediaStream) {
       mediaStream.getTracks().forEach((track) => track.stop());
       mediaStream = null;
@@ -149,26 +184,20 @@ export async function startDeepgramSession(
     recordingStarted = false;
   }
 
-  function teardownConnection() {
-    if (connection) {
-      closeDeepgramLive(connection);
-      connection = null;
-    }
-  }
-
-  function teardown() {
+  function teardown(
+    telemetryStatus: "ok" | "error" | "rate_limited" = "ok",
+    errorCode: string | null = null,
+  ) {
     clearReconnectTimer();
-    clearHeartbeatTimer();
-    teardownMedia();
-    teardownConnection();
+    reportSessionTelemetry(telemetryStatus, errorCode);
+    teardownTransport();
+    teardownMediaStream();
     setState("idle");
   }
 
   function stop() {
     stale = true;
-    clearReconnectTimer();
-    clearHeartbeatTimer();
-    teardown();
+    teardown("ok", null);
   }
 
   const handle: DeepgramSessionHandle = {
@@ -176,21 +205,101 @@ export async function startDeepgramSession(
     getLiveSessionId: () => liveSessionId,
   };
 
-  function bindMessageHandler(conn: DeepgramLiveConnection) {
+  function markRecordingStarted(provider: "openai" | "deepgram") {
+    if (recordingStarted) return;
+    recordingStarted = true;
+    if (recordingStartedAtMs === null) {
+      recordingStartedAtMs = Date.now();
+    }
+    posthog.capture("recording_started", {
+      platform: isElectron ? "electron" : "browser",
+      capture_mode: "system_audio_loopback",
+      stt_provider: provider,
+    });
+    trackEvent("recording_start", {
+      sessionId: liveSessionId,
+      metadata: {
+        platform: isElectron ? "electron" : "browser",
+        stt_provider: provider,
+      },
+    });
+  }
+
+  function emitInterimText(caption: string) {
+    const trimmed = caption.trim();
+    if (!trimmed) return;
+    const segmentId = (currentInterimId ??= nextSegmentId());
+    const combined = finalizedText ? `${finalizedText} ${trimmed}` : trimmed;
+    onTranscribedText(() => combined);
+    const elapsedSec =
+      recordingStartedAtMs !== null
+        ? Math.max(0, (Date.now() - recordingStartedAtMs) / 1000)
+        : 0;
+    onSegment({
+      id: segmentId,
+      text: trimmed,
+      words: [],
+      startTime: elapsedSec,
+      endTime: elapsedSec,
+      isFinal: false,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  function emitFinalText(caption: string) {
+    const trimmed = caption.trim();
+    if (!trimmed) return;
+    const segmentId = currentInterimId ?? nextSegmentId();
+    currentInterimId = null;
+    finalizedText = finalizedText ? `${finalizedText} ${trimmed}` : trimmed;
+    onTranscribedText(() => finalizedText);
+    const elapsedSec =
+      recordingStartedAtMs !== null
+        ? Math.max(0, (Date.now() - recordingStartedAtMs) / 1000)
+        : 0;
+    onSegment({
+      id: segmentId,
+      text: trimmed,
+      words: [],
+      startTime: elapsedSec,
+      endTime: elapsedSec,
+      isFinal: true,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  function bindDeepgramMessageHandler(conn: DeepgramLiveConnection) {
     conn.on("message", (data: unknown) => {
-      if (stale || !isDeepgramResultsMessage(data)) return;
+      if (stale) return;
+
+      if (isDeepgramSpeechStartedMessage(data)) {
+        onSpeechActivity?.(true);
+        return;
+      }
+
+      if (isDeepgramUtteranceEndMessage(data)) {
+        onSpeechActivity?.(false);
+        onUtteranceEnd?.();
+        return;
+      }
+
+      if (!isDeepgramResultsMessage(data)) return;
 
       const alt = data.channel?.alternatives?.[0];
-      if (!alt || !Array.isArray(alt.words)) return;
-      const words: DeepgramWord[] = alt.words;
-      const caption = words
-        .map((word) => word.punctuated_word ?? word.word)
-        .join(" ")
-        .trim();
+      if (!alt) return;
+      const words: DeepgramWord[] = Array.isArray(alt.words) ? alt.words : [];
+      const caption =
+        words.length > 0
+          ? words
+              .map((word) => word.punctuated_word ?? word.word)
+              .join(" ")
+              .trim()
+          : (alt.transcript ?? "").trim();
 
       if (caption === "") return;
 
       const isFinal = Boolean(data.is_final);
+      const speechFinal = Boolean(data.speech_final);
       const segmentId = isFinal
         ? (currentInterimId ?? nextSegmentId())
         : (currentInterimId ??= nextSegmentId());
@@ -229,58 +338,55 @@ export async function startDeepgramSession(
           words.length > 0
             ? words.reduce((acc, w) => acc + (w.confidence ?? 0), 0) /
               words.length
-            : 0,
+            : undefined,
         speaker: primarySpeaker,
         isFinal,
         timestamp: new Date().toISOString(),
       };
       onSegment(segment);
+
+      if (speechFinal && isFinal) {
+        onSpeechActivity?.(false);
+        onUtteranceEnd?.();
+      }
     });
   }
 
-  function startRecorderIfNeeded(media: MediaStream) {
-    if (recordingStarted || stale || !connection) return;
-    const mic = new MediaRecorder(media);
+  function startDeepgramRecorder(media: MediaStream, conn: DeepgramLiveConnection) {
+    if (stale) return;
+    const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+      ? "audio/webm;codecs=opus"
+      : "audio/webm";
+    const mic = MediaRecorder.isTypeSupported(mimeType)
+      ? new MediaRecorder(media, { mimeType })
+      : new MediaRecorder(media);
     mediaRecorder = mic;
     mic.ondataavailable = (e) => {
-      if (stale || !connection) return;
+      if (stale || deepgramConn !== conn) return;
       if (e.data.size > 0) {
         try {
-          connection.sendMedia(e.data);
+          conn.sendMedia(e.data);
         } catch {
           /* connection gone */
         }
       }
     };
-    mic.start(500);
-    recordingStarted = true;
-
-    if (currentState !== "live") {
-      posthog.capture("recording_started", {
-        platform: isElectron ? "electron" : "browser",
-        capture_mode: "system_audio_loopback",
-      });
-      trackEvent("recording_start", {
-        sessionId: liveSessionId,
-        metadata: { platform: isElectron ? "electron" : "browser" },
-      });
-    }
+    mic.start(250);
+    markRecordingStarted("deepgram");
   }
 
-  function scheduleReconnect(reason: string) {
-    if (stale || !liveSessionId || !mediaStream) return;
+  function scheduleReconnect(reason: string, err?: unknown) {
+    if (stale || !mediaStream) return;
     if (reconnectAttempt >= DEEPGRAM_RECONNECT_MAX_ATTEMPTS) {
       onError(
         "Transcription connection lost. Please stop and start recording again.",
       );
-      const sid = liveSessionId;
-      void endLiveSession(sid, reason);
-      liveSessionId = null;
-      teardown();
+      const code = err ? classifyErrorCode(err) : "websocket_error";
+      teardown(code === "rate_limited" ? "rate_limited" : "error", code);
       return;
     }
 
-    teardownConnection();
+    teardownTransport();
     setState("reconnecting");
     const delay = deepgramReconnectDelayMs(reconnectAttempt);
     reconnectAttempt++;
@@ -291,63 +397,216 @@ export async function startDeepgramSession(
     }, delay);
   }
 
-  async function openConnection(apiKey: string, media: MediaStream) {
-    const conn = await connectDeepgramLive(apiKey);
-    connection = conn;
-    bindMessageHandler(conn);
+  async function openDeepgramTransport(
+    stt: Extract<ResolvedSttConfig, { provider: "deepgram" }>,
+    media: MediaStream,
+  ) {
+    const conn = await connectDeepgramLiveFromByok({
+      baseUrl: stt.baseUrl,
+      token: stt.token,
+      model: stt.model,
+      pipeline: "system",
+    });
+    deepgramConn = conn;
+    bindDeepgramMessageHandler(conn);
 
     conn.on("open", () => {
-      if (stale) {
+      if (stale || deepgramConn !== conn) {
         closeDeepgramLive(conn);
         return;
       }
       reconnectAttempt = 0;
       setState("live");
-      startRecorderIfNeeded(media);
-      startHeartbeatTimer();
+      startDeepgramRecorder(media, conn);
     });
 
     conn.on("close", () => {
-      if (connection !== conn || stale) return;
+      if (deepgramConn !== conn || stale) return;
       if (currentState === "live" || currentState === "reconnecting") {
         scheduleReconnect("websocket_closed");
         return;
       }
-      teardownConnection();
+      teardownTransport();
     });
 
     conn.on("error", (error) => {
-      console.error("Deepgram connection error:", error);
-      if (connection !== conn || stale) return;
+      console.error(
+        "Deepgram connection error:",
+        scrubSecrets(error instanceof Error ? error.message : String(error)),
+      );
+      if (deepgramConn !== conn || stale) return;
       if (currentState === "live" || currentState === "reconnecting") {
-        scheduleReconnect("websocket_error");
+        scheduleReconnect("websocket_error", error);
         return;
       }
-      teardownConnection();
+      const code = classifyErrorCode(error);
+      onError("Transcription connection error. Check your Deepgram key in Settings.");
+      teardown(code === "rate_limited" ? "rate_limited" : "error", code);
     });
 
     startDeepgramLiveConnection(conn);
   }
 
-  async function reconnectLive(reason: string) {
-    if (stale || !liveSessionId || !mediaStream) return;
-    const sid = liveSessionId;
-    const media = mediaStream;
+  async function openOpenAiRealtimeTransport(
+    stt: Extract<ResolvedSttConfig, { provider: "openai" }>,
+    media: MediaStream,
+  ) {
+    const rt = startOpenAiRealtimeStt({
+      token: stt.token,
+      model: stt.model,
+      language: stt.language,
+      onOpen: () => {
+        if (stale || openAiRt !== rt) {
+          rt.close();
+          return;
+        }
+        reconnectAttempt = 0;
+        setState("live");
+        markRecordingStarted("openai");
+        void startOpenAiAudioPcm(media, (base64Chunk) => {
+          if (stale || openAiRt !== rt) return;
+          rt.appendAudio(base64Chunk);
+        })
+          .then((pcm) => {
+            if (stale || openAiRt !== rt) {
+              pcm.stop();
+              return;
+            }
+            openAiPcm = pcm;
+          })
+          .catch((pcmErr) => {
+            if (stale) return;
+            const msg = scrubSecrets(
+              pcmErr instanceof Error ? pcmErr.message : String(pcmErr),
+            );
+            onError(`Audio capture failed: ${msg}`);
+            teardown("error", classifyErrorCode(pcmErr));
+          });
+      },
+      onInterim: (text) => {
+        if (stale || openAiRt !== rt) return;
+        emitInterimText(text);
+      },
+      onFinal: (text) => {
+        if (stale || openAiRt !== rt) return;
+        emitFinalText(text);
+        onSpeechActivity?.(false);
+        onUtteranceEnd?.();
+      },
+      onSpeechStarted: () => {
+        if (stale || openAiRt !== rt) return;
+        onSpeechActivity?.(true);
+      },
+      onSpeechStopped: () => {
+        if (stale || openAiRt !== rt) return;
+        onSpeechActivity?.(false);
+      },
+      onError: (err) => {
+        if (stale || openAiRt !== rt) return;
+        const msg = scrubSecrets(err.message);
+        console.error("OpenAI Realtime STT error:", msg);
+        if (currentState === "live" || currentState === "reconnecting") {
+          scheduleReconnect("openai_realtime_error", err);
+          return;
+        }
+        const code = classifyErrorCode(err);
+        onError(msg || "OpenAI Realtime transcription failed.");
+        teardown(code === "rate_limited" ? "rate_limited" : "error", code);
+      },
+      onClose: () => {
+        if (openAiRt !== rt || stale) return;
+        if (currentState === "live" || currentState === "reconnecting") {
+          scheduleReconnect("openai_realtime_closed");
+          return;
+        }
+        teardownTransport();
+      },
+    });
+    openAiRt = rt;
+  }
 
+  function openOpenAiSlicedTransport(
+    stt: Extract<ResolvedSttConfig, { provider: "openai" }>,
+    media: MediaStream,
+  ) {
+    slicedStt = startSlicedAudioTranscription({
+      stream: media,
+      baseUrl: stt.baseUrl,
+      apiKey: stt.token,
+      model: stt.model,
+      language: stt.language,
+      sliceMs: 4_000,
+      onTranscript: (text) => {
+        if (stale) return;
+        emitFinalText(text);
+        onUtteranceEnd?.();
+      },
+      onError: (err) => {
+        if (stale) return;
+        const msg = scrubSecrets(err.message);
+        console.error("OpenAI-compatible STT error:", msg);
+        onError(msg || "Transcription request failed.");
+      },
+    });
+    setState("live");
+    markRecordingStarted("openai");
+  }
+
+  async function openTransport(stt: ResolvedSttConfig, media: MediaStream) {
+    if (stt.provider === "deepgram") {
+      await openDeepgramTransport(stt, media);
+      return;
+    }
+    if (stt.isOfficialOpenAi) {
+      await openOpenAiRealtimeTransport(stt, media);
+      return;
+    }
+    openOpenAiSlicedTransport(stt, media);
+  }
+
+  async function reconnectLive(reason: string) {
+    if (stale || !mediaStream) return;
+    const media = mediaStream;
     setState("reconnecting");
     try {
-      const apiKey = await mintDeepgramKey(sid);
+      clearByokCache();
+      const cfg = await getByok();
+      const stt = resolveSttConfig(cfg);
       if (stale) return;
-      await openConnection(apiKey, media);
+      activeStt = stt;
+      await openTransport(stt, media);
     } catch (e) {
-      console.error("Deepgram reconnect failed:", e);
+      console.error(
+        "STT reconnect failed:",
+        scrubSecrets(e instanceof Error ? e.message : String(e)),
+      );
       if (stale) return;
-      scheduleReconnect(reason);
+      scheduleReconnect(reason, e);
     }
   }
 
+  // 1. Validate BYOK STT config FIRST before prompting for screen/system audio.
   setState("fetching-key");
+  let initialCfg: Awaited<ReturnType<typeof getByok>>;
+  let initialStt: ResolvedSttConfig;
+  try {
+    clearByokCache();
+    initialCfg = await getByok();
+    initialStt = resolveSttConfig(initialCfg);
+    activeStt = initialStt;
+  } catch (err) {
+    const msg = scrubSecrets(err instanceof Error ? err.message : String(err));
+    onError(msg || "Configure your transcription API key in Settings.");
+    setState("idle");
+    return handle;
+  }
 
+  if (stale) {
+    setState("idle");
+    return handle;
+  }
+
+  // 2. Capture system audio loopback.
   let media: MediaStream;
   try {
     media = await navigator.mediaDevices.getDisplayMedia({
@@ -360,7 +619,9 @@ export async function startDeepgramSession(
       throw new Error("No system audio track available");
     }
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
+    const msg = scrubSecrets(
+      error instanceof Error ? error.message : String(error),
+    );
     const isWin =
       typeof window !== "undefined" && window.electronAPI?.platform === "win32";
     const hint = isElectron
@@ -375,40 +636,39 @@ export async function startDeepgramSession(
 
   if (stale) {
     media.getTracks().forEach((t) => t.stop());
+    setState("idle");
     return handle;
   }
   mediaStream = media;
+  onMediaStream?.(media);
 
+  // 3. Register live session metadata once on start (no continuous heartbeats).
   const live = await startLiveSession({
     surface: isElectron ? "electron" : "web",
-    metadata: { capture_mode: "system_audio_loopback" },
+    metadata: {
+      capture_mode: "system_audio_loopback",
+      key_mode: "byok_local",
+      stt_provider: initialStt.provider,
+      stt_model: initialStt.model,
+      llm_model: initialCfg.openai?.modelName ?? null,
+    },
   });
   if (stale) {
     teardown();
     return handle;
   }
-  if (!live) {
-    onError("Could not start session. Are you signed in?");
-    teardown();
-    return handle;
-  }
-  liveSessionId = live.sessionId;
+  liveSessionId = live?.sessionId ?? null;
 
+  // 4. Open STT transport.
   setState("connecting");
-
   try {
-    const apiKey = await mintDeepgramKey(live.sessionId);
-    if (stale) {
-      teardown();
-      return handle;
-    }
-    await openConnection(apiKey, media);
+    await openTransport(initialStt, media);
   } catch (e) {
-    console.error("Failed to start Deepgram session:", e);
-    onError("Failed to connect to transcription service. Please try again.");
-    void endLiveSession(live.sessionId, "deepgram_connect_failed");
-    liveSessionId = null;
-    teardown();
+    const msg = scrubSecrets(e instanceof Error ? e.message : String(e));
+    console.error("Failed to start STT session:", msg);
+    onError(msg || "Failed to connect to transcription service. Please try again.");
+    const code = classifyErrorCode(e);
+    teardown(code === "rate_limited" ? "rate_limited" : "error", code);
   }
 
   return handle;

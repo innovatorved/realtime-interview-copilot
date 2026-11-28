@@ -13,6 +13,7 @@ import { pathToFileURL } from "url";
 
 import { installSingleInstanceAndDeepLinks } from "./deepLink";
 import { registerAppIpc } from "./ipc/app";
+import { initByokConfig, registerByokIpc } from "./ipc/byok";
 import { registerCaptureAndAskShortcut, registerScreenIpc } from "./ipc/screen";
 import { attachWindowFocusNotifier, registerWindowIpc } from "./ipc/window";
 import {
@@ -248,6 +249,7 @@ async function createWindow() {
 
 app.whenReady().then(async () => {
   app.setName(loadDisplayName());
+  initByokConfig();
   if (process.platform === "darwin" && app.dock) {
     const dockIcon = resolveIconPath();
     if (fs.existsSync(dockIcon)) {
@@ -319,6 +321,7 @@ app.on("window-all-closed", () => {
 registerWindowIpc(getMainWindow);
 registerScreenIpc(getMainWindow);
 registerAppIpc();
+registerByokIpc();
 
 // Clean up global shortcuts on quit. We must guard with `app.isReady()`
 // because `app.quit()` is called synchronously in the single-instance

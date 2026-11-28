@@ -2,18 +2,22 @@
 
 import posthog from "posthog-js";
 import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCopilotSession } from "@/components/CopilotSessionProvider";
 import { ContextCard } from "@/components/copilot/ContextCard";
 import { OutputCard } from "@/components/copilot/OutputCard";
 import { TranscriptionCard } from "@/components/copilot/TranscriptionCard";
+import { useInterviewContext } from "@/components/InterviewContextProvider";
 import { AlertBanner } from "@/components/shell/AlertBanner";
+import { useTab } from "@/components/TabContext";
 import { useTranscription } from "@/components/TranscriptionContext";
 import { useClientReady } from "@/hooks/useClientReady";
 import { useCopilotSubmit } from "@/hooks/useCopilotSubmit";
 import { useStickToBottom } from "@/hooks/useStickToBottom";
-import { useInterviewContext } from "@/components/InterviewContextProvider";
-import { useCopilotSession } from "@/components/CopilotSessionProvider";
-import { useTab } from "@/components/TabContext";
 import { authClient } from "@/lib/auth-client";
+import {
+  detectInterviewQuestion,
+  extractFocusQuestion,
+} from "@/lib/interview-memory";
 import { buildContextBlock } from "@/lib/prompt-context";
 import { trackEvent } from "@/lib/session-tracking";
 import { FLAGS, type HistoryData } from "@/lib/types";
@@ -46,8 +50,24 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     clearTranscription,
     getTranscribedText,
     hasRestoredTranscript,
+    utteranceSeq,
+    answerCursorIndex,
   } = useTranscription();
-  const { flag, setFlag } = useCopilotSession();
+  const {
+    flag,
+    setFlag,
+    autoAnswer,
+    setAutoAnswer,
+    autoAnswerStatus,
+    focusedQuestion,
+    setFocusedQuestion,
+    turns,
+    activeTurnIndex,
+    canGoPrevTurn,
+    canGoNextTurn,
+    goPrevTurn,
+    goNextTurn,
+  } = useCopilotSession();
   const {
     ref: transcriptionBoxRef,
     showLatest,
@@ -70,6 +90,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     isLoading,
     error,
     submit,
+    submitQuestion,
     stop,
     regenerate,
     canRegenerate,
@@ -78,6 +99,45 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     bg: effectiveBg,
     getTranscribedText,
   });
+
+  const lastAutoAnsweredSeqRef = useRef<number>(utteranceSeq);
+
+  useEffect(() => {
+    if (!isActive || compactMode) {
+      lastAutoAnsweredSeqRef.current = utteranceSeq;
+      return;
+    }
+    if (utteranceSeq <= lastAutoAnsweredSeqRef.current) return;
+    lastAutoAnsweredSeqRef.current = utteranceSeq;
+
+    if (!autoAnswer || isLoading || flag !== FLAGS.COPILOT) return;
+    const question = extractFocusQuestion(
+      transcriptionSegments,
+      answerCursorIndex,
+    );
+    if (!question || !detectInterviewQuestion(question)) return;
+    void submitQuestion(question);
+  }, [
+    answerCursorIndex,
+    autoAnswer,
+    compactMode,
+    flag,
+    isActive,
+    isLoading,
+    submitQuestion,
+    transcriptionSegments,
+    utteranceSeq,
+  ]);
+
+  const handleAnswerLine = useCallback(
+    (lineText: string) => {
+      const trimmed = lineText.trim();
+      if (!trimmed || isLoading) return;
+      setFocusedQuestion(trimmed);
+      void submitQuestion(trimmed);
+    },
+    [isLoading, setFocusedQuestion, submitQuestion],
+  );
 
   const handleFlag = useCallback(
     (checked: boolean) => {
@@ -212,6 +272,9 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
         flag={flag}
         isLoadingGenerate={isLoading}
         onFlagChange={handleFlag}
+        autoAnswer={autoAnswer}
+        autoAnswerStatus={autoAnswerStatus}
+        onToggleAutoAnswer={() => setAutoAnswer(!autoAnswer)}
         onSubmit={submit}
         onStop={stop}
       />
@@ -226,10 +289,22 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
             showLatest={showLatest}
             onJumpToLatest={scrollToLatest}
             hasRestoredTranscript={hasRestoredTranscript}
+            focusedQuestion={focusedQuestion}
+            onAnswerLine={handleAnswerLine}
           />
         </div>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <OutputCard completion={completion} onSave={handleSave} />
+          <OutputCard
+            completion={completion}
+            onSave={handleSave}
+            focusedQuestion={focusedQuestion}
+            turnsCount={turns.length}
+            activeTurnIndex={activeTurnIndex}
+            canGoPrevTurn={canGoPrevTurn}
+            canGoNextTurn={canGoNextTurn}
+            onPrevTurn={goPrevTurn}
+            onNextTurn={goNextTurn}
+          />
         </div>
       </div>
     </div>

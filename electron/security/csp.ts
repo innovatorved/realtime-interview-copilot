@@ -62,6 +62,8 @@ export function installOriginHeaderInjection(s: Session): void {
         "https://realtime-worker-api-prod.vedgupta.in/*",
         "https://*.deepgram.com/*",
         "https://api.deepgram.com/*",
+        "https://api.groq.com/*",
+        "https://api.openai.com/*",
       ],
     },
     (details, callback) => {

@@ -1,12 +1,12 @@
 "use client";
 
-import { useState, type RefObject } from "react";
 import { Check, Copy, FileDown } from "lucide-react";
-import { TranscriptionDisplay } from "@/components/TranscriptionDisplay";
+import { type RefObject, useState } from "react";
 import {
   overlayPanel,
   overlayTextShadow,
 } from "@/components/compact/compactTextStyles";
+import { TranscriptionDisplay } from "@/components/TranscriptionDisplay";
 import { Label } from "@/components/ui/label";
 import {
   clearPersistedSegments,
@@ -24,6 +24,8 @@ interface TranscriptionCardProps {
   onJumpToLatest?: () => void;
   /** True when the transcript was restored from local storage on launch. */
   hasRestoredTranscript?: boolean;
+  focusedQuestion?: string;
+  onAnswerLine?: (text: string) => void;
 }
 
 export function TranscriptionCard({
@@ -34,6 +36,8 @@ export function TranscriptionCard({
   showLatest = false,
   onJumpToLatest,
   hasRestoredTranscript = false,
+  focusedQuestion,
+  onAnswerLine,
 }: TranscriptionCardProps) {
   const [copied, setCopied] = useState(false);
 
@@ -117,9 +121,13 @@ export function TranscriptionCard({
         <div
           ref={transcriptionBoxRef}
           onScroll={onScroll}
-          className="custom-scrollbar -mr-1 h-full min-h-0 overflow-y-auto pr-1"
+          className="custom-scrollbar scroll-fade-y -mr-1 h-full min-h-0 overflow-y-auto pr-1"
         >
-          <TranscriptionDisplay segments={segments} />
+          <TranscriptionDisplay
+            segments={segments}
+            focusedQuestion={focusedQuestion}
+            onAnswerLine={onAnswerLine}
+          />
         </div>
         {showLatest && onJumpToLatest && (
           <button

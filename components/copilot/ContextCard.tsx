@@ -2,24 +2,28 @@
 
 /** Context toolbar on the full Copilot surface. */
 
-import dynamic from "next/dynamic";
 import { ChevronDown, FileText, Loader2, Upload, X, Zap } from "lucide-react";
-import { memo, type ChangeEvent, type RefObject } from "react";
-import { useRef, useState } from "react";
+import dynamic from "next/dynamic";
+import {
+  type ChangeEvent,
+  memo,
+  type RefObject,
+  useRef,
+  useState,
+} from "react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { Badge } from "@/components/ui/badge";
 import { hasAttachedContext } from "@/lib/prompt-context";
 import { parseResumeFile } from "@/lib/resume-parser";
-import { cn } from "@/lib/utils";
 import { FLAGS } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 const RecorderTranscriber = dynamic(() => import("@/components/recorder"), {
   ssr: false,
   loading: () => (
-    <div className="h-8 w-20 shrink-0 animate-skeleton rounded-md" />
+    <div className="h-8 w-28 shrink-0 animate-skeleton rounded-md" />
   ),
 });
 
@@ -38,6 +42,9 @@ interface ContextCardProps {
   flag: FLAGS;
   isLoadingGenerate: boolean;
   onFlagChange: (checked: boolean) => void;
+  autoAnswer: boolean;
+  autoAnswerStatus: "off" | "listening" | "speaking" | "thinking";
+  onToggleAutoAnswer: () => void;
   onSubmit: (e: React.FormEvent<HTMLFormElement>) => void;
   onStop: (e?: React.MouseEvent<HTMLButtonElement>) => void;
 }
@@ -57,6 +64,9 @@ export const ContextCard = memo(function ContextCard({
   flag,
   isLoadingGenerate,
   onFlagChange,
+  autoAnswer,
+  autoAnswerStatus,
+  onToggleAutoAnswer,
   onSubmit,
   onStop,
 }: ContextCardProps) {
@@ -91,31 +101,17 @@ export const ContextCard = memo(function ContextCard({
         <div className="flex flex-wrap items-center gap-2 border-b border-border-default px-3 py-2">
           <RecorderTranscriber inline />
 
-          <div className="flex items-center gap-1 rounded-md border border-border-default bg-surface-elevated/80 px-1.5 py-1 backdrop-blur-[2px]">
+          <fieldset
+            aria-label="Response mode"
+            className="m-0 inline-flex items-center rounded-md border border-border-default bg-surface-inset p-0.5"
+          >
             <button
               type="button"
-              onClick={() => onFlagChange(false)}
-              title="Summarizer (S)"
-              className={cn(
-                "rounded px-2 py-1 text-[11px] font-medium transition-colors",
-                flag === FLAGS.SUMMARIZER
-                  ? "bg-info/15 text-info"
-                  : "text-text-tertiary hover:text-text-secondary",
-              )}
-            >
-              Summarize
-            </button>
-            <Switch
-              className="scale-75"
-              onCheckedChange={onFlagChange}
-              checked={flag === FLAGS.COPILOT}
-            />
-            <button
-              type="button"
+              aria-pressed={flag === FLAGS.COPILOT}
               onClick={() => onFlagChange(true)}
-              title="Copilot (C)"
+              title="Copilot mode (C)"
               className={cn(
-                "rounded px-2 py-1 text-[11px] font-medium transition-colors",
+                "rounded px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer",
                 flag === FLAGS.COPILOT
                   ? "bg-accent-muted text-accent-text"
                   : "text-text-tertiary hover:text-text-secondary",
@@ -123,7 +119,64 @@ export const ContextCard = memo(function ContextCard({
             >
               Copilot
             </button>
-          </div>
+            <button
+              type="button"
+              aria-pressed={flag === FLAGS.SUMMARIZER}
+              onClick={() => onFlagChange(false)}
+              title="Summarize mode (S)"
+              className={cn(
+                "rounded px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer",
+                flag === FLAGS.SUMMARIZER
+                  ? "bg-info/15 text-info"
+                  : "text-text-tertiary hover:text-text-secondary",
+              )}
+            >
+              Summarize
+            </button>
+          </fieldset>
+
+          <button
+            type="button"
+            aria-pressed={autoAnswer}
+            onClick={onToggleAutoAnswer}
+            title={
+              autoAnswer
+                ? "Hands-free Auto-Answer ON — answers automatically when a question finishes"
+                : "Enable hands-free Auto-Answer (VAD)"
+            }
+            className={cn(
+              "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap",
+              autoAnswer
+                ? autoAnswerStatus === "thinking"
+                  ? "border-info/35 bg-info/15 text-info"
+                  : "border-accent/35 bg-accent-muted text-accent-text"
+                : "border-border-default bg-surface-elevated/80 text-text-tertiary hover:text-text-secondary",
+            )}
+          >
+            <span
+              aria-hidden
+              className={cn(
+                "h-1.5 w-1.5 rounded-full",
+                !autoAnswer
+                  ? "bg-text-tertiary/60"
+                  : autoAnswerStatus === "thinking"
+                    ? "animate-pulse bg-info"
+                    : autoAnswerStatus === "speaking"
+                      ? "animate-pulse bg-accent"
+                      : "bg-accent",
+              )}
+            />
+            <span>Auto</span>
+            {autoAnswer && (
+              <span className="hidden font-mono text-[9px] uppercase tracking-[0.04em] opacity-85 sm:inline">
+                {autoAnswerStatus === "thinking"
+                  ? "Thinking"
+                  : autoAnswerStatus === "speaking"
+                    ? "Speaking"
+                    : "Listening"}
+              </span>
+            )}
+          </button>
 
           <div className="flex flex-wrap items-center gap-1.5">
             {resumeText?.trim() && <Badge variant="secondary">Resume</Badge>}
@@ -131,7 +184,7 @@ export const ContextCard = memo(function ContextCard({
             <button
               type="button"
               onClick={() => setDetailsOpen((open) => !open)}
-              className="inline-flex items-center gap-1 rounded border border-transparent px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.04em] text-text-tertiary transition-colors hover:border-border-default hover:text-text-secondary"
+              className="inline-flex items-center gap-1 rounded border border-transparent px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.04em] text-text-tertiary transition-colors hover:border-border-default hover:text-text-secondary cursor-pointer"
               aria-expanded={detailsOpen}
             >
               Context

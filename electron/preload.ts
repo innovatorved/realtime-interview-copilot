@@ -20,6 +20,109 @@ type UpdaterStatusPayload =
   | { type: "downloaded"; version: string }
   | { type: "error"; message: string };
 
+type SttProvider = "openai" | "deepgram";
+type ReasoningEffort = "off" | "low" | "medium" | "high";
+
+interface DeepgramKeys {
+  token: string;
+  baseUrl: string;
+  model?: string;
+}
+
+interface OpenAIKeys {
+  token: string;
+  baseUrl: string;
+  modelName: string;
+  maxTokens?: number;
+  reasoningEffort?: ReasoningEffort;
+}
+
+interface OpenAISttKeys {
+  useLlmKey: boolean;
+  token?: string;
+  baseUrl?: string;
+  model?: string;
+  language?: string;
+}
+
+interface ByokRuntime {
+  sttProvider?: SttProvider;
+  deepgram?: DeepgramKeys;
+  openai?: OpenAIKeys;
+  openaiStt?: OpenAISttKeys;
+}
+
+interface ByokStatus {
+  sttProvider: SttProvider;
+  deepgram: {
+    tokenMasked?: string;
+    tokenLast4: string;
+    baseUrl: string;
+    host: string;
+    model?: string;
+  } | null;
+  openai: {
+    tokenMasked?: string;
+    tokenLast4: string;
+    baseUrl: string;
+    host: string;
+    modelName: string;
+    maxTokens?: number;
+    reasoningEffort?: ReasoningEffort;
+  } | null;
+  openaiStt: {
+    useLlmKey: boolean;
+    effectiveKeyConfigured: boolean;
+    tokenMasked?: string;
+    tokenLast4?: string;
+    baseUrl: string;
+    host: string;
+    model: string;
+    language?: string;
+  } | null;
+  encryptionAvailable: boolean;
+}
+
+interface ByokChatChunk {
+  streamId: string;
+  delta?: string;
+  done?: boolean;
+  error?: string;
+}
+
+interface ByokChatStreamArgs {
+  streamId: string;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  messages: unknown[];
+  maxTokens?: number;
+  reasoningEffort?: ReasoningEffort;
+}
+
+interface ByokTestLlmArgs {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
+interface ByokTestLlmResult {
+  ok: boolean;
+  status?: number;
+  latencyMs?: number;
+  message: string;
+}
+
+interface ByokTranscribeAudioArgs {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  language?: string;
+  audioBytes: Uint8Array;
+  mimeType: string;
+  fileName: string;
+}
+
 contextBridge.exposeInMainWorld("electronAPI", {
   windowMinimize: () => ipcRenderer.invoke("window-minimize"),
   windowMaximize: () => ipcRenderer.invoke("window-maximize"),
@@ -87,5 +190,41 @@ contextBridge.exposeInMainWorld("electronAPI", {
       return () =>
         ipcRenderer.removeListener("screen:capture-and-ask", handler);
     },
+  },
+  byok: {
+    getStatus: (): Promise<ByokStatus> => ipcRenderer.invoke("byok:get-status"),
+    getRuntime: (): Promise<ByokRuntime> =>
+      ipcRenderer.invoke("byok:get-runtime"),
+    set: (
+      partial: Partial<ByokRuntime> & {
+        sttProvider?: SttProvider;
+        deepgram?: DeepgramKeys | null;
+        openai?: OpenAIKeys | null;
+        openaiStt?: OpenAISttKeys | null;
+      },
+    ): Promise<
+      { ok: true; status: ByokStatus } | { ok: false; error: string }
+    > => ipcRenderer.invoke("byok:set", partial),
+    clear: (): Promise<{ ok: true }> => ipcRenderer.invoke("byok:clear"),
+    chatStream: (
+      args: ByokChatStreamArgs,
+    ): Promise<{ ok: true } | { ok: false; error: string; aborted?: boolean }> =>
+      ipcRenderer.invoke("byok:chat-stream", args),
+    chatAbort: (streamId: string): Promise<{ ok: true }> =>
+      ipcRenderer.invoke("byok:chat-abort", streamId),
+    onChatChunk: (callback: (chunk: ByokChatChunk) => void) => {
+      const handler = (
+        _event: Electron.IpcRendererEvent,
+        chunk: ByokChatChunk,
+      ) => callback(chunk);
+      ipcRenderer.on("byok:chat-chunk", handler);
+      return () => ipcRenderer.removeListener("byok:chat-chunk", handler);
+    },
+    testLlm: (args: ByokTestLlmArgs): Promise<ByokTestLlmResult> =>
+      ipcRenderer.invoke("byok:test-llm", args),
+    transcribeAudio: (
+      args: ByokTranscribeAudioArgs,
+    ): Promise<{ text: string }> =>
+      ipcRenderer.invoke("byok:transcribe-audio", args),
   },
 });

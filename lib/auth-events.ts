@@ -1,17 +1,19 @@
 /**
- * Session-expiry signaling between the network layer and the auth UI.
+ * Session-expiry & mid-session access-change signaling between the network
+ * layer and the auth UI.
  *
- * Any 401 from a non-auth API call means the cookie session died
- * mid-use. Instead of leaving the user stuck with an error message,
- * the network layer dispatches this event and the AuthGuard flips back
- * to the sign-in wizard. Debounced so parallel failing requests don't
- * spam the event.
+ * - 401 from non-auth API calls triggers `auth:session-expired`.
+ * - 403 (`BANNED_USER` / `PENDING_APPROVAL`) triggers `auth:access-changed` so
+ *   AuthGuard re-checks `/api/auth/get-session` and locks the UI immediately.
  */
 
 const SESSION_EXPIRED_EVENT = "auth:session-expired";
+const ACCESS_CHANGED_EVENT = "auth:access-changed";
 const DEBOUNCE_MS = 5000;
+const ACCESS_DEBOUNCE_MS = 2000;
 
 let lastNotified = 0;
+let lastAccessNotified = 0;
 
 export function notifySessionExpired(): void {
   if (typeof window === "undefined") return;
@@ -25,4 +27,18 @@ export function onSessionExpired(handler: () => void): () => void {
   if (typeof window === "undefined") return () => {};
   window.addEventListener(SESSION_EXPIRED_EVENT, handler);
   return () => window.removeEventListener(SESSION_EXPIRED_EVENT, handler);
+}
+
+export function notifyAccessChanged(): void {
+  if (typeof window === "undefined") return;
+  const now = Date.now();
+  if (now - lastAccessNotified < ACCESS_DEBOUNCE_MS) return;
+  lastAccessNotified = now;
+  window.dispatchEvent(new Event(ACCESS_CHANGED_EVENT));
+}
+
+export function onAccessChanged(handler: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener(ACCESS_CHANGED_EVENT, handler);
+  return () => window.removeEventListener(ACCESS_CHANGED_EVENT, handler);
 }

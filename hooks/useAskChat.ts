@@ -2,11 +2,19 @@
 
 import posthog from "posthog-js";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { humanizeError, parseApiErrorResponse } from "@/lib/api-errors";
-import { ricFetch } from "@/lib/ric-fetch";
-import { parseSseStream } from "@/lib/sse";
+import {
+  classifyErrorCode,
+  humanizeError,
+  scrubSecrets,
+} from "@/lib/api-errors";
+import { getByok } from "@/lib/byok-local";
+import {
+  buildAskThreadOpenAiMessages,
+  streamChatCompletion,
+} from "@/lib/openai-stream";
+import { ASK_SYSTEM_PROMPT_KEY, readPrompt } from "@/lib/prompt-storage";
+import { reportUsageTelemetry } from "@/lib/session-tracking";
 import { createStreamFlusher } from "@/lib/stream-flush";
-import { FLAGS } from "@/lib/types";
 
 /**
  * One turn in an Ask AI conversation.
@@ -20,9 +28,7 @@ export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   text: string;
-  /** Data-URL screenshots attached to this turn. Only the renderer uses
-   *  this — it's also sent to the worker so the model can refer back to
-   *  earlier screenshots when answering a follow-up question. */
+  /** Data-URL screenshots attached to this turn. */
   images?: string[];
   ts: number;
   /** True while this assistant message is still being streamed. Stripped
@@ -33,21 +39,17 @@ export interface ChatMessage {
 interface UseAskChatOptions {
   /**
    * Optional sessionStorage key for persisting the message thread across
-   * reloads. Pass `undefined` to keep history purely in memory (the
-   * QuestionAssistant surface). The Compact surface uses this so a
-   * window reload doesn't drop the conversation.
+   * reloads. Pass `undefined` to keep history purely in memory.
    */
   storageKey?: string;
   /**
-   * Background / system context. Folded into the first user turn on the
-   * server (see `buildAskAiPrompt` in the worker). Doesn't repeat each turn.
+   * Background / system context. Folded into the first user turn
+   * when no custom Ask system prompt is configured.
    */
   background?: string;
   /**
    * Cap on the number of messages sent in the request payload. Older
    * entries are dropped pair-wise (always starting from a user message).
-   * Defaults to 16 = ~8 user + 8 assistant turns. The worker enforces
-   * its own hard cap (24) so the server is authoritative.
    */
   sendCap?: number;
 }
@@ -62,8 +64,7 @@ export interface UseAskChatHandle {
   error: string | null;
   /**
    * Append a user message and stream the assistant's reply. No-op if a
-   * stream is already in flight (the UI should disable the submit
-   * button while `isLoading`).
+   * stream is already in flight.
    */
   send: (opts: { text: string; images?: string[] }) => Promise<void>;
   /**
@@ -74,11 +75,7 @@ export interface UseAskChatHandle {
   abort: () => void;
   /** Clear the entire conversation and any pending stream. */
   reset: () => void;
-  /**
-   * Clear just the last transport error without touching the message
-   * thread. Used by UI dismiss buttons so a stale error banner doesn't
-   * linger over a successful follow-up turn.
-   */
+  /** Clear just the last transport error without touching the message thread. */
   clearError: () => void;
   /** Retry the last failed send (same user message). */
   regenerate: () => Promise<void>;
@@ -87,15 +84,19 @@ export interface UseAskChatHandle {
 
 const DEFAULT_SEND_CAP = 16;
 
-/** Hard cap on the in-memory + persisted thread. Only the wire payload is
- *  capped by `sendCap`; without this, a long session grows unbounded and
- *  every streamed token re-serializes an ever-larger array. */
+/** Hard cap on the in-memory + persisted thread. */
 const MAX_THREAD_MESSAGES = 40;
 
-/** Debounce window for sessionStorage writes (streamed tokens mutate
- *  `messages` many times per second — persisting per mutation would
- *  JSON-stringify the whole thread, images included, at token rate). */
+/** Debounce window for sessionStorage writes. */
 const PERSIST_DEBOUNCE_MS = 1000;
+
+function safeHost(baseUrl: string): string {
+  try {
+    return new URL(baseUrl).host.toLowerCase();
+  } catch {
+    return "";
+  }
+}
 
 function generateId(): string {
   if (
@@ -104,8 +105,6 @@ function generateId(): string {
   ) {
     return crypto.randomUUID();
   }
-  // Fallback for very old environments — sessionStorage paths only need
-  // uniqueness within a single browser session, so Date+rand is plenty.
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
@@ -116,8 +115,6 @@ function loadFromSession(key: string | undefined): ChatMessage[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    // Defensive filtering — never trust storage. A bad shape gets dropped
-    // silently rather than crashing the surface on mount.
     return parsed
       .filter(
         (m: unknown): m is ChatMessage =>
@@ -135,7 +132,6 @@ function loadFromSession(key: string | undefined): ChatMessage[] {
           ? m.images.filter((x: unknown) => typeof x === "string")
           : undefined,
         ts: typeof m.ts === "number" ? m.ts : Date.now(),
-        // pending is intentionally stripped on hydrate.
       }))
       .slice(-MAX_THREAD_MESSAGES);
   } catch {
@@ -143,13 +139,6 @@ function loadFromSession(key: string | undefined): ChatMessage[] {
   }
 }
 
-/**
- * Cap the history sent to the server. Drops oldest first. If trimming
- * leaves the list starting with an assistant message, we drop that too —
- * both Gemini and OpenAI expect the conversation to open with a user
- * turn (and we want the model to see "what the user just asked", not
- * "an assistant reply to nothing").
- */
 function trimForServer(history: ChatMessage[], cap: number): ChatMessage[] {
   if (history.length <= cap) return history;
   const dropped = history.slice(history.length - cap);
@@ -157,9 +146,6 @@ function trimForServer(history: ChatMessage[], cap: number): ChatMessage[] {
   return dropped;
 }
 
-/** Cap the kept thread, dropping oldest turns first (same pair-wise
- *  alignment as `trimForServer` so the thread never opens on an
- *  assistant bubble). */
 function capThread(history: ChatMessage[]): ChatMessage[] {
   return trimForServer(history, MAX_THREAD_MESSAGES);
 }
@@ -174,24 +160,15 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
   const [error, setError] = useState<string | null>(null);
   const [canRegenerate, setCanRegenerate] = useState(false);
 
-  // In-flight request handle so callers can abort the SSE stream.
   const controllerRef = useRef<AbortController | null>(null);
   const lastFailedSendRef = useRef<{ text: string; images?: string[] } | null>(
     null,
   );
-  // Snapshot of state for the memoized `send` to read from without
-  // triggering a re-create of the callback every render.
   const messagesRef = useRef<ChatMessage[]>(messages);
   messagesRef.current = messages;
   const optsRef = useRef({ background, sendCap, storageKey });
   optsRef.current = { background, sendCap, storageKey };
 
-  // Persist with a debounce — streamed tokens mutate `messages` many
-  // times per second and each write serializes the whole thread
-  // (screenshot data URLs included). A trailing 1s write coalesces the
-  // burst at negligible risk (a crash within the window loses only the
-  // last second of chat). Strip `pending` so a reload after an
-  // interrupted stream doesn't leave a forever-spinning bubble.
   const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const writePersist = useCallback((key: string | undefined) => {
@@ -202,9 +179,6 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
     try {
       sessionStorage.setItem(key, JSON.stringify(persistable));
     } catch {
-      // Quota exceeded (large screenshot threads) — retry once without
-      // image data URLs so text history still survives. If even that
-      // fails, in-memory state remains authoritative.
       try {
         const textOnly = messagesRef.current.map(
           ({ pending: _pending, images: _images, ...rest }) => rest,
@@ -225,7 +199,6 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
     }, PERSIST_DEBOUNCE_MS);
   }, [messages, storageKey, writePersist]);
 
-  // Final flush on unmount so a reload right after a message isn't lost.
   useEffect(() => {
     return () => {
       if (persistTimerRef.current !== null) {
@@ -236,7 +209,6 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
     };
   }, [writePersist]);
 
-  // Abort on unmount so an SSE stream doesn't outlive the surface.
   useEffect(
     () => () => {
       controllerRef.current?.abort();
@@ -268,7 +240,7 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
       try {
         sessionStorage.removeItem(key);
       } catch {
-        // ignore
+        /* ignore */
       }
     }
   }, []);
@@ -279,12 +251,10 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
 
   const send = useCallback(
     async ({ text, images }: { text: string; images?: string[] }) => {
-      // Single-stream-at-a-time. The button is disabled while loading so
-      // this is mostly defensive against double-submits and Enter-key
-      // races. Returning silently is friendlier than throwing here.
       if (controllerRef.current) return;
       const trimmed = text.trim();
-      const hasImages = !!images && images.length > 0;
+      const imageCount = images?.length ?? 0;
+      const hasImages = imageCount > 0;
       if (!trimmed && !hasImages) return;
 
       const { background: bg, sendCap: cap } = optsRef.current;
@@ -294,7 +264,7 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
         id: generateId(),
         role: "user",
         text: trimmed,
-        images: hasImages ? [...images] : undefined,
+        images: hasImages && images ? [...images] : undefined,
         ts: now,
       };
       const assistantMsg: ChatMessage = {
@@ -305,58 +275,51 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
         pending: true,
       };
 
-      // Snapshot the history that goes in the wire payload — current
-      // state PLUS the new user message we're about to append. Reading
-      // messagesRef avoids capturing a stale value in this callback.
       const historyForWire = [...messagesRef.current, userMsg];
 
-      // Optimistic UI: append BOTH the user msg and an empty pending
-      // assistant placeholder so the user sees instant feedback.
       setMessages((prev) => capThread([...prev, userMsg, assistantMsg]));
       setError(null);
       setCanRegenerate(false);
       setIsLoading(true);
 
       const trimmedHistory = trimForServer(historyForWire, cap);
-      // Backward-compatibility shim: include the legacy `prompt` / `image`
-      // fields alongside the new `messages` array.
-      const legacyImage: string | string[] | undefined = hasImages
-        ? images.length === 1
-          ? images[0]
-          : images
-        : undefined;
-      const payload = {
-        bg,
-        flag: FLAGS.ASK_AI,
-        prompt: trimmed,
-        ...(legacyImage !== undefined ? { image: legacyImage } : {}),
-        messages: trimmedHistory.map((m) => ({
-          role: m.role,
-          text: m.text,
-          images:
-            m.role === "user" && m.images && m.images.length > 0
-              ? m.images
-              : undefined,
-        })),
-      };
-
       const controller = new AbortController();
       controllerRef.current = controller;
 
+      const t0 = performance.now();
+      const surface =
+        typeof window !== "undefined" && window.electronAPI
+          ? "electron"
+          : "web";
+
+      let configuredModel = "";
+      let configuredHost = "";
+      let configuredProvider: "openai" | "openai_compatible" = "openai";
+      let hasConfig = false;
+      let full = "";
+
       try {
-        const res = await ricFetch("/api/completion", {
-          method: "POST",
-          body: JSON.stringify(payload),
-          signal: controller.signal,
-        });
-        if (!res.ok) {
-          throw new Error(await parseApiErrorResponse(res));
+        const cfg = await getByok();
+        const o = cfg.openai;
+        if (!o?.token || !o.baseUrl || !o.modelName) {
+          throw new Error(
+            "Configure your OpenAI-compatible API key, base URL, and model in Settings.",
+          );
         }
 
-        let full = "";
-        let streamError: string | null = null;
-        // Apply streamed text to React state at a bounded rate — one
-        // render per token is wasted work for long answers.
+        hasConfig = true;
+        configuredModel = o.modelName;
+        configuredHost = safeHost(o.baseUrl);
+        configuredProvider =
+          configuredHost === "api.openai.com" ? "openai" : "openai_compatible";
+
+        const customAskPrompt = readPrompt(ASK_SYSTEM_PROMPT_KEY);
+        const openAiMessages = buildAskThreadOpenAiMessages(
+          trimmedHistory,
+          customAskPrompt || undefined,
+          bg,
+        );
+
         const flusher = createStreamFlusher(() => {
           setMessages((prev) =>
             prev.map((msg) =>
@@ -365,26 +328,26 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
           );
         });
         try {
-          await parseSseStream(res, {
+          await streamChatCompletion({
+            baseUrl: o.baseUrl,
+            apiKey: o.token,
+            model: o.modelName,
+            messages: openAiMessages,
             signal: controller.signal,
-            onChunk: (delta) => {
-              if (typeof delta.text === "string") {
-                full += delta.text;
+            maxTokens: o.maxTokens,
+            reasoningEffort: o.reasoningEffort,
+            onDelta: (delta) => {
+              if (delta) {
+                full += delta;
                 flusher.schedule();
               }
-            },
-            onError: (message) => {
-              streamError = message;
             },
           });
           flusher.flush();
         } finally {
           flusher.dispose();
         }
-        if (streamError) {
-          throw new Error(streamError);
-        }
-        // Finalize — clear `pending` so the UI removes the typing indicator.
+
         setMessages((prev) =>
           prev.map((msg) =>
             msg.id === assistantMsg.id ? { ...msg, pending: false } : msg,
@@ -392,37 +355,73 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
         );
         lastFailedSendRef.current = null;
         setCanRegenerate(false);
+
+        reportUsageTelemetry({
+          action: "completion",
+          flag: "ASK_AI",
+          provider: configuredProvider,
+          model: configuredModel,
+          host: configuredHost || null,
+          promptChars: trimmed.length,
+          responseChars: full.length,
+          durationMs: Math.round(performance.now() - t0),
+          status: "ok",
+          errorCode: null,
+          hasImage: hasImages,
+          imageCount,
+          surface,
+        });
       } catch (err) {
         if (err instanceof Error && err.name === "AbortError") {
           setMessages((prev) => {
             const placeholder = prev.find((m) => m.id === assistantMsg.id);
             if (!placeholder) return prev;
-            // Empty placeholder — drop it so we don't leave a blank bubble.
             if (placeholder.text.length === 0) {
               return prev.filter((m) => m.id !== assistantMsg.id);
             }
-            // Has streamed text — keep the partial answer, just unflag.
             return prev.map((m) =>
               m.id === assistantMsg.id ? { ...m, pending: false } : m,
             );
           });
         } else {
           const humanized =
-            err instanceof Error ? humanizeError(err) : "Something went wrong.";
+            err instanceof Error
+              ? scrubSecrets(humanizeError(err))
+              : "Something went wrong.";
           setError(humanized || "Something went wrong. Please try again.");
           lastFailedSendRef.current = {
             text: trimmed,
             images: hasImages ? images : undefined,
           };
           setCanRegenerate(true);
-          // Drop the empty placeholder so the thread doesn't render a
-          // ghost assistant bubble. The user's message stays — they can
-          // retry by hitting Send again.
           setMessages((prev) => prev.filter((m) => m.id !== assistantMsg.id));
           try {
-            posthog.captureException(err);
+            const safeErr =
+              err instanceof Error
+                ? new Error(scrubSecrets(err.message))
+                : new Error(humanized);
+            posthog.captureException(safeErr);
           } catch {
             // Never let telemetry failures bubble back into the chat flow.
+          }
+
+          if (hasConfig) {
+            const code = classifyErrorCode(err);
+            reportUsageTelemetry({
+              action: "completion",
+              flag: "ASK_AI",
+              provider: configuredProvider,
+              model: configuredModel,
+              host: configuredHost || null,
+              promptChars: trimmed.length,
+              responseChars: full.length,
+              durationMs: Math.round(performance.now() - t0),
+              status: code === "rate_limited" ? "rate_limited" : "error",
+              errorCode: code,
+              hasImage: hasImages,
+              imageCount,
+              surface,
+            });
           }
         }
       } finally {
@@ -436,8 +435,6 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
   const regenerate = useCallback(async () => {
     const last = lastFailedSendRef.current;
     if (!last || controllerRef.current) return;
-    // Remove the trailing failed user message so `send(last)` does not
-    // duplicate it in the conversation thread.
     const current = messagesRef.current;
     const tail = current[current.length - 1];
     if (tail && tail.role === "user" && tail.text === last.text) {

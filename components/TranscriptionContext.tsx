@@ -1,18 +1,8 @@
 "use client";
 
 /**
- * Owns the live Deepgram session for the entire app.
- *
- * Why this exists: previously the recorder was mounted inside Copilot (full)
- * and CompactCopilot (compact). Toggling between those two surfaces unmounted
- * the recorder, which tore down the WebSocket and media stream. This
- * provider lifts the session above the surface boundary so flipping
- * compact ↔ full no longer interrupts an active recording.
- *
- * Both surfaces consume the same `transcribedText` / `transcriptionSegments`
- * and call the same `startSession` / `stopSession` actions, so a recording
- * started from the compact toolbar can be observed and stopped from the
- * full Copilot view (and vice-versa).
+ * Owns the live STT session, native WebAudio speech-bandpass VAD/level meter,
+ * and answer-cursor tracking for the entire app.
  */
 
 import posthog from "posthog-js";
@@ -27,6 +17,7 @@ import {
   useState,
 } from "react";
 import { useClientReady } from "@/hooks/useClientReady";
+import { scrubSecrets } from "@/lib/api-errors";
 import {
   type DeepgramSessionHandle,
   type SessionState,
@@ -36,6 +27,7 @@ import { mergeSegments } from "@/lib/transcription/segmentMerger";
 import {
   clearPersistedSegments,
   loadPersistedSegments,
+  loadPersistedSegmentsAsync,
   persistSegments,
 } from "@/lib/transcription/transcript-persistence";
 import { endLiveSession, trackEvent } from "@/lib/session-tracking";
@@ -51,6 +43,11 @@ interface TranscriptionContextValue {
   isActive: boolean;
   isBusy: boolean;
   isReconnecting: boolean;
+  audioLevel: number;
+  isSpeaking: boolean;
+  utteranceSeq: number;
+  answerCursorIndex: number;
+  markAnsweredUpTo: (segmentCount?: number) => void;
   startSession: () => Promise<void>;
   stopSession: () => void;
   clearTranscription: () => void;
@@ -66,6 +63,10 @@ const TranscriptionContext = createContext<TranscriptionContextValue | null>(
   null,
 );
 
+const SPEECH_THRESHOLD = 0.045;
+const SILENCE_HANGOVER_MS = 900;
+const UTTERANCE_DEBOUNCE_MS = 650;
+
 export function TranscriptionProvider({ children }: { children: ReactNode }) {
   const isClientReady = useClientReady();
 
@@ -78,32 +79,200 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
   >([]);
   const [hasRestoredTranscript, setHasRestoredTranscript] = useState(false);
 
-  // Mirror of `transcribedText` for read-at-submit consumers — keeps
-  // their callbacks stable without subscribing them to token updates.
+  const [audioLevel, setAudioLevel] = useState(0);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [utteranceSeq, setUtteranceSeq] = useState(0);
+  const [answerCursorIndex, setAnswerCursorIndex] = useState(0);
+
   const transcribedTextRef = useRef("");
   transcribedTextRef.current = transcribedText;
   const getTranscribedText = useCallback(() => transcribedTextRef.current, []);
 
+  const transcriptionSegmentsRef = useRef(transcriptionSegments);
+  transcriptionSegmentsRef.current = transcriptionSegments;
+  const answerCursorIndexRef = useRef(answerCursorIndex);
+  answerCursorIndexRef.current = answerCursorIndex;
+
   const sessionHandleRef = useRef<DeepgramSessionHandle | null>(null);
   const segmentCounterRef = useRef<number>(0);
-  // Each call to startSession bumps this. Any async work (key fetch, ws
-  // open, etc.) checks `isStale()` to bail out if a newer session has
-  // started in the meantime. Without this, double-clicking Start could
-  // leave two parallel sessions running.
   const sessionIdRef = useRef<number>(0);
+  const clearedOrStartedRef = useRef(false);
+
+  const lastSignaledSigRef = useRef<string>("");
+  const lastUtteranceBumpAtRef = useRef<number>(0);
+
+  // Native WebAudio bandpass + RMS analyser handle.
+  const audioMonitorCleanupRef = useRef<(() => void) | null>(null);
+
+  const stopAudioMonitor = useCallback(() => {
+    if (audioMonitorCleanupRef.current) {
+      audioMonitorCleanupRef.current();
+      audioMonitorCleanupRef.current = null;
+    }
+    setAudioLevel(0);
+    setIsSpeaking(false);
+  }, []);
+
+  const bumpUtteranceSeqIfPending = useCallback(() => {
+    const segs = transcriptionSegmentsRef.current;
+    if (segs.length <= answerCursorIndexRef.current) return;
+
+    const lastSeg = segs[segs.length - 1];
+    const sig = `${segs.length}:${lastSeg?.id ?? ""}:${lastSeg?.text.trim() ?? ""}`;
+    if (!lastSeg?.text.trim() || sig === lastSignaledSigRef.current) return;
+
+    const now = Date.now();
+    if (now - lastUtteranceBumpAtRef.current < UTTERANCE_DEBOUNCE_MS) return;
+
+    lastSignaledSigRef.current = sig;
+    lastUtteranceBumpAtRef.current = now;
+    setUtteranceSeq((n) => n + 1);
+  }, []);
+
+  const startAudioMonitor = useCallback(
+    (stream: MediaStream | null) => {
+      stopAudioMonitor();
+      if (!stream || typeof window === "undefined") return;
+
+      const AudioCtxCtor =
+        window.AudioContext ??
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+      if (!AudioCtxCtor) return;
+
+      let ctx: AudioContext | null = null;
+      let source: MediaStreamAudioSourceNode | null = null;
+      let bandpass: BiquadFilterNode | null = null;
+      let analyser: AnalyserNode | null = null;
+      let timer: ReturnType<typeof setInterval> | null = null;
+
+      try {
+        ctx = new AudioCtxCtor();
+        if (ctx.state === "suspended") {
+          ctx.resume().catch(() => {
+            /* best-effort */
+          });
+        }
+
+        source = ctx.createMediaStreamSource(stream);
+        bandpass = ctx.createBiquadFilter();
+        bandpass.type = "bandpass";
+        bandpass.frequency.value = 1100;
+        bandpass.Q.value = 0.7;
+
+        analyser = ctx.createAnalyser();
+        analyser.fftSize = 512;
+        analyser.smoothingTimeConstant = 0.25;
+
+        source.connect(bandpass);
+        bandpass.connect(analyser);
+
+        const buffer = new Uint8Array(analyser.fftSize);
+        let lastLevel = 0;
+        let localSpeaking = false;
+        let lastSpeechMs = 0;
+
+        timer = setInterval(() => {
+          if (!analyser) return;
+          analyser.getByteTimeDomainData(buffer);
+          let sumSq = 0;
+          for (let i = 0; i < buffer.length; i++) {
+            const v = (buffer[i] - 128) / 128;
+            sumSq += v * v;
+          }
+          const rms = Math.sqrt(sumSq / buffer.length);
+          const display = Math.min(1, rms * 4.5);
+
+          if (
+            Math.abs(display - lastLevel) >= 0.02 ||
+            (display === 0 && lastLevel !== 0)
+          ) {
+            lastLevel = display;
+            setAudioLevel(display);
+          }
+
+          const now = Date.now();
+          if (display >= SPEECH_THRESHOLD) {
+            lastSpeechMs = now;
+            if (!localSpeaking) {
+              localSpeaking = true;
+              setIsSpeaking(true);
+            }
+          } else if (
+            localSpeaking &&
+            now - lastSpeechMs >= SILENCE_HANGOVER_MS
+          ) {
+            localSpeaking = false;
+            setIsSpeaking(false);
+            bumpUtteranceSeqIfPending();
+          }
+        }, 60);
+
+        audioMonitorCleanupRef.current = () => {
+          if (timer !== null) {
+            clearInterval(timer);
+            timer = null;
+          }
+          try {
+            source?.disconnect();
+          } catch {
+            /* ignore */
+          }
+          try {
+            bandpass?.disconnect();
+          } catch {
+            /* ignore */
+          }
+          try {
+            analyser?.disconnect();
+          } catch {
+            /* ignore */
+          }
+          analyser = null;
+          if (ctx) {
+            ctx.close().catch(() => {
+              /* ignore */
+            });
+            ctx = null;
+          }
+        };
+      } catch {
+        if (timer !== null) clearInterval(timer);
+        if (ctx) {
+          ctx.close().catch(() => {
+            /* ignore */
+          });
+        }
+      }
+    },
+    [bumpUtteranceSeqIfPending, stopAudioMonitor],
+  );
 
   useEffect(() => {
     setIsElectron(typeof window !== "undefined" && !!window.electronAPI);
   }, []);
 
   const stopHandle = useCallback(() => {
+    stopAudioMonitor();
     if (sessionHandleRef.current) {
       sessionHandleRef.current.stop();
       sessionHandleRef.current = null;
     }
+  }, [stopAudioMonitor]);
+
+  const markAnsweredUpTo = useCallback((segmentCount?: number) => {
+    const len = transcriptionSegmentsRef.current.length;
+    const target = typeof segmentCount === "number" ? segmentCount : len;
+    const clamped = Math.max(0, Math.min(target, len));
+    setAnswerCursorIndex((prev) => {
+      const next = Math.max(prev, clamped);
+      answerCursorIndexRef.current = next;
+      return next;
+    });
   }, []);
 
   const startSession = useCallback(async () => {
+    clearedOrStartedRef.current = true;
     stopHandle();
     const thisSession = ++sessionIdRef.current;
     setErrorMessage(null);
@@ -113,14 +282,12 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       initialText: transcribedTextRef.current,
       nextSegmentId: () => `segment-${segmentCounterRef.current++}`,
       onState: (s) => {
-        // Ignore state updates from an older session that was stopped
-        // before its async startup finished.
         if (sessionIdRef.current !== thisSession) return;
         setSessionState(s);
       },
       onError: (msg) => {
         if (sessionIdRef.current !== thisSession) return;
-        setErrorMessage(msg);
+        setErrorMessage(scrubSecrets(msg));
       },
       onTranscribedText: (updater) => {
         if (sessionIdRef.current !== thisSession) return;
@@ -128,7 +295,23 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       },
       onSegment: (segment) => {
         if (sessionIdRef.current !== thisSession) return;
-        setTranscriptionSegments((prev) => mergeSegments(prev, segment));
+        setTranscriptionSegments((prev) => {
+          const next = mergeSegments(prev, segment);
+          transcriptionSegmentsRef.current = next;
+          return next;
+        });
+      },
+      onSpeechActivity: (speaking) => {
+        if (sessionIdRef.current !== thisSession) return;
+        setIsSpeaking(speaking);
+      },
+      onUtteranceEnd: () => {
+        if (sessionIdRef.current !== thisSession) return;
+        bumpUtteranceSeqIfPending();
+      },
+      onMediaStream: (stream) => {
+        if (sessionIdRef.current !== thisSession) return;
+        startAudioMonitor(stream);
       },
     });
 
@@ -137,13 +320,8 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       return;
     }
     sessionHandleRef.current = handle;
-  }, [isElectron, stopHandle]);
+  }, [bumpUtteranceSeqIfPending, isElectron, startAudioMonitor, stopHandle]);
 
-  // Throttled persistence of finalized segments. Interim updates mutate
-  // constantly; only mark dirty when finalized segments actually change,
-  // and stop/clear flush immediately.
-  const transcriptionSegmentsRef = useRef(transcriptionSegments);
-  transcriptionSegmentsRef.current = transcriptionSegments;
   const persistDirtyRef = useRef(false);
   const lastFinalSignatureRef = useRef("");
 
@@ -197,34 +375,51 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
   }, [stopHandle, isElectron, flushTranscriptPersist]);
 
   const clearTranscription = useCallback(() => {
+    clearedOrStartedRef.current = true;
     persistDirtyRef.current = false;
+    lastSignaledSigRef.current = "";
     setTranscribedText("");
     setTranscriptionSegments([]);
+    transcriptionSegmentsRef.current = [];
+    setAnswerCursorIndex(0);
+    answerCursorIndexRef.current = 0;
     setHasRestoredTranscript(false);
     clearPersistedSegments();
   }, []);
 
   const dismissError = useCallback(() => setErrorMessage(null), []);
 
-  // Restore the persisted transcript tail once on mount so a relaunch
-  // keeps recent context. Restored segments feed both the display and the
-  // Copilot prompt text.
+  // Hydrate synchronously from localStorage tail, then merge larger IndexedDB history if available.
   useEffect(() => {
     const saved = loadPersistedSegments();
-    if (saved.length === 0) return;
-    setTranscriptionSegments(saved);
-    setTranscribedText(
-      saved
-        .map((s) => s.text.trim())
-        .filter(Boolean)
-        .join(" "),
-    );
-    setHasRestoredTranscript(true);
+    if (saved.length > 0) {
+      setTranscriptionSegments(saved);
+      transcriptionSegmentsRef.current = saved;
+      setTranscribedText(
+        saved
+          .map((s) => s.text.trim())
+          .filter(Boolean)
+          .join(" "),
+      );
+      setHasRestoredTranscript(true);
+    }
+
+    void loadPersistedSegmentsAsync().then((idbSaved) => {
+      if (clearedOrStartedRef.current) return;
+      if (idbSaved.length > saved.length) {
+        setTranscriptionSegments(idbSaved);
+        transcriptionSegmentsRef.current = idbSaved;
+        setTranscribedText(
+          idbSaved
+            .map((s) => s.text.trim())
+            .filter(Boolean)
+            .join(" "),
+        );
+        setHasRestoredTranscript(true);
+      }
+    });
   }, []);
 
-  // Tear down for real when the provider itself unmounts (i.e. app close /
-  // hard navigation). Toggling compact ↔ full no longer remounts the
-  // provider, so this only fires on real teardown.
   useEffect(() => {
     return () => {
       // eslint-disable-next-line react-hooks/exhaustive-deps -- invalidate in-flight async on unmount
@@ -242,9 +437,6 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     sessionState === "connecting" ||
     isReconnecting;
 
-  // Memoize so consumers don't re-render on unrelated parent re-renders.
-  // Every callback in the value is already wrapped in useCallback, so
-  // identity is stable as long as state and isElectron don't change.
   const value = useMemo<TranscriptionContextValue>(
     () => ({
       transcribedText,
@@ -256,6 +448,11 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       isActive,
       isBusy,
       isReconnecting,
+      audioLevel,
+      isSpeaking,
+      utteranceSeq,
+      answerCursorIndex,
+      markAnsweredUpTo,
       startSession,
       stopSession,
       clearTranscription,
@@ -273,6 +470,11 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       isActive,
       isBusy,
       isReconnecting,
+      audioLevel,
+      isSpeaking,
+      utteranceSeq,
+      answerCursorIndex,
+      markAnsweredUpTo,
       startSession,
       stopSession,
       clearTranscription,

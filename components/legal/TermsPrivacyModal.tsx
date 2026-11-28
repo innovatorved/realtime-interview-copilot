@@ -1,0 +1,224 @@
+"use client";
+
+import { Lock, Server, ShieldAlert, ShieldCheck } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Modal } from "@/components/ui/modal";
+
+export const CURRENT_TERMS_VERSION = "2026-11";
+
+const TERMS_ACCEPTED_VERSION_KEY = "ric.termsAcceptedVersion";
+const TERMS_TRACKED_VERSION_KEY = "ric.termsTrackedVersion";
+
+export function hasAcceptedCurrentTerms(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return (
+      window.localStorage.getItem(TERMS_ACCEPTED_VERSION_KEY) ===
+      CURRENT_TERMS_VERSION
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function acceptCurrentTerms(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      TERMS_ACCEPTED_VERSION_KEY,
+      CURRENT_TERMS_VERSION,
+    );
+  } catch {
+    /* localStorage unavailable */
+  }
+}
+
+export function hasTrackedCurrentTerms(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return (
+      window.localStorage.getItem(TERMS_TRACKED_VERSION_KEY) ===
+      CURRENT_TERMS_VERSION
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function markCurrentTermsTracked(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      TERMS_TRACKED_VERSION_KEY,
+      CURRENT_TERMS_VERSION,
+    );
+  } catch {
+    /* localStorage unavailable */
+  }
+}
+
+interface TermsPrivacyModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onAccept?: () => void;
+}
+
+export function TermsPrivacyModal({
+  isOpen,
+  onClose,
+  onAccept,
+}: TermsPrivacyModalProps) {
+  return (
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title="Terms of Service & Data Privacy"
+      className="max-w-xl"
+    >
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent/25 bg-accent-muted px-3 py-2 text-[11px] text-accent-text">
+          <span className="inline-flex items-center gap-1.5 font-medium">
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+            Client-Side BYOK Architecture
+          </span>
+          <span className="font-mono text-[10px] opacity-90">
+            Policy v{CURRENT_TERMS_VERSION}
+          </span>
+        </div>
+
+        <div className="max-h-[58vh] space-y-3.5 overflow-y-auto pr-1 custom-scrollbar">
+          <section className="rounded-lg border border-border-subtle bg-surface-elevated p-3.5 space-y-2">
+            <h3 className="flex items-center gap-1.5 text-xs font-semibold text-text-primary">
+              <Lock className="h-3.5 w-3.5 text-accent-text" />
+              What Stays 100% Local (Never Sent to Admin)
+            </h3>
+            <ul className="list-disc space-y-1 pl-4 text-[12px] leading-relaxed text-text-secondary">
+              <li>
+                <strong className="text-text-primary">Your API Keys:</strong>{" "}
+                OpenAI, OpenAI-compatible, and Deepgram keys are encrypted
+                locally with AES-256-GCM (
+                <code className="font-mono text-[11px]">byok.enc</code>) on
+                desktop (or browser{" "}
+                <code className="font-mono text-[11px]">localStorage</code> in
+                web mode). Keys never touch Admin or Worker servers.
+              </li>
+              <li>
+                <strong className="text-text-primary">Audio Streams:</strong>{" "}
+                System audio and microphone dictation stream directly from your
+                machine to your chosen STT provider (OpenAI or Deepgram).
+              </li>
+              <li>
+                <strong className="text-text-primary">
+                  Live Transcripts &amp; Screenshots:
+                </strong>{" "}
+                Real-time transcripts and captured screenshots stay on your
+                device and are sent only to your configured LLM endpoint when
+                you trigger a response.
+              </li>
+              <li>
+                <strong className="text-text-primary">
+                  AI Prompts &amp; Answers:
+                </strong>{" "}
+                Custom system prompts, chat threads, and generated answers stay
+                between your device and your configured model provider.
+              </li>
+            </ul>
+          </section>
+
+          <section className="rounded-lg border border-border-subtle bg-surface-elevated p-3.5 space-y-2">
+            <h3 className="flex items-center gap-1.5 text-xs font-semibold text-text-primary">
+              <Server className="h-3.5 w-3.5 text-info" />
+              What Platform Collects &amp; Admin Visibility
+            </h3>
+            <ul className="list-disc space-y-1 pl-4 text-[12px] leading-relaxed text-text-secondary">
+              <li>
+                <strong className="text-text-primary">
+                  Account &amp; Access Control:
+                </strong>{" "}
+                VedGupta SSO identity, email address, IP address, user-agent /
+                device info, account approval status, ban enforcement, and
+                session revocation.
+              </li>
+              <li>
+                <strong className="text-text-primary">
+                  Session &amp; Feature Telemetry:
+                </strong>{" "}
+                Live session start/stop timestamps, feature usage counts
+                (recording, screen capture, Ask AI, mode switch, terms
+                acceptance), and quota accounting.
+              </li>
+              <li>
+                <strong className="text-text-primary">
+                  Non-Secret Usage Metadata:
+                </strong>{" "}
+                Provider and model names used, API host name, prompt/response
+                character counts, audio seconds, latency, and sanitized error
+                codes (API keys are scrubbed and blocked).
+              </li>
+              <li>
+                <strong className="text-text-primary">
+                  App Diagnostics (PostHog):
+                </strong>{" "}
+                Pageviews, release version, and unhandled application errors
+                without API keys, audio, or transcript content.
+              </li>
+              <li>
+                <strong className="text-text-primary">
+                  Cloud-Saved Workspace Items:
+                </strong>{" "}
+                Notes you explicitly save and Interview Context (resume text,
+                job description, and interview notes) synced to your account.
+              </li>
+            </ul>
+          </section>
+
+          <section className="rounded-lg border border-border-subtle bg-surface-elevated p-3.5 space-y-2">
+            <h3 className="flex items-center gap-1.5 text-xs font-semibold text-text-primary">
+              <ShieldAlert className="h-3.5 w-3.5 text-warning" />
+              User Responsibilities
+            </h3>
+            <ul className="list-disc space-y-1 pl-4 text-[12px] leading-relaxed text-text-secondary">
+              <li>
+                You provide your own OpenAI, OpenAI-compatible, or Deepgram API
+                keys and are solely responsible for provider billing, rate
+                limits, and spend controls.
+              </li>
+              <li>
+                You must comply with your chosen AI and transcription
+                providers&apos; terms of service and acceptable use policies.
+              </li>
+              <li>
+                You are responsible for obtaining any legally required recording
+                or transcription consent from conversation participants and
+                complying with applicable laws and policies.
+              </li>
+            </ul>
+          </section>
+        </div>
+
+        <div className="flex items-center justify-end gap-2 border-t border-border-subtle pt-3">
+          {onAccept && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                onAccept();
+                onClose();
+              }}
+            >
+              Accept &amp; Continue
+            </Button>
+          )}
+          <Button
+            type="button"
+            size="sm"
+            variant={onAccept ? "outline" : "default"}
+            onClick={onClose}
+          >
+            {onAccept ? "Close" : "Done"}
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}

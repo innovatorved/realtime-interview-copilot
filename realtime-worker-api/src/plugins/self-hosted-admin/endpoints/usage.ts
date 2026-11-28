@@ -6,6 +6,7 @@ import { usageEvent, user } from "../../../db/schema";
 import {
   getSystemUsageSummary,
   getTopUsersByUsage,
+  getUsagePerModel,
   getUsageTimeseries,
   getUserUsageSummary,
 } from "../../../usage";
@@ -33,12 +34,16 @@ export function usageEndpoints(deps: AdminDeps) {
         const query = parseAdminQuery(url, usageSummaryQuerySchema, ["window"]);
         const { since, window: w } = resolveUsageWindow(query.window ?? null);
 
-        const summary = await getSystemUsageSummary(db, since);
+        const [summary, perModel] = await Promise.all([
+          getSystemUsageSummary(db, since),
+          getUsagePerModel(db, since),
+        ]);
         return ctx.json({
           window: w,
           since: since.toISOString(),
           totals: summary.totals,
           perAction: summary.perAction,
+          perModel,
         });
       },
     ),
@@ -76,7 +81,7 @@ export function usageEndpoints(deps: AdminDeps) {
         const windowMs = since ? Date.now() - since.getTime() : 30 * 86_400_000;
         const bucketSeconds = Math.max(60, Math.floor(windowMs / 1000 / 30));
 
-        const [[targetUser], summary, series] = await Promise.all([
+        const [[targetUser], summary, series, perModel] = await Promise.all([
           db
             .select({
               id: user.id,
@@ -89,6 +94,7 @@ export function usageEndpoints(deps: AdminDeps) {
             .where(eq(user.id, userId)),
           getUserUsageSummary(db, userId, since),
           getUsageTimeseries(opts.d1, since, bucketSeconds, userId),
+          getUsagePerModel(db, since, userId),
         ]);
         if (!targetUser) throw new APIError("NOT_FOUND", { message: "User not found" });
 
@@ -99,6 +105,7 @@ export function usageEndpoints(deps: AdminDeps) {
           user: targetUser,
           totals: summary.totals,
           perAction: summary.perAction,
+          perModel,
           timeseries: series,
         });
       },

@@ -10,14 +10,14 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260702.1",
-    "@types/node": "^26.6.5",
+    "@types/node": "^26.6.11",
     "drizzle-kit": "^0.31.11",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
-    "wrangler": "^4.152.0"
+    "wrangler": "^4.169.0"
   },
   "dependencies": {
-    "better-auth": "^1.7.12",
+    "better-auth": "^1.7.28",
     "drizzle-orm": "^0.45.4",
     "zod": "^4.6.7"
   }

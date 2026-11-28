@@ -2,8 +2,8 @@
  * Shared `Env` shape for every worker route + plugin.
  */
 export interface Env {
-  DEEPGRAM_API_KEY: string;
-  GOOGLE_GENERATIVE_AI_API_KEY: string;
+  DEEPGRAM_API_KEY?: string;
+  GOOGLE_GENERATIVE_AI_API_KEY?: string;
   GEMINI_MODEL?: string;
   BETTER_AUTH_SECRET: string;
   BETTER_AUTH_URL: string;

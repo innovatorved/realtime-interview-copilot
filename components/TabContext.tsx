@@ -2,15 +2,15 @@
 
 import {
   createContext,
+  type ReactNode,
   useCallback,
   useContext,
-  useState,
   useEffect,
   useMemo,
-  ReactNode,
+  useState,
 } from "react";
 
-export type TabType = "copilot" | "ask-ai" | "notes";
+export type TabType = "copilot" | "ask-ai" | "notes" | "settings";
 
 const COMPACT_MODE_STORAGE_KEY = "interview-copilot-compact-mode";
 
@@ -53,6 +53,22 @@ export function TabProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    const onSetTab = (e: Event) => {
+      const detail = (e as CustomEvent<TabType>).detail;
+      if (
+        detail === "copilot" ||
+        detail === "ask-ai" ||
+        detail === "notes" ||
+        detail === "settings"
+      ) {
+        setActiveTab(detail);
+      }
+    };
+    window.addEventListener("ric:set-tab", onSetTab);
+    return () => window.removeEventListener("ric:set-tab", onSetTab);
+  }, []);
+
+  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (compactMode) return;
       if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
@@ -61,6 +77,7 @@ export function TabProvider({ children }: { children: ReactNode }) {
         target &&
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
           target.isContentEditable)
       ) {
         return;
@@ -75,6 +92,9 @@ export function TabProvider({ children }: { children: ReactNode }) {
       } else if (e.code === "KeyN") {
         e.preventDefault();
         setActiveTab("notes");
+      } else if (e.code === "KeyS") {
+        e.preventDefault();
+        setActiveTab("settings");
       }
     };
 

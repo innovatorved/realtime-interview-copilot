@@ -1,7 +1,13 @@
-import { BookOpen, MessageSquare, Mic, type LucideIcon } from "lucide-react";
+import {
+  BookOpen,
+  type LucideIcon,
+  MessageSquare,
+  Mic,
+  Settings,
+} from "lucide-react";
 import type { TabType } from "@/components/TabContext";
 
-interface WorkspaceTab {
+export interface WorkspaceTab {
   id: TabType;
   label: string;
   icon: LucideIcon;
@@ -30,5 +36,12 @@ export const WORKSPACE_TABS: WorkspaceTab[] = [
     icon: BookOpen,
     shortcutKey: "N",
     description: "Saved answers and exports",
+  },
+  {
+    id: "settings",
+    label: "Settings",
+    icon: Settings,
+    shortcutKey: "S",
+    description: "API keys, STT, prompts & privacy",
   },
 ];

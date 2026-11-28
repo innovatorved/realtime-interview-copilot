@@ -11,6 +11,7 @@ import {
 } from "../../../db/schema";
 import adminCfg from "../../../config.json";
 import { DEFAULT_GEMINI_MODEL, isCustomActive, resolveProvider } from "../../../config-cache";
+import { getByokUsage30d } from "../../../usage";
 import type { AdminDeps } from "../types";
 
 export function dashboardEndpoints(deps: AdminDeps) {
@@ -47,6 +48,7 @@ export function dashboardEndpoints(deps: AdminDeps) {
         const now = new Date();
         const dayAgo = new Date(now.getTime() - 86_400_000);
         const weekAgo = new Date(now.getTime() - 7 * 86_400_000);
+        const thirtyDaysAgo = new Date(now.getTime() - 30 * 86_400_000);
 
         const [
           [{ totalUsers }],
@@ -58,6 +60,7 @@ export function dashboardEndpoints(deps: AdminDeps) {
           [{ totalAuditEvents }],
           [{ securityBlocks24h }],
           configRows,
+          byokUsage,
         ] = await Promise.all([
           db.select({ totalUsers: count() }).from(user),
           db.select({ newUsers24h: count() }).from(user).where(gte(user.createdAt, dayAgo)),
@@ -68,6 +71,10 @@ export function dashboardEndpoints(deps: AdminDeps) {
           db.select({ totalAuditEvents: count() }).from(auditEvent),
           db.select({ securityBlocks24h: count() }).from(securityEvent).where(gte(securityEvent.createdAt, dayAgo)),
           db.select().from(adminConfig),
+          getByokUsage30d(db, thirtyDaysAgo).catch(() => ({
+            sttSplit: { openai: 0, deepgram: 0 },
+            topModels: [],
+          })),
         ]);
 
         const cfgMap = new Map(configRows.map((r) => [r.key, r.value]));
@@ -80,6 +87,8 @@ export function dashboardEndpoints(deps: AdminDeps) {
 
         const runtime = {
           ...envRuntime,
+          keyMode: "byok_local" as const,
+          byokUsage,
           provider: resolveProvider(cfgMap),
           geminiModel: cfgMap.get("gemini_model") || envRuntime.geminiModel || DEFAULT_GEMINI_MODEL,
           geminiKeyConfigured: Boolean(cfgMap.get("gemini_key") || envRuntime.geminiKeyConfigured),
@@ -182,27 +191,12 @@ export function dashboardEndpoints(deps: AdminDeps) {
           };
         }
 
-        const configRows = await db
-          .select()
-          .from(adminConfig)
-          .catch(() => [] as { key: string; value: string }[]);
-        const cfgMap = new Map(configRows.map((r) => [r.key, r.value]));
-        const envRuntime = (opts.runtimeInfo?.() as Record<string, unknown>) ?? {};
-
-        checks.geminiKey = {
-          ok: Boolean(cfgMap.get("gemini_key") || envRuntime.geminiKeyConfigured),
-          latencyMs: 0,
-        };
-        checks.deepgramKey = {
-          ok: Boolean(cfgMap.get("deepgram_key") || envRuntime.deepgramKeyConfigured),
-          latencyMs: 0,
-        };
-
         const allOk = Object.values(checks).every((c) => c.ok);
 
         return ctx.json({
           status: allOk ? "healthy" : "degraded",
           timestamp: now.toISOString(),
+          keyMode: "byok_local" as const,
           checks,
         });
       },
