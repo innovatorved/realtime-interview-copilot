@@ -1,89 +1,73 @@
 # Realtime Interview Copilot
 
-Desktop app for live interview assistance. It captures system audio, transcribes speech in real time, and answers questions using text or screenshots — powered by your own local API keys (BYOK).
+Desktop app for live interview assistance. Captures system audio, transcribes speech in real time, and answers questions from live transcripts or screenshots using your own local API keys.
 
-## Direct Local Architecture
+## Privacy & Local Keys
 
-Every LLM and Speech-to-Text API call runs **directly from your machine** (executed in Electron's Node main process on desktop, with zero CORS issues) using your own locally stored keys encrypted with **AES-256-GCM** (`byok.enc`, protected via OS keychain `safeStorage` where supported).
+All AI and speech-to-text requests run directly from your computer to your chosen provider. Your API keys are encrypted locally on disk and never leave your machine to our servers.
 
-Your API keys, audio streams, live transcripts, screenshots, and prompts **never pass through the backend Worker or Admin servers**. The hosted Worker handles only VedGupta SSO sign-in, account license/approval verification, optional cloud-saved Notes & Interview Context, and metadata-only usage telemetry.
-
-## Configuration (Settings · `⌥S` / `Alt+S`)
-
-1. **LLM (OpenAI or OpenAI-Compatible):**
-   - **OpenAI:** Base URL `https://api.openai.com/v1` with presets for `gpt-4o-mini`, `gpt-4o`, `gpt-4.1-mini`, and `o4-mini`.
-   - **OpenAI-Compatible:** Any OpenAI-format Base URL and model name (remote APIs or local runtimes such as Ollama `http://localhost:11434/v1` and LM Studio).
-   - Click **Save LLM** → **Test LLM** to verify direct connectivity from your machine.
-2. **Speech-to-Text (STT):**
-   - **OpenAI / Compatible:** Uses OpenAI's Realtime WebSocket transcription API (`gpt-4o-mini-transcribe`, `gpt-4o-transcribe`, `whisper-1`) or `/audio/transcriptions` on custom hosts (with optional **Use same OpenAI API key & Base URL as LLM**).
-   - **Deepgram:** Real-time WebSocket streaming (`nova-3`, `nova-2`, or custom model).
-
-## Features
-
-- **Hands-Free VAD Auto-Answer** — Toggle **Auto** in Copilot or Compact HUD to detect when an interviewer finishes speaking (STT utterance boundaries + WebAudio speech level detection) and automatically answer the latest unanswered question, or click **Answer this** on any transcript line.
-- **3-Tier Rolling Conversation Memory** — Token-budgeted prompt assembly pins your context, compresses older history, retains recent Q&A turns (browseable with the `‹ Prev / Next ›` turn stepper and persisted locally in IndexedDB), and focuses on the latest unanswered question.
-- **Live System Audio & Mic Dictation** — Captures system output (no virtual audio driver required on macOS) and Ask AI push-to-talk dictation.
-- **Compact Mode** — Picture-in-picture overlay with click-through; toolbar stays interactive while empty space passes clicks to apps behind.
-- **Backdrop Slider & Stealth** — Title bar **− / +** controls window transparency; hidden from normal screen sharing (`contentProtection` + macOS sharing settings).
-- **In-App Updater** — Title bar download icon checks for releases (Homebrew and WinGet installs should use their package manager instead).
+The backend handles only sign-in, account approval, optional cloud notes/context, and anonymized usage counts.
 
 ## Install
 
-macOS:
+**macOS (Homebrew)**
 
 ```bash
 brew tap innovatorved/tap
 brew install --cask realtime-interview-copilot
 ```
 
-To update or reinstall an existing Homebrew install:
+Update or reinstall:
 
 ```bash
 brew update && brew upgrade --cask realtime-interview-copilot
-# or if an older copy is present:
-brew install --cask --force realtime-interview-copilot
 ```
 
-Windows (WinGet, one command — re-run to update):
+**Windows (WinGet)**
 
 ```powershell
 irm https://raw.githubusercontent.com/innovatorved/winget/main/install-realtime-interview-copilot.ps1 | iex
 ```
 
-To uninstall on Windows:
+Re-run the same command to update. Manual downloads are available on [GitHub Releases](https://github.com/innovatorved/realtime-interview-copilot/releases/latest).
 
-```powershell
-winget uninstall -e --id Innovatorved.RealtimeInterviewCopilot
-```
+## Quick Setup
 
-Windows builds are unsigned; SmartScreen may prompt on first launch (**More info → Run anyway**). Manual downloads are on [GitHub Releases](https://github.com/innovatorved/realtime-interview-copilot/releases/latest).
+Open Settings (⌥S on macOS or Alt+S on Windows) and configure:
 
-### Keyboard shortcuts
+- **LLM** — Choose OpenAI or OpenAI-Compatible (works with any OpenAI-format API or local runtime like Ollama or LM Studio), enter your key and model, then click Save and Test.
+- **Speech-to-Text** — Choose OpenAI / Compatible (reuses your LLM key if you want) or Deepgram (Nova-3 / Nova-2) for live streaming transcription.
 
-| Action                         | macOS                                          | Windows               |
-| ------------------------------ | ---------------------------------------------- | --------------------- |
-| Switch tab (full mode)         | ⌥C Copilot · ⌥A Ask AI · ⌥N Notes · ⌥S Settings | Alt+C / A / N / S     |
-| Generate Copilot answer        | ⌘Enter                                         | Ctrl+Enter            |
-| Summarize transcript           | ⌘⇧Enter                                        | Ctrl+Shift+Enter      |
-| Toggle Ask drawer (compact)    | ⌥A                                             | Alt+A                 |
-| New Ask chat                   | ⌘⇧N                                            | Ctrl+Shift+N          |
-| Push-to-talk mic (empty input) | Space (hold)                                   | Space (hold)          |
-| Attach screenshot              | ⌘⇧1 (global)                                   | Ctrl+Shift+1 (global) |
-| Cancel mic / close drawer      | Esc                                            | Esc                   |
+### Trying for Free (Groq + Deepgram)
 
-On first launch, macOS may prompt for **Screen Recording** (system audio) and **Microphone** (Ask AI dictation). In compact mode, a small **Screen access** chip opens System Settings without blocking the overlay.
+Because OpenAI-Compatible mode supports any standard endpoint, you can try the app for free:
 
-## Using Free or Third-Party OpenAI-Compatible APIs (e.g., Groq, OpenRouter, Ollama)
+1. Create a free API key at [console.groq.com/keys](https://console.groq.com/keys).
+2. In Settings under LLM → OpenAI-Compatible, set Base URL to https://api.groq.com/openai/v1 and Model to llama-3.3-70b-versatile (or meta-llama/llama-4-scout-17b-16e-instruct if you use screenshots).
+3. For speech-to-text, claim Deepgram's free credit at [console.deepgram.com](https://console.deepgram.com) and select Deepgram (Nova-3) — or reuse your Groq key under OpenAI / Compatible with custom model whisper-large-v3-turbo.
 
-Because the **OpenAI-Compatible** mode works with any standard OpenAI endpoint, you can plug in free-tier or local providers without modifying code:
+## Key Features
 
-- **Groq (Free Tier):**
-  1. Create a key at [console.groq.com/keys](https://console.groq.com/keys).
-  2. Under **LLM → OpenAI-Compatible**, set Base URL to `https://api.groq.com/openai/v1` and Model to `llama-3.3-70b-versatile` (or `meta-llama/llama-4-scout-17b-16e-instruct` if you use screenshot capture `⌘⇧1` / `Ctrl+Shift+1`).
-  3. For live Speech-to-Text, pair it with **Deepgram** (`console.deepgram.com` free credit, `nova-3`) for fastest real-time streaming — or under **OpenAI / Compatible**, keep **Use same OpenAI API key & Base URL as LLM** checked and pick **Custom…** → `whisper-large-v3-turbo`.
-- **OpenRouter / Together / Local Ollama:** Set Base URL to `https://openrouter.ai/api/v1`, `https://api.together.xyz/v1`, or `http://localhost:11434/v1` with any supported model name.
+- **Hands-Free Auto-Answer** — Toggle Auto in Copilot or Compact mode to detect when the interviewer finishes speaking and answer the latest question automatically, or click Answer this on any transcript line.
+- **Smart Conversation Memory** — Keeps your resume/notes pinned, summarizes older history automatically, lets you browse past answers with Prev / Next, and focuses on the latest unanswered question.
+- **System Audio & Push-to-Talk** — Captures system audio directly (no virtual audio driver needed on macOS) plus Spacebar dictation in Ask AI.
+- **Compact Overlay** — Picture-in-picture floating bar with click-through empty space, transparency controls, and screen-share hiding.
+
+## Shortcuts
+
+| Action | macOS | Windows |
+| --- | --- | --- |
+| Switch tabs | ⌥C · ⌥A · ⌥N · ⌥S | Alt+C · A · N · S |
+| Generate answer | ⌘Enter | Ctrl+Enter |
+| Summarize | ⌘⇧Enter | Ctrl+Shift+Enter |
+| Attach screenshot | ⌘⇧1 (global) | Ctrl+Shift+1 (global) |
+| Push-to-talk mic | Space (hold) | Space (hold) |
+| Toggle Ask drawer (compact) | ⌥A | Alt+A |
+| Cancel / close | Esc | Esc |
 
 ## Development
+
+Requires Node 22+ and Bun 1.3+.
 
 ```bash
 git clone https://github.com/innovatorved/realtime-interview-copilot.git
@@ -92,21 +76,17 @@ bun install
 bun run electron:dev
 ```
 
-Build installers with:
+Build installers:
 
 ```bash
 bun run electron:build
 ```
 
-## Requirements
-
-Node 22+ and Bun 1.3+
-
 ## Links
 
 - [Releases](https://github.com/innovatorved/realtime-interview-copilot/releases/latest)
 - [Contributing](./CONTRIBUTING.md)
-- [License](./LICENSE)
 - [Terms of Service](./TERMS.md)
 - [Privacy Policy](./PRIVACY.md)
+- [License](./LICENSE)
 - [Issues](https://github.com/innovatorved/realtime-interview-copilot/issues)
