@@ -26,6 +26,7 @@ import { MAX_IMAGES } from "@/lib/constant";
 import {
   detectInterviewQuestion,
   extractFocusQuestion,
+  isSameInterviewQuestion,
 } from "@/lib/interview-memory";
 import { buildContextBlock, hasAttachedContext } from "@/lib/prompt-context";
 import { sessionDisplayName } from "@/lib/session-display";
@@ -209,6 +210,14 @@ export function CompactCopilot({
       answerCursorIndex,
     );
     if (!question || !detectInterviewQuestion(question)) return;
+    const lastTurn = turns[turns.length - 1];
+    if (
+      lastTurn &&
+      Date.now() - lastTurn.createdAt < 15_000 &&
+      isSameInterviewQuestion(lastTurn.question, question)
+    ) {
+      return;
+    }
     setAskMode(false);
     void submitQuestion(question, FLAGS.COPILOT);
   }, [
@@ -220,6 +229,7 @@ export function CompactCopilot({
     isLoading,
     submitQuestion,
     transcriptionSegments,
+    turns,
     utteranceSeq,
   ]);
 

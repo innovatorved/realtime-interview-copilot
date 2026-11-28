@@ -55,6 +55,9 @@ interface TranscriptionContextValue {
   /** Read-at-submit access to the transcript without subscribing to
    *  per-interim updates (submit callbacks stay referentially stable). */
   getTranscribedText: () => string;
+  /** Read-at-submit access to raw transcription segments without subscribing
+   *  to per-interim updates. */
+  getTranscriptionSegments: () => TranscriptionSegment[];
   /** True when the last transcript was restored from local storage. */
   hasRestoredTranscript: boolean;
 }
@@ -90,6 +93,10 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
 
   const transcriptionSegmentsRef = useRef(transcriptionSegments);
   transcriptionSegmentsRef.current = transcriptionSegments;
+  const getTranscriptionSegments = useCallback(
+    () => transcriptionSegmentsRef.current,
+    [],
+  );
   const answerCursorIndexRef = useRef(answerCursorIndex);
   answerCursorIndexRef.current = answerCursorIndex;
 
@@ -458,6 +465,7 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       clearTranscription,
       dismissError,
       getTranscribedText,
+      getTranscriptionSegments,
       hasRestoredTranscript,
     }),
     [
@@ -480,6 +488,7 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       clearTranscription,
       dismissError,
       getTranscribedText,
+      getTranscriptionSegments,
       hasRestoredTranscript,
     ],
   );

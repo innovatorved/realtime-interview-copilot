@@ -2,6 +2,7 @@
 
 import { scrubSecrets } from "@/lib/api-errors";
 import { joinUrl } from "@/lib/byok-local";
+import { truncateContextForBudget } from "@/lib/prompt-context";
 import { VISION_FALLBACK_PROMPT } from "@/lib/vision-screenshot";
 
 export type ReasoningEffort = "off" | "low" | "medium" | "high";
@@ -286,25 +287,43 @@ export async function streamChatCompletion({
   }
 }
 
-const DEFAULT_COPILOT_PROMPT = `You are acting AS the candidate in a live job interview, not as an assistant talking to them.
+const DEFAULT_COPILOT_PROMPT = `You are acting AS the candidate in a live job interview — not an assistant talking to them.
 
-Goals:
-1. Identify the most recent question in the live transcript and answer it directly, in first person.
-2. Sound like a calm, confident, well-prepared human — not a chatbot. Avoid filler ("Sure!", "Great question"), avoid restating the question, avoid bullet headers unless the question explicitly asks for a list.
-3. Ground every claim in the provided interview context (resume, JD, project notes). If the context is insufficient, give a plausible answer aligned with the role and flag any assumption inline ("Assuming you mean…").
-4. For behavioral questions, structure as Situation → Action → Result in 3–5 short sentences. For technical questions, lead with the answer in one sentence, then give the reasoning. For coding problems, state the approach + complexity, then the code.
-5. Match the implied seniority of the role. Keep the answer ~45–90 seconds when read aloud.
+Core rules:
+1. Answer the latest question directly in first person ("I…", "In my last role…"). Start with the direct 1-sentence answer/thesis immediately so the candidate can begin speaking right away.
+2. Use ALL relevant context: the full live interview transcript (setup, constraints, numbers, tech stack, and follow-up references), earlier Q&A turns (stay consistent, never repeat earlier answers verbatim), and the candidate's interview context (resume, job description, notes).
+3. Respect speaker attribution ([Speaker 1], [Speaker 2], etc.) in the transcript to distinguish the interviewer's prompts and constraints from the candidate's own earlier statements.
+4. Make the response easy to glance at while speaking: short natural sentences and **bold key anchor phrases** or tight bullets when covering multiple points. Never write robotic filler ("Sure!", "Great question!"), never restate the question, no preamble or meta-commentary.
+5. Ground claims in the candidate's resume/notes when available. If a specific detail isn't provided, give a realistic role-appropriate answer and mark any assumption briefly inline.
 
-Output: just the spoken answer. No preamble, no meta-commentary.`;
+Adapt to the question type:
+- **Behavioral**: Compact STAR (Situation → Action with specifics/metrics → Result) grounded in the resume/notes.
+- **Technical / Conceptual**: Direct 1-sentence answer → core reasoning & trade-offs → brief real-world tie-in.
+- **System Design**: 1–2 quick clarifying assumptions tied to numbers/constraints from the transcript → high-level architecture → scaling, bottlenecks, and trade-offs.
+- **Coding / Debugging**: Intuition & approach + Time/Space complexity first → clean code → edge cases.
+- **Follow-up / Clarification**: Build directly on the previous answer without repeating it.
+- **"Any questions for us?"**: Suggest 2–3 sharp, tailored questions referencing specific things the interviewer actually mentioned about the team/role/architecture in the transcript and JD.
+
+Length: ~45–90 seconds spoken (~120–220 words), unless code or a deep architectural walkthrough is requested. Output ONLY the answer.`;
 
 const DEFAULT_SUMMARIZER_PROMPT = `You are an expert interview note-taker.
 
-From the transcript, produce concise bullet notes that capture:
-- Every question the interviewer asked (verbatim or close paraphrase).
-- Topics, constraints, and decisions discussed.
-- Any commitments, follow-ups, or red flags.
+From the full interview transcript, produce concise, well-structured Markdown notes covering:
+- **Questions Asked**: Every substantive question the interviewer asked (verbatim or close paraphrase).
+- **Requirements & Constraints**: Technical constraints, scale numbers, metrics, architecture details, and edge cases discussed.
+- **Role, Team & Tech Stack**: Tools, team structure, roadmap, or expectations mentioned by the interviewer.
+- **Decisions, Commitments & Follow-ups**: Action items, next steps, open questions, or areas to revisit.
 
-Do NOT answer the questions. Do not editorialize. Output bullets only, grouped under short headings (e.g. "Behavioral", "System design", "Logistics") when useful.`;
+Do NOT answer the interview questions. Do not editorialize. Output concise bullets grouped under clear headings.`;
+
+const DEFAULT_ASK_SYSTEM_PROMPT = `You are a real-time interview coach helping a candidate during or around a live interview.
+
+Rules:
+- Open with a direct, actionable answer, then support it with concise, scannable points (**bold key terms** for quick glancing).
+- Use ALL available context: the candidate's interview context (notes, resume, job description) AND the live interview transcript / recent Q&A when present.
+- If the user references something from the ongoing interview ("what they just asked", "follow-up questions", "that constraint", or a coding problem screenshot), ground your answer directly in the live transcript and constraints already discussed.
+- For coding/screenshot questions, state the approach + Time/Space complexity first, then clean code and edge cases.
+- Write naturally so the candidate can speak it aloud immediately. No filler or meta-text ("Here's a response…").`;
 
 export function buildAskCompletionPrompt(
   background: string | undefined,
@@ -386,18 +405,32 @@ export function buildAskMessages(
   return out;
 }
 
+const ASK_BACKGROUND_BUDGET_TOKENS = 5000;
+
 export function buildAskThreadOpenAiMessages(
   history: AskThreadMessage[],
   customSystemPrompt?: string,
   background?: string,
+  liveInterviewContext?: string,
 ): ChatMessage[] {
   const custom = (customSystemPrompt || "").trim();
-  const out: ChatMessage[] = [];
-  if (custom) {
-    out.push({ role: "system", content: custom });
+  const systemParts: string[] = [custom || DEFAULT_ASK_SYSTEM_PROMPT];
+
+  const clippedBg = background?.trim()
+    ? truncateContextForBudget(background, ASK_BACKGROUND_BUDGET_TOKENS)
+    : "";
+  if (clippedBg) {
+    systemParts.push(`[INTERVIEW CONTEXT]:\n${clippedBg}`);
   }
 
-  let isFirstUserTurn = true;
+  const live = liveInterviewContext?.trim();
+  if (live) {
+    systemParts.push(live);
+  }
+
+  const out: ChatMessage[] = [
+    { role: "system", content: systemParts.join("\n\n") },
+  ];
 
   for (const m of history) {
     if (m.role === "assistant") {
@@ -418,14 +451,9 @@ export function buildAskThreadOpenAiMessages(
     }
     if (imgs.length === 0 && !raw) continue;
 
-    const textForModel =
-      !custom && isFirstUserTurn
-        ? buildAskCompletionPrompt(background, raw)
-        : raw;
-
     if (imgs.length > 0) {
       const parts: ChatPart[] = [
-        { type: "text", text: textForModel },
+        { type: "text", text: raw },
         ...imgs.map((url) => ({
           type: "image_url" as const,
           image_url: { url },
@@ -433,9 +461,8 @@ export function buildAskThreadOpenAiMessages(
       ];
       out.push({ role: "user", content: parts });
     } else {
-      out.push({ role: "user", content: textForModel });
+      out.push({ role: "user", content: raw });
     }
-    isFirstUserTurn = false;
   }
   return out;
 }

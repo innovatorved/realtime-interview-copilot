@@ -17,6 +17,7 @@ import { authClient } from "@/lib/auth-client";
 import {
   detectInterviewQuestion,
   extractFocusQuestion,
+  isSameInterviewQuestion,
 } from "@/lib/interview-memory";
 import { buildContextBlock } from "@/lib/prompt-context";
 import { trackEvent } from "@/lib/session-tracking";
@@ -116,6 +117,14 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
       answerCursorIndex,
     );
     if (!question || !detectInterviewQuestion(question)) return;
+    const lastTurn = turns[turns.length - 1];
+    if (
+      lastTurn &&
+      Date.now() - lastTurn.createdAt < 15_000 &&
+      isSameInterviewQuestion(lastTurn.question, question)
+    ) {
+      return;
+    }
     void submitQuestion(question);
   }, [
     answerCursorIndex,
@@ -126,6 +135,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     isLoading,
     submitQuestion,
     transcriptionSegments,
+    turns,
     utteranceSeq,
   ]);
 

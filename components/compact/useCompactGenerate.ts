@@ -16,13 +16,13 @@ import {
 import { getByok } from "@/lib/byok-local";
 import {
   buildSmartCopilotMessages,
+  COMPACT_CONTEXT_TOKENS,
+  countFinalizedPrefix,
   extractFocusQuestion,
+  isContextLengthError,
 } from "@/lib/interview-memory";
 import { streamChatCompletion } from "@/lib/openai-stream";
-import {
-  COPILOT_SYSTEM_PROMPT_KEY,
-  readPrompt,
-} from "@/lib/prompt-storage";
+import { COPILOT_SYSTEM_PROMPT_KEY, readPrompt } from "@/lib/prompt-storage";
 import { reportUsageTelemetry } from "@/lib/session-tracking";
 import { createStreamFlusher } from "@/lib/stream-flush";
 import { FLAGS } from "@/lib/types";
@@ -171,24 +171,26 @@ export function useCompactGenerate({
           configuredHost === "api.openai.com" ? "openai" : "openai_compatible";
 
         const custom = readPrompt(COPILOT_SYSTEM_PROMPT_KEY) || undefined;
-        const messages = buildSmartCopilotMessages({
-          systemPrompt: custom,
-          personaPrompt: bg,
-          segments: segmentsSnapshot,
-          turns: turnsRef.current,
-          answerCursorIndex: cursorSnapshot,
-          explicitQuestion: focusQuestion,
-          flag: flag === FLAGS.SUMMARIZER ? "summarizer" : "copilot",
-        });
+        const buildMessages = (maxContextTokens?: number) =>
+          buildSmartCopilotMessages({
+            systemPrompt: custom,
+            personaPrompt: bg,
+            segments: segmentsSnapshot,
+            turns: turnsRef.current,
+            answerCursorIndex: cursorSnapshot,
+            explicitQuestion: focusQuestion,
+            maxContextTokens,
+            flag: flag === FLAGS.SUMMARIZER ? "summarizer" : "copilot",
+          });
 
         const flusher = createStreamFlusher(() => setCompletion(acc));
-        try {
-          await streamChatCompletion({
+        const runStream = (messages: ReturnType<typeof buildMessages>) =>
+          streamChatCompletion({
             baseUrl: o.baseUrl,
             apiKey: o.token,
             model: o.modelName,
             messages,
-            signal: controllerRef.current.signal,
+            signal: controllerRef.current?.signal,
             maxTokens: o.maxTokens,
             reasoningEffort: o.reasoningEffort,
             onDelta: (text) => {
@@ -196,18 +198,29 @@ export function useCompactGenerate({
               flusher.schedule();
             },
           });
+
+        try {
+          try {
+            await runStream(buildMessages());
+          } catch (streamErr) {
+            if (acc.length === 0 && isContextLengthError(streamErr)) {
+              await runStream(buildMessages(COMPACT_CONTEXT_TOKENS));
+            } else {
+              throw streamErr;
+            }
+          }
           flusher.flush();
         } finally {
           flusher.dispose();
         }
 
-        if (acc.trim()) {
+        if (acc.trim() && flag === FLAGS.COPILOT) {
           const latestFocus = extractFocusQuestion(
             segmentsSnapshot,
             cursorSnapshot,
           );
           if (!explicitQuestion || focusQuestion === latestFocus) {
-            markAnsweredUpTo(segmentsSnapshot.length);
+            markAnsweredUpTo(countFinalizedPrefix(segmentsSnapshot));
           }
           pushCompletedTurn({
             id: makeTurnId(),

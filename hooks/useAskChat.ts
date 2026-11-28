@@ -1,17 +1,19 @@
 "use client";
 
 import posthog from "posthog-js";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   classifyErrorCode,
   humanizeError,
   scrubSecrets,
 } from "@/lib/api-errors";
 import { getByok } from "@/lib/byok-local";
+import { isContextLengthError } from "@/lib/interview-memory";
 import {
   buildAskThreadOpenAiMessages,
   streamChatCompletion,
 } from "@/lib/openai-stream";
+import { truncateContextForBudget } from "@/lib/prompt-context";
 import { ASK_SYSTEM_PROMPT_KEY, readPrompt } from "@/lib/prompt-storage";
 import { reportUsageTelemetry } from "@/lib/session-tracking";
 import { createStreamFlusher } from "@/lib/stream-flush";
@@ -43,10 +45,16 @@ interface UseAskChatOptions {
    */
   storageKey?: string;
   /**
-   * Background / system context. Folded into the first user turn
-   * when no custom Ask system prompt is configured.
+   * Background / system context (notes, resume, JD). Always injected in the
+   * system message so it persists across long threads and custom prompts.
    */
   background?: string;
+  /**
+   * Read-at-send accessor for live interview transcript + recent Q&A turns.
+   * Evaluated only when sending a message so interim STT updates never
+   * trigger chat re-renders.
+   */
+  getLiveContext?: (maxTokens?: number) => string;
   /**
    * Cap on the number of messages sent in the request payload. Older
    * entries are dropped pair-wise (always starting from a user message).
@@ -151,7 +159,12 @@ function capThread(history: ChatMessage[]): ChatMessage[] {
 }
 
 export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
-  const { storageKey, background = "", sendCap = DEFAULT_SEND_CAP } = options;
+  const {
+    storageKey,
+    background = "",
+    getLiveContext,
+    sendCap = DEFAULT_SEND_CAP,
+  } = options;
 
   const [messages, setMessages] = useState<ChatMessage[]>(() =>
     loadFromSession(storageKey),
@@ -166,8 +179,8 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
   );
   const messagesRef = useRef<ChatMessage[]>(messages);
   messagesRef.current = messages;
-  const optsRef = useRef({ background, sendCap, storageKey });
-  optsRef.current = { background, sendCap, storageKey };
+  const optsRef = useRef({ background, getLiveContext, sendCap, storageKey });
+  optsRef.current = { background, getLiveContext, sendCap, storageKey };
 
   const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -257,7 +270,11 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
       const hasImages = imageCount > 0;
       if (!trimmed && !hasImages) return;
 
-      const { background: bg, sendCap: cap } = optsRef.current;
+      const {
+        background: bg,
+        getLiveContext: readLiveContext,
+        sendCap: cap,
+      } = optsRef.current;
 
       const now = Date.now();
       const userMsg: ChatMessage = {
@@ -314,11 +331,20 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
           configuredHost === "api.openai.com" ? "openai" : "openai_compatible";
 
         const customAskPrompt = readPrompt(ASK_SYSTEM_PROMPT_KEY);
-        const openAiMessages = buildAskThreadOpenAiMessages(
-          trimmedHistory,
-          customAskPrompt || undefined,
-          bg,
-        );
+        const buildMessages = (compact: boolean) => {
+          const hist = compact
+            ? trimForServer(trimmedHistory, Math.min(cap, 6))
+            : trimmedHistory;
+          const effectiveBg = compact ? truncateContextForBudget(bg, 1500) : bg;
+          const liveContext =
+            readLiveContext?.(compact ? 1500 : undefined) || undefined;
+          return buildAskThreadOpenAiMessages(
+            hist,
+            customAskPrompt || undefined,
+            effectiveBg,
+            liveContext,
+          );
+        };
 
         const flusher = createStreamFlusher(() => {
           setMessages((prev) =>
@@ -327,8 +353,8 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
             ),
           );
         });
-        try {
-          await streamChatCompletion({
+        const runStream = (openAiMessages: ReturnType<typeof buildMessages>) =>
+          streamChatCompletion({
             baseUrl: o.baseUrl,
             apiKey: o.token,
             model: o.modelName,
@@ -343,6 +369,17 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
               }
             },
           });
+
+        try {
+          try {
+            await runStream(buildMessages(false));
+          } catch (streamErr) {
+            if (full.length === 0 && isContextLengthError(streamErr)) {
+              await runStream(buildMessages(true));
+            } else {
+              throw streamErr;
+            }
+          }
           flusher.flush();
         } finally {
           flusher.dispose();
@@ -445,16 +482,29 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
     await send(last);
   }, [send]);
 
-  return {
-    messages,
-    isLoading,
-    isStreaming: isLoading,
-    error,
-    send,
-    abort,
-    reset,
-    clearError,
-    regenerate,
-    canRegenerate,
-  };
+  return useMemo<UseAskChatHandle>(
+    () => ({
+      messages,
+      isLoading,
+      isStreaming: isLoading,
+      error,
+      send,
+      abort,
+      reset,
+      clearError,
+      regenerate,
+      canRegenerate,
+    }),
+    [
+      messages,
+      isLoading,
+      error,
+      send,
+      abort,
+      reset,
+      clearError,
+      regenerate,
+      canRegenerate,
+    ],
+  );
 }
