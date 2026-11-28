@@ -321,9 +321,14 @@ export async function getUsagePerModel(
 ): Promise<
   Array<{ action: string; model: string | null; events: number; errors: number }>
 > {
+  const baseConditions = [
+    gte(usageEvent.createdAt, since),
+    isNotNull(usageEvent.model),
+    ne(usageEvent.model, ""),
+  ];
   const where = userId
-    ? and(eq(usageEvent.userId, userId), gte(usageEvent.createdAt, since))
-    : gte(usageEvent.createdAt, since);
+    ? and(eq(usageEvent.userId, userId), ...baseConditions)
+    : and(...baseConditions);
 
   const rows = await db
     .select({
