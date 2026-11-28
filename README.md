@@ -35,16 +35,10 @@ Re-run the same command to update. Manual downloads are available on [GitHub Rel
 
 Open Settings (⌥S on macOS or Alt+S on Windows) and configure:
 
-- **LLM** — Choose OpenAI or OpenAI-Compatible (works with any OpenAI-format API or local runtime like Ollama or LM Studio), enter your key and model, then click Save and Test.
-- **Speech-to-Text** — Choose OpenAI / Compatible (reuses your LLM key if you want) or Deepgram (Nova-3 / Nova-2) for live streaming transcription.
+- **LLM** — Choose OpenAI or OpenAI-Compatible (works with any OpenAI-format API or local runtime), enter your key and model, then click Save and Test.
+- **Speech-to-Text** — Choose OpenAI / Compatible (reuses your LLM key if you want) or Deepgram for live streaming transcription.
 
-### Trying for Free (Groq + Deepgram)
-
-Because OpenAI-Compatible mode supports any standard endpoint, you can try the app for free:
-
-1. Create a free API key at [console.groq.com/keys](https://console.groq.com/keys).
-2. In Settings under LLM → OpenAI-Compatible, set Base URL to https://api.groq.com/openai/v1 and Model to llama-3.3-70b-versatile (or meta-llama/llama-4-scout-17b-16e-instruct if you use screenshots).
-3. For speech-to-text, claim Deepgram's free credit at [console.deepgram.com](https://console.deepgram.com) and select Deepgram (Nova-3) — or reuse your Groq key under OpenAI / Compatible with custom model whisper-large-v3-turbo.
+See the [Provider Setup Guide](./docs/providers.md) for OpenAI-compatible examples and free-tier options.
 
 ## Key Features
 
