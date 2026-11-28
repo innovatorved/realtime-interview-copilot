@@ -43,6 +43,14 @@ export const OutputCard = memo(function OutputCard({
   onNextTurn,
 }: OutputCardProps) {
   const [copied, setCopied] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  const handleSaveClick = useCallback(() => {
+    if (!completion.trim()) return;
+    onSave();
+    setSaved(true);
+    setTimeout(() => setSaved(false), 1800);
+  }, [completion, onSave]);
 
   const handleCopy = useCallback(async () => {
     if (!completion.trim() || typeof navigator === "undefined") return;
@@ -161,10 +169,14 @@ export const OutputCard = memo(function OutputCard({
             size="sm"
             disabled={!completion.trim()}
             className="h-8 shrink-0 gap-1.5 text-[11px]"
-            onClick={onSave}
+            onClick={handleSaveClick}
           >
-            <BookmarkPlus className="h-3.5 w-3.5 shrink-0" />
-            Save note
+            {saved ? (
+              <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+            ) : (
+              <BookmarkPlus className="h-3.5 w-3.5 shrink-0" />
+            )}
+            {saved ? "Saved" : "Save note"}
           </Button>
         </div>
       </div>

@@ -7,6 +7,7 @@
 import {
   BookmarkPlus,
   Camera,
+  Check,
   ChevronDown,
   ChevronUp,
   Eraser,
@@ -14,11 +15,12 @@ import {
   Maximize2,
   MessageSquare,
   Mic,
+  RotateCcw,
   Settings2,
-  X,
   Zap,
 } from "lucide-react";
 import dynamic from "next/dynamic";
+import { useCallback, useState } from "react";
 import { LogoMark } from "@/components/brand/v-logo";
 import { overlayTextShadow } from "@/components/compact/compactTextStyles";
 import { Button } from "@/components/ui/button";
@@ -104,6 +106,14 @@ export function CompactToolbar({
   onClearAll,
   onExitCompact,
 }: CompactToolbarProps) {
+  const [saved, setSaved] = useState(false);
+  const handleSaveClick = useCallback(() => {
+    if (!completion.trim()) return;
+    onSave();
+    setSaved(true);
+    setTimeout(() => setSaved(false), 1800);
+  }, [completion, onSave]);
+
   return (
     <div
       data-clickable
@@ -353,12 +363,16 @@ export function CompactToolbar({
         type="button"
         variant="ghost"
         size="sm"
-        onClick={onSave}
+        onClick={handleSaveClick}
         disabled={!completion.trim()}
-        title="Save answer to notes"
+        title={saved ? "Saved to notes" : "Save answer to notes"}
         className="h-7 w-7 rounded-md p-0 text-text-tertiary hover:bg-accent-muted hover:text-accent-text disabled:opacity-30"
       >
-        <BookmarkPlus className="w-3.5 h-3.5" />
+        {saved ? (
+          <Check className="w-3.5 h-3.5 text-emerald-400" />
+        ) : (
+          <BookmarkPlus className="w-3.5 h-3.5" />
+        )}
       </Button>
 
       <Button
@@ -439,10 +453,12 @@ export function CompactToolbar({
           variant="ghost"
           size="sm"
           onClick={onClearAll}
-          title="Clear transcription & answer"
-          className="h-7 w-7 rounded-md p-0 text-text-tertiary hover:bg-destructive-muted hover:text-destructive"
+          title="Start new session (clears transcript, outputs & chat)"
+          aria-label="Start new session"
+          className="h-7 gap-1 rounded-md px-1.5 text-text-tertiary hover:bg-destructive-muted hover:text-destructive"
         >
-          <X className="w-3.5 h-3.5" />
+          <RotateCcw className="w-3.5 h-3.5" />
+          <span className="hidden lg:inline text-[10px] font-medium">New</span>
         </Button>
       )}
 

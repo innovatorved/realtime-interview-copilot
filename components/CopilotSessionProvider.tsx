@@ -158,7 +158,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
       const t = list[next];
       if (t) {
         setCompletion(t.answer);
-        setFocusedQuestion(t.question);
+        setFocusedQuestion(t.kind === "summarizer" ? "" : t.question);
       }
       return next;
     });
@@ -172,7 +172,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
       const t = list[next];
       if (t) {
         setCompletion(t.answer);
-        setFocusedQuestion(t.question);
+        setFocusedQuestion(t.kind === "summarizer" ? "" : t.question);
       }
       return next;
     });
@@ -189,7 +189,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
     const t = list[lastIdx];
     if (t) {
       setCompletion(t.answer);
-      setFocusedQuestion(t.question);
+      setFocusedQuestion(t.kind === "summarizer" ? "" : t.question);
     }
   }, []);
 

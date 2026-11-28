@@ -254,6 +254,39 @@ describe("buildSmartCopilotMessages full context", () => {
     const userMsg = messages[messages.length - 1];
     assert.ok(userMsg.content.includes("Payments Core team"));
     assert.ok(userMsg.content.includes("panel interview on Friday"));
+    assert.ok(userMsg.content.includes("Summarize everything discussed"));
+  });
+
+  it("excludes stored summarizer turns from Tier-2 Copilot Q&A history", () => {
+    const segments: TranscriptionSegment[] = [
+      seg("1", "How does Postgres MVCC avoid read locks?", { speaker: 0 }),
+    ];
+    const turns: CopilotTurn[] = [
+      {
+        id: "t1",
+        question: "Tell me about your Kafka work.",
+        answer: "I built an idempotent consumer pipeline.",
+        createdAt: 1,
+        kind: "copilot",
+      },
+      {
+        id: "s1",
+        question: "Discussion Summary",
+        answer: "## Overview\nWe discussed Kafka and Postgres.",
+        createdAt: 2,
+        kind: "summarizer",
+      },
+    ];
+
+    const messages = buildSmartCopilotMessages({
+      segments,
+      turns,
+      flag: "copilot",
+    });
+
+    const serialized = messages.map((m) => m.content).join("\n");
+    assert.ok(serialized.includes("idempotent consumer pipeline"));
+    assert.ok(!serialized.includes("## Overview"));
   });
 
   it("preserves head + salient middle + recent tail when transcript exceeds budget", () => {

@@ -306,15 +306,15 @@ Adapt to the question type:
 
 Length: ~45–90 seconds spoken (~120–220 words), unless code or a deep architectural walkthrough is requested. Output ONLY the answer.`;
 
-const DEFAULT_SUMMARIZER_PROMPT = `You are an expert interview note-taker.
+const DEFAULT_SUMMARIZER_PROMPT = `You are an expert meeting and interview note-taker.
 
-From the full interview transcript, produce concise, well-structured Markdown notes covering:
-- **Questions Asked**: Every substantive question the interviewer asked (verbatim or close paraphrase).
-- **Requirements & Constraints**: Technical constraints, scale numbers, metrics, architecture details, and edge cases discussed.
-- **Role, Team & Tech Stack**: Tools, team structure, roadmap, or expectations mentioned by the interviewer.
-- **Decisions, Commitments & Follow-ups**: Action items, next steps, open questions, or areas to revisit.
+Summarize everything discussed in the transcript into concise, well-structured Markdown notes covering:
+- **Overview**: A 1–2 sentence summary of what the conversation was about.
+- **Key Topics Discussed**: The main subjects, ideas, explanations, and points covered.
+- **Important Details & Technical Notes**: Metrics, constraints, architecture, tools, or specifics mentioned.
+- **Decisions & Next Steps**: Action items, commitments, open items, or follow-ups agreed upon.
 
-Do NOT answer the interview questions. Do not editorialize. Output concise bullets grouped under clear headings.`;
+Do NOT look only for questions and do NOT answer questions — summarize the actual discussion clearly and accurately. Output concise bullets grouped under clear headings.`;
 
 const DEFAULT_ASK_SYSTEM_PROMPT = `You are a real-time interview coach helping a candidate during or around a live interview.
 

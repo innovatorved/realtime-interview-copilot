@@ -2,6 +2,7 @@
 
 import posthog from "posthog-js";
 import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useSharedAskChat } from "@/components/AskChatProvider";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
 import { ContextCard } from "@/components/copilot/ContextCard";
 import { OutputCard } from "@/components/copilot/OutputCard";
@@ -68,7 +69,9 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     canGoNextTurn,
     goPrevTurn,
     goNextTurn,
+    clearTurns,
   } = useCopilotSession();
+  const { reset: resetAskChat, messages: askMessages } = useSharedAskChat();
   const {
     ref: transcriptionBoxRef,
     showLatest,
@@ -88,8 +91,10 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
 
   const {
     completion,
+    setCompletion,
     isLoading,
     error,
+    setError,
     submit,
     submitQuestion,
     stop,
@@ -117,11 +122,13 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
       answerCursorIndex,
     );
     if (!question || !detectInterviewQuestion(question)) return;
-    const lastTurn = turns[turns.length - 1];
+    const lastQaTurn = [...turns]
+      .reverse()
+      .find((t) => t.kind !== "summarizer");
     if (
-      lastTurn &&
-      Date.now() - lastTurn.createdAt < 15_000 &&
-      isSameInterviewQuestion(lastTurn.question, question)
+      lastQaTurn &&
+      Date.now() - lastQaTurn.createdAt < 15_000 &&
+      isSameInterviewQuestion(lastQaTurn.question, question)
     ) {
       return;
     }
@@ -234,6 +241,30 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     });
   };
 
+  const handleNewSession = useCallback(() => {
+    stop();
+    clearTranscription();
+    setCompletion("");
+    setError(null);
+    clearTurns();
+    resetAskChat();
+    setFlag(FLAGS.COPILOT);
+  }, [
+    clearTranscription,
+    clearTurns,
+    resetAskChat,
+    setCompletion,
+    setError,
+    setFlag,
+    stop,
+  ]);
+
+  const hasSessionData =
+    transcriptionSegments.length > 0 ||
+    completion.length > 0 ||
+    turns.length > 0 ||
+    askMessages.length > 0;
+
   useEffect(() => {
     if (!isActive || compactMode) return;
     if (typeof window !== "undefined" && window.electronAPI && session) {
@@ -287,6 +318,8 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
         onToggleAutoAnswer={() => setAutoAnswer(!autoAnswer)}
         onSubmit={submit}
         onStop={stop}
+        onNewSession={handleNewSession}
+        hasSessionData={hasSessionData}
       />
 
       <div className="mt-3 flex min-h-0 flex-1 flex-col gap-0 overflow-hidden rounded-lg border border-border-default bg-transparent md:flex-row">

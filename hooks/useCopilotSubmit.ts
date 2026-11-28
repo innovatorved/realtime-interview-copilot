@@ -136,35 +136,47 @@ export function useCopilotSubmit({
 
       const segmentsSnapshot = segmentsRef.current;
       const cursorSnapshot = cursorRef.current;
-      const focusQuestion =
-        extractFocusQuestion(
-          segmentsSnapshot,
-          cursorSnapshot,
-          explicitQuestion,
-        ) || fallbackPrompt.trim();
+      const isSummarizer = runFlag === FLAGS.SUMMARIZER;
+      const hasTranscriptSegments = segmentsSnapshot.some((s) =>
+        s.text?.trim(),
+      );
+      const focusQuestion = isSummarizer
+        ? ""
+        : extractFocusQuestion(
+            segmentsSnapshot,
+            cursorSnapshot,
+            explicitQuestion,
+          ) || fallbackPrompt.trim();
 
-      if (!focusQuestion.trim()) {
+      if (isSummarizer) {
+        if (!hasTranscriptSegments && !fallbackPrompt.trim()) {
+          setError(new Error(humanizeHttpStatus(0, { kind: "no-input" })));
+          return;
+        }
+      } else if (!focusQuestion.trim()) {
         setError(new Error(humanizeHttpStatus(0, { kind: "no-input" })));
         return;
       }
 
       setError(null);
       setCompletion("");
-      setFocusedQuestion(focusQuestion);
+      setFocusedQuestion(isSummarizer ? "" : focusQuestion);
       setIsLoading(true);
-      if (autoAnswerRef.current) {
+      if (autoAnswerRef.current && !isSummarizer) {
         setAutoAnswerStatus("thinking");
       }
       controller.current = new AbortController();
 
       const t0 = performance.now();
-      const telemetryFlag =
-        runFlag === FLAGS.SUMMARIZER ? "SUMMARIZER" : "COPILOT";
+      const telemetryFlag = isSummarizer ? "SUMMARIZER" : "COPILOT";
+      const promptChars = isSummarizer
+        ? fallbackPrompt.trim().length
+        : focusQuestion.length;
 
       posthog.capture("completion_generated", {
-        mode: runFlag === FLAGS.COPILOT ? "copilot" : "summarizer",
+        mode: isSummarizer ? "summarizer" : "copilot",
         has_context: runBg.length > 0,
-        transcription_length: focusQuestion.length,
+        transcription_length: promptChars,
       });
 
       let configuredModel = "";
@@ -196,9 +208,13 @@ export function useCopilotSubmit({
             segments: segmentsSnapshot,
             turns: turnsRef.current,
             answerCursorIndex: cursorSnapshot,
-            explicitQuestion: focusQuestion,
+            explicitQuestion: isSummarizer
+              ? hasTranscriptSegments
+                ? undefined
+                : fallbackPrompt.trim()
+              : focusQuestion,
             maxContextTokens,
-            flag: runFlag === FLAGS.SUMMARIZER ? "summarizer" : "copilot",
+            flag: isSummarizer ? "summarizer" : "copilot",
           });
 
         const flusher = createStreamFlusher(() => setCompletion(acc));
@@ -232,20 +248,31 @@ export function useCopilotSubmit({
           flusher.dispose();
         }
 
-        if (acc.trim() && runFlag === FLAGS.COPILOT) {
-          const latestFocus = extractFocusQuestion(
-            segmentsSnapshot,
-            cursorSnapshot,
-          );
-          if (!explicitQuestion || focusQuestion === latestFocus) {
-            markAnsweredUpTo(countFinalizedPrefix(segmentsSnapshot));
+        if (acc.trim()) {
+          if (isSummarizer) {
+            pushCompletedTurn({
+              id: makeTurnId(),
+              question: "Discussion Summary",
+              answer: acc,
+              createdAt: Date.now(),
+              kind: "summarizer",
+            });
+          } else {
+            const latestFocus = extractFocusQuestion(
+              segmentsSnapshot,
+              cursorSnapshot,
+            );
+            if (!explicitQuestion || focusQuestion === latestFocus) {
+              markAnsweredUpTo(countFinalizedPrefix(segmentsSnapshot));
+            }
+            pushCompletedTurn({
+              id: makeTurnId(),
+              question: focusQuestion,
+              answer: acc,
+              createdAt: Date.now(),
+              kind: "copilot",
+            });
           }
-          pushCompletedTurn({
-            id: makeTurnId(),
-            question: focusQuestion,
-            answer: acc,
-            createdAt: Date.now(),
-          });
         }
 
         reportUsageTelemetry({

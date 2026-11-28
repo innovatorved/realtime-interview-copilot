@@ -2,7 +2,15 @@
 
 /** Context toolbar on the full Copilot surface. */
 
-import { ChevronDown, FileText, Loader2, Upload, X, Zap } from "lucide-react";
+import {
+  ChevronDown,
+  FileText,
+  Loader2,
+  RotateCcw,
+  Upload,
+  X,
+  Zap,
+} from "lucide-react";
 import dynamic from "next/dynamic";
 import {
   type ChangeEvent,
@@ -47,6 +55,8 @@ interface ContextCardProps {
   onToggleAutoAnswer: () => void;
   onSubmit: (e: React.FormEvent<HTMLFormElement>) => void;
   onStop: (e?: React.MouseEvent<HTMLButtonElement>) => void;
+  onNewSession?: () => void;
+  hasSessionData?: boolean;
 }
 
 export const ContextCard = memo(function ContextCard({
@@ -69,6 +79,8 @@ export const ContextCard = memo(function ContextCard({
   onToggleAutoAnswer,
   onSubmit,
   onStop,
+  onNewSession,
+  hasSessionData = false,
 }: ContextCardProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [parseError, setParseError] = useState<string | null>(null);
@@ -203,7 +215,21 @@ export const ContextCard = memo(function ContextCard({
             )}
           </div>
 
-          <div className="ml-auto">
+          <div className="ml-auto flex items-center gap-1.5">
+            {onNewSession && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={onNewSession}
+                disabled={!hasSessionData && !isLoadingGenerate}
+                title="Start a new session (clears transcript, outputs, history & Ask AI chat)"
+                className="h-8 gap-1.5 px-2.5 text-[11px] text-text-secondary hover:bg-destructive-muted hover:text-destructive disabled:opacity-40"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">New session</span>
+              </Button>
+            )}
             <Button
               type={isLoadingGenerate ? "button" : "submit"}
               size="sm"

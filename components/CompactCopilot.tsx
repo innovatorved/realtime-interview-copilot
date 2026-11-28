@@ -210,11 +210,13 @@ export function CompactCopilot({
       answerCursorIndex,
     );
     if (!question || !detectInterviewQuestion(question)) return;
-    const lastTurn = turns[turns.length - 1];
+    const lastQaTurn = [...turns]
+      .reverse()
+      .find((t) => t.kind !== "summarizer");
     if (
-      lastTurn &&
-      Date.now() - lastTurn.createdAt < 15_000 &&
-      isSameInterviewQuestion(lastTurn.question, question)
+      lastQaTurn &&
+      Date.now() - lastQaTurn.createdAt < 15_000 &&
+      isSameInterviewQuestion(lastQaTurn.question, question)
     ) {
       return;
     }
@@ -457,6 +459,7 @@ export function CompactCopilot({
   }, [activeFlag, addInSavedData, completion, sessionFlag]);
 
   const clearAll = useCallback(() => {
+    abortGeneration();
     clearTranscription();
     setCompletion("");
     setError(null);
@@ -465,6 +468,7 @@ export function CompactCopilot({
     setOutputMode("transcript");
     setSessionFlag(FLAGS.COPILOT);
   }, [
+    abortGeneration,
     chatReset,
     clearTranscription,
     clearTurns,

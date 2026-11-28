@@ -16,6 +16,7 @@ export interface CopilotTurn {
   answer: string;
   createdAt: number;
   sessionId?: string;
+  kind?: "copilot" | "summarizer";
 }
 
 export interface SmartMemoryMessage {
@@ -667,20 +668,21 @@ export function buildSmartCopilotMessages({
     ? truncateContextForBudget(personaPrompt, personaBudget)
     : "";
 
-  const focusQuestion = extractFocusQuestion(
-    segments,
-    answerCursorIndex,
-    explicitQuestion,
-  );
+  const focusQuestion =
+    flag === "summarizer"
+      ? ""
+      : extractFocusQuestion(segments, answerCursorIndex, explicitQuestion);
 
-  // Tier 2: Pack recent completed Q&A turns (up to 22% / 5000 tokens).
-  // Summarizer doesn't need prior Copilot answers — give all budget to transcript.
+  // Tier 2: Pack recent completed Copilot Q&A turns (up to 22% / 5000 tokens).
+  // Summarizer outputs are stored in `turns` with `kind: "summarizer"` for
+  // browsing/persistence, but excluded from Tier-2 Copilot Q&A prompt history.
+  const qaTurns = turns.filter((t) => t.kind !== "summarizer");
   const selectedTurns: CopilotTurn[] = [];
   let usedTier2 = 0;
-  if (flag !== "summarizer" && turns.length > 0) {
+  if (flag !== "summarizer" && qaTurns.length > 0) {
     const tier2Budget = Math.min(5000, Math.floor(totalBudget * 0.22));
-    for (let i = turns.length - 1; i >= 0; i--) {
-      const turn = turns[i];
+    for (let i = qaTurns.length - 1; i >= 0; i--) {
+      const turn = qaTurns[i];
       const qTokens = countTokens(turn.question);
       const aTokens = countTokens(turn.answer);
       const pairCost = qTokens + aTokens + 12;
@@ -710,7 +712,7 @@ export function buildSmartCopilotMessages({
   const droppedTurns =
     flag === "summarizer"
       ? []
-      : turns.slice(0, turns.length - selectedTurns.length);
+      : qaTurns.slice(0, qaTurns.length - selectedTurns.length);
 
   const systemBaseTokens =
     countTokens(baseSystem) + countTokens(clippedPersona) + 40;
@@ -793,13 +795,13 @@ export function buildSmartCopilotMessages({
   // Assemble Tier 3 final user message.
   if (flag === "summarizer") {
     const transcriptBody =
-      transcriptCtx.transcriptWindow || focusQuestion.trim();
+      transcriptCtx.transcriptWindow || (explicitQuestion?.trim() ?? "");
     const heading = transcriptCtx.isTruncated
-      ? "[RECENT LIVE INTERVIEW TRANSCRIPT (earlier session included in system context)]:"
-      : "[FULL LIVE INTERVIEW TRANSCRIPT]:";
+      ? "[RECENT LIVE DISCUSSION TRANSCRIPT (earlier session included in system context)]:"
+      : "[FULL DISCUSSION TRANSCRIPT]:";
     messages.push({
       role: "user",
-      content: `${heading}\n${transcriptBody}\n\nProduce concise, structured interview notes covering the entire interview above.`,
+      content: `${heading}\n${transcriptBody}\n\nSummarize everything discussed in the transcript above into clear, structured notes.`,
     });
     return messages;
   }
