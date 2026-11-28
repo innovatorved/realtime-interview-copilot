@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback, useRef } from "react";
+import posthog from "posthog-js";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
@@ -36,6 +37,7 @@ export function ScreenRecordingOnboard() {
   const [justGranted, setJustGranted] = useState(false);
   const [showRelaunchHint, setShowRelaunchHint] = useState(false);
   const enableClickedAtRef = useRef<number | null>(null);
+  const permissionTrackedRef = useRef(false);
   const dialogRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -64,8 +66,13 @@ export function ScreenRecordingOnboard() {
       try {
         const next = await api.screen.getAccess();
         if (cancelled) return;
+        if (!permissionTrackedRef.current) {
+          permissionTrackedRef.current = true;
+          posthog.capture("screen_recording_permission", { status: next });
+        }
         setStatus((prev) => {
           if (prev && prev !== "granted" && next === "granted") {
+            posthog.capture("screen_recording_permission_granted");
             setJustGranted(true);
             setShowRelaunchHint(false);
             setTimeout(() => setJustGranted(false), 2200);

@@ -15,6 +15,41 @@ import type { Env } from "../env";
 
 const ANNOUNCEMENT_KIND_VALUES = new Set(["banner", "popup", "toast"]);
 
+function parseSemver(raw: string): [number, number, number] | null {
+  const m = raw.trim().match(/^v?(\d+)\.(\d+)\.(\d+)/);
+  if (!m) return null;
+  return [Number(m[1]), Number(m[2]), Number(m[3])];
+}
+
+/** Returns true when `current` is strictly older than `target` (e.g. 0.24.0 < 0.24.1). */
+export function isVersionBelow(current: string, target: string): boolean {
+  const a = parseSemver(current);
+  const b = parseSemver(target);
+  if (!a || !b) return true;
+  if (a[0] !== b[0]) return a[0] < b[0];
+  if (a[1] !== b[1]) return a[1] < b[1];
+  return a[2] < b[2];
+}
+
+export function normalizePlatform(
+  raw: string | null | undefined,
+): "macos" | "windows" | null {
+  if (!raw) return null;
+  const v = raw.trim().toLowerCase();
+  if (v === "darwin" || v === "macos" || v === "mac") return "macos";
+  if (v === "win32" || v === "windows" || v === "win") return "windows";
+  return null;
+}
+
+function detectPlatformFromUserAgent(
+  ua: string | null,
+): "macos" | "windows" | null {
+  if (!ua) return null;
+  if (/Macintosh|Mac OS X|macOS/i.test(ua)) return "macos";
+  if (/Windows|Win64|Win32/i.test(ua)) return "windows";
+  return null;
+}
+
 export async function handleActiveAnnouncements(
   request: Request,
   env: Env,
@@ -33,6 +68,14 @@ export async function handleActiveAnnouncements(
   const kindRaw = url.searchParams.get("kind");
   const filterKind =
     kindRaw && ANNOUNCEMENT_KIND_VALUES.has(kindRaw) ? kindRaw : null;
+  const clientAppVersion =
+    url.searchParams.get("appVersion")?.trim() ||
+    request.headers.get("X-App-Version")?.trim() ||
+    null;
+  const clientPlatform =
+    normalizePlatform(url.searchParams.get("platform")) ??
+    normalizePlatform(request.headers.get("X-App-Platform")) ??
+    detectPlatformFromUserAgent(request.headers.get("User-Agent"));
 
   const now = new Date();
   const db = getDb(env);
@@ -62,10 +105,17 @@ export async function handleActiveAnnouncements(
     .orderBy(desc(appAnnouncement.createdAt))
     .limit(200);
 
-  // Filter by audience in JS — JSON_LIKE on a small list is faster than
-  // an SQL JSON parse on every row, and we already capped the candidate
-  // set above. Then exclude popups the user has already dismissed.
+  // Filter by audience and optional app version ceiling in JS.
+  // If `belowAppVersion` is set:
+  //   - Older clients that don't send `appVersion` still see the banner.
+  //   - Clients on `>= belowAppVersion` have it hidden automatically.
   const targeted = candidates.filter((a) => {
+    if (a.belowAppVersion && clientAppVersion) {
+      if (!isVersionBelow(clientAppVersion, a.belowAppVersion)) return false;
+    }
+    if (a.targetPlatform && a.targetPlatform !== "all") {
+      if (!clientPlatform || clientPlatform !== a.targetPlatform) return false;
+    }
     if (a.audience === "all") return true;
     if (a.audience === "users") {
       try {
@@ -189,6 +239,8 @@ function serializeAnnouncement(row: {
   audience: string;
   status: string;
   dismissable: number;
+  belowAppVersion: string | null;
+  targetPlatform: string | null;
   startsAt: Date | null;
   expiresAt: Date | null;
   createdAt: Date;
@@ -207,6 +259,8 @@ function serializeAnnouncement(row: {
     audience: row.audience,
     status: row.status,
     dismissable: Boolean(row.dismissable),
+    belowAppVersion: row.belowAppVersion,
+    targetPlatform: row.targetPlatform,
     startsAt: toIso(row.startsAt),
     expiresAt: toIso(row.expiresAt),
     createdAt: toIso(row.createdAt) ?? new Date().toISOString(),

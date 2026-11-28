@@ -61,3 +61,4 @@ export const ANNOUNCEMENT_SEVERITY = [
 ] as const;
 export const ANNOUNCEMENT_STATUS = ["active", "paused", "archived"] as const;
 export const ANNOUNCEMENT_AUDIENCE = ["all", "users"] as const;
+export const ANNOUNCEMENT_PLATFORM = ["all", "macos", "windows"] as const;

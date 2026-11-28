@@ -136,9 +136,17 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
 
         setStoredSessionToken(data.token);
         const sessionRes = await authClient.getSession();
-        const userEmail = sessionRes?.data?.user?.email;
-        if (userEmail) {
-          posthog.identify(userEmail, { email: userEmail });
+        const sessionUser = sessionRes?.data?.user as
+          | { id?: string; email?: string; name?: string }
+          | undefined;
+        const userEmail = sessionUser?.email;
+        const distinctId = sessionUser?.id || userEmail;
+        if (distinctId) {
+          posthog.identify(distinctId, {
+            email: userEmail,
+            name: sessionUser?.name,
+            user_id: sessionUser?.id,
+          });
         }
         posthog.capture("user_signed_in", {
           method: "vedgupta_sso",

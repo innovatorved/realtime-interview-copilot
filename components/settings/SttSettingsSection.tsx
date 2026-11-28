@@ -1,6 +1,7 @@
 "use client";
 
 import { Loader2, Save, Trash2 } from "lucide-react";
+import posthog from "posthog-js";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -145,6 +146,12 @@ export function SttSettingsSection({
       if (!res.ok) {
         onError(res.error);
       } else {
+        posthog.capture("byok_key_saved", {
+          category: "stt",
+          provider: "openai",
+          model: resolvedOaiModel(),
+          use_llm_key: useLlmKey,
+        });
         onInfo(
           useLlmKey && !res.status.openai
             ? "OpenAI Speech-to-Text selected. Save an AI Provider key to complete setup."
@@ -203,6 +210,11 @@ export function SttSettingsSection({
       if (!res.ok) {
         onError(res.error);
       } else {
+        posthog.capture("byok_key_saved", {
+          category: "stt",
+          provider: "deepgram",
+          model: resolvedDgModel() ?? DG_DEFAULT_MODEL,
+        });
         onInfo("Deepgram Speech-to-Text saved locally.");
         setDgToken("");
         onStatusChange(res.status);

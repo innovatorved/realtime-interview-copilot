@@ -6,6 +6,20 @@ import type { ActiveAnnouncementsResponse, AppAnnouncement } from "@/lib/types";
 
 const SESSION_DISMISSED_BANNERS_KEY = "interview-copilot-banner-dismissed";
 
+let cachedAppVersionPromise: Promise<string | null> | null = null;
+function getClientAppVersion(): Promise<string | null> {
+  if (typeof window === "undefined") return Promise.resolve(null);
+  if (!cachedAppVersionPromise) {
+    const fn = window.electronAPI?.updaterGetVersion;
+    cachedAppVersionPromise = fn
+      ? fn()
+          .then((v) => (typeof v === "string" && v.trim() ? v.trim() : null))
+          .catch(() => null)
+      : Promise.resolve(null);
+  }
+  return cachedAppVersionPromise;
+}
+
 interface UseAnnouncementsOptions {
   pollMs?: number;
   enabled?: boolean;
@@ -78,9 +92,19 @@ export function useAnnouncements(
     setIsLoading(true);
     setError(null);
     try {
-      const res = await ricFetch("/api/announcements/active", {
-        signal: abortRef.current.signal,
-      });
+      const appVersion = await getClientAppVersion();
+      const params = new URLSearchParams();
+      if (appVersion) params.set("appVersion", appVersion);
+      const platform =
+        typeof window !== "undefined" ? window.electronAPI?.platform : undefined;
+      if (platform) params.set("platform", platform);
+      const qs = params.toString();
+      const res = await ricFetch(
+        `/api/announcements/active${qs ? `?${qs}` : ""}`,
+        {
+          signal: abortRef.current.signal,
+        },
+      );
       if (res.status === 401 || res.status === 403) {
         setItems([]);
         pollingHaltedRef.current = true;

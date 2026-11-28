@@ -293,6 +293,8 @@ export const appAnnouncement = sqliteTable(
     targetUserIds: text("targetUserIds"),
     status: text("status").notNull().default("active"),
     dismissable: integer("dismissable").notNull().default(1),
+    belowAppVersion: text("belowAppVersion"),
+    targetPlatform: text("targetPlatform"),
     startsAt: integer("startsAt", { mode: "timestamp" }),
     expiresAt: integer("expiresAt", { mode: "timestamp" }),
     createdBy: text("createdBy"),

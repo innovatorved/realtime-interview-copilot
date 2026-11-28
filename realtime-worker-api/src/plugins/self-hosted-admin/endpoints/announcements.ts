@@ -97,6 +97,8 @@ export function announcementEndpoints(deps: AdminDeps) {
           targetUserIds: targetUserIdsJson,
           status: v.status,
           dismissable: v.dismissable ? 1 : 0,
+          belowAppVersion: v.belowAppVersion ? v.belowAppVersion.replace(/^v/, "") : null,
+          targetPlatform: v.targetPlatform && v.targetPlatform !== "all" ? v.targetPlatform : null,
           startsAt: v.startsAt ? new Date(v.startsAt) : null,
           expiresAt: v.expiresAt ? new Date(v.expiresAt) : null,
           createdBy: adminEmail,
@@ -145,6 +147,17 @@ export function announcementEndpoints(deps: AdminDeps) {
         if (fields.status !== undefined) updates.status = fields.status;
         if (fields.dismissable !== undefined)
           updates.dismissable = fields.dismissable ? 1 : 0;
+        if (fields.belowAppVersion !== undefined) {
+          updates.belowAppVersion = fields.belowAppVersion
+            ? fields.belowAppVersion.replace(/^v/, "")
+            : null;
+        }
+        if (fields.targetPlatform !== undefined) {
+          updates.targetPlatform =
+            fields.targetPlatform && fields.targetPlatform !== "all"
+              ? fields.targetPlatform
+              : null;
+        }
         if (fields.startsAt !== undefined) {
           updates.startsAt = fields.startsAt ? new Date(fields.startsAt) : null;
         }

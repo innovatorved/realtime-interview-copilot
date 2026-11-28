@@ -1,6 +1,8 @@
 "use client";
 
+import posthog from "posthog-js";
 import { ErrorBoundary, type FallbackProps } from "react-error-boundary";
+import { scrubSecrets } from "@/lib/api-errors";
 
 function Fallback({ error, resetErrorBoundary }: FallbackProps) {
   const msg = error instanceof Error ? error.message : String(error);
@@ -46,9 +48,12 @@ export default function AppErrorBoundary({
     <ErrorBoundary
       FallbackComponent={Fallback}
       onError={(err) => {
-        // Keep log minimal; full stack would be captured by observability.
-        const msg = err instanceof Error ? err.message : String(err);
-        console.error("[App] unhandled render error:", msg);
+        const rawMsg = err instanceof Error ? err.message : String(err);
+        const safeMsg = scrubSecrets(rawMsg);
+        console.error("[App] unhandled render error:", safeMsg);
+        const safeErr = new Error(safeMsg);
+        if (err instanceof Error && err.name) safeErr.name = err.name;
+        posthog.captureException(safeErr, { source: "AppErrorBoundary" });
       }}
     >
       {children}

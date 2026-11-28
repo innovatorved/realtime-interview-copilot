@@ -1,6 +1,7 @@
 "use client";
 
 import { Loader2, Save, Trash2, Zap } from "lucide-react";
+import posthog from "posthog-js";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -129,6 +130,13 @@ export function LlmSettingsSection({
       if (!res.ok) {
         onError(res.error);
       } else {
+        posthog.capture("byok_key_saved", {
+          category: "llm",
+          provider: activePreset,
+          model: oaiModel.trim(),
+          is_custom_host: normalizedBase !== OAI_DEFAULT_BASE,
+          has_new_key: Boolean(oaiToken.trim()),
+        });
         onInfo("AI provider saved locally.");
         setOaiToken("");
         onStatusChange(res.status);
@@ -173,6 +181,13 @@ export function LlmSettingsSection({
           baseUrl,
           apiKey: token,
           model,
+        });
+        posthog.capture("byok_connection_tested", {
+          category: "llm",
+          provider: activePreset,
+          model,
+          ok: res.ok,
+          latency_ms: typeof res.latencyMs === "number" ? res.latencyMs : undefined,
         });
         setTestResult({
           ok: res.ok,

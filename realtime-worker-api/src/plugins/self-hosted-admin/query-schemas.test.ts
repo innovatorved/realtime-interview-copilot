@@ -9,7 +9,13 @@ import {
   resolveImportantEventActions,
   usageSummaryQuerySchema,
 } from "./query-schemas";
-import { adminSetDbAdminsSchema, updateUserSchema } from "./schemas";
+import {
+  adminSetDbAdminsSchema,
+  announcementCreateSchema,
+  announcementUpdateSchema,
+  updateUserSchema,
+} from "./schemas";
+import { isVersionBelow, normalizePlatform } from "../../routes/announcements";
 
 describe("admin query schemas", () => {
   it("parses list-users pagination and filter", () => {
@@ -79,5 +85,66 @@ describe("admin body schemas", () => {
       adminSetDbAdminsSchema.safeParse({ emails: ["not-an-email"] }).success,
       false,
     );
+  });
+
+  it("validates announcementCreateSchema and announcementUpdateSchema for all-users banners", () => {
+    assert.equal(
+      announcementCreateSchema.safeParse({
+        kind: "banner",
+        severity: "announcement",
+        title: "New version available",
+        body: "Update to the latest release.",
+        ctaLabel: "Download",
+        ctaUrl: "https://github.com/innovatorved/realtime-interview-copilot/releases/latest",
+        audience: "all",
+        targetUserIds: null,
+        status: "active",
+        dismissable: true,
+        startsAt: null,
+        expiresAt: null,
+      }).success,
+      true,
+    );
+    assert.equal(
+      announcementCreateSchema.safeParse({
+        body: "Targeted notice",
+        audience: "users",
+        targetUserIds: null,
+      }).success,
+      false,
+    );
+    assert.equal(
+      announcementUpdateSchema.safeParse({
+        id: "ann_1",
+        audience: "all",
+        targetUserIds: null,
+        belowAppVersion: "0.24.1",
+      }).success,
+      true,
+    );
+    assert.equal(
+      announcementCreateSchema.safeParse({
+        body: "Bad version",
+        belowAppVersion: "latest",
+      }).success,
+      false,
+    );
+  });
+
+  it("compares semver versions in isVersionBelow", () => {
+    assert.equal(isVersionBelow("0.24.0", "0.24.1"), true);
+    assert.equal(isVersionBelow("0.23.9", "0.24.1"), true);
+    assert.equal(isVersionBelow("0.24.1", "0.24.1"), false);
+    assert.equal(isVersionBelow("v0.24.1", "0.24.1"), false);
+    assert.equal(isVersionBelow("0.25.0", "0.24.1"), false);
+    assert.equal(isVersionBelow("1.0.0", "0.24.1"), false);
+  });
+
+  it("normalizes platform strings", () => {
+    assert.equal(normalizePlatform("darwin"), "macos");
+    assert.equal(normalizePlatform("macOS"), "macos");
+    assert.equal(normalizePlatform("win32"), "windows");
+    assert.equal(normalizePlatform("Windows"), "windows");
+    assert.equal(normalizePlatform("linux"), null);
   });
 });

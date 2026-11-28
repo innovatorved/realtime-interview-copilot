@@ -4,6 +4,7 @@ import { z } from "zod";
 import {
   ANNOUNCEMENT_AUDIENCE,
   ANNOUNCEMENT_KIND,
+  ANNOUNCEMENT_PLATFORM,
   ANNOUNCEMENT_SEVERITY,
   ANNOUNCEMENT_STATUS,
 } from "./constants";
@@ -66,6 +67,13 @@ const safeHttpUrlSchema = z
     { message: "ctaUrl must use http or https" },
   );
 
+const semverSchema = z
+  .string()
+  .max(32)
+  .regex(/^v?\d+\.\d+\.\d+(-[a-zA-Z0-9.-]+)?$/, {
+    message: "belowAppVersion must be a semver string like 0.24.1",
+  });
+
 export const announcementCreateSchema = z
   .object({
     kind: z.enum(ANNOUNCEMENT_KIND).default("banner"),
@@ -75,9 +83,11 @@ export const announcementCreateSchema = z
     ctaLabel: z.string().max(80).nullable().optional(),
     ctaUrl: safeHttpUrlSchema.nullable().optional(),
     audience: z.enum(ANNOUNCEMENT_AUDIENCE).default("all"),
-    targetUserIds: z.array(safeIdSchema).max(5000).optional(),
+    targetUserIds: z.array(safeIdSchema).max(5000).nullable().optional(),
     status: z.enum(ANNOUNCEMENT_STATUS).default("active"),
     dismissable: z.boolean().default(true),
+    belowAppVersion: semverSchema.nullable().optional(),
+    targetPlatform: z.enum(ANNOUNCEMENT_PLATFORM).nullable().optional(),
     startsAt: z.string().datetime().nullable().optional(),
     expiresAt: z.string().datetime().nullable().optional(),
   })
@@ -96,9 +106,11 @@ export const announcementUpdateSchema = z.object({
   ctaLabel: z.string().max(80).nullable().optional(),
   ctaUrl: safeHttpUrlSchema.nullable().optional(),
   audience: z.enum(ANNOUNCEMENT_AUDIENCE).optional(),
-  targetUserIds: z.array(safeIdSchema).max(5000).optional(),
+  targetUserIds: z.array(safeIdSchema).max(5000).nullable().optional(),
   status: z.enum(ANNOUNCEMENT_STATUS).optional(),
   dismissable: z.boolean().optional(),
+  belowAppVersion: semverSchema.nullable().optional(),
+  targetPlatform: z.enum(ANNOUNCEMENT_PLATFORM).nullable().optional(),
   startsAt: z.string().datetime().nullable().optional(),
   expiresAt: z.string().datetime().nullable().optional(),
 });
