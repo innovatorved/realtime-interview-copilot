@@ -874,17 +874,17 @@ describe("self-hosted-admin BYOK control plane", () => {
     // 7. /self-hosted-admin/admins works & retired admin endpoints return 404
     {
       const { ctx } = createExecCtx();
-      const adminsRes = await worker.fetch(
+      const signupRes = await worker.fetch(
         new Request(
-          "https://realtime-worker-api-prod.vedgupta.in/api/auth/self-hosted-admin/admins",
+          "https://realtime-worker-api-prod.vedgupta.in/api/auth/self-hosted-admin/signup-settings",
           { method: "GET", headers: adminHeaders },
         ),
         env,
         ctx,
       );
-      assert.equal(adminsRes.status, 200);
+      assert.equal(signupRes.status, 200);
 
-      for (const retiredPath of ["quota", "notes", "config", "ai-gateway/logs"]) {
+      for (const retiredPath of ["admins", "quota", "notes", "config", "ai-gateway/logs"]) {
         const retiredRes = await worker.fetch(
           new Request(
             `https://realtime-worker-api-prod.vedgupta.in/api/auth/self-hosted-admin/${retiredPath}`,

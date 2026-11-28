@@ -117,10 +117,6 @@ export const announcementUpdateSchema = z.object({
 
 export const announcementIdSchema = z.object({ id: safeIdSchema });
 
-export const adminSetDbAdminsSchema = z.object({
-  emails: z.array(z.string().email().max(254)).max(50),
-});
-
 export const adminSignupSettingsSchema = z.object({
   autoApproveSignups: z.boolean(),
 });

@@ -53,7 +53,7 @@ export const selfHostedAdmin = (opts: SelfHostedAdminOptions) => {
   const recordAudit = createRecordAudit(opts.getDb);
   const recordSecurity = createRecordSecurity(opts.getDb);
   const checkRateLimit = createCheckRateLimit(opts.getDb, opts.d1);
-  const { isAdmin, invalidateAdminSetCache } = createAdminSet(envAdmins, opts.getDb);
+  const { isAdmin, invalidateAdminSetCache } = createAdminSet(envAdmins);
 
   const deps: AdminDeps = {
     opts,

@@ -10,7 +10,6 @@ import {
   usageSummaryQuerySchema,
 } from "./query-schemas";
 import {
-  adminSetDbAdminsSchema,
   adminSignupSettingsSchema,
   announcementCreateSchema,
   announcementUpdateSchema,
@@ -73,17 +72,6 @@ describe("admin body schemas", () => {
     );
     assert.equal(
       updateUserSchema.safeParse({ userId: "bad/id", isApproved: true }).success,
-      false,
-    );
-  });
-
-  it("validates adminSetDbAdminsSchema emails", () => {
-    assert.equal(
-      adminSetDbAdminsSchema.safeParse({ emails: ["ops@example.com"] }).success,
-      true,
-    );
-    assert.equal(
-      adminSetDbAdminsSchema.safeParse({ emails: ["not-an-email"] }).success,
       false,
     );
   });
