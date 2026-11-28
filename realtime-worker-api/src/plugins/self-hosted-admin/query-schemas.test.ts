@@ -11,6 +11,7 @@ import {
 } from "./query-schemas";
 import {
   adminSetDbAdminsSchema,
+  adminSignupSettingsSchema,
   announcementCreateSchema,
   announcementUpdateSchema,
   updateUserSchema,
@@ -146,5 +147,20 @@ describe("admin body schemas", () => {
     assert.equal(normalizePlatform("win32"), "windows");
     assert.equal(normalizePlatform("Windows"), "windows");
     assert.equal(normalizePlatform("linux"), null);
+  });
+
+  it("validates adminSignupSettingsSchema", () => {
+    assert.equal(
+      adminSignupSettingsSchema.safeParse({ autoApproveSignups: true }).success,
+      true,
+    );
+    assert.equal(
+      adminSignupSettingsSchema.safeParse({ autoApproveSignups: false }).success,
+      true,
+    );
+    assert.equal(
+      adminSignupSettingsSchema.safeParse({ autoApproveSignups: "yes" }).success,
+      false,
+    );
   });
 });

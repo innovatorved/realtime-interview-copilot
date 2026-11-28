@@ -270,9 +270,21 @@ export const auth = (env: Env) => {
                     effectiveRole = existingUser.role;
                   }
                 } else {
-                  // New user: NEVER auto-approve in Interview Copilot, even if approved on SSO.
-                  // An administrator must explicitly approve the user in Interview Copilot admin panel.
-                  resolvedApproved = isPrimaryAdmin;
+                  // New user: check admin-controlled auto_approve_signups setting.
+                  // When disabled (default), new users wait for manual admin approval.
+                  let autoApprove = false;
+                  try {
+                    const [cfgRow] = await db
+                      .select({ value: schema.adminConfig.value })
+                      .from(schema.adminConfig)
+                      .where(eq(schema.adminConfig.key, "auto_approve_signups"))
+                      .limit(1);
+                    autoApprove =
+                      cfgRow?.value === "true" || cfgRow?.value === "1";
+                  } catch {
+                    autoApprove = false;
+                  }
+                  resolvedApproved = isPrimaryAdmin || autoApprove;
                   effectiveRole = "user";
                 }
               } catch (e) {
