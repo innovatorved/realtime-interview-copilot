@@ -11,7 +11,6 @@ import {
 import { escapeHtml } from "../lib/html";
 import { jsonResponse } from "../lib/http";
 import { renderMarkdownToHtml } from "../lib/markdown-to-html";
-import { recordUsage } from "../usage";
 import type { Env } from "../env";
 
 const MAX_NOTE_IDS_PER_EXPORT = 500;
@@ -85,19 +84,10 @@ export async function handleExport(
   }
 
   if (notes.length === 0) {
-    recordUsage(env, ctx, request, user, `export_${format}`, {
-      status: "error",
-      errorCode: "no_notes",
-    });
     return jsonResponse({ error: "No notes found to export" }, 404);
   }
 
   const markdown = buildExportMarkdown(notes, user.name);
-
-  recordUsage(env, ctx, request, user, `export_${format}`, {
-    responseChars: markdown.length,
-    metadata: { noteCount: notes.length },
-  });
 
   if (format === "markdown") {
     return new Response(markdown, {

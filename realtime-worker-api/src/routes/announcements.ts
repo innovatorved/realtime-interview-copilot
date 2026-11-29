@@ -10,7 +10,6 @@ import {
 } from "../middleware/auth";
 import { jsonResponse } from "../lib/http";
 import { SAFE_RESOURCE_ID_RE } from "../lib/ids";
-import { recordUsage } from "../usage";
 import type { Env } from "../env";
 
 const ANNOUNCEMENT_KIND_VALUES = new Set(["banner", "popup", "toast"]);
@@ -205,25 +204,17 @@ export async function handleDismissAnnouncement(
 export async function handleAckAnnouncement(
   request: Request,
   env: Env,
-  ctx: ExecutionContext,
+  _ctx: ExecutionContext,
   id: string,
 ): Promise<Response> {
-  // Acknowledge = mark as seen but don't permanently dismiss. Only
-  // affects analytics for now; same code path as dismiss for popups but
-  // does NOT insert a dismissal row. We keep the endpoint to make the
-  // client integration cleaner (popup may "acknowledge" without
-  // dismissing if the popup is non-dismissable).
+  // Kept as a lightweight no-op for older desktop clients; announcement
+  // analytics are now captured directly in PostHog.
   const authResult = await getAuthenticatedUserAllowPending(request, env);
   if (!isAuthed(authResult)) return authErrorResponse(authResult.error);
-  const user = authResult;
 
   if (!SAFE_RESOURCE_ID_RE.test(id)) {
     return jsonResponse({ error: "Invalid announcement id" }, 400);
   }
-
-  recordUsage(env, ctx, request, user, "announcement_ack", {
-    metadata: { announcementId: id },
-  });
 
   return jsonResponse({ ok: true });
 }

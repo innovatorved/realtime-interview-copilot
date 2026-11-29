@@ -1,6 +1,6 @@
 "use client";
 
-import posthog from "posthog-js";
+import { trackAnalyticsException } from "@/lib/analytics";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   classifyErrorCode,
@@ -437,7 +437,7 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
               err instanceof Error
                 ? new Error(scrubSecrets(err.message))
                 : new Error(humanized);
-            posthog.captureException(safeErr);
+            trackAnalyticsException(safeErr);
           } catch {
             // Never let telemetry failures bubble back into the chat flow.
           }

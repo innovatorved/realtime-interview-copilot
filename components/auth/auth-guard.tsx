@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertTriangle, Ban, Loader2 } from "lucide-react";
-import posthog from "posthog-js";
+import { resetAnalyticsUser, trackAnalyticsEvent } from "@/lib/analytics";
 import { useEffect, useState } from "react";
 import { AppAnnouncements } from "@/components/announcements/AppAnnouncements";
 import { useTab } from "@/components/TabContext";
@@ -57,8 +57,8 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
     const handleLogout = () => {
       // Capture logout event and reset PostHog before clearing authentication
       // Pass true to also reset device_id so the device is considered new
-      posthog.capture("user_logged_out");
-      posthog.reset(true);
+      trackAnalyticsEvent("user_logged_out");
+      resetAnalyticsUser();
       setAuthenticated(false);
     };
 

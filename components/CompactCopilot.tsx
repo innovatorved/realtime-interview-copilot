@@ -1,6 +1,6 @@
 "use client";
 
-import posthog from "posthog-js";
+import { trackAnalyticsEvent } from "@/lib/analytics";
 import {
   useCallback,
   useEffect,
@@ -257,7 +257,7 @@ export function CompactCopilot({
         }
         appendImage(dataUrl);
         setAskMode(true);
-        posthog.capture("screen_attached_to_question", {
+        trackAnalyticsEvent("screen_attached_to_question", {
           surface: "compact",
           attached_count: Math.min(attachedImages.length + 1, MAX_IMAGES),
         });
@@ -302,7 +302,7 @@ export function CompactCopilot({
       setAskInput("");
       clearAttachedImages();
       micPrefixRef.current = "";
-      posthog.capture("question_asked", {
+      trackAnalyticsEvent("question_asked", {
         question_length: text.length,
         has_image: !!imagesSnapshot,
         image_count: imagesSnapshot?.length ?? 0,
@@ -451,7 +451,7 @@ export function CompactCopilot({
       data: completion,
       tag,
     });
-    posthog.capture("completion_saved", {
+    trackAnalyticsEvent("completion_saved", {
       mode: tag.toLowerCase(),
       completion_length: completion.length,
       surface: "compact",

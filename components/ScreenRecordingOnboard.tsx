@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback, useRef } from "react";
-import posthog from "posthog-js";
+import { trackAnalyticsEvent } from "@/lib/analytics";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
@@ -68,11 +68,11 @@ export function ScreenRecordingOnboard() {
         if (cancelled) return;
         if (!permissionTrackedRef.current) {
           permissionTrackedRef.current = true;
-          posthog.capture("screen_recording_permission", { status: next });
+          trackAnalyticsEvent("screen_recording_permission", { status: next });
         }
         setStatus((prev) => {
           if (prev && prev !== "granted" && next === "granted") {
-            posthog.capture("screen_recording_permission_granted");
+            trackAnalyticsEvent("screen_recording_permission_granted");
             setJustGranted(true);
             setShowRelaunchHint(false);
             setTimeout(() => setJustGranted(false), 2200);

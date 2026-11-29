@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { trackAnalyticsEvent } from "@/lib/analytics";
 import { ricFetch } from "@/lib/ric-fetch";
 import type { ActiveAnnouncementsResponse, AppAnnouncement } from "@/lib/types";
 
@@ -145,9 +146,7 @@ export function useAnnouncements(
 
   const ack = useCallback(async (id: string) => {
     try {
-      await ricFetch(`/api/announcements/${encodeURIComponent(id)}/ack`, {
-        method: "POST",
-      });
+      trackAnalyticsEvent("announcement_acknowledged", { announcement_id: id });
     } catch {
       /* analytics call — never fail */
     }

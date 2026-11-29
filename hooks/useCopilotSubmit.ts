@@ -3,7 +3,7 @@
 /** Owns the single-shot Copilot/Summarizer completion flow for the
  *  full Copilot surface using direct BYOK streaming + 3-tier rolling memory. */
 
-import posthog from "posthog-js";
+import { trackAnalyticsEvent, trackAnalyticsException } from "@/lib/analytics";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
 import { useTranscription } from "@/components/TranscriptionContext";
@@ -173,7 +173,7 @@ export function useCopilotSubmit({
         ? fallbackPrompt.trim().length
         : focusQuestion.length;
 
-      posthog.capture("completion_generated", {
+      trackAnalyticsEvent("completion_generated", {
         mode: isSummarizer ? "summarizer" : "copilot",
         has_context: runBg.length > 0,
         transcription_length: promptChars,
@@ -308,7 +308,7 @@ export function useCopilotSubmit({
             err instanceof Error
               ? new Error(scrubSecrets(err.message))
               : new Error(message);
-          posthog.captureException(safeErr);
+          trackAnalyticsException(safeErr);
         } catch {
           /* ignore telemetry failure */
         }

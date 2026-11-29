@@ -1,7 +1,7 @@
 "use client";
 
 import { Loader2, Save, Trash2, Zap } from "lucide-react";
-import posthog from "posthog-js";
+import { trackAnalyticsEvent } from "@/lib/analytics";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -130,7 +130,7 @@ export function LlmSettingsSection({
       if (!res.ok) {
         onError(res.error);
       } else {
-        posthog.capture("byok_key_saved", {
+        trackAnalyticsEvent("byok_key_saved", {
           category: "llm",
           provider: activePreset,
           model: oaiModel.trim(),
@@ -182,7 +182,7 @@ export function LlmSettingsSection({
           apiKey: token,
           model,
         });
-        posthog.capture("byok_connection_tested", {
+        trackAnalyticsEvent("byok_connection_tested", {
           category: "llm",
           provider: activePreset,
           model,

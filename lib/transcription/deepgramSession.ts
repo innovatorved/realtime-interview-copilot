@@ -5,7 +5,7 @@
  *  BYOK WebSocket, with VAD utterance signals, exponential reconnect backoff,
  *  and zero continuous heartbeats. */
 
-import posthog from "posthog-js";
+import { trackAnalyticsEvent } from "@/lib/analytics";
 import { classifyErrorCode, scrubSecrets } from "@/lib/api-errors";
 import {
   clearByokCache,
@@ -16,7 +16,6 @@ import {
 import {
   reportUsageTelemetry,
   startLiveSession,
-  trackEvent,
 } from "@/lib/session-tracking";
 import {
   closeDeepgramLive,
@@ -211,17 +210,10 @@ export async function startDeepgramSession(
     if (recordingStartedAtMs === null) {
       recordingStartedAtMs = Date.now();
     }
-    posthog.capture("recording_started", {
+    trackAnalyticsEvent("recording_started", {
       platform: isElectron ? "electron" : "browser",
       capture_mode: "system_audio_loopback",
       stt_provider: provider,
-    });
-    trackEvent("recording_start", {
-      sessionId: liveSessionId,
-      metadata: {
-        platform: isElectron ? "electron" : "browser",
-        stt_provider: provider,
-      },
     });
   }
 

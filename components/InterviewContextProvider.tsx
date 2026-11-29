@@ -16,6 +16,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { trackAnalyticsEvent } from "@/lib/analytics";
 import { authClient } from "@/lib/auth-client";
 import { humanizeError } from "@/lib/api-errors";
 import {
@@ -259,6 +260,11 @@ export function InterviewContextProvider({
           await fetchContext();
         }
         setIsHydrated(true);
+        trackAnalyticsEvent("interview_context_updated", {
+          has_resume: Boolean(data.context?.resumeText?.trim()),
+          has_jd: Boolean(data.context?.jobDescription?.trim()),
+          has_notes: Boolean(data.context?.interviewNotes?.trim()),
+        });
         return true;
       } catch (err: unknown) {
         setError(humanizeError(err));

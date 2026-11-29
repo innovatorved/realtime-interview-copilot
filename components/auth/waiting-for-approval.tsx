@@ -1,7 +1,7 @@
 "use client";
 
 import { RefreshCw } from "lucide-react";
-import posthog from "posthog-js";
+import { trackAnalyticsEvent } from "@/lib/analytics";
 import { useState } from "react";
 import { LogoMark } from "@/components/brand/v-logo";
 import { authClient } from "@/lib/auth-client";
@@ -112,7 +112,7 @@ export function WaitingForApproval({
   const handleCheckStatus = async () => {
     if (checking) return;
     setChecking(true);
-    posthog.capture("approval_status_checked", { email });
+    trackAnalyticsEvent("approval_status_checked", { email });
     try {
       if (onCheckStatus) {
         await onCheckStatus();

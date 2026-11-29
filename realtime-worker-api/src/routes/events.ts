@@ -11,11 +11,15 @@ import {
 } from "../middleware/auth";
 import { jsonResponse } from "../lib/http";
 import { SAFE_SESSION_ID_RE } from "../lib/ids";
-import { CLIENT_TRACKED_ACTIONS } from "../plugins/self-hosted-admin/constants";
+import {
+  CLIENT_TRACKED_ACTIONS,
+  LEGACY_DROPPED_CLIENT_ACTIONS,
+} from "../plugins/self-hosted-admin/constants";
 import { recordUsage } from "../usage";
 import type { Env } from "../env";
 
 const ALLOWED_TRACKED_ACTIONS = new Set<string>(CLIENT_TRACKED_ACTIONS);
+const LEGACY_DROPPED_ACTIONS = new Set<string>(LEGACY_DROPPED_CLIENT_ACTIONS);
 
 interface EventTrackBody {
   action?: unknown;
@@ -56,6 +60,10 @@ export async function handleEventTrack(
   }
 
   const action = typeof body.action === "string" ? body.action : "";
+  if (LEGACY_DROPPED_ACTIONS.has(action)) {
+    // Product/UI events moved to PostHog — drop without writing to D1.
+    return jsonResponse({ ok: true, dropped: true });
+  }
   if (!ALLOWED_TRACKED_ACTIONS.has(action)) {
     return jsonResponse({ error: "action not allowed" }, 400);
   }

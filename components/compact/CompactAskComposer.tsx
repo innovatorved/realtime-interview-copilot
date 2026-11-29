@@ -4,7 +4,7 @@
  *  Copilot/Summarize stay in the toolbar above; this is for typed/chat Ask AI. */
 
 import { ImageIcon, Plus, Send, X } from "lucide-react";
-import posthog from "posthog-js";
+import { trackAnalyticsEvent } from "@/lib/analytics";
 import type { RefObject } from "react";
 import { AskListeningBanner } from "@/components/ask/AskListeningBanner";
 import { overlayInput } from "@/components/compact/compactTextStyles";
@@ -72,7 +72,7 @@ export function CompactAskComposer({
               setAskInput("");
               clearAttachedImages();
               setOutputMode("chat");
-              posthog.capture("ask_new_chat", { surface: "compact" });
+              trackAnalyticsEvent("ask_new_chat", { surface: "compact" });
             }}
             title={`New chat (${formatShortcut(["Mod", "Shift", "N"])})`}
             className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-text-tertiary transition-colors hover:bg-accent-muted hover:text-accent-text"

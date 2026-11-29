@@ -75,16 +75,105 @@ export default {
       return handleOptions(request);
     }
 
-    // Fast-path drop for internet vulnerability scanners and non-API paths
-    // without triggering CSRF checks or database security logging.
-    const isKnownRoutePrefix =
-      path.startsWith("/api") ||
-      path === "/completion" ||
+    // Fast-path drop for internet vulnerability scanners, unknown paths, and
+    // non-API probes BEFORE CSRF checks or D1 security logging so 404 traffic
+    // never triggers D1 reads/writes or auth lookups.
+    const isExactKnownRoute =
+      path === "/api/health" ||
+      path === "/api/deepgram" ||
       path === "/deepgram" ||
-      path === "/deepgram/ask";
+      path === "/api/deepgram/ask" ||
+      path === "/deepgram/ask" ||
+      path === "/api/completion" ||
+      path === "/completion" ||
+      path === "/api/notes" ||
+      path === "/api/interview-context" ||
+      path === "/api/export" ||
+      path === "/api/usage/me" ||
+      path === "/api/usage/report" ||
+      path === "/api/sessions/start" ||
+      path === "/api/sessions/end" ||
+      path === "/api/sessions/end-all" ||
+      path === "/api/sessions/heartbeat" ||
+      path === "/api/events/track" ||
+      path === "/api/announcements/active" ||
+      path === "/api/sso/desktop/start" ||
+      path === "/api/sso/desktop/complete" ||
+      path === "/api/sso/desktop/exchange";
 
-    if (!isKnownRoutePrefix) {
-      return new Response("Not found", { status: 404 });
+    const isKnownRoute =
+      isExactKnownRoute ||
+      path.startsWith("/api/auth") ||
+      path.startsWith("/api/support/messages") ||
+      /^\/api\/notes\/[^/]+$/.test(path) ||
+      /^\/api\/announcements\/[^/]+\/(dismiss|ack)$/.test(path);
+
+    if (!isKnownRoute) {
+      const headers: Record<string, string> = {};
+      if (request.method === "GET" || request.method === "HEAD") {
+        headers["Cache-Control"] = "public, max-age=3600";
+      }
+      return new Response("Not found", { status: 404, headers });
+    }
+
+    // Short-circuit retired/legacy routes BEFORE CSRF/D1/auth so old clients or
+    // scanners hitting discontinued endpoints never incur D1 writes or CPU.
+    if (
+      (request.method === "POST" || request.method === "GET") &&
+      (path === "/api/deepgram" || path === "/deepgram")
+    ) {
+      const response = await handleDeepgram(request, env, ctx);
+      return withCors(response, request);
+    }
+
+    if (
+      request.method === "GET" &&
+      (path === "/api/deepgram/ask" || path === "/deepgram/ask")
+    ) {
+      const response = await handleDeepgramAsk(request, env, ctx);
+      return withCors(response, request);
+    }
+
+    if (
+      request.method === "POST" &&
+      (path === "/api/completion" || path === "/completion")
+    ) {
+      const response = await handleCompletion(request, env, ctx);
+      return withCors(response, request);
+    }
+
+    if (path.startsWith("/api/support/messages")) {
+      return withCors(
+        jsonResponse(
+          {
+            error:
+              "In-app support messaging has been discontinued. Please update Realtime Interview Copilot to the latest version and email contact@vedgupta.in for approval.",
+            code: "FEATURE_DEPRECATED",
+            updateRequired: true,
+          },
+          403,
+        ),
+        request,
+      );
+    }
+
+    if (
+      path === "/api/auth/sign-in/email" ||
+      path === "/api/auth/sign-up/email" ||
+      path === "/api/auth/forget-password" ||
+      path === "/api/auth/reset-password"
+    ) {
+      return withCors(
+        jsonResponse(
+          {
+            error:
+              "This version of Realtime Interview Copilot is no longer supported. Please update to the latest version and sign in with VedGupta SSO (sso.vedgupta.in).",
+            code: "LEGACY_AUTH_DISABLED",
+          },
+          403,
+        ),
+        request,
+      );
     }
 
     const csrfFailure = csrfCheck(request);
@@ -113,34 +202,6 @@ export default {
 
     if (path === "/api/health" && request.method === "GET") {
       const response = await handleHealth(request, env);
-      return withCors(response, request);
-    }
-
-    if (
-      (request.method === "POST" || request.method === "GET") &&
-      (path === "/api/deepgram" || path === "/deepgram")
-    ) {
-      const response = await handleDeepgram(request, env, ctx);
-      return withCors(response, request);
-    }
-
-    // Ask AI mic-only Deepgram key. Distinct from /api/deepgram because the
-    // Ask AI mic flow is ad-hoc (not tied to a live_session row) — we still
-    // require auth + rate-limit + short TTL so the project key can never be
-    // minted for anonymous callers.
-    if (
-      request.method === "GET" &&
-      (path === "/api/deepgram/ask" || path === "/deepgram/ask")
-    ) {
-      const response = await handleDeepgramAsk(request, env, ctx);
-      return withCors(response, request);
-    }
-
-    if (
-      request.method === "POST" &&
-      (path === "/api/completion" || path === "/completion")
-    ) {
-      const response = await handleCompletion(request, env, ctx);
       return withCors(response, request);
     }
 
@@ -205,23 +266,6 @@ export default {
       return withCors(response, request);
     }
 
-    // Legacy support endpoints: provide clean deprecation notice for older client versions
-    // without hitting D1 or executing database queries.
-    if (path.startsWith("/api/support/messages")) {
-      return withCors(
-        jsonResponse(
-          {
-            error:
-              "In-app support messaging has been discontinued. Please update Realtime Interview Copilot to the latest version and email contact@vedgupta.in for approval.",
-            code: "FEATURE_DEPRECATED",
-            updateRequired: true,
-          },
-          403,
-        ),
-        request,
-      );
-    }
-
     // Announcements (banners / popups).
     if (path === "/api/announcements/active" && request.method === "GET") {
       const response = await handleActiveAnnouncements(request, env, ctx);
@@ -261,25 +305,6 @@ export default {
     ) {
       const response = await handleDesktopSsoExchange(request, env);
       return withCors(response, request);
-    }
-
-    if (
-      path === "/api/auth/sign-in/email" ||
-      path === "/api/auth/sign-up/email" ||
-      path === "/api/auth/forget-password" ||
-      path === "/api/auth/reset-password"
-    ) {
-      return withCors(
-        jsonResponse(
-          {
-            error:
-              "This version of Realtime Interview Copilot is no longer supported. Please update to the latest version and sign in with VedGupta SSO (sso.vedgupta.in).",
-            code: "LEGACY_AUTH_DISABLED",
-          },
-          403,
-        ),
-        request,
-      );
     }
 
     if (path.startsWith("/api/auth")) {

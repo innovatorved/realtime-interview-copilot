@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import posthog from "posthog-js";
+import { trackAnalyticsEvent } from "@/lib/analytics";
 import { useAnnouncements } from "@/hooks/useAnnouncements";
 import type { AppAnnouncement, AnnouncementSeverity } from "@/lib/types";
 import {
@@ -151,7 +151,7 @@ function BannerItem({
             type="button"
             className="inline-flex items-center mt-1.5 text-[11px] font-medium underline-offset-2 hover:underline"
             onClick={() => {
-              posthog.capture("announcement_cta_clicked", {
+              trackAnalyticsEvent("announcement_cta_clicked", {
                 id: announcement.id,
                 kind: announcement.kind,
                 cta_label: announcement.ctaLabel,
@@ -277,7 +277,7 @@ function PopupQueue({
                 type="button"
                 className="mt-3 inline-flex items-center justify-center text-sm font-medium px-3 py-1.5 rounded-md bg-accent hover:bg-accent-hover text-accent-foreground"
                 onClick={() => {
-                  posthog.capture("announcement_cta_clicked", {
+                  trackAnalyticsEvent("announcement_cta_clicked", {
                     id: visible.id,
                     kind: visible.kind,
                     cta_label: visible.ctaLabel,

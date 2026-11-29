@@ -2,7 +2,7 @@
 
 import { ArrowRight, KeyRound, Loader2, ShieldCheck } from "lucide-react";
 import { useRouter } from "next/navigation";
-import posthog from "posthog-js";
+import { identifyAnalyticsUser, trackAnalyticsEvent } from "@/lib/analytics";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LogoMark } from "@/components/brand/v-logo";
 import {
@@ -126,7 +126,7 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
               ? data.error?.message
               : data?.error) ||
             "Could not complete VedGupta SSO sign-in. Please try again.";
-          posthog.capture("sso_signin_error", { error_message: errMsg });
+          trackAnalyticsEvent("sso_signin_error", { error_message: errMsg });
           showModal("Sign in failed", errMsg, "error");
           setLoading(false);
           setAwaitingBrowser(false);
@@ -142,13 +142,13 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
         const userEmail = sessionUser?.email;
         const distinctId = sessionUser?.id || userEmail;
         if (distinctId) {
-          posthog.identify(distinctId, {
+          identifyAnalyticsUser(distinctId, {
             email: userEmail,
             name: sessionUser?.name,
             user_id: sessionUser?.id,
           });
         }
-        posthog.capture("user_signed_in", {
+        trackAnalyticsEvent("user_signed_in", {
           method: "vedgupta_sso",
           email: userEmail,
         });

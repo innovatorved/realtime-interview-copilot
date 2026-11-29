@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useCallback, useEffect, useRef } from "react";
+import { trackAnalyticsEvent } from "@/lib/analytics";
 import { humanizeError } from "@/lib/api-errors";
 import { ricFetch } from "@/lib/ric-fetch";
 import type { SavedNote, NotesResponse, PaginationInfo } from "@/lib/types";
@@ -87,6 +88,10 @@ export function useNotes({ initialLimit = 10 }: UseNotesOptions = {}) {
         const data = (await res.json()) as { note: SavedNote };
         setNotes((prev) => [data.note, ...prev]);
         setPagination((p) => ({ ...p, total: p.total + 1 }));
+        trackAnalyticsEvent("note_created", {
+          tag,
+          content_length: content.length,
+        });
         return data.note;
       } catch (err: unknown) {
         setError(humanizeError(err));
@@ -105,6 +110,7 @@ export function useNotes({ initialLimit = 10 }: UseNotesOptions = {}) {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setNotes((prev) => prev.filter((n) => n.id !== noteId));
       setPagination((p) => ({ ...p, total: Math.max(0, p.total - 1) }));
+      trackAnalyticsEvent("note_deleted");
     } catch (err: unknown) {
       setError(humanizeError(err));
     }

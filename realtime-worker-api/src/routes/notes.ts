@@ -9,7 +9,6 @@ import {
   isAuthed,
 } from "../middleware/auth";
 import { jsonResponse } from "../lib/http";
-import { recordUsage } from "../usage";
 import type { Env } from "../env";
 
 const MAX_NOTE_CONTENT_CHARS = 50_000;
@@ -58,10 +57,6 @@ export async function handleGetNotes(
   ]);
 
   const total = totalResult[0]?.total ?? 0;
-
-  recordUsage(env, ctx, request, user, "note_list", {
-    metadata: { returned: notes.length, page, limit },
-  });
 
   return jsonResponse({
     notes,
@@ -133,11 +128,6 @@ export async function handleCreateNote(
 
   await db.insert(savedNote).values(note);
 
-  recordUsage(env, ctx, request, user, "note_create", {
-    promptChars: content.length,
-    metadata: { tag, noteId: id },
-  });
-
   return jsonResponse({ note }, 201);
 }
 
@@ -159,10 +149,6 @@ export async function handleDeleteNote(
   await db
     .delete(savedNote)
     .where(and(eq(savedNote.id, noteId), eq(savedNote.userId, user.id)));
-
-  recordUsage(env, ctx, request, user, "note_delete", {
-    metadata: { noteId },
-  });
 
   return jsonResponse({ success: true });
 }

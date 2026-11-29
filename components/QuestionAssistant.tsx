@@ -14,7 +14,7 @@ import {
   Square,
   X,
 } from "lucide-react";
-import posthog from "posthog-js";
+import { trackAnalyticsEvent } from "@/lib/analytics";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AskListeningBanner } from "@/components/ask/AskListeningBanner";
 import { useAskKeyboard } from "@/components/ask/useAskKeyboard";
@@ -29,7 +29,6 @@ import { useInterviewContext } from "@/components/InterviewContextProvider";
 import { useAskMic } from "@/hooks/useAskMic";
 import { useMicPushToTalk } from "@/hooks/useMicPushToTalk";
 import { hasAttachedContext } from "@/lib/prompt-context";
-import { trackEvent } from "@/lib/session-tracking";
 import { sessionDisplayName, sessionUserTitle } from "@/lib/session-display";
 import { authClient } from "@/lib/auth-client";
 import { MAX_IMAGES } from "@/lib/constant";
@@ -171,10 +170,9 @@ export function QuestionAssistant({
           return;
         }
         appendImage(dataUrl);
-        posthog.capture("screen_attached_to_question", {
+        trackAnalyticsEvent("screen_attached_to_question", {
           attached_count: Math.min(attachedImages.length + 1, MAX_IMAGES),
         });
-        trackEvent("screen_capture", { metadata: { source: "ask-ai" } });
       } else {
         setError(`Could not capture screen: ${result.error}`);
       }
@@ -197,21 +195,12 @@ export function QuestionAssistant({
       setShowScrollDown(false);
 
       const turnNumber = messages.length / 2 + 1;
-      posthog.capture("question_asked", {
+      trackAnalyticsEvent("question_asked", {
         question_length: raw.length,
         has_image: attachedImages.length > 0,
         image_count: attachedImages.length,
         chat_turn: Math.floor(turnNumber),
         is_follow_up: messages.length > 0,
-      });
-      trackEvent("question_asked", {
-        metadata: {
-          question_length: raw.length,
-          has_image: attachedImages.length > 0,
-          image_count: attachedImages.length,
-          chat_turn: Math.floor(turnNumber),
-          is_follow_up: messages.length > 0,
-        },
       });
 
       const effectivePrompt = raw.trim() || VISION_FALLBACK_PROMPT;
@@ -284,7 +273,7 @@ export function QuestionAssistant({
     setShowScrollDown(false);
     stickToBottomRef.current = true;
     inputRef.current?.focus();
-    posthog.capture("ask_new_chat");
+    trackAnalyticsEvent("ask_new_chat");
   }, [reset]);
 
   const formatThreadMarkdown = useCallback(() => {

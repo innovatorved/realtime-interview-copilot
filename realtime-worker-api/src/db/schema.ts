@@ -201,14 +201,13 @@ export const userModelParams = sqliteTable("user_model_params", {
 });
 
 /**
- * Per-user, per-endpoint usage event. One row is inserted each time an
- * authenticated user performs a billable/tracked action (completion, deepgram
- * key mint, note create, etc). Used for both user-facing usage dashboards and
- * admin per-user usage breakdowns.
+ * Per-user major usage event. One row is inserted each time an authenticated
+ * user performs a major tracked action (completion, stt_session, ask_mic,
+ * session_started, session_ended, terms_accepted). Product/UI events (mode
+ * switches, note CRUD, exports, screen captures, etc.) go to PostHog instead.
  *
- *  - action:       coarse bucket e.g. "completion", "deepgram_key",
- *                  "note_create", "note_delete", "interview_context_fetch",
- *                  "export_markdown", "export_pdf".
+ *  - action:       major bucket e.g. "completion", "stt_session", "ask_mic",
+ *                  "session_started", "session_ended", "terms_accepted".
  *  - flag:         sub-classification for completions (copilot / summarizer / raw).
  *  - model:        underlying LLM model actually used (when known).
  *  - promptChars / responseChars: approximate input/output size (char count,

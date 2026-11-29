@@ -1,6 +1,6 @@
 "use client";
 
-import posthog from "posthog-js";
+import { trackAnalyticsException } from "@/lib/analytics";
 import { ErrorBoundary, type FallbackProps } from "react-error-boundary";
 import { scrubSecrets } from "@/lib/api-errors";
 
@@ -53,7 +53,7 @@ export default function AppErrorBoundary({
         console.error("[App] unhandled render error:", safeMsg);
         const safeErr = new Error(safeMsg);
         if (err instanceof Error && err.name) safeErr.name = err.name;
-        posthog.captureException(safeErr, { source: "AppErrorBoundary" });
+        trackAnalyticsException(safeErr, { source: "AppErrorBoundary" });
       }}
     >
       {children}

@@ -1,6 +1,6 @@
 "use client";
 
-import posthog from "posthog-js";
+import { trackAnalyticsEvent } from "@/lib/analytics";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useSharedAskChat } from "@/components/AskChatProvider";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
@@ -21,7 +21,6 @@ import {
   isSameInterviewQuestion,
 } from "@/lib/interview-memory";
 import { buildContextBlock } from "@/lib/prompt-context";
-import { trackEvent } from "@/lib/session-tracking";
 import { FLAGS, type HistoryData } from "@/lib/types";
 
 interface CopilotProps {
@@ -160,21 +159,15 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     (checked: boolean) => {
       if (!checked) {
         setFlag(FLAGS.SUMMARIZER);
-        posthog.capture("mode_switched", {
+        trackAnalyticsEvent("mode_switched", {
           mode: "summarizer",
           previous_mode: "copilot",
         });
-        trackEvent("mode_switched", {
-          metadata: { mode: "summarizer", previous_mode: "copilot" },
-        });
       } else {
         setFlag(FLAGS.COPILOT);
-        posthog.capture("mode_switched", {
+        trackAnalyticsEvent("mode_switched", {
           mode: "copilot",
           previous_mode: "summarizer",
-        });
-        trackEvent("mode_switched", {
-          metadata: { mode: "copilot", previous_mode: "summarizer" },
         });
       }
     },
@@ -229,15 +222,9 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
       data: completion,
       tag: flag === FLAGS.COPILOT ? "Copilot" : "Summarizer",
     });
-    posthog.capture("completion_saved", {
+    trackAnalyticsEvent("completion_saved", {
       mode: flag === FLAGS.COPILOT ? "copilot" : "summarizer",
       completion_length: completion.length,
-    });
-    trackEvent("completion_saved", {
-      metadata: {
-        mode: flag === FLAGS.COPILOT ? "copilot" : "summarizer",
-        completion_length: completion.length,
-      },
     });
   };
 

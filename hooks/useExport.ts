@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useCallback } from "react";
+import { trackAnalyticsEvent } from "@/lib/analytics";
 import { ricFetch } from "@/lib/ric-fetch";
 
 export function useExport() {
@@ -62,8 +63,18 @@ export function useExport() {
           };
           document.body.appendChild(iframe);
         }
+        trackAnalyticsEvent("notes_exported", {
+          format,
+          filtered: Boolean(noteIds && noteIds.length > 0),
+          status: "ok",
+        });
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
+        trackAnalyticsEvent("notes_exported", {
+          format,
+          filtered: Boolean(noteIds && noteIds.length > 0),
+          status: "error",
+        });
         setError(msg);
       } finally {
         setIsExporting(false);

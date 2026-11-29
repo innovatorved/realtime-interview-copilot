@@ -18,9 +18,20 @@ export const USAGE_WINDOW_MS: Record<string, number> = {
 };
 
 /**
- * Canonical client-side tracked actions accepted by `/api/events/track`.
+ * Canonical client-side tracked actions persisted in D1 via `/api/events/track`.
+ * Product/UI telemetry (mode switches, screen captures, question clicks, etc.)
+ * is sent directly to PostHog from the client instead of D1.
  */
 export const CLIENT_TRACKED_ACTIONS = [
+  "terms_accepted",
+] as const;
+
+/**
+ * Legacy client UI actions that older desktop versions (< 0.24.2) may still
+ * POST to `/api/events/track`. Accepted with 200 `{ ok: true, dropped: true }`
+ * without writing to D1 so older clients don't log 400 errors.
+ */
+export const LEGACY_DROPPED_CLIENT_ACTIONS = [
   "recording_start",
   "recording_stop",
   "screen_capture",
@@ -29,12 +40,11 @@ export const CLIENT_TRACKED_ACTIONS = [
   "completion_saved",
   "session_resumed",
   "session_paused_by_user",
-  "terms_accepted",
 ] as const;
 
 /**
- * Combines client-tracked actions (`CLIENT_TRACKED_ACTIONS`) with the
- * server-side actions recorded automatically. Anything not on this list is
+ * Combines client-tracked compliance actions (`CLIENT_TRACKED_ACTIONS`) with
+ * major server-side / BYOK usage actions. Anything not on this list is
  * rejected by admin filter queries.
  */
 export const IMPORTANT_EVENT_ACTIONS = [
@@ -44,11 +54,6 @@ export const IMPORTANT_EVENT_ACTIONS = [
   "completion",
   "stt_session",
   "ask_mic",
-  "deepgram_key",
-  "note_create",
-  "note_delete",
-  "export_markdown",
-  "export_pdf",
 ] as const;
 
 export const ANNOUNCEMENT_KIND = ["banner", "popup", "toast"] as const;

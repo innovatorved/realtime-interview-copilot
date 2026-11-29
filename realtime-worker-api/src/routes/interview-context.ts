@@ -10,7 +10,6 @@ import {
 } from "../middleware/auth";
 import { jsonResponse } from "../lib/http";
 import { interviewContextPatchSchema } from "../schemas/interview-context";
-import { recordUsage } from "../usage";
 import type { Env } from "../env";
 
 const EMPTY_CONTEXT = {
@@ -34,10 +33,6 @@ export async function handleGetInterviewContext(
     .select()
     .from(userInterviewContext)
     .where(eq(userInterviewContext.userId, auth.id));
-
-  recordUsage(env, ctx, request, auth, "interview_context_fetch", {
-    metadata: { hasRow: !!row },
-  });
 
   return jsonResponse({
     context: row
@@ -111,13 +106,6 @@ export async function handlePatchInterviewContext(
       ...next,
     });
   }
-
-  recordUsage(env, ctx, request, auth, "interview_context_update", {
-    metadata: {
-      hasResume: !!next.resumeText?.trim(),
-      hasJd: !!next.jobDescription?.trim(),
-    },
-  });
 
   return jsonResponse({ ok: true, context: next });
 }

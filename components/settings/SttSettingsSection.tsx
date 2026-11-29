@@ -1,7 +1,7 @@
 "use client";
 
 import { Loader2, Save, Trash2 } from "lucide-react";
-import posthog from "posthog-js";
+import { trackAnalyticsEvent } from "@/lib/analytics";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -146,7 +146,7 @@ export function SttSettingsSection({
       if (!res.ok) {
         onError(res.error);
       } else {
-        posthog.capture("byok_key_saved", {
+        trackAnalyticsEvent("byok_key_saved", {
           category: "stt",
           provider: "openai",
           model: resolvedOaiModel(),
@@ -210,7 +210,7 @@ export function SttSettingsSection({
       if (!res.ok) {
         onError(res.error);
       } else {
-        posthog.capture("byok_key_saved", {
+        trackAnalyticsEvent("byok_key_saved", {
           category: "stt",
           provider: "deepgram",
           model: resolvedDgModel() ?? DG_DEFAULT_MODEL,

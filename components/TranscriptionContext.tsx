@@ -5,7 +5,7 @@
  * and answer-cursor tracking for the entire app.
  */
 
-import posthog from "posthog-js";
+import { trackAnalyticsEvent } from "@/lib/analytics";
 import {
   createContext,
   type ReactNode,
@@ -30,7 +30,7 @@ import {
   loadPersistedSegmentsAsync,
   persistSegments,
 } from "@/lib/transcription/transcript-persistence";
-import { endLiveSession, trackEvent } from "@/lib/session-tracking";
+import { endLiveSession } from "@/lib/session-tracking";
 import type { TranscriptionSegment } from "@/lib/types";
 
 interface TranscriptionContextValue {
@@ -371,12 +371,8 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     stopHandle();
     flushTranscriptPersist();
     setSessionState("idle");
-    posthog.capture("recording_stopped", {
+    trackAnalyticsEvent("recording_stopped", {
       platform: isElectron ? "electron" : "browser",
-    });
-    trackEvent("recording_stop", {
-      sessionId: sid,
-      metadata: { platform: isElectron ? "electron" : "browser" },
     });
     if (sid) void endLiveSession(sid, "user_stopped");
   }, [stopHandle, isElectron, flushTranscriptPersist]);

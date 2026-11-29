@@ -898,11 +898,119 @@ describe("self-hosted-admin BYOK control plane", () => {
     }
   });
 
-  it("exposes terms_accepted, stt_session, and ask_mic in action constants", () => {
-    assert.ok((CLIENT_TRACKED_ACTIONS as readonly string[]).includes("terms_accepted"));
-    assert.ok((IMPORTANT_EVENT_ACTIONS as readonly string[]).includes("terms_accepted"));
-    assert.ok((IMPORTANT_EVENT_ACTIONS as readonly string[]).includes("stt_session"));
-    assert.ok((IMPORTANT_EVENT_ACTIONS as readonly string[]).includes("ask_mic"));
+  it("exposes only major actions in constants and drops legacy UI events + 404 probes without D1 writes", async () => {
+    assert.deepEqual([...CLIENT_TRACKED_ACTIONS], ["terms_accepted"]);
+    assert.deepEqual([...IMPORTANT_EVENT_ACTIONS], [
+      "terms_accepted",
+      "session_started",
+      "session_ended",
+      "completion",
+      "stt_session",
+      "ask_mic",
+    ]);
+
+    const { sqlite, d1 } = createSqliteD1();
+    const userId = "user-events-1";
+    const token = "tok_events_123456";
+    seedUserAndSession(sqlite, {
+      userId,
+      email: "events@example.com",
+      name: "Events User",
+      role: "user",
+      isApproved: true,
+      token,
+      sessionId: "sess-events-1",
+    });
+    const env = createTestEnv(d1);
+    const headers = {
+      Origin: "https://copilot.vedgupta.in",
+      "X-Requested-With": "RIC-Desktop",
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    };
+
+    // Legacy noisy UI event -> 200 dropped, 0 usage_event rows
+    {
+      const { ctx, flush } = createExecCtx();
+      const res = await worker.fetch(
+        new Request("https://realtime-worker-api-prod.vedgupta.in/api/events/track", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            action: "mode_switched",
+            metadata: { mode: "summarizer" },
+          }),
+        }),
+        env,
+        ctx,
+      );
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as { ok: boolean; dropped?: boolean };
+      assert.equal(body.ok, true);
+      assert.equal(body.dropped, true);
+      await flush();
+    }
+
+    // Major compliance event -> 200 persisted
+    {
+      const { ctx, flush } = createExecCtx();
+      const res = await worker.fetch(
+        new Request("https://realtime-worker-api-prod.vedgupta.in/api/events/track", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            action: "terms_accepted",
+            metadata: { termsVersion: "2026-04-20" },
+          }),
+        }),
+        env,
+        ctx,
+      );
+      assert.equal(res.status, 200);
+      await flush();
+    }
+
+    const usageRows = sqlite
+      .prepare(`SELECT action FROM usage_event`)
+      .all() as Array<{ action: string }>;
+    assert.deepEqual(
+      usageRows.map((r) => r.action),
+      ["terms_accepted"],
+    );
+
+    // Unknown /api/* 404 probe without CSRF header -> 404 with edge cache, 0 security_event rows
+    {
+      const { ctx, flush } = createExecCtx();
+      const res = await worker.fetch(
+        new Request("https://realtime-worker-api-prod.vedgupta.in/api/wp-admin/probe", {
+          method: "GET",
+        }),
+        env,
+        ctx,
+      );
+      assert.equal(res.status, 404);
+      assert.equal(res.headers.get("Cache-Control"), "public, max-age=3600");
+      await flush();
+    }
+
+    // Legacy discontinued route without CSRF header -> 403/410 with 0 security_event rows
+    {
+      const { ctx, flush } = createExecCtx();
+      const res = await worker.fetch(
+        new Request("https://realtime-worker-api-prod.vedgupta.in/api/support/messages", {
+          method: "GET",
+        }),
+        env,
+        ctx,
+      );
+      assert.equal(res.status, 403);
+      await flush();
+    }
+
+    const secCount = sqlite
+      .prepare(`SELECT COUNT(*) as cnt FROM security_event`)
+      .get() as { cnt: number };
+    assert.equal(secCount.cnt, 0);
   });
 
   it("returns healthy with mode byok_local on /api/health without server keys", async () => {

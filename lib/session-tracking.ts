@@ -1,25 +1,17 @@
+import { trackAnalyticsEvent } from "@/lib/analytics";
 import { scrubSecrets } from "@/lib/api-errors";
 import { ricFetch } from "@/lib/ric-fetch";
 
 /**
- * Allow-list of action names recognised by the worker's
+ * Allow-list of compliance action names persisted in D1 by the worker's
  * /api/events/track endpoint. Keep in sync with
- * realtime-worker-api/src/index.ts (`ALLOWED_TRACKED_ACTIONS`).
+ * realtime-worker-api/src/plugins/self-hosted-admin/constants.ts
+ * (`CLIENT_TRACKED_ACTIONS`).
  *
- * Anything not in this list is rejected server-side, so the type guard
- * below means typos surface at the call site instead of silently being
- * dropped on the network.
+ * Product/UI events (mode switches, screen captures, question clicks, etc.)
+ * are sent directly to PostHog instead of the worker database.
  */
-export type TrackedAction =
-  | "recording_start"
-  | "recording_stop"
-  | "screen_capture"
-  | "question_asked"
-  | "mode_switched"
-  | "completion_saved"
-  | "session_resumed"
-  | "session_paused_by_user"
-  | "terms_accepted";
+export type TrackedAction = "terms_accepted";
 
 export interface UsageTelemetryPayload {
   action: "completion" | "stt_session" | "ask_mic";
@@ -162,6 +154,7 @@ export function trackEvent(
   } = {},
 ): void {
   if (typeof window === "undefined") return;
+  trackAnalyticsEvent(action, options.metadata ?? {});
   const body = JSON.stringify({
     action,
     sessionId: options.sessionId ?? undefined,
@@ -215,6 +208,28 @@ export function reportUsageTelemetry(payload: UsageTelemetryPayload): void {
           : undefined,
       surface: payload.surface,
     };
+
+    const analyticsEvent =
+      sanitized.action === "completion"
+        ? "completion_finished"
+        : sanitized.action === "stt_session"
+          ? "stt_session_finished"
+          : "ask_mic_finished";
+    trackAnalyticsEvent(analyticsEvent, {
+      flag: sanitized.flag ?? undefined,
+      provider: sanitized.provider,
+      model: sanitized.model,
+      host: sanitized.host ?? undefined,
+      prompt_chars: sanitized.promptChars,
+      response_chars: sanitized.responseChars,
+      audio_seconds: sanitized.audioSeconds,
+      duration_ms: sanitized.durationMs,
+      status: sanitized.status,
+      error_code: sanitized.errorCode ?? undefined,
+      has_image: sanitized.hasImage,
+      image_count: sanitized.imageCount,
+      surface: sanitized.surface,
+    });
 
     void ricFetch("/api/usage/report", {
       method: "POST",
