@@ -7,10 +7,6 @@
 import { DeepgramClient } from "@deepgram/sdk";
 import { deepgramWssUrl } from "@/lib/byok-local";
 
-export interface DeepgramProjectKeyResponse {
-  key: string;
-}
-
 /** Minimal surface we use from `listen.v1.connect()` or the BYOK WebSocket shim. */
 export interface DeepgramLiveConnection {
   on: (event: string, callback: (...args: unknown[]) => void) => void;
@@ -151,6 +147,8 @@ export async function connectDeepgramLive(
     ...(pipeline === "system"
       ? {
           diarize: "true",
+          language: "multi",
+          endpointing: "450",
           vad_events: "true",
           utterance_end_ms: "1000",
         }
@@ -159,7 +157,7 @@ export async function connectDeepgramLive(
   return conn as DeepgramLiveConnection;
 }
 
-/** Prefer SDK for standard Deepgram hosts; raw WebSocket for custom proxies. */
+/** Prefer SDK for standard US Deepgram host; raw WebSocket for EU & custom proxies. */
 export async function connectDeepgramLiveFromByok(
   cfg: ByokListenOptions,
 ): Promise<DeepgramLiveConnection> {
@@ -170,9 +168,7 @@ export async function connectDeepgramLiveFromByok(
       return "";
     }
   })();
-  const isStandardDeepgram =
-    host === "api.deepgram.com" || host === "api.eu.deepgram.com";
-  if (isStandardDeepgram) {
+  if (host === "api.deepgram.com") {
     return connectDeepgramLive(cfg.token, {
       model: cfg.model ?? "nova-3",
       pipeline: cfg.pipeline,

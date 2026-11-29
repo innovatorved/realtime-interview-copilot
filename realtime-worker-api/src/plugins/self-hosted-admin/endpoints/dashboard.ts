@@ -1,6 +1,6 @@
 /** Identity (admin/me + app-config) + control-plane overview & health endpoints. */
 
-import { and, count, desc, eq, gte } from "drizzle-orm";
+import { and, count, desc, eq, gte, sql } from "drizzle-orm";
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import {
   auditEvent,
@@ -49,27 +49,23 @@ export function dashboardEndpoints(deps: AdminDeps) {
         const thirtyDaysAgo = new Date(now.getTime() - 30 * 86_400_000);
 
         const [
-          [{ totalUsers }],
-          [{ approvedUsers }],
-          [{ pendingApproval }],
-          [{ bannedUsers }],
-          [{ newUsers24h }],
-          [{ newUsersWeek }],
+          [userStats],
           [{ activeSessions }],
           [{ totalAuditEvents }],
           [{ securityBlocks24h }],
           pendingUsers,
           byokUsage,
         ] = await Promise.all([
-          db.select({ totalUsers: count() }).from(user),
-          db.select({ approvedUsers: count() }).from(user).where(eq(user.isApproved, true)),
           db
-            .select({ pendingApproval: count() })
-            .from(user)
-            .where(and(eq(user.isApproved, false), eq(user.isBanned, false))),
-          db.select({ bannedUsers: count() }).from(user).where(eq(user.isBanned, true)),
-          db.select({ newUsers24h: count() }).from(user).where(gte(user.createdAt, dayAgo)),
-          db.select({ newUsersWeek: count() }).from(user).where(gte(user.createdAt, weekAgo)),
+            .select({
+              totalUsers: count(),
+              approvedUsers: sql<number>`COALESCE(SUM(CASE WHEN ${eq(user.isApproved, true)} THEN 1 ELSE 0 END), 0)`,
+              pendingApproval: sql<number>`COALESCE(SUM(CASE WHEN ${and(eq(user.isApproved, false), eq(user.isBanned, false))} THEN 1 ELSE 0 END), 0)`,
+              bannedUsers: sql<number>`COALESCE(SUM(CASE WHEN ${eq(user.isBanned, true)} THEN 1 ELSE 0 END), 0)`,
+              newUsers24h: sql<number>`COALESCE(SUM(CASE WHEN ${gte(user.createdAt, dayAgo)} THEN 1 ELSE 0 END), 0)`,
+              newUsersWeek: sql<number>`COALESCE(SUM(CASE WHEN ${gte(user.createdAt, weekAgo)} THEN 1 ELSE 0 END), 0)`,
+            })
+            .from(user),
           db.select({ activeSessions: count() }).from(session).where(gte(session.expiresAt, now)),
           db.select({ totalAuditEvents: count() }).from(auditEvent),
           db
@@ -101,12 +97,12 @@ export function dashboardEndpoints(deps: AdminDeps) {
 
         return ctx.json({
           stats: {
-            totalUsers,
-            approvedUsers,
-            pendingApproval,
-            bannedUsers,
-            newUsers24h,
-            newUsersWeek,
+            totalUsers: Number(userStats?.totalUsers ?? 0),
+            approvedUsers: Number(userStats?.approvedUsers ?? 0),
+            pendingApproval: Number(userStats?.pendingApproval ?? 0),
+            bannedUsers: Number(userStats?.bannedUsers ?? 0),
+            newUsers24h: Number(userStats?.newUsers24h ?? 0),
+            newUsersWeek: Number(userStats?.newUsersWeek ?? 0),
             activeSessions,
             activeLiveSessions: 0,
             totalAuditEvents,
@@ -142,15 +138,20 @@ export function dashboardEndpoints(deps: AdminDeps) {
         const weekSecs = 7 * 24 * 60 * 60;
 
         const rawResult = await opts.d1
-          .prepare(`SELECT createdAt FROM user WHERE createdAt >= ?1`)
-          .bind(startEpoch)
-          .all<{ createdAt: number }>();
+          .prepare(
+            `SELECT ((createdAt - ?1) / ?2) AS bucket, COUNT(*) AS cnt
+             FROM user
+             WHERE createdAt >= ?1
+             GROUP BY bucket`,
+          )
+          .bind(startEpoch, weekSecs)
+          .all<{ bucket: number; cnt: number }>();
 
         const counts = new Array<number>(weeks).fill(0);
         for (const row of rawResult.results) {
-          const bucket = Math.floor((row.createdAt - startEpoch) / weekSecs);
+          const bucket = Number(row.bucket);
           if (bucket >= 0 && bucket < weeks) {
-            counts[bucket] += 1;
+            counts[bucket] = Number(row.cnt ?? 0);
           }
         }
 

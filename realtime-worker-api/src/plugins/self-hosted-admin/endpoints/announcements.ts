@@ -3,7 +3,7 @@
 import { and, count, desc, eq, inArray } from "drizzle-orm";
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import { appAnnouncement, appAnnouncementDismissal, user } from "../../../db/schema";
-import { parseLimit, parseOffset, parseAdminQuery } from "../helpers";
+import { chunkArray, parseLimit, parseOffset, parseAdminQuery } from "../helpers";
 import {
   announcementCreateSchema,
   announcementIdSchema,
@@ -71,10 +71,16 @@ export function announcementEndpoints(deps: AdminDeps) {
 
         let targetUserIdsJson: string | null = null;
         if (v.audience === "users" && v.targetUserIds && v.targetUserIds.length > 0) {
-          const existing = await db
-            .select({ id: user.id })
-            .from(user)
-            .where(inArray(user.id, v.targetUserIds));
+          const existing = (
+            await Promise.all(
+              chunkArray(v.targetUserIds).map((chunk) =>
+                db
+                  .select({ id: user.id })
+                  .from(user)
+                  .where(inArray(user.id, chunk)),
+              ),
+            )
+          ).flat();
           const found = new Set(existing.map((r) => r.id));
           const valid = v.targetUserIds.filter((id) => found.has(id));
           if (valid.length === 0) {
@@ -178,10 +184,16 @@ export function announcementEndpoints(deps: AdminDeps) {
                 message: "audience='users' requires non-empty targetUserIds",
               });
             }
-            const verified = await db
-              .select({ id: user.id })
-              .from(user)
-              .where(inArray(user.id, ids));
+            const verified = (
+              await Promise.all(
+                chunkArray(ids).map((chunk) =>
+                  db
+                    .select({ id: user.id })
+                    .from(user)
+                    .where(inArray(user.id, chunk)),
+                ),
+              )
+            ).flat();
             const valid = new Set(verified.map((r) => r.id));
             const filtered = ids.filter((u) => valid.has(u));
             if (filtered.length === 0) {

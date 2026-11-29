@@ -31,19 +31,18 @@ export default function TitleBar() {
   const [isAlwaysOnTop, setIsAlwaysOnTop] = useState(true);
   const [isMaximized, setIsMaximized] = useState(false);
   const [isStealth, setIsStealth] = useState(false);
-  const [isElectron, setIsElectron] = useState(false);
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const [updateStatus, setUpdateStatus] = useState<string | null>(null);
   const [updateStateType, setUpdateStateType] = useState<string | null>(null);
   const [updateToast, setUpdateToast] = useState<string | null>(null);
-  const { backdropOpacity, adjustBackdropOpacity } = useAppBackdrop();
+  const { backdropOpacity, adjustBackdropOpacity, isElectron } =
+    useAppBackdrop();
   const { data: session } = authClient.useSession();
   const { activeTab, setActiveTab, compactMode, setCompactMode } = useTab();
   const { saveContext } = useInterviewContext();
 
   useEffect(() => {
     if (typeof window !== "undefined" && window.electronAPI) {
-      setIsElectron(true);
       window.electronAPI.windowIsAlwaysOnTop().then(setIsAlwaysOnTop);
       window.electronAPI.windowIsMaximized().then(setIsMaximized);
 
@@ -170,14 +169,15 @@ export default function TitleBar() {
     >
       {isApprovedUser && !compactMode && <SignalStrip activeTab={activeTab} />}
       <div className="flex min-h-0 flex-1 items-center justify-between px-3">
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
           <LogoMark size="xs" />
-          <span className="truncate text-[11px] font-semibold tracking-[-0.01em] text-text-primary">
+          <span
+            className={cn(
+              "truncate text-[11px] font-semibold tracking-[-0.01em] text-text-primary",
+              isApprovedUser && !compactMode && "hidden lg:inline",
+            )}
+          >
             {APP_DISPLAY_NAME}
-          </span>
-          <span className="relative flex h-1.5 w-1.5 shrink-0" aria-hidden>
-            <span className="absolute inline-flex h-full w-full rounded-full bg-accent/40" />
-            <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-accent" />
           </span>
 
           {isApprovedUser && !compactMode && (
@@ -186,7 +186,7 @@ export default function TitleBar() {
               onTabChange={setActiveTab}
               variant="titlebar"
               style={noDragStyle}
-              className="ml-1 hidden md:flex"
+              className="ml-0.5 flex"
             />
           )}
         </div>
@@ -197,7 +197,7 @@ export default function TitleBar() {
               user={session.user}
               onLogout={() => void handleLogout()}
               variant="titlebar"
-              className="mr-1 hidden sm:flex"
+              className="mr-0.5 hidden sm:flex"
             />
           )}
 
@@ -229,7 +229,7 @@ export default function TitleBar() {
           )}
 
           <div
-            className="mr-1 flex items-center gap-0.5 rounded-md border border-border-default px-1.5 py-0.5"
+            className="flex items-center gap-0.5 rounded-md border border-border-default px-1 py-0.5"
             style={{
               backgroundColor: `color-mix(in srgb, var(--surface-raised) ${Math.round(backdropOpacity * 100)}%, transparent)`,
             }}
@@ -243,7 +243,7 @@ export default function TitleBar() {
             >
               <Minus className="h-3 w-3" />
             </Button>
-            <span className="min-w-[28px] text-center text-[10px] font-medium text-text-secondary">
+            <span className="hidden min-w-[26px] text-center text-[10px] font-medium tabular-nums text-text-secondary sm:inline">
               {Math.round(backdropOpacity * 100)}%
             </span>
             <Button
@@ -254,6 +254,39 @@ export default function TitleBar() {
               title="Darker background (UI stays sharp)"
             >
               <Plus className="h-3 w-3" />
+            </Button>
+            <span className="mx-0.5 h-3 w-px bg-border-subtle" aria-hidden />
+            <Button
+              size="icon"
+              variant="ghost"
+              className={cn("h-5 w-5", isStealth && "text-accent-text")}
+              onClick={() => void handleToggleStealth()}
+              title={
+                isStealth
+                  ? "Stealth mode ON (window won't steal focus when clicked)"
+                  : "Enable stealth mode (prevent focus stealing)"
+              }
+            >
+              {isStealth ? (
+                <EyeOff className="h-3 w-3" />
+              ) : (
+                <Eye className="h-3 w-3" />
+              )}
+            </Button>
+            <Button
+              size="icon"
+              variant="ghost"
+              className={cn("h-5 w-5", isAlwaysOnTop && "text-info")}
+              onClick={handleToggleAlwaysOnTop}
+              title={
+                isAlwaysOnTop ? "Disable always on top" : "Enable always on top"
+              }
+            >
+              {isAlwaysOnTop ? (
+                <Pin className="h-3 w-3" />
+              ) : (
+                <PinOff className="h-3 w-3" />
+              )}
             </Button>
           </div>
 
@@ -307,41 +340,7 @@ export default function TitleBar() {
             )}
           </Button>
 
-          <Button
-            size="icon"
-            variant="ghost"
-            className={cn("h-6 w-6", isStealth && "text-accent-text")}
-            onClick={() => void handleToggleStealth()}
-            title={
-              isStealth
-                ? "Stealth mode ON (window won't steal focus when clicked)"
-                : "Enable stealth mode (prevent focus stealing)"
-            }
-          >
-            {isStealth ? (
-              <EyeOff className="h-3 w-3" />
-            ) : (
-              <Eye className="h-3 w-3" />
-            )}
-          </Button>
-
-          <Button
-            size="icon"
-            variant="ghost"
-            className={cn("h-6 w-6", isAlwaysOnTop && "text-info")}
-            onClick={handleToggleAlwaysOnTop}
-            title={
-              isAlwaysOnTop ? "Disable always on top" : "Enable always on top"
-            }
-          >
-            {isAlwaysOnTop ? (
-              <Pin className="h-3 w-3" />
-            ) : (
-              <PinOff className="h-3 w-3" />
-            )}
-          </Button>
-
-          <div className="ml-1 flex items-center gap-0.5">
+          <div className="ml-0.5 flex items-center gap-0.5 border-l border-border-subtle pl-1">
             <Button
               size="icon"
               variant="ghost"

@@ -11,7 +11,10 @@ import * as fs from "fs";
 import * as path from "path";
 import { pathToFileURL } from "url";
 
-import { installSingleInstanceAndDeepLinks } from "./deepLink";
+import {
+  flushPendingDeepLink,
+  installSingleInstanceAndDeepLinks,
+} from "./deepLink";
 import { registerAppIpc } from "./ipc/app";
 import { initByokConfig, registerByokIpc } from "./ipc/byok";
 import { registerCaptureAndAskShortcut, registerScreenIpc } from "./ipc/screen";
@@ -97,7 +100,7 @@ function loadDisplayName(): string {
 }
 
 async function createWindow() {
-  const { width, height } = screen.getPrimaryDisplay().workAreaSize;
+  const { width } = screen.getPrimaryDisplay().workAreaSize;
   const iconPath = resolveIconPath();
 
   // Restore last session's window position (and size when the renderer
@@ -135,17 +138,12 @@ async function createWindow() {
   trackWindowState(mainWindow);
   attachWindowFocusNotifier(mainWindow);
 
-  const isPackaged = app.isPackaged && !process.env.DEV_PORT;
-  installCsp(mainWindow.webContents.session, pickCsp(isPackaged));
+  const isDev = !app.isPackaged && Boolean(process.env.DEV_PORT);
+  installCsp(mainWindow.webContents.session, pickCsp(!isDev));
   installOriginHeaderInjection(mainWindow.webContents.session);
 
   if (process.platform === "darwin") {
     mainWindow.setWindowButtonVisibility(false);
-    // @ts-ignore - setSharingType exists on macOS 10.15+
-    if (mainWindow.setSharingType) {
-      // @ts-ignore
-      mainWindow.setSharingType("none");
-    }
     try {
       mainWindow.setContentProtection(true);
     } catch {
@@ -171,11 +169,43 @@ async function createWindow() {
     }
   }
 
+  // Lock navigation to trusted origins and attach lifecycle listeners BEFORE
+  // loading content so `ready-to-show` is never missed and initial navigation
+  // is guarded from the start.
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    if (!isTrustedOrigin(url)) {
+      event.preventDefault();
+      shell.openExternal(url).catch((e) => console.error("openExternal:", e));
+    }
+  });
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isTrustedOrigin(url)) {
+      return { action: "allow" };
+    }
+    shell.openExternal(url).catch((e) => console.error("openExternal:", e));
+    return { action: "deny" };
+  });
+
+  mainWindow.once("ready-to-show", () => {
+    // Whole-window opacity is not used for "see-through" (that is CSS backdrop only).
+    mainWindow?.setOpacity(1);
+    mainWindow?.show();
+  });
+
+  mainWindow.webContents.on("did-finish-load", () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      flushPendingDeepLink(mainWindow);
+    }
+  });
+
+  mainWindow.on("closed", () => {
+    mainWindow = null;
+  });
+
   const buildPath = path.join(app.getAppPath(), "out");
-  const isDev = !app.isPackaged || !!process.env.DEV_PORT;
   // Auto-open DevTools when ANY of these signal a debug session:
   //   - `isDev` (renderer pointed at `next dev`)
-  //   - `ELECTRON_DEBUG=true` (set by `bun run electron:debug`)
+  //   - `ELECTRON_DEBUG=true`
   // Detached mode so the overlay window keeps its declared 1000×600
   // even with DevTools visible — otherwise DevTools docks inside and
   // steals half the UI.
@@ -212,132 +242,101 @@ async function createWindow() {
     );
   }
 
-  // Lock navigation to trusted origins. Any attempt to navigate the main
-  // window elsewhere (e.g. via a hijacked link) is cancelled, and
-  // window.open is blocked — external links are opened in the default
-  // browser instead.
-  mainWindow.webContents.on("will-navigate", (event, url) => {
-    if (!isTrustedOrigin(url)) {
-      event.preventDefault();
-      shell.openExternal(url).catch((e) => console.error("openExternal:", e));
-    }
-  });
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (isTrustedOrigin(url)) {
-      return { action: "allow" };
-    }
-    shell.openExternal(url).catch((e) => console.error("openExternal:", e));
-    return { action: "deny" };
-  });
-
-  mainWindow.once("ready-to-show", () => {
-    // Whole-window opacity is not used for "see-through" (that is CSS backdrop only).
-    mainWindow?.setOpacity(1);
-    mainWindow?.show();
-  });
-
   setTimeout(() => {
     if (mainWindow && !mainWindow.isVisible()) {
       mainWindow.show();
     }
   }, 3000);
-
-  mainWindow.on("closed", () => {
-    mainWindow = null;
-  });
 }
 
-app.whenReady().then(async () => {
-  app.setName(loadDisplayName());
-  initByokConfig();
-  if (process.platform === "darwin" && app.dock) {
-    const dockIcon = resolveIconPath();
-    if (fs.existsSync(dockIcon)) {
-      try {
-        app.dock.setIcon(dockIcon);
-      } catch {
-        /* ignore dock icon errors */
+// Acquire single-instance lock before wiring app lifecycle or IPC handlers so
+// a second launch exits cleanly without registering startup work.
+if (installSingleInstanceAndDeepLinks(getMainWindow)) {
+  app.whenReady().then(async () => {
+    app.setName(loadDisplayName());
+    initByokConfig();
+    if (process.platform === "darwin" && app.dock) {
+      const dockIcon = resolveIconPath();
+      if (fs.existsSync(dockIcon)) {
+        try {
+          app.dock.setIcon(dockIcon);
+        } catch {
+          /* ignore dock icon errors */
+        }
       }
     }
-  }
 
-  installPermissionRequestHandler(session.defaultSession);
-  installDisplayMediaHandler(session.defaultSession);
+    installPermissionRequestHandler(session.defaultSession);
+    installDisplayMediaHandler(session.defaultSession);
 
-  // On macOS, proactively request microphone access so the OS-level TCC
-  // dialog appears at app launch rather than the first time the user
-  // holds Space. We AWAIT this so the permission is resolved before any
-  // renderer code calls getUserMedia — otherwise the renderer races the
-  // dialog and gets NotAllowedError.
-  if (process.platform === "darwin") {
-    const micStatus = systemPreferences.getMediaAccessStatus("microphone");
-    if (micStatus === "not-determined") {
-      try {
-        await systemPreferences.askForMediaAccess("microphone");
-      } catch {
-        /* user denied — renderer will surface the error on first use */
-      }
-    } else if (micStatus === "denied" || micStatus === "restricted") {
-      // Nudge the user toward System Settings only ONCE per install.
-      // Force-opening the privacy pane on every launch felt hijacky and
-      // gave no way to opt out; the in-app mic UI still surfaces a clear
-      // error on first use afterwards.
-      const nudgeAt = readStateValue<string>("micSettingsNudgeAt");
-      if (!nudgeAt) {
-        writeStateValue("micSettingsNudgeAt", new Date().toISOString());
-        shell
-          .openExternal(
-            "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
-          )
-          .catch(() => {
-            /* best-effort deep link */
-          });
+    // On macOS, proactively request microphone access so the OS-level TCC
+    // dialog appears at app launch rather than the first time the user
+    // holds Space. We AWAIT this so the permission is resolved before any
+    // renderer code calls getUserMedia — otherwise the renderer races the
+    // dialog and gets NotAllowedError.
+    if (process.platform === "darwin") {
+      const micStatus = systemPreferences.getMediaAccessStatus("microphone");
+      if (micStatus === "not-determined") {
+        try {
+          await systemPreferences.askForMediaAccess("microphone");
+        } catch {
+          /* user denied — renderer will surface the error on first use */
+        }
+      } else if (micStatus === "denied" || micStatus === "restricted") {
+        // Nudge the user toward System Settings only ONCE per install.
+        // Force-opening the privacy pane on every launch felt hijacky and
+        // gave no way to opt out; the in-app mic UI still surfaces a clear
+        // error on first use afterwards.
+        const nudgeAt = readStateValue<string>("micSettingsNudgeAt");
+        if (!nudgeAt) {
+          writeStateValue("micSettingsNudgeAt", new Date().toISOString());
+          shell
+            .openExternal(
+              "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
+            )
+            .catch(() => {
+              /* best-effort deep link */
+            });
+        }
       }
     }
-  }
 
-  createWindow().catch((error) => {
-    console.error("Failed to create Electron window:", error);
-    app.quit();
+    createWindow().catch((error) => {
+      console.error("Failed to create Electron window:", error);
+      app.quit();
+    });
+
+    initAutoUpdater(getMainWindow);
+
+    registerCaptureAndAskShortcut(getMainWindow);
+
+    app.on("activate", () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createWindow();
+      }
+    });
   });
 
-  initAutoUpdater(getMainWindow);
-
-  registerCaptureAndAskShortcut(getMainWindow);
-
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
+  app.on("window-all-closed", () => {
+    if (process.platform !== "darwin") {
+      app.quit();
     }
   });
-});
 
-app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") {
-    app.quit();
-  }
-});
+  registerWindowIpc(getMainWindow);
+  registerScreenIpc(getMainWindow);
+  registerAppIpc();
+  registerByokIpc();
 
-registerWindowIpc(getMainWindow);
-registerScreenIpc(getMainWindow);
-registerAppIpc();
-registerByokIpc();
-
-// Clean up global shortcuts on quit. We must guard with `app.isReady()`
-// because `app.quit()` is called synchronously in the single-instance
-// branch below, BEFORE the ready event fires. Touching globalShortcut
-// before ready throws "globalShortcut cannot be used until the app is
-// ready", which then bubbles up as an uncaughtException at startup.
-app.on("will-quit", () => {
-  if (!app.isReady()) return;
-  try {
-    globalShortcut.unregisterAll();
-  } catch (err) {
-    console.error("Failed to unregister global shortcuts:", err);
-  }
-});
-
-installSingleInstanceAndDeepLinks(getMainWindow);
+  app.on("will-quit", () => {
+    if (!app.isReady()) return;
+    try {
+      globalShortcut.unregisterAll();
+    } catch (err) {
+      console.error("Failed to unregister global shortcuts:", err);
+    }
+  });
+}
 
 // Log and swallow top-level errors so a single failing handler does not
 // crash the whole process silently. Keep messages generic to avoid leaking

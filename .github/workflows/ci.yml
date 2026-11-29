@@ -29,7 +29,7 @@ jobs:
       - name: Trust native postinstall scripts
         run: |
           set -euo pipefail
-          for pkg in electron @biomejs/biome @tailwindcss/oxide esbuild sharp core-js unrs-resolver protobufjs workerd; do
+          for pkg in @biomejs/biome @tailwindcss/oxide sharp core-js unrs-resolver; do
             bun pm trust "$pkg" || true
           done
 

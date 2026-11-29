@@ -88,7 +88,7 @@ const ChatBubble = memo(function ChatBubble({
         >
           {message.images.map((src) => (
             <button
-              key={src.slice(0, 48)}
+              key={`${src.length}-${src.slice(-32)}`}
               type="button"
               onClick={onImageClick ? () => onImageClick(src) : undefined}
               disabled={!onImageClick}

@@ -68,7 +68,11 @@ export function WorkspaceTabs({
               )}
               aria-hidden
             />
-            <span className={cn(!isTitlebar && "hidden sm:inline")}>
+            <span
+              className={cn(
+                isTitlebar ? "hidden md:inline" : "hidden sm:inline",
+              )}
+            >
               {tab.label}
             </span>
             {isActive && (

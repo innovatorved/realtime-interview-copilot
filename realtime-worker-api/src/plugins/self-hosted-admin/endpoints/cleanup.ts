@@ -1,8 +1,7 @@
-/** Admin-triggered cleanup of expired rate-limit and auth-session rows. */
+/** Admin-triggered cleanup of expired rate-limit, verification, and auth-session rows. */
 
-import { lt } from "drizzle-orm";
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
-import { rateLimitEntry, session } from "../../../db/schema";
+import { runDbMaintenance } from "../../../lib/maintenance";
 import type { AdminDeps } from "../types";
 
 export function cleanupEndpoints(deps: AdminDeps) {
@@ -15,19 +14,14 @@ export function cleanupEndpoints(deps: AdminDeps) {
         const adminEmail = ctx.context.session.user.email;
         if (!(await isAdmin(adminEmail))) throw new APIError("FORBIDDEN");
         const db = opts.getDb();
-        const now = new Date();
-
-        await Promise.all([
-          db.delete(rateLimitEntry).where(lt(rateLimitEntry.expiresAt, now)),
-          db.delete(session).where(lt(session.expiresAt, now)),
-        ]);
+        const { cleanedAt } = await runDbMaintenance(db);
 
         await recordAudit({
           eventType: "admin_action",
           userEmail: adminEmail,
-          metadata: { action: "cleanup", timestamp: now.toISOString() },
+          metadata: { action: "cleanup", timestamp: cleanedAt },
         });
-        return ctx.json({ ok: true, cleanedAt: now.toISOString() });
+        return ctx.json({ ok: true, cleanedAt });
       },
     ),
   };

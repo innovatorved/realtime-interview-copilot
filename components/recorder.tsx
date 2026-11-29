@@ -9,7 +9,10 @@
  */
 
 import { Loader2, Mic, MicOffIcon } from "lucide-react";
-import { useTranscription } from "@/components/TranscriptionContext";
+import {
+  useAudioLevel,
+  useTranscription,
+} from "@/components/TranscriptionContext";
 import { Button } from "@/components/ui/button";
 import { LevelMeter } from "@/components/ui/LevelMeter";
 import { cn } from "@/lib/utils";
@@ -19,13 +22,10 @@ interface RecorderTranscriberProps {
    * Slim icon-sized variant suitable for the compact toolbar.
    */
   compact?: boolean;
-  /** Single-row bar: source label + listen/stop beside sibling controls. */
-  inline?: boolean;
 }
 
 export default function RecorderTranscriber({
   compact = false,
-  inline = false,
 }: RecorderTranscriberProps) {
   const {
     sessionState,
@@ -35,11 +35,11 @@ export default function RecorderTranscriber({
     isActive,
     isBusy,
     isReconnecting,
-    audioLevel,
     isSpeaking,
     startSession,
     stopSession,
   } = useTranscription();
+  const audioLevel = useAudioLevel();
 
   if (compact) {
     const label =
@@ -98,7 +98,6 @@ export default function RecorderTranscriber({
     );
   }
 
-  void inline;
   const sourceHint = isElectron ? "System audio" : "Tab audio";
   const listenTitle = errorMessage
     ? errorMessage

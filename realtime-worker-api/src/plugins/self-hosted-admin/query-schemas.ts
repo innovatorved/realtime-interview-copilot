@@ -72,11 +72,6 @@ export const announcementsListQuerySchema = paginationQuerySchema.extend({
   kind: z.enum(ANNOUNCEMENT_KIND).optional(),
 });
 
-export const liveSessionsQuerySchema = paginationQuerySchema.extend({
-  status: z.enum(["active", "stale", "ended"]).optional(),
-  userId: safeIdSchema.optional(),
-});
-
 const parseableDateSchema = z
   .string()
   .refine((v) => Number.isFinite(Date.parse(v)), { message: "Invalid date" });

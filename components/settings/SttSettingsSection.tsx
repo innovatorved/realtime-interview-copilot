@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { scrubSecrets } from "@/lib/api-errors";
 import { type ByokStatus, type SttProvider, setByok } from "@/lib/byok-local";
 import { cn } from "@/lib/utils";
 import {
@@ -15,7 +16,6 @@ import {
   OAI_DEFAULT_BASE,
   OAI_STT_DEFAULT_MODEL,
   OAI_STT_MODEL_OPTIONS,
-  scrubInlineSecrets,
 } from "./constants";
 
 interface SttSettingsSectionProps {
@@ -162,7 +162,7 @@ export function SttSettingsSection({
       }
     } catch (err) {
       onError(
-        scrubInlineSecrets(err instanceof Error ? err.message : String(err)),
+        scrubSecrets(err instanceof Error ? err.message : String(err)),
       );
     } finally {
       setSaving(false);
@@ -221,7 +221,7 @@ export function SttSettingsSection({
       }
     } catch (err) {
       onError(
-        scrubInlineSecrets(err instanceof Error ? err.message : String(err)),
+        scrubSecrets(err instanceof Error ? err.message : String(err)),
       );
     } finally {
       setSaving(false);

@@ -63,19 +63,6 @@ export function classifyErrorCode(err: unknown): string {
   return "unknown_error";
 }
 
-/** Parse a failed API JSON body and return a friendly message when possible. */
-export async function parseApiErrorResponse(res: Response): Promise<string> {
-  try {
-    const data = (await res.clone().json()) as Record<string, unknown>;
-    if (typeof data.error === "string" && data.error.trim()) {
-      return scrubSecrets(data.error);
-    }
-  } catch {
-    /* not JSON */
-  }
-  return humanizeHttpStatus(res.status);
-}
-
 /**
  * Map an HTTP `Response` (or just a status code) to a friendly message.
  *

@@ -1,127 +1,18 @@
 import { contextBridge, ipcRenderer } from "electron";
 
-type ScreenAccessStatus =
-  | "not-determined"
-  | "granted"
-  | "denied"
-  | "restricted"
-  | "unknown";
-
-type ScreenCaptureResult =
-  | { success: true; dataUrl: string }
-  | { success: false; error: string };
-
-type UpdaterStatusPayload =
-  | { type: "idle" }
-  | { type: "checking" }
-  | { type: "available"; version: string }
-  | { type: "not-available"; version: string }
-  | { type: "downloading"; percent: number }
-  | { type: "downloaded"; version: string }
-  | { type: "error"; message: string };
-
-type SttProvider = "openai" | "deepgram";
-type ReasoningEffort = "off" | "low" | "medium" | "high";
-
-interface DeepgramKeys {
-  token: string;
-  baseUrl: string;
-  model?: string;
-}
-
-interface OpenAIKeys {
-  token: string;
-  baseUrl: string;
-  modelName: string;
-  maxTokens?: number;
-  reasoningEffort?: ReasoningEffort;
-}
-
-interface OpenAISttKeys {
-  useLlmKey: boolean;
-  token?: string;
-  baseUrl?: string;
-  model?: string;
-  language?: string;
-}
-
-interface ByokRuntime {
-  sttProvider?: SttProvider;
-  deepgram?: DeepgramKeys;
-  openai?: OpenAIKeys;
-  openaiStt?: OpenAISttKeys;
-}
-
-interface ByokStatus {
-  sttProvider: SttProvider;
-  deepgram: {
-    tokenMasked?: string;
-    tokenLast4: string;
-    baseUrl: string;
-    host: string;
-    model?: string;
-  } | null;
-  openai: {
-    tokenMasked?: string;
-    tokenLast4: string;
-    baseUrl: string;
-    host: string;
-    modelName: string;
-    maxTokens?: number;
-    reasoningEffort?: ReasoningEffort;
-  } | null;
-  openaiStt: {
-    useLlmKey: boolean;
-    effectiveKeyConfigured: boolean;
-    tokenMasked?: string;
-    tokenLast4?: string;
-    baseUrl: string;
-    host: string;
-    model: string;
-    language?: string;
-  } | null;
-  encryptionAvailable: boolean;
-}
-
-interface ByokChatChunk {
-  streamId: string;
-  delta?: string;
-  done?: boolean;
-  error?: string;
-}
-
-interface ByokChatStreamArgs {
-  streamId: string;
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-  messages: unknown[];
-  maxTokens?: number;
-  reasoningEffort?: ReasoningEffort;
-}
-
-interface ByokTestLlmArgs {
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-}
-
-interface ByokTestLlmResult {
-  ok: boolean;
-  status?: number;
-  latencyMs?: number;
-  message: string;
-}
-
-interface ByokTranscribeAudioArgs {
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-  language?: string;
-  audioBytes: Uint8Array;
-  mimeType: string;
-  fileName: string;
-}
+import type {
+  ByokChatChunk,
+  ByokChatStreamArgs,
+  ByokRuntime,
+  ByokSetPayload,
+  ByokStatus,
+  ByokTestLlmArgs,
+  ByokTestLlmResult,
+  ByokTranscribeAudioArgs,
+  ScreenAccessStatus,
+  ScreenCaptureResult,
+  UpdaterStatusPayload,
+} from "./types";
 
 contextBridge.exposeInMainWorld("electronAPI", {
   windowMinimize: () => ipcRenderer.invoke("window-minimize"),
@@ -196,12 +87,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     getRuntime: (): Promise<ByokRuntime> =>
       ipcRenderer.invoke("byok:get-runtime"),
     set: (
-      partial: Partial<ByokRuntime> & {
-        sttProvider?: SttProvider;
-        deepgram?: DeepgramKeys | null;
-        openai?: OpenAIKeys | null;
-        openaiStt?: OpenAISttKeys | null;
-      },
+      partial: ByokSetPayload,
     ): Promise<
       { ok: true; status: ByokStatus } | { ok: false; error: string }
     > => ipcRenderer.invoke("byok:set", partial),

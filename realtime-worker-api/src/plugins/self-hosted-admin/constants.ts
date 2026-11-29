@@ -1,10 +1,5 @@
 /** Module-level constants and allow-lists for the admin plugin. */
 
-import adminCfg from "../../config.json";
-
-export const DISPOSABLE_DOMAINS = new Set(adminCfg.sentinel.disposableDomains);
-export const RATE_LIMIT_WINDOW_MS = adminCfg.sentinel.rateLimits.windowMs;
-
 export const MAX_QUERY_LEN = 120;
 export const MAX_LIMIT = 100;
 export const DEFAULT_LIMIT = 50;

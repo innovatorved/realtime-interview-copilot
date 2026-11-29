@@ -1,5 +1,7 @@
 import { BrowserWindow, ipcMain, screen } from "electron";
 
+import { writeStateValue } from "../windowState";
+
 const WINDOW_FOCUS_CHANNEL = "window:focus";
 
 type WindowAccessor = () => BrowserWindow | null;
@@ -14,13 +16,13 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
 
   ipcMain.handle("window-maximize", () => {
     const w = getWindow();
-    if (w?.isMaximized()) {
+    if (!w) return false;
+    if (w.isMaximized()) {
       w.unmaximize();
       return false;
-    } else {
-      w?.maximize();
-      return true;
     }
+    w.maximize();
+    return true;
   });
 
   ipcMain.handle("window-close", () => {
@@ -28,8 +30,10 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
   });
 
   ipcMain.handle("window-always-on-top", (_, flag: boolean) => {
-    getWindow()?.setAlwaysOnTop(flag);
-    return flag;
+    const next = Boolean(flag);
+    getWindow()?.setAlwaysOnTop(next);
+    writeStateValue("alwaysOnTop", next);
+    return next;
   });
 
   ipcMain.handle("window-set-size", (_, width: number, height: number) => {

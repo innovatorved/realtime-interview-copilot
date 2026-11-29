@@ -5,14 +5,7 @@ import {
   type UpdateInfo,
 } from "electron-updater";
 
-type UpdaterStatus =
-  | { type: "idle" }
-  | { type: "checking" }
-  | { type: "available"; version: string }
-  | { type: "not-available"; version: string }
-  | { type: "downloading"; percent: number }
-  | { type: "downloaded"; version: string }
-  | { type: "error"; message: string };
+import type { UpdaterStatusPayload as UpdaterStatus } from "./types";
 
 const LATEST_RELEASE_URL =
   "https://github.com/innovatorved/realtime-interview-copilot/releases/latest";
@@ -20,6 +13,7 @@ const LATEST_RELEASE_URL =
 let status: UpdaterStatus = { type: "idle" };
 let getMainWindow: () => BrowserWindow | null = () => null;
 let manualCheckInProgress = false;
+let errorEmittedForCurrentCheck = false;
 
 function broadcastStatus(next: UpdaterStatus): void {
   status = next;
@@ -82,6 +76,7 @@ export function initAutoUpdater(
   });
 
   autoUpdater.on("error", (err: Error) => {
+    errorEmittedForCurrentCheck = true;
     const msg = err?.message ?? String(err);
     console.error("[updater]", msg);
     broadcastStatus({ type: "error", message: msg });
@@ -132,12 +127,15 @@ export function initAutoUpdater(
 export async function checkForUpdates(manual = true): Promise<void> {
   if (!app.isPackaged || process.env.DEV_PORT) return;
   manualCheckInProgress = manual;
+  errorEmittedForCurrentCheck = false;
   try {
     await autoUpdater.checkForUpdates();
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.error("[updater] check failed:", msg);
-    broadcastStatus({ type: "error", message: msg });
+    if (!errorEmittedForCurrentCheck) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error("[updater] check failed:", msg);
+      broadcastStatus({ type: "error", message: msg });
+    }
   } finally {
     manualCheckInProgress = false;
   }

@@ -1,6 +1,6 @@
 /** Audit and security event listings + activity feed. */
 
-import { and, count, desc, eq, like, or } from "drizzle-orm";
+import { and, count, desc, eq, or } from "drizzle-orm";
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import { auditEvent, securityEvent } from "../../../db/schema";
 import { likeEscaped, parseLimit, parseOffset, parseAdminQuery, sanitizeSearch } from "../helpers";

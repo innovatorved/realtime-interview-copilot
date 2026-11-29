@@ -16,13 +16,6 @@ class Pcm16WorkletProcessor extends AudioWorkletProcessor {
     this.chunkSamples = opts.chunkSamples || ${CHUNK_SAMPLES};
     this.buffer = new Int16Array(this.chunkSamples);
     this.offset = 0;
-    this.port.onmessage = (ev) => {
-      if (ev.data === "flush" && this.offset > 0) {
-        const out = this.buffer.slice(0, this.offset);
-        this.offset = 0;
-        this.port.postMessage(out.buffer, [out.buffer]);
-      }
-    };
   }
 
   pushSample(sample) {
@@ -102,11 +95,6 @@ export async function startOpenAiAudioPcm(
   const cleanup = () => {
     if (stopped) return;
     stopped = true;
-    try {
-      workletNode?.port.postMessage("flush");
-    } catch {
-      /* port closed */
-    }
     try {
       sourceNode?.disconnect();
     } catch {

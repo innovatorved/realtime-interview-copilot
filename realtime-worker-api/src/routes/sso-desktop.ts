@@ -844,10 +844,6 @@ export async function handleDesktopSsoExchange(
     rawPayload = row.value;
   }
 
-  if (env.CONFIG_KV) {
-    await env.CONFIG_KV.delete(key).catch(() => {});
-  }
-
   if (!rawPayload) {
     return jsonResponse({ error: "Sign-in ticket expired or already used" }, 401);
   }

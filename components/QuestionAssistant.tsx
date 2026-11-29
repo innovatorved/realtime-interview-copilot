@@ -7,7 +7,6 @@ import {
   Copy,
   Download,
   Image as ImageIcon,
-  MessageSquare,
   Mic,
   Plus,
   Sparkles,
@@ -16,6 +15,7 @@ import {
 } from "lucide-react";
 import { trackAnalyticsEvent } from "@/lib/analytics";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useAppBackdrop } from "@/components/AppBackdropContext";
 import { AskListeningBanner } from "@/components/ask/AskListeningBanner";
 import { useAskKeyboard } from "@/components/ask/useAskKeyboard";
 import { useAskScreenshotBridge } from "@/components/ask/useAskScreenshotBridge";
@@ -29,7 +29,7 @@ import { useInterviewContext } from "@/components/InterviewContextProvider";
 import { useAskMic } from "@/hooks/useAskMic";
 import { useMicPushToTalk } from "@/hooks/useMicPushToTalk";
 import { hasAttachedContext } from "@/lib/prompt-context";
-import { sessionDisplayName, sessionUserTitle } from "@/lib/session-display";
+import { sessionDisplayName } from "@/lib/session-display";
 import { authClient } from "@/lib/auth-client";
 import { MAX_IMAGES } from "@/lib/constant";
 import { cn } from "@/lib/utils";
@@ -51,10 +51,10 @@ export function QuestionAssistant({
   isActive = false,
 }: QuestionAssistantProps) {
   const { data: session } = authClient.useSession();
+  const { isElectron } = useAppBackdrop();
   const [question, setQuestion] = useState("");
   const [attachedImages, setAttachedImages] = useState<string[]>([]);
   const [isCapturing, setIsCapturing] = useState(false);
-  const [isElectron, setIsElectron] = useState(false);
   const [copiedThread, setCopiedThread] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -84,12 +84,6 @@ export function QuestionAssistant({
   // user who's already typed something can dictate an addition without
   // losing the prefix (we restore the prefix and append the transcript).
   const micPrefixRef = useRef<string>("");
-
-  useEffect(() => {
-    if (typeof window !== "undefined" && window.electronAPI) {
-      setIsElectron(true);
-    }
-  }, []);
 
   // Append new screenshots up to MAX_IMAGES. We append (not replace) so the
   // Cmd+Shift+1 hotkey can be pressed repeatedly to attach several screens to
@@ -374,39 +368,30 @@ export function QuestionAssistant({
   return (
     <div className="w-full h-full flex flex-col overflow-hidden">
       <div className="shrink-0 app-toolbar">
-        <div className="w-full max-w-3xl mx-auto px-3 pt-2.5 pb-2.5">
-          <div className="flex items-center gap-2 mb-2">
-            <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border-subtle bg-accent-muted">
-              <MessageSquare className="h-3 w-3 text-accent-text" />
-            </div>
-            <div className="min-w-0 flex-1">
-              <h2 className="flex items-center gap-1.5 text-[12px] font-semibold leading-none text-text-primary">
-                Ask AI
-                <span
-                  className="relative flex h-1.5 w-1.5 shrink-0"
-                  aria-hidden
-                >
-                  <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-accent" />
+        <div className="w-full max-w-3xl mx-auto px-3 pt-2 pb-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+              {resumeText?.trim() && (
+                <span className="eco-pill eco-pill--blue">Resume</span>
+              )}
+              {jobDescription.trim() && (
+                <span className="eco-pill">JD</span>
+              )}
+              {hasNotes && !contextAttached && (
+                <span className="eco-pill eco-pill--green">Notes</span>
+              )}
+              {!contextAttached && !hasNotes && (
+                <span className="font-mono text-[10px] text-text-tertiary">
+                  No saved context — add resume or JD in Copilot tab
                 </span>
-                {messages.length > 0 && (
-                  <span className="text-[10px] font-normal tabular-nums text-text-tertiary">
-                    · {Math.ceil(messages.length / 2)} turn
-                    {messages.length > 2 ? "s" : ""}
-                  </span>
-                )}
-              </h2>
-              {session?.user && (
-                <p
-                  className="mt-1 truncate text-[10px] text-text-tertiary"
-                  title={sessionUserTitle(session.user)}
-                >
-                  {sessionDisplayName(session.user)}
-                </p>
+              )}
+              {messages.length > 0 && (
+                <span className="font-mono text-[10px] tabular-nums text-text-tertiary">
+                  · {Math.ceil(messages.length / 2)} turn
+                  {messages.length > 2 ? "s" : ""}
+                </span>
               )}
             </div>
-            {/* New Chat — only shown once a thread exists so it doesn't
-                clutter the empty state. Mod+Shift+N is the global
-                keyboard equivalent, displayed in the tooltip below. */}
             {messages.length > 0 && (
               <div className="flex shrink-0 items-center gap-1.5">
                 <button
@@ -454,28 +439,6 @@ export function QuestionAssistant({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 mb-2">
-            {resumeText?.trim() && (
-              <span className="eco-pill eco-pill--blue">Resume attached</span>
-            )}
-            {jobDescription.trim() && (
-              <span className="eco-pill">JD attached</span>
-            )}
-            {hasNotes && !contextAttached && (
-              <span className="eco-pill eco-pill--green">Notes included</span>
-            )}
-            {!contextAttached && !hasNotes && (
-              <span className="font-mono text-[10px] text-text-tertiary">
-                No saved context — add resume or JD in Copilot tab
-              </span>
-            )}
-            {messages.length > 0 && (contextAttached || hasNotes) && (
-              <span className="font-mono text-[10px] text-text-tertiary">
-                · New chat picks up latest context
-              </span>
-            )}
-          </div>
-
           {/* Attached screenshots: horizontal row of thumbnails with a per-thumb
               remove button. Cap is MAX_IMAGES; the small counter on the right
               hints at the remaining slots so the cap isn't surprising. */}
@@ -483,24 +446,21 @@ export function QuestionAssistant({
             <div className="mb-1.5 flex items-center gap-2 p-1.5 rounded-lg bg-emerald-500/[0.04] border border-emerald-500/15 animate-fade-in-scale">
               <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto custom-scrollbar">
                 {attachedImages.map((src, idx) => (
-                  // `appendImage` dedupes by full string so the leading
-                  // 48 chars of the data URL are stable + unique enough to
-                  // key off of without resorting to the array index.
                   <div
-                    key={src.slice(0, 48)}
+                    key={`${src.length}-${src.slice(-32)}`}
                     className="relative shrink-0 group"
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={src}
                       alt={`Attached screenshot ${idx + 1}`}
-                      className="w-12 h-8 object-cover rounded-md border border-[color:var(--app-border)]"
+                      className="w-12 h-8 object-cover rounded-md border border-border-default"
                     />
                     <button
                       type="button"
                       onClick={() => removeImageAt(idx)}
                       aria-label={`Remove screenshot ${idx + 1}`}
-                      className="absolute -top-1.5 -right-1.5 p-0.5 rounded-full bg-[color:var(--app-surface)] border border-[color:var(--app-border)] text-neutral-300 hover:text-white hover:bg-[color:color-mix(in_oklch,var(--app-surface-elev)_90%,transparent)] opacity-80 hover:opacity-100 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-ring)]"
+                      className="absolute -top-1.5 -right-1.5 p-0.5 rounded-full bg-surface-raised border border-border-default text-neutral-300 hover:text-white hover:bg-surface-elevated/90 opacity-80 hover:opacity-100 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <X className="w-2.5 h-2.5" />
                     </button>
@@ -683,7 +643,7 @@ export function QuestionAssistant({
                   <button
                     type="button"
                     onClick={() => void regenerate()}
-                    className="ml-2 underline underline-offset-2 hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-ring)] rounded-sm"
+                    className="ml-2 underline underline-offset-2 hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
                   >
                     Retry
                   </button>
@@ -761,7 +721,7 @@ export function QuestionAssistant({
             type="button"
             onClick={scrollToLatest}
             aria-label="Scroll to latest"
-            className="absolute bottom-4 right-4 z-10 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-200 text-[11px] backdrop-blur-md shadow-lg hover:bg-emerald-500/25 transition-colors animate-fade-in-scale focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-ring)]"
+            className="absolute bottom-4 right-4 z-10 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-200 text-[11px] backdrop-blur-md shadow-lg hover:bg-emerald-500/25 transition-colors animate-fade-in-scale focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <ArrowDown className="w-3 h-3" />
             Latest

@@ -6,11 +6,13 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { scrubSecrets } from "@/lib/api-errors";
 import {
   type ByokStatus,
   getByok,
   joinUrl,
   type ReasoningEffort,
+  safeHost,
   setByok,
 } from "@/lib/byok-local";
 import { cn } from "@/lib/utils";
@@ -21,8 +23,6 @@ import {
   OAI_DEFAULT_MODEL,
   OAI_MODEL_CHIPS,
   REASONING_OPTIONS,
-  safeHostLabel,
-  scrubInlineSecrets,
 } from "./constants";
 
 interface LlmSettingsSectionProps {
@@ -143,7 +143,7 @@ export function LlmSettingsSection({
       }
     } catch (err) {
       onError(
-        scrubInlineSecrets(err instanceof Error ? err.message : String(err)),
+        scrubSecrets(err instanceof Error ? err.message : String(err)),
       );
     } finally {
       setSaving(false);
@@ -192,8 +192,8 @@ export function LlmSettingsSection({
         setTestResult({
           ok: res.ok,
           message: res.ok
-            ? `Connected · ${typeof res.latencyMs === "number" ? `${res.latencyMs}ms` : safeHostLabel(baseUrl)}`
-            : scrubInlineSecrets(res.message),
+            ? `Connected · ${typeof res.latencyMs === "number" ? `${res.latencyMs}ms` : safeHost(baseUrl) || baseUrl}`
+            : scrubSecrets(res.message),
         });
         return;
       }
@@ -227,7 +227,7 @@ export function LlmSettingsSection({
         } else {
           setTestResult({
             ok: false,
-            message: scrubInlineSecrets(
+            message: scrubSecrets(
               `HTTP ${res.status} ${res.statusText}: ${errBody.slice(0, 180)}`,
             ),
           });
@@ -239,7 +239,7 @@ export function LlmSettingsSection({
         const errBody = await res.text().catch(() => "");
         setTestResult({
           ok: false,
-          message: scrubInlineSecrets(
+          message: scrubSecrets(
             `HTTP ${res.status} ${res.statusText}${errBody ? `: ${errBody.slice(0, 180)}` : ""}`,
           ),
         });
@@ -257,7 +257,7 @@ export function LlmSettingsSection({
           : err instanceof Error
             ? err.message
             : String(err);
-      setTestResult({ ok: false, message: scrubInlineSecrets(msg) });
+      setTestResult({ ok: false, message: scrubSecrets(msg) });
     } finally {
       window.clearTimeout(timeout);
       setTesting(false);

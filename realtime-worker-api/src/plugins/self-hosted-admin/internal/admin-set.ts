@@ -10,13 +10,9 @@ export function createAdminSet(envAdmins: Set<string>) {
   const allowed = new Set(envAdmins);
   allowed.add(PRIMARY_ADMIN_EMAIL);
 
-  function invalidateAdminSetCache() {
-    /* no-op: env-only admin set is immutable at runtime */
-  }
-
   async function isAdmin(email: string): Promise<boolean> {
     return allowed.has(email.trim().toLowerCase());
   }
 
-  return { isAdmin, invalidateAdminSetCache };
+  return { isAdmin };
 }

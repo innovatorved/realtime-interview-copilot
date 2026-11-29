@@ -75,7 +75,7 @@ function mask(token?: string): string | undefined {
   return `••••${token.slice(-4)}`;
 }
 
-function safeHost(url: string): string {
+export function safeHost(url: string): string {
   try {
     return new URL(url).host.toLowerCase();
   } catch {
@@ -456,7 +456,9 @@ export function resolveSttConfig(cfg: ByokRuntime): ResolvedSttConfig {
 
 export function joinUrl(base: string, suffix: string): string {
   const trimmed = base.replace(/\/+$/, "");
-  return trimmed.endsWith("/v1") || trimmed.endsWith("/openai/v1")
+  return trimmed.endsWith("/v1") ||
+    trimmed.endsWith("/openai/v1") ||
+    trimmed.endsWith("/openai")
     ? `${trimmed}${suffix}`
     : `${trimmed}/v1${suffix}`;
 }

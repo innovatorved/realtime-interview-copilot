@@ -7,7 +7,7 @@ import {
   humanizeError,
   scrubSecrets,
 } from "@/lib/api-errors";
-import { getByok } from "@/lib/byok-local";
+import { getByok, safeHost } from "@/lib/byok-local";
 import { isContextLengthError } from "@/lib/interview-memory";
 import {
   buildAskThreadOpenAiMessages,
@@ -97,14 +97,6 @@ const MAX_THREAD_MESSAGES = 40;
 
 /** Debounce window for sessionStorage writes. */
 const PERSIST_DEBOUNCE_MS = 1000;
-
-function safeHost(baseUrl: string): string {
-  try {
-    return new URL(baseUrl).host.toLowerCase();
-  } catch {
-    return "";
-  }
-}
 
 function generateId(): string {
   if (

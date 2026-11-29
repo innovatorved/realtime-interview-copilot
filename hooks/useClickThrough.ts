@@ -59,7 +59,6 @@ function isInteractiveAt(clientX: number, clientY: number): boolean {
 export function useClickThrough(
   compactMode: boolean,
   isElectron: boolean,
-  backdropOpacity: number,
 ) {
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -160,5 +159,5 @@ export function useClickThrough(
       unsubscribeOsFocus?.();
       api.windowSetIgnoreMouseEvents?.(false)?.catch(() => {});
     };
-  }, [compactMode, isElectron, backdropOpacity]);
+  }, [compactMode, isElectron]);
 }

@@ -14,6 +14,7 @@ import {
   CheckCircle2,
   RotateCcw,
 } from "lucide-react";
+import { useAppBackdrop } from "@/components/AppBackdropContext";
 import { useTab } from "@/components/TabContext";
 
 const LS_DISMISSED_KEY = "screen-onboard-dismissed-v1";
@@ -30,9 +31,10 @@ const COMPACT_CHIP_TOOLTIP =
 
 export function ScreenRecordingOnboard() {
   const { compactMode } = useTab();
-  const [isElectron, setIsElectron] = useState(false);
+  const { isElectron } = useAppBackdrop();
   const [isMac, setIsMac] = useState(false);
   const [status, setStatus] = useState<Status | null>(null);
+  const prevStatusRef = useRef<Status | null>(null);
   const [dismissedModal, setDismissedModal] = useState(false);
   const [justGranted, setJustGranted] = useState(false);
   const [showRelaunchHint, setShowRelaunchHint] = useState(false);
@@ -44,7 +46,6 @@ export function ScreenRecordingOnboard() {
     if (typeof window === "undefined") return;
     const api = window.electronAPI;
     if (!api) return;
-    setIsElectron(true);
     setIsMac(api.platform === "darwin");
 
     try {
@@ -61,6 +62,8 @@ export function ScreenRecordingOnboard() {
     if (!api) return;
 
     let cancelled = false;
+    let granted = false;
+    let grantedTimer: ReturnType<typeof setTimeout> | null = null;
 
     const check = async () => {
       try {
@@ -70,20 +73,28 @@ export function ScreenRecordingOnboard() {
           permissionTrackedRef.current = true;
           trackAnalyticsEvent("screen_recording_permission", { status: next });
         }
-        setStatus((prev) => {
-          if (prev && prev !== "granted" && next === "granted") {
+        const prev = prevStatusRef.current;
+        prevStatusRef.current = next;
+        setStatus(next);
+
+        if (next === "granted") {
+          granted = true;
+          if (prev && prev !== "granted") {
             trackAnalyticsEvent("screen_recording_permission_granted");
             setJustGranted(true);
             setShowRelaunchHint(false);
-            setTimeout(() => setJustGranted(false), 2200);
+            if (grantedTimer !== null) clearTimeout(grantedTimer);
+            grantedTimer = setTimeout(() => {
+              grantedTimer = null;
+              setJustGranted(false);
+            }, 2200);
           }
-          return next;
-        });
+          return;
+        }
         // macOS often caches TCC state until the process relaunches. If
         // the user clicked Enable more than 8s ago and we still aren't
         // seeing granted, surface the relaunch CTA.
         if (
-          next !== "granted" &&
           enableClickedAtRef.current &&
           Date.now() - enableClickedAtRef.current > 8000
         ) {
@@ -94,15 +105,14 @@ export function ScreenRecordingOnboard() {
       }
     };
 
-    check();
     // Progressive backoff: check frequently right after the user clicks
-    // Enable, but don't burn IPC calls forever if they walk away. Also
-    // pauses while the window is hidden.
+    // Enable, stop once granted, and pause while the window is hidden.
     const delays = [1200, 1200, 1200, 4000, 4000, 15000];
     let attempt = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
     const tick = () => {
+      if (cancelled || granted) return;
       timer = setTimeout(async () => {
         if (!document.hidden) {
           await check();
@@ -111,11 +121,15 @@ export function ScreenRecordingOnboard() {
         tick();
       }, delays[attempt]);
     };
-    tick();
+
+    void check().then(() => {
+      tick();
+    });
 
     return () => {
       cancelled = true;
       if (timer !== null) clearTimeout(timer);
+      if (grantedTimer !== null) clearTimeout(grantedTimer);
     };
   }, [isElectron, isMac]);
 
@@ -239,13 +253,13 @@ export function ScreenRecordingOnboard() {
 
         <div
           ref={dialogRef}
-          className="relative w-full max-w-lg rounded-2xl overflow-hidden border border-[color:var(--app-border)] bg-[color:color-mix(in_oklch,var(--app-surface-elev)_94%,transparent)] backdrop-blur-lg shadow-2xl"
+          className="relative w-full max-w-lg rounded-2xl overflow-hidden border border-border-default bg-surface-elevated/95 backdrop-blur-lg shadow-2xl"
         >
           <button
             type="button"
             onClick={dismiss}
             aria-label="Close"
-            className="absolute top-3 right-3 p-1.5 rounded-lg text-[color:var(--app-muted)] hover:text-[color:var(--app-text)] hover:bg-white/[0.05] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-ring)]"
+            className="absolute top-3 right-3 p-1.5 rounded-lg text-[color:var(--app-muted)] hover:text-[color:var(--app-text)] hover:bg-white/[0.05] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <X className="w-4 h-4" />
           </button>
@@ -470,7 +484,7 @@ function CompactScreenAccessChip({
         onClick={onDismiss}
         aria-label="Hide screen access reminder"
         title="Hide reminder"
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[color:var(--app-border)] bg-[color:color-mix(in_oklch,var(--app-surface-elev)_80%,transparent)] text-[color:var(--app-muted)] backdrop-blur-md shadow-lg transition-colors hover:text-[color:var(--app-text)] hover:bg-white/[0.05]"
+        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border-default bg-surface-elevated/80 text-[color:var(--app-muted)] backdrop-blur-md shadow-lg transition-colors hover:text-[color:var(--app-text)] hover:bg-white/[0.05]"
       >
         <X className="w-3 h-3" />
       </button>

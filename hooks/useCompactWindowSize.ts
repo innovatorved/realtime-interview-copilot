@@ -6,7 +6,7 @@
  *  toolbar to full height. Height is computed from visible panels so
  *  output and inline Ask AI aren't clipped below the frame. */
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 const COMPACT_WINDOW_WIDTH = 980;
 const FULL_WINDOW = { width: 1180, height: 640 } as const;
@@ -68,14 +68,18 @@ export function useCompactWindowSize(
   compactMode: boolean,
   compactHeight: number,
 ) {
+  const wasCompactRef = useRef(false);
+
   useEffect(() => {
     if (typeof window === "undefined") return;
     const api = window.electronAPI;
     if (!api?.windowSetSize) return;
     if (compactMode) {
+      wasCompactRef.current = true;
       api.windowSetResizable?.(false);
       void api.windowSetSize(COMPACT_WINDOW_WIDTH, compactHeight);
-    } else {
+    } else if (wasCompactRef.current) {
+      wasCompactRef.current = false;
       void api.windowSetSize(FULL_WINDOW.width, FULL_WINDOW.height);
       api.windowSetResizable?.(true);
     }

@@ -37,12 +37,15 @@ type SafeMarkdownProps = Omit<
   children: string;
 };
 
+const REMARK_PLUGINS: Options["remarkPlugins"] = [remarkGfm];
+const REHYPE_PLUGINS: Options["rehypePlugins"] = [[rehypeSanitize, schema]];
+
 export default function SafeMarkdown(props: SafeMarkdownProps) {
   return (
     <ReactMarkdown
       {...props}
-      remarkPlugins={[remarkGfm]}
-      rehypePlugins={[[rehypeSanitize, schema]]}
+      remarkPlugins={REMARK_PLUGINS}
+      rehypePlugins={REHYPE_PLUGINS}
       urlTransform={safeUrlTransform}
     />
   );

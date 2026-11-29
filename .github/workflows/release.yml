@@ -23,9 +23,7 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            artifact_glob: "dist/*.dmg dist/*.zip dist/*.blockmap dist/*.yml"
           - os: windows-latest
-            artifact_glob: "dist/*.exe dist/*.blockmap dist/*.yml"
 
     steps:
       - name: Checkout
@@ -51,7 +49,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for pkg in electron electron-winstaller @biomejs/biome @tailwindcss/oxide esbuild sharp core-js unrs-resolver protobufjs workerd; do
+          for pkg in electron electron-winstaller @biomejs/biome @tailwindcss/oxide sharp core-js unrs-resolver; do
             bun pm trust "$pkg" || true
           done
 
@@ -90,7 +88,6 @@ jobs:
           # configured in build/entitlements.mac*.plist for when signing is enabled.
           plutil -p "$app_path/Contents/Info.plist" | grep -q "NSMicrophoneUsageDescription"
           grep -q "com.apple.security.device.audio-input" build/entitlements.mac.plist
-          grep -q "com.apple.security.device.audio-input" build/entitlements.mac.inherit.plist
           echo "Microphone Info.plist + entitlements config verified."
 
       - name: List built artifacts
@@ -149,7 +146,7 @@ jobs:
           # promoted to the "Latest" channel so users see them on the Releases
           # page by default.
           prerelease: ${{ contains(steps.tag.outputs.name, 'alpha') || contains(steps.tag.outputs.name, 'rc') }}
-          make_latest: "true"
+          make_latest: ${{ !(contains(steps.tag.outputs.name, 'alpha') || contains(steps.tag.outputs.name, 'rc')) }}
           generate_release_notes: true
           fail_on_unmatched_files: false
           files: |

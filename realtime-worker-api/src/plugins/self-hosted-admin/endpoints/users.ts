@@ -11,7 +11,7 @@ import {
   userInterviewContext,
 } from "../../../db/schema";
 import { getUsagePerModel, getUserUsageSummary } from "../../../usage";
-import { likeEscaped, parseLimit, parseOffset, parseAdminQuery, sanitizeSearch } from "../helpers";
+import { chunkArray, likeEscaped, parseLimit, parseOffset, parseAdminQuery, sanitizeSearch } from "../helpers";
 import {
   bulkApproveSchema,
   bulkBanSchema,
@@ -57,7 +57,9 @@ export function userEndpoints(deps: AdminDeps) {
         if (q) {
           conditions.push(or(likeEscaped(user.email, q), likeEscaped(user.name, q))!);
         }
-        if (filter === "pending") conditions.push(eq(user.isApproved, false));
+        if (filter === "pending") {
+          conditions.push(eq(user.isApproved, false), eq(user.isBanned, false));
+        }
         if (filter === "banned") conditions.push(eq(user.isBanned, true));
         if (filter === "approved") conditions.push(eq(user.isApproved, true));
 
@@ -95,6 +97,14 @@ export function userEndpoints(deps: AdminDeps) {
         if (!(await isAdmin(adminEmail))) throw new APIError("FORBIDDEN");
         const db = opts.getDb();
         const { userId, isApproved, isBanned, banReason } = ctx.body;
+        if (
+          userId === ctx.context.session.user.id &&
+          (isBanned === true || isApproved === false)
+        ) {
+          throw new APIError("BAD_REQUEST", {
+            message: "Cannot ban or revoke approval on your own account",
+          });
+        }
 
         const [existing] = await db
           .select({ id: user.id, email: user.email })
@@ -255,12 +265,19 @@ export function userEndpoints(deps: AdminDeps) {
             lastActiveAt: user.lastActiveAt,
           })
           .from(user)
-          .orderBy(desc(user.createdAt));
+          .orderBy(desc(user.createdAt))
+          .limit(10_000);
+
+        const csvCell = (raw: string | null | undefined, alwaysQuote = false) => {
+          const base = raw ?? "";
+          const neutralized = /^[=+\-@\t\r]/.test(base) ? `'${base}` : base;
+          const escaped = neutralized.replace(/"/g, '""');
+          return alwaysQuote || /[",\n\r]/.test(escaped) ? `"${escaped}"` : escaped;
+        };
 
         const csvHeader = "id,name,email,isApproved,isBanned,createdAt,lastActiveAt";
         const csvRows = rows.map((r) => {
-          const safeName = (r.name || "").replace(/"/g, '""');
-          return `${r.id},"${safeName}",${r.email},${r.isApproved ?? false},${r.isBanned ?? false},${r.createdAt?.toISOString() ?? ""},${r.lastActiveAt?.toISOString() ?? ""}`;
+          return `${csvCell(r.id)},${csvCell(r.name, true)},${csvCell(r.email)},${r.isApproved ?? false},${r.isBanned ?? false},${r.createdAt?.toISOString() ?? ""},${r.lastActiveAt?.toISOString() ?? ""}`;
         });
 
         return ctx.json({ csv: [csvHeader, ...csvRows].join("\n"), total: rows.length });
@@ -275,11 +292,21 @@ export function userEndpoints(deps: AdminDeps) {
         if (!(await isAdmin(adminEmail))) throw new APIError("FORBIDDEN");
         const db = opts.getDb();
         const { userIds, approve } = ctx.body;
+        if (!approve && userIds.includes(ctx.context.session.user.id)) {
+          throw new APIError("BAD_REQUEST", {
+            message: "Cannot revoke approval on your own account",
+          });
+        }
 
-        await db
-          .update(user)
-          .set({ isApproved: approve, updatedAt: new Date() })
-          .where(inArray(user.id, userIds));
+        const now = new Date();
+        await Promise.all(
+          chunkArray(userIds).map((chunk) =>
+            db
+              .update(user)
+              .set({ isApproved: approve, updatedAt: now })
+              .where(inArray(user.id, chunk)),
+          ),
+        );
 
         await recordAudit({
           eventType: approve ? "user_approved" : "user_approval_revoked",
@@ -299,6 +326,11 @@ export function userEndpoints(deps: AdminDeps) {
         if (!(await isAdmin(adminEmail))) throw new APIError("FORBIDDEN");
         const db = opts.getDb();
         const { userIds, ban, banReason } = ctx.body;
+        if (ban && userIds.includes(ctx.context.session.user.id)) {
+          throw new APIError("BAD_REQUEST", {
+            message: "Cannot ban your own account",
+          });
+        }
 
         const updates: Record<string, unknown> = {
           isBanned: ban,
@@ -307,10 +339,19 @@ export function userEndpoints(deps: AdminDeps) {
         if (ban && banReason) updates.banReason = banReason;
         if (!ban) updates.banReason = null;
 
-        await db.update(user).set(updates).where(inArray(user.id, userIds));
+        const chunks = chunkArray(userIds);
+        await Promise.all(
+          chunks.map((chunk) =>
+            db.update(user).set(updates).where(inArray(user.id, chunk)),
+          ),
+        );
 
         if (ban) {
-          await db.delete(session).where(inArray(session.userId, userIds));
+          await Promise.all(
+            chunks.map((chunk) =>
+              db.delete(session).where(inArray(session.userId, chunk)),
+            ),
+          );
         }
 
         await recordAudit({
@@ -336,13 +377,18 @@ export function userEndpoints(deps: AdminDeps) {
         if (userIds.includes(selfId))
           throw new APIError("BAD_REQUEST", { message: "Cannot delete your own account" });
 
-        await Promise.all([
-          db.delete(savedNote).where(inArray(savedNote.userId, userIds)),
-          db.delete(userInterviewContext).where(inArray(userInterviewContext.userId, userIds)),
-          db.delete(session).where(inArray(session.userId, userIds)),
-          db.delete(account).where(inArray(account.userId, userIds)),
-        ]);
-        await db.delete(user).where(inArray(user.id, userIds));
+        const chunks = chunkArray(userIds);
+        await Promise.all(
+          chunks.flatMap((chunk) => [
+            db.delete(savedNote).where(inArray(savedNote.userId, chunk)),
+            db.delete(userInterviewContext).where(inArray(userInterviewContext.userId, chunk)),
+            db.delete(session).where(inArray(session.userId, chunk)),
+            db.delete(account).where(inArray(account.userId, chunk)),
+          ]),
+        );
+        await Promise.all(
+          chunks.map((chunk) => db.delete(user).where(inArray(user.id, chunk))),
+        );
 
         await recordAudit({
           eventType: "user_deleted",

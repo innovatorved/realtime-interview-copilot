@@ -18,7 +18,7 @@ import type { Env } from "../env";
 const SECRET_PATTERN_RE =
   /sk-[A-Za-z0-9_-]{10,}|gsk_[A-Za-z0-9_-]{10,}|Bearer\s+|Token\s+|openai-insecure-api-key/i;
 
-export const usageReportSchema = z.object({
+const usageReportSchema = z.object({
   action: z.enum(["completion", "stt_session", "ask_mic"]),
   flag: z.enum(["COPILOT", "SUMMARIZER", "ASK_AI", "raw"]).optional().nullable(),
   provider: z.enum(["openai", "deepgram", "openai_compatible"]),
@@ -36,9 +36,9 @@ export const usageReportSchema = z.object({
   surface: z.enum(["full", "compact", "electron", "web"]).optional(),
 });
 
-export type UsageReportPayload = z.infer<typeof usageReportSchema>;
+type UsageReportPayload = z.infer<typeof usageReportSchema>;
 
-export function containsSecretPattern(
+function containsSecretPattern(
   data: Pick<UsageReportPayload, "model" | "host" | "errorCode">,
 ): boolean {
   return (

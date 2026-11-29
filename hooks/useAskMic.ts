@@ -77,6 +77,8 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
   const { onTranscript, onFinal } = options;
 
   const [state, setState] = useState<AskMicState>("idle");
+  const stateRef = useRef<AskMicState>(state);
+  stateRef.current = state;
   const [error, setError] = useState<string | null>(null);
   const [transcript, setTranscript] = useState<string>("");
   const [level, setLevel] = useState<number>(0);
@@ -293,6 +295,10 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
         setError("Could not connect to Deepgram. Check your key in Settings.");
         teardown();
         setState("idle");
+        return;
+      }
+      if (isStale()) {
+        closeDeepgramLive(conn);
         return;
       }
       deepgramConnRef.current = conn;
@@ -523,7 +529,7 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
   );
 
   const stop = useCallback(async (): Promise<string> => {
-    if (state === "idle") return "";
+    if (stateRef.current === "idle") return "";
     setState("stopping");
 
     const stt = activeSttRef.current;
@@ -670,13 +676,12 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
   }, [
     composeText,
     reportMicTelemetry,
-    state,
     stopLevelMeter,
     waitForTrailingFinal,
   ]);
 
   const cancel = useCallback(async (): Promise<void> => {
-    if (state === "idle") return;
+    if (stateRef.current === "idle") return;
     setState("stopping");
     sessionIdRef.current++;
     teardown();
@@ -684,7 +689,7 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
     interimTextRef.current = "";
     setTranscript("");
     setState("idle");
-  }, [state, teardown]);
+  }, [teardown]);
 
   useEffect(() => {
     return () => {

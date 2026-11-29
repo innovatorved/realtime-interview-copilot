@@ -44,7 +44,8 @@ export function useNotes({ initialLimit = 10 }: UseNotesOptions = {}) {
       const { search: q, tag: t } = listFiltersRef.current;
 
       abortRef.current?.abort();
-      abortRef.current = new AbortController();
+      const controller = new AbortController();
+      abortRef.current = controller;
 
       setIsLoading(true);
       setError(null);
@@ -58,7 +59,7 @@ export function useNotes({ initialLimit = 10 }: UseNotesOptions = {}) {
 
       try {
         const res = await ricFetch(`/api/notes?${params.toString()}`, {
-          signal: abortRef.current.signal,
+          signal: controller.signal,
         });
 
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -70,7 +71,9 @@ export function useNotes({ initialLimit = 10 }: UseNotesOptions = {}) {
         if (err instanceof Error && err.name === "AbortError") return;
         setError(humanizeError(err));
       } finally {
-        setIsLoading(false);
+        if (abortRef.current === controller) {
+          setIsLoading(false);
+        }
       }
     },
     [initialLimit],

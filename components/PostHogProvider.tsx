@@ -10,6 +10,16 @@ const POSTHOG_KEY = process.env.NEXT_PUBLIC_POSTHOG_KEY;
 const POSTHOG_HOST = process.env.NEXT_PUBLIC_POSTHOG_HOST;
 
 let initialized = false;
+let appOpenedCaptured = false;
+
+function isPostHogDebugEnabled(): boolean {
+  if (process.env.NODE_ENV !== "development") return false;
+  try {
+    return window.localStorage.getItem("posthog_debug") === "1";
+  } catch {
+    return false;
+  }
+}
 
 function initPostHog(): boolean {
   if (initialized) return true;
@@ -36,7 +46,7 @@ function initPostHog(): boolean {
     // Cookies do not work on Electron's file:// origin.
     persistence: isFileProtocol ? "localStorage" : "localStorage+cookie",
     loaded: (ph) => {
-      if (process.env.NODE_ENV === "development") ph.debug();
+      if (isPostHogDebugEnabled()) ph.debug();
     },
   });
   initialized = true;
@@ -111,6 +121,8 @@ export function PostHogProvider({ children }: { children: React.ReactNode }) {
       if (settled) return;
       settled = true;
       setVersionReady(true);
+      if (appOpenedCaptured) return;
+      appOpenedCaptured = true;
       void getByokStatus()
         .then((byok) => {
           posthog.capture("app_opened", {

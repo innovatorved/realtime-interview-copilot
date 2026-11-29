@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useAppBackdrop } from "@/components/AppBackdropContext";
 import { useSharedAskChat } from "@/components/AskChatProvider";
 import { useAskKeyboard } from "@/components/ask/useAskKeyboard";
 import { useAskScreenshotBridge } from "@/components/ask/useAskScreenshotBridge";
@@ -16,6 +17,7 @@ import { useInterviewContext } from "@/components/InterviewContextProvider";
 import { useTab } from "@/components/TabContext";
 import { useTranscription } from "@/components/TranscriptionContext";
 import { useAskMic } from "@/hooks/useAskMic";
+import { useAutoAnswer, useCopilotSubmit } from "@/hooks/useCopilotSubmit";
 import {
   type CompactLayoutState,
   resolveCompactHeight,
@@ -23,11 +25,6 @@ import {
 import { useMicPushToTalk } from "@/hooks/useMicPushToTalk";
 import { authClient } from "@/lib/auth-client";
 import { MAX_IMAGES } from "@/lib/constant";
-import {
-  detectInterviewQuestion,
-  extractFocusQuestion,
-  isSameInterviewQuestion,
-} from "@/lib/interview-memory";
 import { buildContextBlock, hasAttachedContext } from "@/lib/prompt-context";
 import { sessionDisplayName } from "@/lib/session-display";
 import { FLAGS, type HistoryData } from "@/lib/types";
@@ -40,7 +37,6 @@ import { CompactContextDrawer } from "./compact/CompactContextDrawer";
 import { CompactLiveTranscript } from "./compact/CompactLiveTranscript";
 import { CompactToolbar } from "./compact/CompactToolbar";
 import { OutputPanel } from "./compact/OutputPanel";
-import { useCompactGenerate } from "./compact/useCompactGenerate";
 
 interface CompactCopilotProps {
   addInSavedData: (data: HistoryData) => void;
@@ -54,17 +50,13 @@ export function CompactCopilot({
   onCompactHeightChange,
 }: CompactCopilotProps) {
   const { compactMode } = useTab();
+  const { isElectron } = useAppBackdrop();
   const { interviewNotes, resumeText, jobDescription, setInterviewNotes } =
     useInterviewContext();
   const {
     transcribedText,
-    transcriptionSegments,
+    getTranscribedText,
     clearTranscription,
-    sessionState,
-    audioLevel,
-    isSpeaking,
-    utteranceSeq,
-    answerCursorIndex,
   } = useTranscription();
   const {
     completion,
@@ -87,14 +79,11 @@ export function CompactCopilot({
   } = useCopilotSession();
   const [askMode, setAskMode] = useState<boolean>(false);
   const [askInput, setAskInput] = useState<string>("");
-  const [isLoading, setIsLoading] = useState<boolean>(false);
-  const [activeFlag, setActiveFlag] = useState<FLAGS | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [captureError, setCaptureError] = useState<string | null>(null);
   const [showContext, setShowContext] = useState<boolean>(false);
   const [outputCollapsed, setOutputCollapsed] = useState<boolean>(false);
   const [attachedImages, setAttachedImages] = useState<string[]>([]);
   const [isCapturing, setIsCapturing] = useState(false);
-  const [isElectron, setIsElectron] = useState(false);
   const { data: session } = authClient.useSession();
   const askInputRef = useRef<HTMLInputElement | null>(null);
   const askFormRef = useRef<HTMLFormElement | null>(null);
@@ -127,12 +116,6 @@ export function CompactCopilot({
 
   const clearAttachedImages = useCallback(() => setAttachedImages([]), []);
 
-  useEffect(() => {
-    if (typeof window !== "undefined" && window.electronAPI) {
-      setIsElectron(true);
-    }
-  }, []);
-
   // Match full Ask AI panel: ⌘⇧1 / Ctrl+Shift+1 dispatches globally; compact
   // mode has no QuestionAssistant mounted, so we attach here. Each press
   // appends another screenshot (up to MAX_IMAGES). The compact surface
@@ -159,30 +142,34 @@ export function CompactCopilot({
     clearError: chatClearError,
   } = chat;
 
-  const syncActiveFlag = useCallback(
-    (f: FLAGS | null) => {
-      setActiveFlag(f);
-      if (f !== null) setSessionFlag(f);
-    },
-    [setSessionFlag],
-  );
-
   const {
+    isLoading,
+    activeFlag,
+    error: generateError,
+    setError: setGenerateError,
     generate,
     submitQuestion,
-    abort: abortGeneration,
-    controllerRef: generateControllerRef,
-  } = useCompactGenerate({
+    stop: abortGeneration,
+  } = useCopilotSubmit({
+    flag: sessionFlag,
     bg: effectiveBg,
-    transcribedText,
-    isLoading,
-    setError,
-    setCompletion,
-    setIsLoading,
-    setActiveFlag: syncActiveFlag,
-    setOutputCollapsed,
-    setOutputMode,
+    getTranscribedText,
+    surface: "compact",
+    onStart: (runFlag) => {
+      setSessionFlag(runFlag);
+      setOutputCollapsed(false);
+      setOutputMode("transcript");
+    },
   });
+
+  const error = captureError ?? generateError?.message ?? null;
+  const setError = useCallback(
+    (msg: string | null) => {
+      setCaptureError(msg);
+      if (msg === null) setGenerateError(null);
+    },
+    [setGenerateError],
+  );
 
   const stop = abortGeneration;
 
@@ -194,46 +181,14 @@ export function CompactCopilot({
     [generate],
   );
 
-  const lastAutoAnsweredSeqRef = useRef<number>(utteranceSeq);
-
-  useEffect(() => {
-    if (!compactMode) {
-      lastAutoAnsweredSeqRef.current = utteranceSeq;
-      return;
-    }
-    if (utteranceSeq <= lastAutoAnsweredSeqRef.current) return;
-    lastAutoAnsweredSeqRef.current = utteranceSeq;
-
-    if (!autoAnswer || isLoading || chatIsStreaming || askMode) return;
-    const question = extractFocusQuestion(
-      transcriptionSegments,
-      answerCursorIndex,
-    );
-    if (!question || !detectInterviewQuestion(question)) return;
-    const lastQaTurn = [...turns]
-      .reverse()
-      .find((t) => t.kind !== "summarizer");
-    if (
-      lastQaTurn &&
-      Date.now() - lastQaTurn.createdAt < 15_000 &&
-      isSameInterviewQuestion(lastQaTurn.question, question)
-    ) {
-      return;
-    }
-    setAskMode(false);
-    void submitQuestion(question, FLAGS.COPILOT);
-  }, [
-    answerCursorIndex,
-    askMode,
-    autoAnswer,
-    chatIsStreaming,
-    compactMode,
-    isLoading,
-    submitQuestion,
-    transcriptionSegments,
-    turns,
-    utteranceSeq,
-  ]);
+  useAutoAnswer({
+    enabled: compactMode,
+    isBusy: isLoading || chatIsStreaming || askMode,
+    onTrigger: (question) => {
+      setAskMode(false);
+      void submitQuestion(question, FLAGS.COPILOT);
+    },
+  });
 
   const handleCaptureScreen = useCallback(async () => {
     if (!window.electronAPI?.screen) return;
@@ -272,19 +227,7 @@ export function CompactCopilot({
     } finally {
       setIsCapturing(false);
     }
-  }, [appendImage, attachedImages.length]);
-
-  // Abort any in-flight completion stream when the surface unmounts (user
-  // toggles compact off / closes the app). Without this, the SSE reader
-  // would keep running and try to setCompletion on an unmounted tree.
-  useEffect(() => {
-    return () => {
-      if (generateControllerRef.current) {
-        generateControllerRef.current.abort();
-        generateControllerRef.current = null;
-      }
-    };
-  }, [generateControllerRef]);
+  }, [appendImage, attachedImages.length, setError]);
 
   const submitAskInput = useCallback(
     async (textOverride?: string) => {
@@ -354,7 +297,7 @@ export function CompactCopilot({
   // so the user can dictate without first opening the Ask drawer.
   const ptt = useMicPushToTalk(askMic, {
     onArm: onMicArm,
-    enableHotkey: true,
+    enableHotkey: compactMode,
     disabled: isLoading,
   });
 
@@ -369,7 +312,7 @@ export function CompactCopilot({
   }, [askMode, clearAttachedImages]);
 
   useAskKeyboard({
-    enabled: true,
+    enabled: compactMode,
     isMicActive: askMic.isActive,
     isChatStreaming: chatIsStreaming,
     onMicCancel: () => ptt.cancel(),
@@ -382,7 +325,7 @@ export function CompactCopilot({
       setAskMode(true);
     },
     onEscapeFallback: () => {
-      if (isLoading && generateControllerRef.current) {
+      if (isLoading) {
         abortGeneration();
         return true;
       }
@@ -401,6 +344,7 @@ export function CompactCopilot({
   // Compact-only shortcuts: Mod+Enter / Mod+Shift+Enter (Copilot/Summarize)
   // and Alt+A (toggle Ask drawer). Mod+Shift+N and Esc live in useAskKeyboard.
   useEffect(() => {
+    if (!compactMode) return;
     const handler = (e: KeyboardEvent) => {
       const modKey = e.ctrlKey || e.metaKey;
       const target = e.target as HTMLElement | null;
@@ -436,6 +380,7 @@ export function CompactCopilot({
   }, [
     abortGeneration,
     activeFlag,
+    compactMode,
     handleGenerate,
     isLoading,
     toggleAskComposer,
@@ -473,6 +418,7 @@ export function CompactCopilot({
     clearTranscription,
     clearTurns,
     setCompletion,
+    setError,
     setOutputMode,
     setSessionFlag,
   ]);
@@ -529,9 +475,6 @@ export function CompactCopilot({
         completion={completion}
         autoAnswer={autoAnswer}
         autoAnswerStatus={autoAnswerStatus}
-        audioLevel={audioLevel}
-        isSpeaking={isSpeaking}
-        isSessionLive={sessionState === "live"}
         onToggleAutoAnswer={() => setAutoAnswer(!autoAnswer)}
         onGenerate={(f) => handleGenerate(f)}
         onStop={stop}

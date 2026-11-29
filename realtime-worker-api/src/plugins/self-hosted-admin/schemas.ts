@@ -41,12 +41,6 @@ export const bulkBanSchema = z.object({
   banReason: z.string().max(500).optional(),
 });
 
-export const liveSessionTerminateSchema = z.object({
-  sessionId: safeIdSchema,
-  reason: z.string().max(200).optional(),
-  revokeAuthSessions: z.boolean().optional(),
-});
-
 /** Enforce http/https on CTA URLs so an admin (or compromised admin
  *  account) cannot ship a `javascript:` or `data:` URL into every user's
  *  UI as a clickable button. Zod's `.url()` alone happily accepts

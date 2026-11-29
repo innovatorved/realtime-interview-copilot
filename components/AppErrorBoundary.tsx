@@ -22,14 +22,14 @@ function Fallback({ error, resetErrorBoundary }: FallbackProps) {
       <div className="flex gap-3">
         <button
           type="button"
-          className="rounded-md bg-emerald-500/20 px-3 py-1.5 text-sm text-emerald-200 hover:bg-emerald-500/30 border border-emerald-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-ring)]"
+          className="rounded-md bg-emerald-500/20 px-3 py-1.5 text-sm text-emerald-200 hover:bg-emerald-500/30 border border-emerald-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           onClick={resetErrorBoundary}
         >
           Try again
         </button>
         <button
           type="button"
-          className="rounded-md bg-[color:color-mix(in_oklch,var(--app-surface-elev)_85%,transparent)] border border-[color:var(--app-border)] px-3 py-1.5 text-sm text-[color:var(--app-text)] hover:bg-[color:color-mix(in_oklch,var(--app-surface-elev)_95%,transparent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-ring)]"
+          className="rounded-md bg-surface-elevated/85 border border-border-default px-3 py-1.5 text-sm text-text-primary hover:bg-surface-elevated/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           onClick={() => window.location.reload()}
         >
           Reload app

@@ -90,7 +90,7 @@ export function CompactAskComposer({
       {attachedImages.length > 0 && (
         <div className="flex items-center gap-2 overflow-x-auto custom-scrollbar">
           {attachedImages.map((src, idx) => (
-            <div key={src.slice(0, 48)} className="relative shrink-0">
+            <div key={`${src.length}-${src.slice(-32)}`} className="relative shrink-0">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={src}

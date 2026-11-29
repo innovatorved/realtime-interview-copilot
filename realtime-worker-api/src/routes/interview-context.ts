@@ -69,43 +69,45 @@ export async function handlePatchInterviewContext(
 
   const db = getDb(env);
   const now = new Date();
-  const [existing] = await db
-    .select()
-    .from(userInterviewContext)
-    .where(eq(userInterviewContext.userId, auth.id));
-
   const fields = parsed.data;
-  const next = {
-    interviewNotes:
-      fields.interviewNotes !== undefined
-        ? fields.interviewNotes
-        : (existing?.interviewNotes ?? null),
-    resumeText:
-      fields.resumeText !== undefined
-        ? fields.resumeText
-        : (existing?.resumeText ?? null),
-    resumeFileName:
-      fields.resumeFileName !== undefined
-        ? fields.resumeFileName
-        : (existing?.resumeFileName ?? null),
-    jobDescription:
-      fields.jobDescription !== undefined
-        ? fields.jobDescription
-        : (existing?.jobDescription ?? null),
+
+  const updateSet: Partial<typeof userInterviewContext.$inferInsert> = {
     updatedAt: now,
   };
-
-  if (existing) {
-    await db
-      .update(userInterviewContext)
-      .set(next)
-      .where(eq(userInterviewContext.userId, auth.id));
-  } else {
-    await db.insert(userInterviewContext).values({
-      userId: auth.id,
-      ...next,
-    });
+  if (fields.interviewNotes !== undefined) {
+    updateSet.interviewNotes = fields.interviewNotes;
+  }
+  if (fields.resumeText !== undefined) {
+    updateSet.resumeText = fields.resumeText;
+  }
+  if (fields.resumeFileName !== undefined) {
+    updateSet.resumeFileName = fields.resumeFileName;
+  }
+  if (fields.jobDescription !== undefined) {
+    updateSet.jobDescription = fields.jobDescription;
   }
 
-  return jsonResponse({ ok: true, context: next });
+  const [saved] = await db
+    .insert(userInterviewContext)
+    .values({
+      userId: auth.id,
+      interviewNotes: fields.interviewNotes ?? null,
+      resumeText: fields.resumeText ?? null,
+      resumeFileName: fields.resumeFileName ?? null,
+      jobDescription: fields.jobDescription ?? null,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: userInterviewContext.userId,
+      set: updateSet,
+    })
+    .returning({
+      interviewNotes: userInterviewContext.interviewNotes,
+      resumeText: userInterviewContext.resumeText,
+      resumeFileName: userInterviewContext.resumeFileName,
+      jobDescription: userInterviewContext.jobDescription,
+      updatedAt: userInterviewContext.updatedAt,
+    });
+
+  return jsonResponse({ ok: true, context: saved ?? EMPTY_CONTEXT });
 }

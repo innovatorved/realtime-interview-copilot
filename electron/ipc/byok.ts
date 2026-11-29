@@ -4,8 +4,15 @@ import * as os from "os";
 import * as path from "path";
 import { app, ipcMain, safeStorage } from "electron";
 
-type SttProvider = "openai" | "deepgram";
-type ReasoningEffort = "off" | "low" | "medium" | "high";
+import type {
+  ByokChatStreamArgs,
+  ByokRuntime,
+  ByokSetPayload,
+  ByokTestLlmArgs,
+  ByokTranscribeAudioArgs,
+  ReasoningEffort,
+  SttProvider,
+} from "../types";
 
 const STT_PROVIDERS = new Set<SttProvider>(["openai", "deepgram"]);
 const REASONING_EFFORTS = new Set<ReasoningEffort>([
@@ -20,67 +27,12 @@ const DEFAULT_OPENAI_STT_MODEL = "gpt-4o-mini-transcribe";
 const SSE_BUFFER_MAX = 2_000_000;
 const TEST_LLM_TIMEOUT_MS = 15_000;
 
-interface DeepgramKeys {
-  token: string;
-  baseUrl: string;
-  model?: string;
-}
-
-interface OpenAIKeys {
-  token: string;
-  baseUrl: string;
-  modelName: string;
-  maxTokens?: number;
-  reasoningEffort?: ReasoningEffort;
-}
-
-interface OpenAISttKeys {
-  useLlmKey: boolean;
-  token?: string;
-  baseUrl?: string;
-  model?: string;
-  language?: string;
-}
-
-interface ByokConfig {
-  sttProvider?: SttProvider;
-  deepgram?: DeepgramKeys;
-  openai?: OpenAIKeys;
-  openaiStt?: OpenAISttKeys;
-}
-
-interface ByokSetPayload {
-  sttProvider?: SttProvider;
-  deepgram?: DeepgramKeys | null;
-  openai?: OpenAIKeys | null;
-  openaiStt?: OpenAISttKeys | null;
-}
-
-interface ChatStreamPayload {
-  streamId: string;
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-  messages: unknown[];
-  maxTokens?: number;
-  reasoningEffort?: ReasoningEffort;
-}
-
-interface TestLlmPayload {
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-}
-
-interface TranscribeAudioPayload {
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-  language?: string;
+type ByokConfig = ByokRuntime;
+type ChatStreamPayload = ByokChatStreamArgs;
+type TestLlmPayload = ByokTestLlmArgs;
+type TranscribeAudioPayload = Omit<ByokTranscribeAudioArgs, "audioBytes"> & {
   audioBytes: Uint8Array | ArrayBuffer;
-  mimeType: string;
-  fileName: string;
-}
+};
 
 let cachedConfig: ByokConfig = {};
 const BYOK_FILE = () => path.join(app.getPath("userData"), "byok.enc");
@@ -112,7 +64,9 @@ function safeHost(u: string): string | null {
 
 function joinOpenAiUrl(base: string, suffix: string): string {
   const trimmed = base.replace(/\/+$/, "");
-  return trimmed.endsWith("/v1") || trimmed.endsWith("/openai/v1")
+  return trimmed.endsWith("/v1") ||
+    trimmed.endsWith("/openai/v1") ||
+    trimmed.endsWith("/openai")
     ? `${trimmed}${suffix}`
     : `${trimmed}/v1${suffix}`;
 }
@@ -125,6 +79,20 @@ function validateHttpUrl(raw: string): boolean {
   try {
     const u = new URL(raw);
     return u.protocol === "https:" || u.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+function validateHttpOrWsUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return (
+      u.protocol === "https:" ||
+      u.protocol === "http:" ||
+      u.protocol === "wss:" ||
+      u.protocol === "ws:"
+    );
   } catch {
     return false;
   }
@@ -189,43 +157,37 @@ function writeMasterSecret(file: string, secret: Buffer): void {
 
 function loadOrCreateSecret(): Buffer {
   const file = KEY_FILE();
-  try {
-    if (fs.existsSync(file)) {
-      const raw = fs.readFileSync(file);
-      const asUtf8 = raw.toString("utf8");
-      if (asUtf8.startsWith(SAFE_KEY_PREFIX)) {
-        if (safeStorage.isEncryptionAvailable()) {
-          const payloadB64 = asUtf8.slice(SAFE_KEY_PREFIX.length);
-          const decryptedB64 = safeStorage.decryptString(
-            Buffer.from(payloadB64, "base64"),
-          );
-          const secret = Buffer.from(decryptedB64, "base64");
-          if (secret.length >= 32) return secret;
-        } else {
-          console.error(
-            "[byok] OS keychain unavailable to decrypt SAFE1 key file",
-          );
-        }
-      } else if (raw.length >= 32) {
-        // Legacy raw 32-byte key: upgrade transparently to SAFE1 OS Keychain wrap.
-        if (safeStorage.isEncryptionAvailable()) {
-          try {
-            writeMasterSecret(file, raw);
-          } catch (upgradeErr) {
-            console.error(
-              "[byok] key upgrade failed:",
-              upgradeErr instanceof Error ? upgradeErr.message : upgradeErr,
-            );
-          }
-        }
-        return raw;
+  if (fs.existsSync(file)) {
+    const raw = fs.readFileSync(file);
+    const asUtf8 = raw.toString("utf8");
+    if (asUtf8.startsWith(SAFE_KEY_PREFIX)) {
+      if (!safeStorage.isEncryptionAvailable()) {
+        throw new Error(
+          "OS keychain unavailable to decrypt SAFE1 key file; refusing to overwrite",
+        );
       }
+      const payloadB64 = asUtf8.slice(SAFE_KEY_PREFIX.length);
+      const decryptedB64 = safeStorage.decryptString(
+        Buffer.from(payloadB64, "base64"),
+      );
+      const secret = Buffer.from(decryptedB64, "base64");
+      if (secret.length >= 32) return secret;
+      throw new Error("Decrypted SAFE1 key is invalid; refusing to overwrite");
     }
-  } catch (err) {
-    console.error(
-      "[byok] read key failed:",
-      err instanceof Error ? err.message : err,
-    );
+    if (raw.length >= 32) {
+      // Legacy raw 32-byte key: upgrade transparently to SAFE1 OS Keychain wrap.
+      if (safeStorage.isEncryptionAvailable()) {
+        try {
+          writeMasterSecret(file, raw);
+        } catch (upgradeErr) {
+          console.error(
+            "[byok] key upgrade failed:",
+            upgradeErr instanceof Error ? upgradeErr.message : upgradeErr,
+          );
+        }
+      }
+      return raw;
+    }
   }
   const secret = crypto.randomBytes(32);
   try {
@@ -365,7 +327,7 @@ function maskedConfig(cfg: ByokConfig) {
         }
       : null,
     openaiStt: openaiSttStatus,
-    encryptionAvailable: true,
+    encryptionAvailable: safeStorage.isEncryptionAvailable(),
   };
 }
 
@@ -420,12 +382,10 @@ export function registerByokIpc(): void {
             error: "deepgram: token and baseUrl required",
           };
         }
-        try {
-          new URL(baseUrl);
-        } catch {
+        if (!validateHttpOrWsUrl(baseUrl)) {
           return {
             ok: false as const,
-            error: "deepgram baseUrl is not a valid URL",
+            error: "deepgram baseUrl must be a valid http(s) or ws(s) URL",
           };
         }
         const model = String(partial.deepgram.model || "").trim() || undefined;
@@ -447,12 +407,10 @@ export function registerByokIpc(): void {
             error: "openai: token, baseUrl and modelName required",
           };
         }
-        try {
-          new URL(baseUrl);
-        } catch {
+        if (!validateHttpUrl(baseUrl)) {
           return {
             ok: false as const,
-            error: "openai baseUrl is not a valid URL",
+            error: "openai baseUrl must be a valid http(s) URL",
           };
         }
         let maxTokens: number | undefined;
@@ -511,12 +469,10 @@ export function registerByokIpc(): void {
                 "openaiStt: API token is required when not reusing LLM key",
             };
           }
-          try {
-            new URL(baseUrl);
-          } catch {
+          if (!validateHttpUrl(baseUrl)) {
             return {
               ok: false as const,
-              error: "openaiStt baseUrl is not a valid URL",
+              error: "openaiStt baseUrl must be a valid http(s) URL",
             };
           }
           next.openaiStt = {

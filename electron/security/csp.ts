@@ -53,15 +53,15 @@ export function installCsp(s: Session, csp: string): void {
  *  errors. This is required because Electron sends "file://" or "null"
  *  as origin for local files. */
 export function installOriginHeaderInjection(s: Session): void {
+  const devPort = process.env.DEV_PORT || "3000";
   const origin = app.isPackaged
     ? "https://copilot.vedgupta.in"
-    : "http://localhost:3000";
+    : `http://localhost:${devPort}`;
   s.webRequest.onBeforeSendHeaders(
     {
       urls: [
         "https://realtime-worker-api-prod.vedgupta.in/*",
         "https://*.deepgram.com/*",
-        "https://api.deepgram.com/*",
         "https://api.openai.com/*",
       ],
     },

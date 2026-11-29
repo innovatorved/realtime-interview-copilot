@@ -43,19 +43,3 @@ export const DG_MODEL_OPTIONS = [
   { value: "nova-2-meeting", label: "Nova-2 Meeting" },
   { value: "__custom__", label: "Custom…" },
 ];
-
-export function scrubInlineSecrets(text: string): string {
-  return text
-    .replace(/sk-[A-Za-z0-9_-]{8,}/g, "sk-***")
-    .replace(/gsk_[A-Za-z0-9_-]{8,}/g, "gsk-***")
-    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer ***")
-    .replace(/Token\s+[A-Za-z0-9._-]+/gi, "Token ***");
-}
-
-export function safeHostLabel(url: string): string {
-  try {
-    return new URL(url).host || url;
-  } catch {
-    return url;
-  }
-}

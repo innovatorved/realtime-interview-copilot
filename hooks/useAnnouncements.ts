@@ -89,7 +89,8 @@ export function useAnnouncements(
   const refresh = useCallback(async () => {
     if (!enabled) return;
     abortRef.current?.abort();
-    abortRef.current = new AbortController();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setIsLoading(true);
     setError(null);
     try {
@@ -103,7 +104,7 @@ export function useAnnouncements(
       const res = await ricFetch(
         `/api/announcements/active${qs ? `?${qs}` : ""}`,
         {
-          signal: abortRef.current.signal,
+          signal: controller.signal,
         },
       );
       if (res.status === 401 || res.status === 403) {
@@ -120,7 +121,9 @@ export function useAnnouncements(
       const msg = err instanceof Error ? err.message : String(err);
       setError(msg);
     } finally {
-      setIsLoading(false);
+      if (abortRef.current === controller) {
+        setIsLoading(false);
+      }
     }
   }, [enabled]);
 

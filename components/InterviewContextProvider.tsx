@@ -159,12 +159,13 @@ export function InterviewContextProvider({
 
   const fetchContext = useCallback(async () => {
     abortRef.current?.abort();
-    abortRef.current = new AbortController();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setIsLoading(true);
     setError(null);
     try {
       const res = await ricFetch("/api/interview-context", {
-        signal: abortRef.current.signal,
+        signal: controller.signal,
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as { context: UserInterviewContext };
@@ -180,7 +181,9 @@ export function InterviewContextProvider({
       if (err instanceof Error && err.name === "AbortError") return;
       setError(humanizeError(err));
     } finally {
-      setIsLoading(false);
+      if (abortRef.current === controller) {
+        setIsLoading(false);
+      }
     }
   }, [syncDraftFromServer]);
 

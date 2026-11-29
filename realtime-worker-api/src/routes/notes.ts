@@ -9,6 +9,7 @@ import {
   isAuthed,
 } from "../middleware/auth";
 import { jsonResponse } from "../lib/http";
+import { SAFE_RESOURCE_ID_RE } from "../lib/ids";
 import type { Env } from "../env";
 
 const MAX_NOTE_CONTENT_CHARS = 50_000;
@@ -25,11 +26,10 @@ export async function handleGetNotes(
   const user = auth;
 
   const db = getDb(env);
-  const page = Math.max(1, parseInt(url.searchParams.get("page") ?? "1", 10));
-  const limit = Math.min(
-    50,
-    Math.max(1, parseInt(url.searchParams.get("limit") ?? "20", 10)),
-  );
+  const rawPage = Number.parseInt(url.searchParams.get("page") ?? "1", 10);
+  const rawLimit = Number.parseInt(url.searchParams.get("limit") ?? "20", 10);
+  const page = Number.isFinite(rawPage) && rawPage >= 1 ? rawPage : 1;
+  const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(50, rawLimit) : 20;
   const search = (url.searchParams.get("q") ?? "").trim();
   const tag = (url.searchParams.get("tag") ?? "").trim();
   const offset = (page - 1) * limit;
@@ -141,7 +141,7 @@ export async function handleDeleteNote(
   if (!isAuthed(auth)) return authErrorResponse(auth.error);
   const user = auth;
 
-  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(noteId)) {
+  if (!SAFE_RESOURCE_ID_RE.test(noteId)) {
     return jsonResponse({ error: "Invalid note id" }, 400);
   }
 

@@ -1,13 +1,7 @@
 "use client";
 
 import { Minimize2, Settings } from "lucide-react";
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppBackdrop, useAppBackdrop } from "@/components/AppBackdropContext";
 import { LogoMark } from "@/components/brand/v-logo";
 import { CompactCopilot } from "@/components/CompactCopilot";
@@ -52,10 +46,9 @@ export default function MainPage() {
       lastWorkspaceTabRef.current = activeTab;
     }
   }, [activeTab]);
-  const { backdropOpacity } = useAppBackdrop();
+  const { isElectron } = useAppBackdrop();
   const { saveContext } = useInterviewContext();
   const { data: session } = authClient.useSession();
-  const [isElectron, setIsElectron] = useState(false);
   const [compactHeight, setCompactHeight] = useState(COMPACT_HEIGHT_IDLE);
 
   const {
@@ -84,12 +77,6 @@ export default function MainPage() {
     setDismissedErrorText(topError);
   }, [topError]);
 
-  useLayoutEffect(() => {
-    if (typeof window !== "undefined" && window.electronAPI) {
-      setIsElectron(true);
-    }
-  }, []);
-
   useCaptureAndAsk({
     compactMode,
     setActiveTab,
@@ -101,7 +88,7 @@ export default function MainPage() {
     if (!compactMode) setCompactHeight(COMPACT_HEIGHT_IDLE);
   }, [compactMode]);
 
-  useClickThrough(compactMode, isElectron, backdropOpacity);
+  useClickThrough(compactMode, isElectron);
 
   useEffect(() => {
     if (isElectron && !compactMode) {
@@ -352,19 +339,15 @@ export default function MainPage() {
             </div>
           </div>
 
-          <div
-            className={cn(
-              "flex h-full min-h-0 flex-col",
-              !compactMode && "hidden",
-            )}
-            aria-hidden={!compactMode}
-          >
-            <CompactCopilot
-              addInSavedData={({ data, tag }) => handleSaveNote(data, tag)}
-              onExitCompact={() => setCompactModePersisted(false)}
-              onCompactHeightChange={setCompactHeight}
-            />
-          </div>
+          {compactMode && (
+            <div className="flex h-full min-h-0 flex-col">
+              <CompactCopilot
+                addInSavedData={({ data, tag }) => handleSaveNote(data, tag)}
+                onExitCompact={() => setCompactModePersisted(false)}
+                onCompactHeightChange={setCompactHeight}
+              />
+            </div>
+          )}
         </div>
       </main>
 

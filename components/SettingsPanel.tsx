@@ -2,6 +2,7 @@
 
 import { ArrowLeft, Cpu, Mic, ShieldCheck, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { useAppBackdrop } from "@/components/AppBackdropContext";
 import {
   hasAcceptedCurrentTerms,
   TermsPrivacyModal,
@@ -21,8 +22,8 @@ interface SettingsPanelProps {
 
 export default function SettingsPanel({ onBack }: SettingsPanelProps = {}) {
   const ready = useClientReady();
+  const { isElectron } = useAppBackdrop();
   const [status, setStatus] = useState<ByokStatus | null>(null);
-  const [isElectron, setIsElectron] = useState(false);
   const [activeSection, setActiveSection] = useState<SettingsSection>("llm");
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
@@ -36,7 +37,6 @@ export default function SettingsPanel({ onBack }: SettingsPanelProps = {}) {
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    setIsElectron(!!window.electronAPI);
     setTermsAccepted(hasAcceptedCurrentTerms());
     void refreshStatus();
 

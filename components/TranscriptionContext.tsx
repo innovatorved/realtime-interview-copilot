@@ -16,6 +16,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useAppBackdrop } from "@/components/AppBackdropContext";
 import { useClientReady } from "@/hooks/useClientReady";
 import { scrubSecrets } from "@/lib/api-errors";
 import {
@@ -42,7 +43,6 @@ interface TranscriptionContextValue {
   isActive: boolean;
   isBusy: boolean;
   isReconnecting: boolean;
-  audioLevel: number;
   isSpeaking: boolean;
   utteranceSeq: number;
   answerCursorIndex: number;
@@ -64,6 +64,7 @@ interface TranscriptionContextValue {
 const TranscriptionContext = createContext<TranscriptionContextValue | null>(
   null,
 );
+const AudioLevelContext = createContext<number>(0);
 
 const SPEECH_THRESHOLD = 0.045;
 const SILENCE_HANGOVER_MS = 900;
@@ -71,8 +72,8 @@ const UTTERANCE_DEBOUNCE_MS = 650;
 
 export function TranscriptionProvider({ children }: { children: ReactNode }) {
   const isClientReady = useClientReady();
+  const { isElectron } = useAppBackdrop();
 
-  const [isElectron, setIsElectron] = useState<boolean | null>(null);
   const [sessionState, setSessionState] = useState<SessionState>("idle");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [transcribedText, setTranscribedText] = useState<string>("");
@@ -253,10 +254,6 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     },
     [bumpUtteranceSeqIfPending, stopAudioMonitor],
   );
-
-  useEffect(() => {
-    setIsElectron(typeof window !== "undefined" && !!window.electronAPI);
-  }, []);
 
   const stopHandle = useCallback(() => {
     stopAudioMonitor();
@@ -446,7 +443,6 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       isActive,
       isBusy,
       isReconnecting,
-      audioLevel,
       isSpeaking,
       utteranceSeq,
       answerCursorIndex,
@@ -469,7 +465,6 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       isActive,
       isBusy,
       isReconnecting,
-      audioLevel,
       isSpeaking,
       utteranceSeq,
       answerCursorIndex,
@@ -486,9 +481,15 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
 
   return (
     <TranscriptionContext.Provider value={value}>
-      {children}
+      <AudioLevelContext.Provider value={audioLevel}>
+        {children}
+      </AudioLevelContext.Provider>
     </TranscriptionContext.Provider>
   );
+}
+
+export function useAudioLevel(): number {
+  return useContext(AudioLevelContext);
 }
 
 export function useTranscription(): TranscriptionContextValue {

@@ -4,6 +4,25 @@ type WindowAccessor = () => BrowserWindow | null;
 
 const DEEP_LINK_SCHEME = "realtime-copilot";
 
+let pendingDeepLinkUrl: string | null = null;
+
+function dispatchDeepLinkToWindow(
+  parsed: URL,
+  w: BrowserWindow,
+): void {
+  if (!w.isVisible()) w.show();
+  w.focus();
+  if (parsed.hostname.toLowerCase() === "auth-callback") {
+    const ticket = parsed.searchParams.get("ticket");
+    const error = parsed.searchParams.get("error");
+    w.webContents.send("auth:deep-link-callback", {
+      ticket:
+        ticket && /^[A-Za-z0-9_-]{16,128}$/.test(ticket) ? ticket : null,
+      error: error ? error.slice(0, 120) : null,
+    });
+  }
+}
+
 /** Validate + route an incoming deep link. We only enable the protocol
  *  client when we can actually validate and route incoming URLs —
  *  otherwise a malicious site could launch us with arbitrary payloads.
@@ -30,19 +49,22 @@ function handleDeepLink(rawUrl: string | undefined, getWindow: WindowAccessor) {
     return;
   }
   const w = getWindow();
-  if (w) {
-    if (!w.isVisible()) w.show();
-    w.focus();
-    if (host === "auth-callback") {
-      const ticket = parsed.searchParams.get("ticket");
-      const error = parsed.searchParams.get("error");
-      w.webContents.send("auth:deep-link-callback", {
-        ticket:
-          ticket && /^[A-Za-z0-9_-]{16,128}$/.test(ticket) ? ticket : null,
-        error: error ? error.slice(0, 120) : null,
-      });
-    }
+  if (w && !w.isDestroyed() && !w.webContents.isLoading()) {
+    pendingDeepLinkUrl = null;
+    dispatchDeepLinkToWindow(parsed, w);
+  } else {
+    // Buffer cold-start deep links (macOS `open-url` before ready, or
+    // Windows/Linux `process.argv`) until the renderer finishes loading.
+    pendingDeepLinkUrl = rawUrl;
   }
+}
+
+/** Deliver any deep link that arrived before the main window finished loading. */
+export function flushPendingDeepLink(w: BrowserWindow): void {
+  if (!pendingDeepLinkUrl || w.isDestroyed()) return;
+  const queued = pendingDeepLinkUrl;
+  pendingDeepLinkUrl = null;
+  handleDeepLink(queued, () => w);
 }
 
 /** Enforce single-instance so deep links from a second launch route back
@@ -80,5 +102,15 @@ export function installSingleInstanceAndDeepLinks(
     handleDeepLink(url, getWindow);
   });
   app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME);
+
+  // On Windows/Linux, a cold-start deep link arrives in process.argv.
+  if (process.platform !== "darwin") {
+    const initialUrl = process.argv.find((a) =>
+      a.startsWith(`${DEEP_LINK_SCHEME}://`),
+    );
+    if (initialUrl) {
+      handleDeepLink(initialUrl, getWindow);
+    }
+  }
   return true;
 }

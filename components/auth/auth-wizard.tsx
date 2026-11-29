@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, KeyRound, Loader2, ShieldCheck } from "lucide-react";
+import { ArrowRight, Check, KeyRound, Loader2, ShieldCheck } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { identifyAnalyticsUser, trackAnalyticsEvent } from "@/lib/analytics";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -22,7 +22,6 @@ import { RIC_CLIENT_HEADER } from "@/lib/ric-fetch";
 import { trackEvent } from "@/lib/session-tracking";
 
 interface AuthWizardProps {
-  initialStep?: "welcome" | "signup" | "signin";
   onSuccess?: () => void;
 }
 
@@ -278,12 +277,18 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
 
         <div className="space-y-3.5">
           <label className="flex items-start gap-2.5 rounded-lg border border-border-default bg-surface-inset px-3 py-2.5 text-[11.5px] leading-snug text-text-secondary cursor-pointer">
-            <input
-              type="checkbox"
-              checked={termsAccepted}
-              onChange={(e) => handleTermsChecked(e.target.checked)}
-              className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-border-default accent-accent cursor-pointer"
-            />
+            <span className="relative mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">
+              <input
+                type="checkbox"
+                checked={termsAccepted}
+                onChange={(e) => handleTermsChecked(e.target.checked)}
+                className="peer h-4 w-4 appearance-none rounded border border-border-strong bg-surface-elevated transition-colors checked:border-accent checked:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+              />
+              <Check
+                aria-hidden
+                className="pointer-events-none absolute h-3 w-3 text-accent-foreground opacity-0 transition-opacity peer-checked:opacity-100"
+              />
+            </span>
             <span>
               I agree to the{" "}
               <button
@@ -331,7 +336,7 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
             <button
               type="button"
               onClick={() => setShowManualTicket((v) => !v)}
-              className="inline-flex items-center gap-1.5 text-[11px] font-mono text-text-tertiary hover:text-text-primary transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 text-[11px] font-mono text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
             >
               <KeyRound className="w-3 h-3" />
               {showManualTicket
@@ -367,14 +372,14 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
           </div>
         </div>
 
-        <p className="font-mono text-[10.5px] text-text-tertiary text-center mt-6 pt-4 border-t border-border-subtle">
+        <p className="font-mono text-[10.5px] text-text-secondary text-center mt-6 pt-4 border-t border-border-subtle">
           Managed centrally via{" "}
           <button
             type="button"
             onClick={() =>
               void openUrlInSystemBrowser("https://sso.vedgupta.in")
             }
-            className="underline text-text-secondary hover:text-text-primary cursor-pointer"
+            className="underline text-text-primary hover:opacity-85 cursor-pointer"
           >
             sso.vedgupta.in
           </button>

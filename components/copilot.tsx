@@ -12,14 +12,8 @@ import { AlertBanner } from "@/components/shell/AlertBanner";
 import { useTab } from "@/components/TabContext";
 import { useTranscription } from "@/components/TranscriptionContext";
 import { useClientReady } from "@/hooks/useClientReady";
-import { useCopilotSubmit } from "@/hooks/useCopilotSubmit";
+import { useAutoAnswer, useCopilotSubmit } from "@/hooks/useCopilotSubmit";
 import { useStickToBottom } from "@/hooks/useStickToBottom";
-import { authClient } from "@/lib/auth-client";
-import {
-  detectInterviewQuestion,
-  extractFocusQuestion,
-  isSameInterviewQuestion,
-} from "@/lib/interview-memory";
 import { buildContextBlock } from "@/lib/prompt-context";
 import { FLAGS, type HistoryData } from "@/lib/types";
 
@@ -30,7 +24,6 @@ interface CopilotProps {
 
 export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
   const isClientReady = useClientReady();
-  const { data: session } = authClient.useSession();
   const { compactMode } = useTab();
   const {
     interviewNotes,
@@ -51,8 +44,6 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     clearTranscription,
     getTranscribedText,
     hasRestoredTranscript,
-    utteranceSeq,
-    answerCursorIndex,
   } = useTranscription();
   const {
     flag,
@@ -105,45 +96,11 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     getTranscribedText,
   });
 
-  const lastAutoAnsweredSeqRef = useRef<number>(utteranceSeq);
-
-  useEffect(() => {
-    if (!isActive || compactMode) {
-      lastAutoAnsweredSeqRef.current = utteranceSeq;
-      return;
-    }
-    if (utteranceSeq <= lastAutoAnsweredSeqRef.current) return;
-    lastAutoAnsweredSeqRef.current = utteranceSeq;
-
-    if (!autoAnswer || isLoading || flag !== FLAGS.COPILOT) return;
-    const question = extractFocusQuestion(
-      transcriptionSegments,
-      answerCursorIndex,
-    );
-    if (!question || !detectInterviewQuestion(question)) return;
-    const lastQaTurn = [...turns]
-      .reverse()
-      .find((t) => t.kind !== "summarizer");
-    if (
-      lastQaTurn &&
-      Date.now() - lastQaTurn.createdAt < 15_000 &&
-      isSameInterviewQuestion(lastQaTurn.question, question)
-    ) {
-      return;
-    }
-    void submitQuestion(question);
-  }, [
-    answerCursorIndex,
-    autoAnswer,
-    compactMode,
-    flag,
-    isActive,
-    isLoading,
-    submitQuestion,
-    transcriptionSegments,
-    turns,
-    utteranceSeq,
-  ]);
+  useAutoAnswer({
+    enabled: isActive && !compactMode,
+    isBusy: isLoading || flag !== FLAGS.COPILOT,
+    onTrigger: (question) => void submitQuestion(question),
+  });
 
   const handleAnswerLine = useCallback(
     (lineText: string) => {
@@ -251,13 +208,6 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     completion.length > 0 ||
     turns.length > 0 ||
     askMessages.length > 0;
-
-  useEffect(() => {
-    if (!isActive || compactMode) return;
-    if (typeof window !== "undefined" && window.electronAPI && session) {
-      window.electronAPI.windowSetSize(1180, 640);
-    }
-  }, [session, isActive, compactMode]);
 
   if (!isClientReady) {
     return <CopilotSkeleton />;

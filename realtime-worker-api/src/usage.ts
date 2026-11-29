@@ -48,7 +48,7 @@ export interface FinishUsageInit {
   metadataPatch?: Record<string, unknown>;
 }
 
-export interface UsageTracker {
+interface UsageTracker {
   finish(init?: FinishUsageInit): void;
 }
 
@@ -66,7 +66,7 @@ function uaOf(request: Request): string | null {
  * it on the floor) — the DB write still fires, but duration/status will be
  * "ok"/0 by default.
  */
-export function startUsage(
+function startUsage(
   env: MinimalEnv,
   ctx: ExecutionContext,
   request: Request,
@@ -157,10 +157,6 @@ function clampInt(n: number): number {
 }
 
 // Query helpers used by both user-facing and admin endpoints.
-
-export interface UsageWindow {
-  since: Date;
-}
 
 type Db = DrizzleD1Database<typeof schemaTypes>;
 
@@ -351,30 +347,17 @@ export async function getUsagePerModel(
   }));
 }
 
-function parseUsageMetadata(metadata: string | null): Record<string, unknown> | null {
-  if (!metadata) return null;
-  try {
-    const parsed = JSON.parse(metadata);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
-}
-
 function inferLlmProvider(
   model: string | null,
-  meta: Record<string, unknown> | null,
+  provider: string | null,
+  host: string | null,
 ): "openai" | "openaiCompatible" {
-  if (meta) {
-    if (meta.provider === "openai") return "openai";
-    if (meta.provider === "openai_compatible") return "openaiCompatible";
-    if (typeof meta.host === "string") {
-      const h = meta.host.trim().toLowerCase();
-      if (h === "api.openai.com") return "openai";
-      if (h.length > 0) return "openaiCompatible";
-    }
+  if (provider === "openai") return "openai";
+  if (provider === "openai_compatible") return "openaiCompatible";
+  if (typeof host === "string") {
+    const h = host.trim().toLowerCase();
+    if (h === "api.openai.com") return "openai";
+    if (h.length > 0) return "openaiCompatible";
   }
   if (model) {
     const m = model.toLowerCase();
@@ -386,20 +369,19 @@ function inferLlmProvider(
 function inferSttProvider(
   action: string,
   model: string | null,
-  meta: Record<string, unknown> | null,
+  provider: string | null,
+  host: string | null,
 ): "openai" | "deepgram" | null {
-  if (meta) {
-    if (meta.provider === "openai" || meta.provider === "openai_compatible") {
-      return "openai";
-    }
-    if (meta.provider === "deepgram") {
-      return "deepgram";
-    }
-    if (typeof meta.host === "string") {
-      const h = meta.host.toLowerCase();
-      if (h.includes("deepgram")) return "deepgram";
-      if (h.includes("openai")) return "openai";
-    }
+  if (provider === "openai" || provider === "openai_compatible") {
+    return "openai";
+  }
+  if (provider === "deepgram") {
+    return "deepgram";
+  }
+  if (typeof host === "string") {
+    const h = host.toLowerCase();
+    if (h.includes("deepgram")) return "deepgram";
+    if (h.includes("openai")) return "openai";
   }
   if (action === "deepgram_key") return "deepgram";
   if (model) {
@@ -428,18 +410,24 @@ export interface ByokUsage30d {
 /**
  * 30-day BYOK telemetry summary (completions, STT sessions, audio seconds,
  * error count, LLM/STT provider splits, top models, and top hosts) for the
- * admin control plane.
+ * admin control plane. Aggregated in SQL so Worker memory stays bounded.
  */
 export async function getByokUsage30d(
   db: Db,
   since: Date,
 ): Promise<ByokUsage30d> {
-  const [aiRows, errorRow, modelRows] = await Promise.all([
+  const providerExpr = sql<string | null>`CASE WHEN json_valid(${usageEvent.metadata}) THEN json_extract(${usageEvent.metadata}, '$.provider') ELSE NULL END`;
+  const hostExpr = sql<string | null>`CASE WHEN json_valid(${usageEvent.metadata}) THEN json_extract(${usageEvent.metadata}, '$.host') ELSE NULL END`;
+  const audioExpr = sql<number>`CASE WHEN json_valid(${usageEvent.metadata}) AND CAST(COALESCE(json_extract(${usageEvent.metadata}, '$.audioSeconds'), 0) AS INTEGER) > 0 THEN CAST(json_extract(${usageEvent.metadata}, '$.audioSeconds') AS INTEGER) ELSE 0 END`;
+
+  const [groupedRows, [totalsRow], modelRows] = await Promise.all([
     db
       .select({
         action: usageEvent.action,
         model: usageEvent.model,
-        metadata: usageEvent.metadata,
+        provider: providerExpr,
+        host: hostExpr,
+        events: count(),
       })
       .from(usageEvent)
       .where(
@@ -452,11 +440,19 @@ export async function getByokUsage30d(
             "deepgram_key",
           ]),
         ),
-      ),
+      )
+      .groupBy(usageEvent.action, usageEvent.model, providerExpr, hostExpr)
+      .orderBy(desc(count()))
+      .limit(500),
     db
-      .select({ errors: count() })
+      .select({
+        completions30d: sql<number>`COALESCE(SUM(CASE WHEN ${usageEvent.action} = 'completion' THEN 1 ELSE 0 END), 0)`,
+        sttSessions30d: sql<number>`COALESCE(SUM(CASE WHEN ${usageEvent.action} IN ('stt_session', 'ask_mic') THEN 1 ELSE 0 END), 0)`,
+        audioSeconds30d: sql<number>`COALESCE(SUM(CASE WHEN ${usageEvent.action} IN ('stt_session', 'ask_mic', 'deepgram_key') THEN ${audioExpr} ELSE 0 END), 0)`,
+        errorEvents30d: sql<number>`COALESCE(SUM(CASE WHEN ${ne(usageEvent.status, "ok")} THEN 1 ELSE 0 END), 0)`,
+      })
       .from(usageEvent)
-      .where(and(gte(usageEvent.createdAt, since), ne(usageEvent.status, "ok"))),
+      .where(gte(usageEvent.createdAt, since)),
     db
       .select({
         model: usageEvent.model,
@@ -470,38 +466,31 @@ export async function getByokUsage30d(
       .limit(15),
   ]);
 
-  let completions30d = 0;
-  let sttSessions30d = 0;
-  let audioSeconds30d = 0;
   const llmSplit = { openai: 0, openaiCompatible: 0 };
   const sttSplit = { openai: 0, deepgram: 0 };
   const hostCounts = new Map<string, number>();
 
-  for (const row of aiRows) {
-    const meta = parseUsageMetadata(row.metadata);
-
-    if (typeof meta?.host === "string") {
-      const host = meta.host.trim().toLowerCase();
+  for (const row of groupedRows) {
+    const events = Number(row.events ?? 0);
+    if (typeof row.host === "string") {
+      const host = row.host.trim().toLowerCase();
       if (host.length > 0) {
-        hostCounts.set(host, (hostCounts.get(host) ?? 0) + 1);
+        hostCounts.set(host, (hostCounts.get(host) ?? 0) + events);
       }
     }
 
     if (row.action === "completion") {
-      completions30d += 1;
-      const llmProvider = inferLlmProvider(row.model, meta);
-      llmSplit[llmProvider] += 1;
+      const llmProvider = inferLlmProvider(row.model, row.provider, row.host);
+      llmSplit[llmProvider] += events;
     } else {
-      if (row.action === "stt_session" || row.action === "ask_mic") {
-        sttSessions30d += 1;
-      }
-      const secs = Number(meta?.audioSeconds ?? 0);
-      if (Number.isFinite(secs) && secs > 0) {
-        audioSeconds30d += Math.floor(secs);
-      }
-      const sttProvider = inferSttProvider(row.action, row.model, meta);
-      if (sttProvider === "openai") sttSplit.openai += 1;
-      else if (sttProvider === "deepgram") sttSplit.deepgram += 1;
+      const sttProvider = inferSttProvider(
+        row.action,
+        row.model,
+        row.provider,
+        row.host,
+      );
+      if (sttProvider === "openai") sttSplit.openai += events;
+      else if (sttProvider === "deepgram") sttSplit.deepgram += events;
     }
   }
 
@@ -522,10 +511,10 @@ export async function getByokUsage30d(
     .map(([host, events]) => ({ host, events }));
 
   return {
-    completions30d,
-    sttSessions30d,
-    audioSeconds30d,
-    errorEvents30d: Number(errorRow[0]?.errors ?? 0),
+    completions30d: Number(totalsRow?.completions30d ?? 0),
+    sttSessions30d: Number(totalsRow?.sttSessions30d ?? 0),
+    audioSeconds30d: Number(totalsRow?.audioSeconds30d ?? 0),
+    errorEvents30d: Number(totalsRow?.errorEvents30d ?? 0),
     llmSplit,
     sttSplit,
     topModels,

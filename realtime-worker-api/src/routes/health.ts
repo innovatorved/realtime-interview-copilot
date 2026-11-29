@@ -13,13 +13,16 @@ export async function handleHealth(_request: Request, env: Env): Promise<Respons
     dbOk = false;
   }
 
-  return jsonResponse({
-    status: dbOk ? "healthy" : "degraded",
-    timestamp: new Date().toISOString(),
-    latencyMs: Date.now() - started,
-    mode: "byok_local",
-    checks: {
-      database: { ok: dbOk },
+  return jsonResponse(
+    {
+      status: dbOk ? "healthy" : "degraded",
+      timestamp: new Date().toISOString(),
+      latencyMs: Date.now() - started,
+      mode: "byok_local",
+      checks: {
+        database: { ok: dbOk },
+      },
     },
-  });
+    dbOk ? 200 : 503,
+  );
 }

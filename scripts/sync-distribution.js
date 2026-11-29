@@ -162,9 +162,9 @@ cask "${HOMEBREW.cask}" do
 
   app "${appBundleName}"
 
-  postflight_steps do
-    run "/usr/bin/xattr",
-        args: ["-dr", "com.apple.quarantine", "{{appdir}}/${appBundleName}"]
+  postflight do
+    system_command "/usr/bin/xattr",
+                   args: ["-dr", "com.apple.quarantine", "#{appdir}/${appBundleName}"]
   end
 
   uninstall quit: "com.realtime.interview.copilot.beta"

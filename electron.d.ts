@@ -1,127 +1,39 @@
 // Global type definitions for Electron API
 
-type ScreenAccessStatus =
-  | "not-determined"
-  | "granted"
-  | "denied"
-  | "restricted"
-  | "unknown";
+import type {
+  ByokChatChunk,
+  ByokChatStreamArgs,
+  ByokRuntime,
+  ByokSetPayload,
+  ByokStatus,
+  ByokTestLlmArgs,
+  ByokTestLlmResult,
+  ByokTranscribeAudioArgs,
+  DeepgramKeys,
+  OpenAIKeys,
+  OpenAISttKeys,
+  ReasoningEffort,
+  ScreenAccessStatus,
+  ScreenCaptureResult,
+  SttProvider,
+  UpdaterStatusPayload,
+} from "./electron/types";
 
-type ScreenCaptureResult =
-  | { success: true; dataUrl: string }
-  | { success: false; error: string };
-
-type UpdaterStatusPayload =
-  | { type: "idle" }
-  | { type: "checking" }
-  | { type: "available"; version: string }
-  | { type: "not-available"; version: string }
-  | { type: "downloading"; percent: number }
-  | { type: "downloaded"; version: string }
-  | { type: "error"; message: string };
-
-export type SttProvider = "openai" | "deepgram";
-export type ReasoningEffort = "off" | "low" | "medium" | "high";
-
-export interface DeepgramKeys {
-  token: string;
-  baseUrl: string;
-  model?: string;
-}
-
-export interface OpenAIKeys {
-  token: string;
-  baseUrl: string;
-  modelName: string;
-  maxTokens?: number;
-  reasoningEffort?: ReasoningEffort;
-}
-
-export interface OpenAISttKeys {
-  useLlmKey: boolean;
-  token?: string;
-  baseUrl?: string;
-  model?: string;
-  language?: string;
-}
-
-export interface ByokRuntime {
-  sttProvider?: SttProvider;
-  deepgram?: DeepgramKeys;
-  openai?: OpenAIKeys;
-  openaiStt?: OpenAISttKeys;
-}
-
-export interface ByokStatus {
-  sttProvider: SttProvider;
-  deepgram: {
-    tokenMasked?: string;
-    tokenLast4: string;
-    baseUrl: string;
-    host: string;
-    model?: string;
-  } | null;
-  openai: {
-    tokenMasked?: string;
-    tokenLast4: string;
-    baseUrl: string;
-    host: string;
-    modelName: string;
-    maxTokens?: number;
-    reasoningEffort?: ReasoningEffort;
-  } | null;
-  openaiStt: {
-    useLlmKey: boolean;
-    effectiveKeyConfigured: boolean;
-    tokenMasked?: string;
-    tokenLast4?: string;
-    baseUrl: string;
-    host: string;
-    model: string;
-    language?: string;
-  } | null;
-  encryptionAvailable: boolean;
-}
-
-export interface ByokChatChunk {
-  streamId: string;
-  delta?: string;
-  done?: boolean;
-  error?: string;
-}
-
-export interface ByokChatStreamArgs {
-  streamId: string;
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-  messages: unknown[];
-  maxTokens?: number;
-  reasoningEffort?: ReasoningEffort;
-}
-
-export interface ByokTestLlmArgs {
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-}
-
-export interface ByokTestLlmResult {
-  ok: boolean;
-  status?: number;
-  latencyMs?: number;
-  message: string;
-}
-
-export interface ByokTranscribeAudioArgs {
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-  language?: string;
-  audioBytes: Uint8Array;
-  mimeType: string;
-  fileName: string;
-}
+export type {
+  ByokChatChunk,
+  ByokChatStreamArgs,
+  ByokRuntime,
+  ByokSetPayload,
+  ByokStatus,
+  ByokTestLlmArgs,
+  ByokTestLlmResult,
+  ByokTranscribeAudioArgs,
+  DeepgramKeys,
+  OpenAIKeys,
+  OpenAISttKeys,
+  ReasoningEffort,
+  SttProvider,
+};
 
 export interface ElectronAPI {
   windowMinimize: () => Promise<void>;
@@ -171,12 +83,9 @@ export interface ElectronAPI {
   byok: {
     getStatus: () => Promise<ByokStatus>;
     getRuntime: () => Promise<ByokRuntime>;
-    set: (partial: {
-      sttProvider?: SttProvider;
-      deepgram?: DeepgramKeys | null;
-      openai?: OpenAIKeys | null;
-      openaiStt?: OpenAISttKeys | null;
-    }) => Promise<
+    set: (
+      partial: ByokSetPayload,
+    ) => Promise<
       { ok: true; status: ByokStatus } | { ok: false; error: string }
     >;
     clear: () => Promise<{ ok: true }>;

@@ -5,7 +5,7 @@ import { resetAnalyticsUser, trackAnalyticsEvent } from "@/lib/analytics";
 import { useEffect, useState } from "react";
 import { AppAnnouncements } from "@/components/announcements/AppAnnouncements";
 import { useTab } from "@/components/TabContext";
-import { authClient } from "@/lib/auth-client";
+import { authClient, signOutAndTrack } from "@/lib/auth-client";
 import { onAccessChanged, onSessionExpired } from "@/lib/auth-events";
 import { authTokens as TOKEN } from "@/lib/design-tokens";
 import { AuthWizard } from "./auth-wizard";
@@ -43,6 +43,7 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
   const { compactMode } = useTab();
   const [mounted, setMounted] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
+  const [forcedSignedOut, setForcedSignedOut] = useState(false);
 
   useEffect(() => {
     setMounted(true);
@@ -50,8 +51,9 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (isPending) return;
+    if (forcedSignedOut) return;
     setAuthenticated(Boolean(session));
-  }, [session, isPending]);
+  }, [session, isPending, forcedSignedOut]);
 
   useEffect(() => {
     const handleLogout = () => {
@@ -59,6 +61,7 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
       // Pass true to also reset device_id so the device is considered new
       trackAnalyticsEvent("user_logged_out");
       resetAnalyticsUser();
+      setForcedSignedOut(true);
       setAuthenticated(false);
     };
 
@@ -72,7 +75,10 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
   // an API call returns 401. Flip back to the sign-in wizard instead of
   // leaving the user stuck with inline errors.
   useEffect(() => {
-    return onSessionExpired(() => setAuthenticated(false));
+    return onSessionExpired(() => {
+      setForcedSignedOut(true);
+      setAuthenticated(false);
+    });
   }, []);
 
   // Mid-session license/approval revocation: any Worker control request
@@ -88,9 +94,9 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
     return <AuthLoadingShell />;
   }
 
-  const loggedIn = authenticated || Boolean(session);
+  const loggedIn = !forcedSignedOut && (authenticated || Boolean(session));
 
-  if (error) {
+  if (error && !forcedSignedOut) {
     const msg = error instanceof Error ? error.message : String(error);
     return (
       <div
@@ -167,7 +173,10 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
             </button>
             <button
               type="button"
-              onClick={() => setAuthenticated(false)}
+              onClick={() => {
+                setForcedSignedOut(true);
+                setAuthenticated(false);
+              }}
               style={{
                 backgroundColor: "rgba(255,255,255,0.04)",
                 color: TOKEN.ink,
@@ -200,6 +209,7 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
     return (
       <AuthWizard
         onSuccess={() => {
+          setForcedSignedOut(false);
           void refetch();
           setAuthenticated(true);
         }}
@@ -268,8 +278,7 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
             type="button"
             className="mt-5"
             onClick={() => {
-              void authClient.signOut();
-              window.dispatchEvent(new Event("auth:logout"));
+              void signOutAndTrack();
             }}
             style={{
               backgroundColor: "transparent",

@@ -93,6 +93,10 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
   const { isSpeaking } = useTranscription();
   const turnsRef = useRef<CopilotTurn[]>(turns);
   turnsRef.current = turns;
+  const activeTurnIndexRef = useRef(activeTurnIndex);
+  activeTurnIndexRef.current = activeTurnIndex;
+  const completionRef = useRef(completion);
+  completionRef.current = completion;
   const clearedBeforeHydrateRef = useRef(false);
 
   useEffect(() => {
@@ -113,19 +117,35 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
     setReady(true);
 
     void loadPersistedTurns(TURN_SESSION_ID).then((loaded) => {
-      if (clearedBeforeHydrateRef.current || loaded.length === 0) return;
-      setTurns((prev) => {
-        if (prev.length > 0) return prev;
-        setActiveTurnIndex(loaded.length - 1);
-        return loaded;
-      });
+      if (
+        clearedBeforeHydrateRef.current ||
+        loaded.length === 0 ||
+        turnsRef.current.length > 0
+      ) {
+        return;
+      }
+      turnsRef.current = loaded;
+      activeTurnIndexRef.current = loaded.length - 1;
+      setTurns(loaded);
+      setActiveTurnIndex(loaded.length - 1);
     });
   }, []);
 
   useEffect(() => {
     if (!ready) return;
-    writeAppSession(APP_SESSION_KEYS.completion, completion);
+    const timer = setTimeout(() => {
+      writeAppSession(APP_SESSION_KEYS.completion, completionRef.current);
+    }, 500);
+    return () => clearTimeout(timer);
   }, [completion, ready]);
+
+  useEffect(() => {
+    return () => {
+      if (completionRef.current) {
+        writeAppSession(APP_SESSION_KEYS.completion, completionRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!ready) return;
@@ -151,40 +171,49 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const goPrevTurn = useCallback(() => {
-    setActiveTurnIndex((idx) => {
-      const list = turnsRef.current;
-      if (list.length === 0) return -1;
-      const next = Math.max(0, (idx < 0 ? list.length - 1 : idx) - 1);
-      const t = list[next];
-      if (t) {
-        setCompletion(t.answer);
-        setFocusedQuestion(t.kind === "summarizer" ? "" : t.question);
-      }
-      return next;
-    });
+    const list = turnsRef.current;
+    if (list.length === 0) {
+      activeTurnIndexRef.current = -1;
+      setActiveTurnIndex(-1);
+      return;
+    }
+    const idx = activeTurnIndexRef.current;
+    const next = Math.max(0, (idx < 0 ? list.length - 1 : idx) - 1);
+    activeTurnIndexRef.current = next;
+    setActiveTurnIndex(next);
+    const t = list[next];
+    if (t) {
+      setCompletion(t.answer);
+      setFocusedQuestion(t.kind === "summarizer" ? "" : t.question);
+    }
   }, []);
 
   const goNextTurn = useCallback(() => {
-    setActiveTurnIndex((idx) => {
-      const list = turnsRef.current;
-      if (list.length === 0) return -1;
-      const next = Math.min(list.length - 1, idx + 1);
-      const t = list[next];
-      if (t) {
-        setCompletion(t.answer);
-        setFocusedQuestion(t.kind === "summarizer" ? "" : t.question);
-      }
-      return next;
-    });
+    const list = turnsRef.current;
+    if (list.length === 0) {
+      activeTurnIndexRef.current = -1;
+      setActiveTurnIndex(-1);
+      return;
+    }
+    const next = Math.min(list.length - 1, activeTurnIndexRef.current + 1);
+    activeTurnIndexRef.current = next;
+    setActiveTurnIndex(next);
+    const t = list[next];
+    if (t) {
+      setCompletion(t.answer);
+      setFocusedQuestion(t.kind === "summarizer" ? "" : t.question);
+    }
   }, []);
 
   const goLatestTurn = useCallback(() => {
     const list = turnsRef.current;
     if (list.length === 0) {
+      activeTurnIndexRef.current = -1;
       setActiveTurnIndex(-1);
       return;
     }
     const lastIdx = list.length - 1;
+    activeTurnIndexRef.current = lastIdx;
     setActiveTurnIndex(lastIdx);
     const t = list[lastIdx];
     if (t) {
@@ -198,13 +227,12 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
       ...turn,
       sessionId: turn.sessionId ?? TURN_SESSION_ID,
     };
-    setTurns((prev) => {
-      const next = [...prev, normalized].slice(-MAX_TURNS_IN_MEMORY);
-      turnsRef.current = next;
-      setActiveTurnIndex(next.length - 1);
-      void persistTurns(TURN_SESSION_ID, next);
-      return next;
-    });
+    const next = [...turnsRef.current, normalized].slice(-MAX_TURNS_IN_MEMORY);
+    turnsRef.current = next;
+    activeTurnIndexRef.current = next.length - 1;
+    setTurns(next);
+    setActiveTurnIndex(next.length - 1);
+    void persistTurns(TURN_SESSION_ID, next);
   }, []);
 
   const clearTurns = useCallback(() => {

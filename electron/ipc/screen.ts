@@ -8,18 +8,9 @@ import {
   systemPreferences,
 } from "electron";
 
+import type { ScreenAccessStatus, ScreenCaptureResult } from "../types";
+
 type WindowAccessor = () => BrowserWindow | null;
-
-type ScreenAccessStatus =
-  | "not-determined"
-  | "granted"
-  | "denied"
-  | "restricted"
-  | "unknown";
-
-type ScreenCaptureResult =
-  | { success: true; dataUrl: string }
-  | { success: false; error: string };
 
 const MAX_CAPTURE_EDGE = 1920;
 const SHORTCUT_CAPTURE_TTL_MS = 5000;

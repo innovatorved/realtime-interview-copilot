@@ -9,8 +9,3 @@ export function getClientIpFromHeaders(
     null
   );
 }
-
-/** Resolve the candidate client IP for a request. */
-export function getClientIp(request: Request): string {
-  return getClientIpFromHeaders(request.headers) ?? "unknown";
-}

@@ -1,6 +1,6 @@
 "use client";
 
-import { KeyRound, LogOut, Settings } from "lucide-react";
+import { KeyRound, LogOut } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTab } from "@/components/TabContext";
 import { Button } from "@/components/ui/button";
@@ -81,22 +81,6 @@ export function UserMenu({
       >
         {sessionDisplayName(user)}
       </span>
-      {compactMode && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className={cn(
-            "shrink-0 text-text-tertiary hover:bg-surface-overlay hover:text-text-primary",
-            isTitlebar ? "h-6 w-6" : "h-7 w-7",
-          )}
-          onClick={openSettings}
-          title="Open Settings (API keys & prompts)"
-          aria-label="Open Settings"
-        >
-          <Settings className={isTitlebar ? "h-3 w-3" : "h-3.5 w-3.5"} />
-        </Button>
-      )}
       <Button
         type="button"
         variant="ghost"

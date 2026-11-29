@@ -85,13 +85,11 @@ export function useMicPushToTalk(
   isTapLockedRef.current = isTapLocked;
 
   const askMicRef = useRef(askMic);
+  askMicRef.current = askMic;
   const onArmRef = useRef(onArm);
+  onArmRef.current = onArm;
   const disabledRef = useRef(disabled);
-  useEffect(() => {
-    askMicRef.current = askMic;
-    onArmRef.current = onArm;
-    disabledRef.current = disabled;
-  });
+  disabledRef.current = disabled;
 
   /** Start recording (idempotent — won't double-arm an active session). */
   const armRecording = useCallback(() => {

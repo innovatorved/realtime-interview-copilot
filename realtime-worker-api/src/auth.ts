@@ -4,7 +4,6 @@ import { bearer, genericOAuth } from "better-auth/plugins";
 import { eq } from "drizzle-orm";
 import { getDb, Env } from "./db";
 import * as schema from "./db/schema";
-import { hashPassword, verifyPassword } from "./crypto";
 import { selfHostedAdmin } from "./plugins/self-hosted-admin";
 
 /**
@@ -84,10 +83,6 @@ export const auth = (env: Env) => {
     }),
     emailAndPassword: {
       enabled: false,
-      password: {
-        hash: hashPassword,
-        verify: verifyPassword,
-      },
     },
     account: {
       storeStateStrategy: "database",
@@ -205,6 +200,9 @@ export const auth = (env: Env) => {
               })();
 
               tokenExchangeCache.set(code, promise);
+              promise.catch(() => {
+                tokenExchangeCache.delete(code);
+              });
               setTimeout(() => tokenExchangeCache.delete(code), 60_000);
               return promise;
             },
@@ -249,9 +247,12 @@ export const auth = (env: Env) => {
 
               let resolvedApproved = isPrimaryAdmin;
               let effectiveRole = resolvedRole;
+              let existingUser:
+                | { isApproved: boolean | null; role: string | null }
+                | undefined;
 
               try {
-                const [existingUser] = await db
+                [existingUser] = await db
                   .select({
                     isApproved: schema.user.isApproved,
                     role: schema.user.role,
@@ -292,18 +293,20 @@ export const auth = (env: Env) => {
               }
 
               // Sync role and isApproved onto existing user rows in realtime-interview-copilot-db
-              try {
-                await db
-                  .update(schema.user)
-                  .set({
-                    role: isPrimaryAdmin ? "admin" : effectiveRole,
-                    isApproved: resolvedApproved,
-                    emailVerified: true,
-                    updatedAt: new Date(),
-                  })
-                  .where(eq(schema.user.email, email));
-              } catch (e) {
-                console.warn("[SSO] Failed to sync user role/approval on login:", e);
+              if (existingUser) {
+                try {
+                  await db
+                    .update(schema.user)
+                    .set({
+                      role: isPrimaryAdmin ? "admin" : effectiveRole,
+                      isApproved: resolvedApproved,
+                      emailVerified: true,
+                      updatedAt: new Date(),
+                    })
+                    .where(eq(schema.user.email, email));
+                } catch (e) {
+                  console.warn("[SSO] Failed to sync user role/approval on login:", e);
+                }
               }
 
               return {
@@ -324,11 +327,6 @@ export const auth = (env: Env) => {
         d1: env.DB,
         env,
         adminEmails,
-        sentinel: {
-          maxLoginAttemptsPerHour: 0,
-          maxSignupsPerHour: 0,
-          blockDisposableEmails: true,
-        },
       }),
     ],
   });

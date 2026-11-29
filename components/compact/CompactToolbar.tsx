@@ -57,9 +57,6 @@ interface CompactToolbarProps {
   completion: string;
   autoAnswer: boolean;
   autoAnswerStatus: "off" | "listening" | "speaking" | "thinking";
-  audioLevel: number;
-  isSpeaking: boolean;
-  isSessionLive: boolean;
   onToggleAutoAnswer: () => void;
   onGenerate: (flag: FLAGS) => void;
   onStop: () => void;
@@ -91,9 +88,6 @@ export function CompactToolbar({
   completion,
   autoAnswer,
   autoAnswerStatus,
-  audioLevel,
-  isSpeaking,
-  isSessionLive,
   onToggleAutoAnswer,
   onGenerate,
   onStop,
@@ -118,20 +112,10 @@ export function CompactToolbar({
     <div
       data-clickable
       data-window-chrome
-      className="app-toolbar flex items-center gap-1.5 px-2.5 py-1.5"
+      className="app-toolbar flex items-center gap-1 px-2 py-1"
     >
       <LogoMark size="xs" className="mr-0.5" />
       <RecorderTranscriber compact />
-
-      {isSessionLive && (
-        <LevelMeter
-          level={audioLevel}
-          bars={3}
-          activeClassName={isSpeaking ? "bg-accent" : "bg-text-secondary"}
-          inactiveClassName="bg-border-default"
-          className="h-3 shrink-0"
-        />
-      )}
 
       <button
         type="button"
@@ -346,11 +330,6 @@ export function CompactToolbar({
           )}
         >
           <Camera className="w-3.5 h-3.5" />
-          <Kbd
-            keys={["Mod", "Shift", "1"]}
-            size="xs"
-            className="hidden xl:inline-flex ml-0.5 text-emerald-300/90"
-          />
           {attachedImages.length > 0 && (
             <span className="absolute -right-1 -top-1 flex h-[14px] min-w-[14px] items-center justify-center rounded-full bg-accent px-0.5 text-[10px] font-bold text-accent-foreground">
               {attachedImages.length}
@@ -380,7 +359,13 @@ export function CompactToolbar({
         variant="ghost"
         size="sm"
         onClick={onToggleContext}
-        title={showContext ? "Hide context" : "Edit context"}
+        title={
+          showContext
+            ? "Hide context"
+            : hasContextAttached
+              ? "Edit context (resume/JD attached)"
+              : "Edit context"
+        }
         className={cn(
           "relative h-7 w-7 rounded-md p-0",
           showContext
@@ -396,12 +381,6 @@ export function CompactToolbar({
           />
         )}
       </Button>
-
-      {hasContextAttached && (
-        <span className="hidden rounded-full border border-info/20 bg-info/10 px-2 py-0.5 text-[10px] text-info md:inline">
-          Context attached
-        </span>
-      )}
 
       <div className="flex-1" />
 

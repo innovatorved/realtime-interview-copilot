@@ -86,8 +86,8 @@ export function TermsPrivacyModal({
           </span>
         </div>
 
-        <div className="max-h-[58vh] space-y-3.5 overflow-y-auto pr-1 custom-scrollbar">
-          <section className="rounded-lg border border-border-subtle bg-surface-elevated p-3.5 space-y-2">
+        <div className="max-h-[60vh] space-y-2.5 overflow-y-auto pr-1.5 custom-scrollbar scroll-fade-y">
+          <section className="rounded-lg border border-border-subtle bg-surface-elevated p-3 space-y-1.5">
             <h3 className="flex items-center gap-1.5 text-xs font-semibold text-text-primary">
               <Lock className="h-3.5 w-3.5 text-accent-text" />
               What Stays 100% Local (Never Sent to Admin)
@@ -125,7 +125,7 @@ export function TermsPrivacyModal({
             </ul>
           </section>
 
-          <section className="rounded-lg border border-border-subtle bg-surface-elevated p-3.5 space-y-2">
+          <section className="rounded-lg border border-border-subtle bg-surface-elevated p-3 space-y-1.5">
             <h3 className="flex items-center gap-1.5 text-xs font-semibold text-text-primary">
               <Server className="h-3.5 w-3.5 text-info" />
               What Platform Collects &amp; Admin Visibility
@@ -172,7 +172,7 @@ export function TermsPrivacyModal({
             </ul>
           </section>
 
-          <section className="rounded-lg border border-border-subtle bg-surface-elevated p-3.5 space-y-2">
+          <section className="rounded-lg border border-border-subtle bg-surface-elevated p-3 space-y-1.5">
             <h3 className="flex items-center gap-1.5 text-xs font-semibold text-text-primary">
               <ShieldAlert className="h-3.5 w-3.5 text-warning" />
               User Responsibilities
@@ -196,27 +196,32 @@ export function TermsPrivacyModal({
           </section>
         </div>
 
-        <div className="flex items-center justify-end gap-2 border-t border-border-subtle pt-3">
-          {onAccept && (
+        <div className="flex items-center justify-between gap-2 border-t border-border-subtle pt-3">
+          <span className="font-mono text-[10px] text-text-tertiary">
+            Scroll to read all 3 sections
+          </span>
+          <div className="flex items-center gap-2">
+            {onAccept && (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  onAccept();
+                  onClose();
+                }}
+              >
+                Accept &amp; Continue
+              </Button>
+            )}
             <Button
               type="button"
               size="sm"
-              onClick={() => {
-                onAccept();
-                onClose();
-              }}
+              variant={onAccept ? "outline" : "default"}
+              onClick={onClose}
             >
-              Accept &amp; Continue
+              {onAccept ? "Close" : "Done"}
             </Button>
-          )}
-          <Button
-            type="button"
-            size="sm"
-            variant={onAccept ? "outline" : "default"}
-            onClick={onClose}
-          >
-            {onAccept ? "Close" : "Done"}
-          </Button>
+          </div>
         </div>
       </div>
     </Modal>

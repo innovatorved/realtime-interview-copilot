@@ -445,7 +445,11 @@ export function startSlicedAudioTranscription(
       if (!stopped) {
         startNextSlice();
       }
-      if (audioMonitorAvailable && peakRms < SILENCE_RMS_THRESHOLD) {
+      if (
+        audioMonitorAvailable &&
+        audioCtx?.state === "running" &&
+        peakRms < SILENCE_RMS_THRESHOLD
+      ) {
         return;
       }
       if (chunks.length > 0) {

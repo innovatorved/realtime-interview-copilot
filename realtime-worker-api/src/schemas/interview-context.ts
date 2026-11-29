@@ -12,5 +12,3 @@ export const interviewContextPatchSchema = z.object({
   resumeFileName: z.string().max(255).nullable().optional(),
   jobDescription: z.string().max(MAX_JD_TEXT_CHARS).nullable().optional(),
 });
-
-export type InterviewContextPatch = z.infer<typeof interviewContextPatchSchema>;

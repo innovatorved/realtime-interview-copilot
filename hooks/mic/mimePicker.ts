@@ -40,7 +40,10 @@ export function tryStartMediaRecorder(
   onChunkFailure: (candidate: string | undefined, err: unknown) => void,
 ): RecorderStartResult | null {
   const triedMimeTypes: string[] = [];
-  const candidates: (string | undefined)[] = [pickMimeType(), undefined];
+  const preferred = pickMimeType();
+  const candidates: (string | undefined)[] = preferred
+    ? [preferred, undefined]
+    : [undefined];
   for (const candidate of candidates) {
     const candidateLabel = candidate ?? "(browser default)";
     triedMimeTypes.push(candidateLabel);

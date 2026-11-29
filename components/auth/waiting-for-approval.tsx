@@ -4,7 +4,7 @@ import { RefreshCw } from "lucide-react";
 import { trackAnalyticsEvent } from "@/lib/analytics";
 import { useState } from "react";
 import { LogoMark } from "@/components/brand/v-logo";
-import { authClient } from "@/lib/auth-client";
+import { authClient, signOutAndTrack } from "@/lib/auth-client";
 import { APPROVAL_CONTACT_EMAIL, GITHUB_REPO_URL } from "@/lib/constant";
 import { authTokens as TOKEN } from "@/lib/design-tokens";
 
@@ -286,8 +286,7 @@ export function WaitingForApproval({
             <button
               type="button"
               onClick={() => {
-                void authClient.signOut();
-                window.dispatchEvent(new Event("auth:logout"));
+                void signOutAndTrack();
               }}
               style={{
                 background: "none",

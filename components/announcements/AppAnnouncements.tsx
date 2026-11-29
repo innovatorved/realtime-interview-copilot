@@ -18,27 +18,32 @@ const POPUP_SEEN_PREFIX = "interview-copilot-popup-seen:";
 
 const SEVERITY_STYLES: Record<
   AnnouncementSeverity,
-  { wrap: string; icon: string }
+  { wrap: string; icon: string; ring: string }
 > = {
   info: {
     wrap: "border-sky-500/30 bg-sky-500/10 text-sky-100",
     icon: "text-sky-300",
+    ring: "ring-1 ring-sky-500/30",
   },
   success: {
     wrap: "border-emerald-500/30 bg-emerald-500/10 text-emerald-100",
     icon: "text-emerald-300",
+    ring: "ring-1 ring-emerald-500/30",
   },
   warning: {
     wrap: "border-amber-500/30 bg-amber-500/10 text-amber-100",
     icon: "text-amber-300",
+    ring: "ring-1 ring-amber-500/30",
   },
   error: {
     wrap: "border-red-500/30 bg-red-500/10 text-red-100",
     icon: "text-red-300",
+    ring: "ring-1 ring-red-500/30",
   },
   announcement: {
     wrap: "border-emerald-500/25 bg-emerald-500/[0.08] text-emerald-50",
     icon: "text-emerald-300",
+    ring: "ring-1 ring-emerald-500/25",
   },
 };
 
@@ -62,6 +67,10 @@ function isSafeUrl(href: string | null | undefined): href is string {
 
 function openExternal(href: string) {
   if (typeof window === "undefined") return;
+  if (window.electronAPI?.openExternal) {
+    void window.electronAPI.openExternal(href);
+    return;
+  }
   window.open(href, "_blank", "noopener,noreferrer");
 }
 
@@ -250,8 +259,8 @@ function PopupQueue({
     >
       <div
         className={cn(
-          "relative w-full max-w-md rounded-xl border border-[color:var(--app-border)] bg-[color:color-mix(in_oklch,var(--app-surface-elev)_94%,transparent)] backdrop-blur-md shadow-2xl",
-          styles.wrap.replace("text-", "ring-").replace("/10", "/30"),
+          "relative w-full max-w-md rounded-xl border border-border-default bg-surface-elevated/95 backdrop-blur-md shadow-2xl",
+          styles.ring,
         )}
       >
         <div className="flex items-start gap-3 p-5">

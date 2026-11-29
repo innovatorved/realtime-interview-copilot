@@ -4,9 +4,9 @@
 
 - Package manager is **Bun** (`bun@1.3.10`); Node 22+ required. Use `bun install`, not npm/yarn.
 - `bun run lint` — ESLint (root). `bun run fix` — Biome format/write.
-- No root test suite exists. Only `realtime-worker-api` has tests: `cd realtime-worker-api && bun run test` (Node test runner + tsx).
+- Root unit test: `lib/interview-memory.test.ts` (not wired to a root script). Worker tests: `cd realtime-worker-api && bun run test` (Node test runner + tsx).
 - Typecheck Electron code: `bun run build:electron` (runs `tsc -p tsconfig.electron.json`).
-- Dev app: `bun run electron:dev` (builds electron, starts Next dev on PORT=3000, waits for it, then launches Electron). Debug variant: `bun run electron:debug`.
+- Dev app: `bun run electron:dev` (builds electron, starts Next dev on PORT=3000, waits for it, then launches Electron).
 - Production package: `bun run electron:build` (must run in this order internally: `build:electron` → `next build` → `scripts/apply-app-constants.js` → `electron-builder`). `clean` removes `.next out dist electron/*.js`.
 
 ## Architecture
@@ -17,14 +17,14 @@ Two packages in one repo:
 
 Key wiring:
 - **Electron sources are TypeScript** in `electron/*.ts`; the compiled `*.js` files next to them are gitignored build artifacts. Always edit `.ts`, never `.js`.
-- **CSP has a single source of truth**: `lib/csp.mjs` (plain JS so both Next config and TS can import). `scripts/csp.mjs` and `electron/security/csp.ts` re-import from it — edit `lib/csp.mjs` only.
+- **CSP has a single source of truth**: `lib/csp.mjs` (plain JS so both TS and Electron can import). `lib/csp.ts` and `electron/security/csp.ts` re-import from it — edit `lib/csp.mjs` only.
 - `scripts/apply-app-constants.js` reads `APP_DISPLAY_NAME` from `lib/constant.ts` and rewrites `productName` / macOS permission strings in `package.json`. Change display name in `lib/constant.ts`, not `package.json`.
 - Backend API URL appears in CSP allowlists; adding a new API host requires updating `lib/csp.mjs` (dev + prod).
 
 ## Env & secrets
 
-- Root: `.env` holds `DEEPGRAM_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY` (see `.env.example`). Never commit real values.
-- Worker: `.dev.vars` (gitignored) supplies local wrangler dev secrets.
+- Root: `.env` holds optional public client config (`NEXT_PUBLIC_POSTHOG_KEY`, `NEXT_PUBLIC_POSTHOG_HOST`, `NEXT_PUBLIC_APPROVAL_CONTACT_EMAIL`; see `.env.example`). Never commit real values.
+- Worker: `realtime-worker-api/.dev.vars` (gitignored) supplies local wrangler dev secrets (e.g. `DEEPGRAM_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`).
 
 ## Release flow
 

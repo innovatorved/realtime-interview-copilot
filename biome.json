@@ -1,19 +1,16 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.6.2/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
   "files": {
     "ignoreUnknown": true,
     "includes": [
       "**",
       "!.next",
-      "!.open-next",
       "!node_modules",
-      "!.vercel",
-      "!.wrangler",
       "!.github",
       "!.vscode",
       "!dist",
       "!out",
-      "!realtime-worker-api/.wrangler",
+      "!electron/**/*.js",
       "!realtime-worker-api"
     ]
   },

@@ -26,25 +26,11 @@ export type AuditEventType =
   | "security_credential_stuffing"
   | "admin_action";
 
-export type SecurityAction = "log" | "challenge" | "block";
-
-export type SecurityEventType =
-  | "credential_stuffing"
-  | "rate_limit_exceeded"
-  | "disposable_email"
-  | "suspicious_ip"
-  | "velocity_exceeded";
-
 export interface SelfHostedAdminOptions {
   getDb: () => DrizzleD1Database<typeof schemaTypes>;
   d1: D1Database;
   env?: import("../../env").Env;
   adminEmails: string[];
-  sentinel?: {
-    maxLoginAttemptsPerHour?: number;
-    maxSignupsPerHour?: number;
-    blockDisposableEmails?: boolean;
-  };
 }
 
 /** Internal helpers passed to every endpoint group. */
@@ -52,7 +38,6 @@ export interface AdminDeps {
   opts: SelfHostedAdminOptions;
   envAdmins: Set<string>;
   isAdmin: (email: string) => Promise<boolean>;
-  invalidateAdminSetCache: () => void;
   recordAudit: (params: {
     eventType: AuditEventType;
     userId?: string | null;

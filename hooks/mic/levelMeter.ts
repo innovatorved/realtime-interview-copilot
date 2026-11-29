@@ -15,6 +15,7 @@ export function createLevelMeter(): LevelMeterHandle {
   let rafId: number | null = null;
 
   function start(media: MediaStream, onLevel: (value: number) => void) {
+    stop();
     try {
       const AudioCtxCtor: typeof AudioContext | undefined =
         typeof window === "undefined"
@@ -41,22 +42,33 @@ export function createLevelMeter(): LevelMeterHandle {
       source.connect(analyser);
 
       const buffer = new Uint8Array(analyser.fftSize);
-      const tick = () => {
+      let lastLevel = -1;
+      let lastEmitMs = 0;
+      const tick = (now: number) => {
         // Lost reference (stop() raced us) — bail.
         if (!analyser) return;
-        analyser.getByteTimeDomainData(buffer);
-        // RMS of the centered waveform. byteTimeDomainData is unsigned
-        // (128 = silence); centre it then normalise to [0, 1].
-        let sumSq = 0;
-        for (let i = 0; i < buffer.length; i++) {
-          const v = (buffer[i] - 128) / 128;
-          sumSq += v * v;
+        if (now - lastEmitMs >= 66) {
+          analyser.getByteTimeDomainData(buffer);
+          // RMS of the centered waveform. byteTimeDomainData is unsigned
+          // (128 = silence); centre it then normalise to [0, 1].
+          let sumSq = 0;
+          for (let i = 0; i < buffer.length; i++) {
+            const v = (buffer[i] - 128) / 128;
+            sumSq += v * v;
+          }
+          const rms = Math.sqrt(sumSq / buffer.length);
+          // Compress a bit so quiet speech looks meaningful (~0.05 RMS
+          // becomes ~0.4 displayed) without clipping a normal voice.
+          const display = Math.min(1, rms * 4);
+          if (
+            Math.abs(display - lastLevel) >= 0.02 ||
+            (display === 0 && lastLevel !== 0)
+          ) {
+            lastLevel = display;
+            lastEmitMs = now;
+            onLevel(display);
+          }
         }
-        const rms = Math.sqrt(sumSq / buffer.length);
-        // Compress a bit so quiet speech looks meaningful (~0.05 RMS
-        // becomes ~0.4 displayed) without clipping a normal voice.
-        const display = Math.min(1, rms * 4);
-        onLevel(display);
         rafId = requestAnimationFrame(tick);
       };
       rafId = requestAnimationFrame(tick);

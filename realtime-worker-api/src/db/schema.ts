@@ -249,22 +249,6 @@ export const usageEvent = sqliteTable(
 );
 
 /**
- * Live interview session. One row per "Start Listening" press from the
- * recorder. Marked `endedAt` when the recorder stops, the user navigates
- * away, or an admin terminates it. Admin termination works by deleting
- * the upstream Deepgram key (`deepgramKeyId`) so the candidate's
- * WebSocket disconnects on the next audio chunk — no client-side polling.
- *
- *  - lastSeenAt: refreshed when the recorder mints a Deepgram key or
- *    posts a tracked event. Sessions with `endedAt IS NULL AND
- *    lastSeenAt < now-5min` are surfaced as "stale" in the admin
- *    dashboard (likely client crash).
- *  - deepgramKeyId / deepgramProjectId: the Deepgram-side handles for
- *    the most recent minted key. The admin terminate endpoint calls
- *    DELETE /v1/projects/{projectId}/keys/{keyId} to revoke it.
- */
-
-/**
  * App announcements: admin-controlled banners and popups shown inside
  * the desktop app. Targeted to either everyone (`audience='all'`) or a
  * fixed list of user ids stored as JSON in `targetUserIds`.

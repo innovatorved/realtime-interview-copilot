@@ -452,6 +452,12 @@ export default function History({
             size="sm"
             onClick={() => {
               if (notePendingDelete) {
+                setSelectedNotes((prev) => {
+                  if (!prev.has(notePendingDelete)) return prev;
+                  const next = new Set(prev);
+                  next.delete(notePendingDelete);
+                  return next;
+                });
                 onDelete(notePendingDelete);
               }
               setNotePendingDelete(null);

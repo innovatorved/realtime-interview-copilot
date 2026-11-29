@@ -60,7 +60,7 @@ export function PromptsSettingsSection({
             <Label htmlFor="copilot-prompt">Copilot System Prompt</Label>
             <button
               type="button"
-              onClick={() => setCopilotPrompt(DEFAULT_PROMPTS.copilot)}
+              onClick={() => setCopilotPrompt("")}
               className="inline-flex items-center gap-1 text-[11px] text-text-tertiary transition-colors hover:text-text-primary cursor-pointer"
             >
               <RotateCcw className="h-3 w-3" />

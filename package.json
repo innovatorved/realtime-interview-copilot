@@ -1,6 +1,6 @@
 {
   "name": "realtime-interview-copilot",
-  "version": "0.24.2",
+  "version": "0.24.3",
   "description": "Real-time AI copilot for interviews (beta desktop app)",
   "author": "Ved Gupta <vedgupta@protonmail.com>",
   "private": true,
@@ -10,9 +10,8 @@
     "build": "next build",
     "lint": "eslint .",
     "fix": "bunx @biomejs/biome format --write .",
-    "build:electron": "node scripts/build-electron.js",
+    "build:electron": "tsc -p tsconfig.electron.json",
     "electron:dev": "bun run build:electron && concurrently \"PORT=3000 bun run dev\" \"wait-on http://localhost:3000 && DEV_PORT=3000 electron .\"",
-    "electron:debug": "ELECTRON_DEBUG=true bun run build:electron && concurrently \"PORT=3000 bun run dev\" \"wait-on http://localhost:3000 && DEV_PORT=3000 electron .\"",
     "electron:build": "bun run build:electron && bun run build && node scripts/apply-app-constants.js && electron-builder",
     "electron:start": "bun run build:electron && electron .",
     "clean": "rm -rf .next out dist && find electron -type f \\( -name '*.js' -o -name '*.js.map' \\) -delete"
@@ -21,8 +20,6 @@
     "@deepgram/sdk": "^5.20.0",
     "@radix-ui/react-label": "^2.1.17",
     "@radix-ui/react-slot": "^1.5.0",
-    "@tailwindcss/postcss": "^4.3.5",
-    "@tailwindcss/typography": "^0.5.20",
     "better-auth": "^1.7.28",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
@@ -44,6 +41,8 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.9",
+    "@tailwindcss/postcss": "^4.3.5",
+    "@tailwindcss/typography": "^0.5.20",
     "@types/node": "^25.9.12",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
@@ -63,17 +62,22 @@
     "electron-winstaller",
     "@biomejs/biome",
     "@tailwindcss/oxide",
-    "esbuild",
     "sharp",
     "core-js",
-    "unrs-resolver",
-    "protobufjs",
-    "workerd"
+    "unrs-resolver"
   ],
   "build": {
     "appId": "com.realtime.interview.copilot.beta",
     "productName": "Meeting Copilot",
     "artifactName": "Realtime Interview Copilot Beta-${version}-${os}-${arch}.${ext}",
+    "protocols": [
+      {
+        "name": "Realtime Copilot",
+        "schemes": [
+          "realtime-copilot"
+        ]
+      }
+    ],
     "publish": [
       {
         "provider": "github",
@@ -100,7 +104,7 @@
       "darkModeSupport": true,
       "hardenedRuntime": true,
       "entitlements": "build/entitlements.mac.plist",
-      "entitlementsInherit": "build/entitlements.mac.inherit.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
       "minimumSystemVersion": "11.0",
       "extendInfo": {
         "NSMicrophoneUsageDescription": "Meeting Copilot uses the microphone to transcribe your voice for the Ask AI feature.",

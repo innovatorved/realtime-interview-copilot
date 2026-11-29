@@ -4,7 +4,6 @@ import { sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { APIError } from "better-auth/api";
 import {
   DEFAULT_LIMIT,
-  DISPOSABLE_DOMAINS,
   MAX_LIMIT,
   MAX_QUERY_LEN,
   USAGE_WINDOW_MS,
@@ -15,10 +14,13 @@ export function getUserAgentStr(headers: Headers | undefined): string | null {
   return headers?.get("user-agent") ?? null;
 }
 
-export function isDisposableEmail(email: string): boolean {
-  const domain = email.split("@")[1]?.toLowerCase();
-  if (!domain) return false;
-  return DISPOSABLE_DOMAINS.has(domain);
+/** Split an array into batches small enough to stay under D1's 100-bind-parameter limit. */
+export function chunkArray<T>(items: readonly T[], size = 80): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    out.push(items.slice(i, i + size));
+  }
+  return out;
 }
 
 export function parseLimit(raw: string | null): number {

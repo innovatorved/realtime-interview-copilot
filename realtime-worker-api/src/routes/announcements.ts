@@ -68,12 +68,9 @@ export async function handleActiveAnnouncements(
   const filterKind =
     kindRaw && ANNOUNCEMENT_KIND_VALUES.has(kindRaw) ? kindRaw : null;
   const clientAppVersion =
-    url.searchParams.get("appVersion")?.trim() ||
-    request.headers.get("X-App-Version")?.trim() ||
-    null;
+    url.searchParams.get("appVersion")?.trim() || null;
   const clientPlatform =
     normalizePlatform(url.searchParams.get("platform")) ??
-    normalizePlatform(request.headers.get("X-App-Platform")) ??
     detectPlatformFromUserAgent(request.headers.get("User-Agent"));
 
   const now = new Date();

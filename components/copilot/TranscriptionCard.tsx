@@ -7,7 +7,6 @@ import {
   overlayTextShadow,
 } from "@/components/compact/compactTextStyles";
 import { TranscriptionDisplay } from "@/components/TranscriptionDisplay";
-import { Label } from "@/components/ui/label";
 import {
   clearPersistedSegments,
   downloadTranscriptMarkdown,
@@ -55,13 +54,12 @@ export function TranscriptionCard({
   return (
     <div className={`flex h-full min-h-0 flex-col p-3 ${overlayPanel}`}>
       <div className="mb-2 flex shrink-0 items-center justify-between">
-        <Label
-          htmlFor="transcription"
+        <span
           className={`flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-text-tertiary ${overlayTextShadow}`}
         >
           <span className="h-1.5 w-1.5 animate-recording-pulse rounded-full bg-signal-copilot" />
           Live transcript
-        </Label>
+        </span>
         <div className="flex items-center gap-0.5">
           <button
             type="button"

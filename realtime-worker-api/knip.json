@@ -1,5 +1,5 @@
 {
   "$schema": "./node_modules/knip/schema.json",
-  "entry": ["src/index.ts", "drizzle.config.ts", "src/**/*.test.ts"],
+  "entry": ["src/**/*.test.ts"],
   "project": ["src/**/*.ts"]
 }

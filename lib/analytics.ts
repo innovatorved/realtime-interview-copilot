@@ -49,17 +49,6 @@ export function identifyAnalyticsUser(
   }
 }
 
-export function registerAnalyticsProperties(
-  properties: AnalyticsProperties,
-): void {
-  if (typeof window === "undefined") return;
-  try {
-    posthog.register(properties);
-  } catch {
-    // Analytics must never break app flows.
-  }
-}
-
 export function resetAnalyticsUser(): void {
   if (typeof window === "undefined") return;
   try {

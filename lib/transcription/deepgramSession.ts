@@ -392,6 +392,10 @@ export async function startDeepgramSession(
       model: stt.model,
       pipeline: "system",
     });
+    if (stale) {
+      closeDeepgramLive(conn);
+      return;
+    }
     deepgramConn = conn;
     bindDeepgramMessageHandler(conn);
 

@@ -31,8 +31,8 @@ export const metadata: Metadata = {
   description: "Get Interview Answers Realtime",
   icons: {
     icon: [
-      { url: "/icons/favicon-16x16.png", sizes: "16x16", type: "image/png" },
-      { url: "/icons/favicon-32x32.png", sizes: "32x32", type: "image/png" },
+      { url: "./icons/favicon-16x16.png", sizes: "16x16", type: "image/png" },
+      { url: "./icons/favicon-32x32.png", sizes: "32x32", type: "image/png" },
     ],
   },
 };
@@ -51,7 +51,7 @@ export default function RootLayout({
   return (
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable}`}>
       <head>
-        <link rel="icon" href="/icons/favicon.ico" />
+        <link rel="icon" href="./icons/favicon.ico" />
         {/*
           Static export ships no HTTP headers, so we set CSP via meta —
           but ONLY in production builds. React's dev runtime needs

@@ -1,20 +1,11 @@
-DEEPGRAM_API_KEY=
-GOOGLE_GENERATIVE_AI_API_KEY=
-
-# AI model selection (see Gemini model list)
-GEMINI_MODEL=gemini-flash-lite-latest
-
 # Better Auth
 BETTER_AUTH_SECRET=your-random-secret-here
 BETTER_AUTH_URL=http://localhost:8787
 
-# Comma-separated emails allowed to access /api/admin/* and the /admin UI
-ADMIN_EMAILS=you@example.com
+# Comma-separated emails allowed to access /api/auth/self-hosted-admin/*
+ADMIN_EMAILS=admin@vedgupta.in
 
-CF_ACCOUNT_ID=
-CF_GATEWAY_ID=
-CF_API_TOKEN=
-
-# Quota (dry-run consumption ON; enforcement OFF until billing is ready)
-QUOTA_ENFORCEMENT=false
-QUOTA_RECORD_CONSUMPTION=true
+# VedGupta SSO (OAuth 2.1)
+SSO_BASE_URL=https://sso.vedgupta.in
+SSO_CLIENT_ID=realtime-interview-copilot-app
+SSO_CLIENT_SECRET=

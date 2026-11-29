@@ -19,7 +19,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -110,96 +109,116 @@ export const ContextCard = memo(function ContextCard({
   return (
     <div className="app-toolbar shrink-0 overflow-hidden rounded-lg border border-border-default">
       <form ref={formRef} onSubmit={onSubmit} className="flex flex-col">
-        <div className="flex flex-wrap items-center gap-2 border-b border-border-default px-3 py-2">
-          <RecorderTranscriber inline />
+        <div className="flex items-center gap-2 overflow-x-auto px-3 py-2 custom-scrollbar">
+          {/* Primary live + mode controls */}
+          <div className="flex shrink-0 items-center gap-1.5">
+            <RecorderTranscriber />
 
-          <fieldset
-            aria-label="Response mode"
-            className="m-0 inline-flex items-center rounded-md border border-border-default bg-surface-inset p-0.5"
-          >
+            <fieldset
+              aria-label="Response mode"
+              className="m-0 inline-flex items-center rounded-md border border-border-default bg-surface-inset p-0.5"
+            >
+              <button
+                type="button"
+                aria-pressed={flag === FLAGS.COPILOT}
+                onClick={() => onFlagChange(true)}
+                title="Copilot mode (C)"
+                className={cn(
+                  "rounded px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer",
+                  flag === FLAGS.COPILOT
+                    ? "bg-accent-muted text-accent-text"
+                    : "text-text-tertiary hover:text-text-secondary",
+                )}
+              >
+                Copilot
+              </button>
+              <button
+                type="button"
+                aria-pressed={flag === FLAGS.SUMMARIZER}
+                onClick={() => onFlagChange(false)}
+                title="Summarize mode (S)"
+                className={cn(
+                  "rounded px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer",
+                  flag === FLAGS.SUMMARIZER
+                    ? "bg-info/15 text-info"
+                    : "text-text-tertiary hover:text-text-secondary",
+                )}
+              >
+                Summarize
+              </button>
+            </fieldset>
+
             <button
               type="button"
-              aria-pressed={flag === FLAGS.COPILOT}
-              onClick={() => onFlagChange(true)}
-              title="Copilot mode (C)"
+              aria-pressed={autoAnswer}
+              onClick={onToggleAutoAnswer}
+              title={
+                autoAnswer
+                  ? "Hands-free Auto-Answer ON — answers automatically when a question finishes"
+                  : "Enable hands-free Auto-Answer (VAD)"
+              }
               className={cn(
-                "rounded px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer",
-                flag === FLAGS.COPILOT
-                  ? "bg-accent-muted text-accent-text"
-                  : "text-text-tertiary hover:text-text-secondary",
+                "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap",
+                autoAnswer
+                  ? autoAnswerStatus === "thinking"
+                    ? "border-info/35 bg-info/15 text-info"
+                    : "border-accent/35 bg-accent-muted text-accent-text"
+                  : "border-border-default bg-surface-elevated/80 text-text-tertiary hover:text-text-secondary",
               )}
             >
-              Copilot
-            </button>
-            <button
-              type="button"
-              aria-pressed={flag === FLAGS.SUMMARIZER}
-              onClick={() => onFlagChange(false)}
-              title="Summarize mode (S)"
-              className={cn(
-                "rounded px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer",
-                flag === FLAGS.SUMMARIZER
-                  ? "bg-info/15 text-info"
-                  : "text-text-tertiary hover:text-text-secondary",
-              )}
-            >
-              Summarize
-            </button>
-          </fieldset>
-
-          <button
-            type="button"
-            aria-pressed={autoAnswer}
-            onClick={onToggleAutoAnswer}
-            title={
-              autoAnswer
-                ? "Hands-free Auto-Answer ON — answers automatically when a question finishes"
-                : "Enable hands-free Auto-Answer (VAD)"
-            }
-            className={cn(
-              "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap",
-              autoAnswer
-                ? autoAnswerStatus === "thinking"
-                  ? "border-info/35 bg-info/15 text-info"
-                  : "border-accent/35 bg-accent-muted text-accent-text"
-                : "border-border-default bg-surface-elevated/80 text-text-tertiary hover:text-text-secondary",
-            )}
-          >
-            <span
-              aria-hidden
-              className={cn(
-                "h-1.5 w-1.5 rounded-full",
-                !autoAnswer
-                  ? "bg-text-tertiary/60"
-                  : autoAnswerStatus === "thinking"
-                    ? "animate-pulse bg-info"
+              <span
+                aria-hidden
+                className={cn(
+                  "h-1.5 w-1.5 rounded-full",
+                  !autoAnswer
+                    ? "bg-text-tertiary/60"
+                    : autoAnswerStatus === "thinking"
+                      ? "animate-pulse bg-info"
+                      : autoAnswerStatus === "speaking"
+                        ? "animate-pulse bg-accent"
+                        : "bg-accent",
+                )}
+              />
+              <span>Auto</span>
+              {autoAnswer && (
+                <span className="hidden font-mono text-[9px] uppercase tracking-[0.04em] opacity-85 lg:inline">
+                  {autoAnswerStatus === "thinking"
+                    ? "Thinking"
                     : autoAnswerStatus === "speaking"
-                      ? "animate-pulse bg-accent"
-                      : "bg-accent",
+                      ? "Speaking"
+                      : "Listening"}
+                </span>
               )}
-            />
-            <span>Auto</span>
-            {autoAnswer && (
-              <span className="hidden font-mono text-[9px] uppercase tracking-[0.04em] opacity-85 sm:inline">
-                {autoAnswerStatus === "thinking"
-                  ? "Thinking"
-                  : autoAnswerStatus === "speaking"
-                    ? "Speaking"
-                    : "Listening"}
-              </span>
-            )}
-          </button>
+            </button>
+          </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            {resumeText?.trim() && <Badge variant="secondary">Resume</Badge>}
-            {jobDescription.trim() && <Badge variant="secondary">JD</Badge>}
+          <span className="h-4 w-px shrink-0 bg-border-subtle" aria-hidden />
+
+          {/* Secondary context & session controls */}
+          <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               onClick={() => setDetailsOpen((open) => !open)}
-              className="inline-flex items-center gap-1 rounded border border-transparent px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.04em] text-text-tertiary transition-colors hover:border-border-default hover:text-text-secondary cursor-pointer"
+              title={
+                attached
+                  ? "Resume / JD attached — click to edit context"
+                  : "Add interview notes, resume, or job description"
+              }
+              className={cn(
+                "inline-flex h-7 items-center gap-1.5 rounded-md border px-2 font-mono text-[10px] uppercase tracking-[0.04em] transition-colors cursor-pointer",
+                detailsOpen
+                  ? "border-accent/35 bg-accent-muted text-accent-text"
+                  : "border-border-subtle bg-surface-inset/60 text-text-secondary hover:border-border-default hover:text-text-primary",
+              )}
               aria-expanded={detailsOpen}
             >
-              Context
+              {attached && (
+                <span
+                  aria-hidden
+                  className="h-1.5 w-1.5 rounded-full bg-info"
+                />
+              )}
+              <span>Context</span>
               <ChevronDown
                 className={cn(
                   "h-3 w-3 transition-transform",
@@ -210,12 +229,13 @@ export const ContextCard = memo(function ContextCard({
             {isSaving && (
               <span className="inline-flex items-center gap-1 font-mono text-[10px] text-text-tertiary">
                 <Loader2 className="h-3 w-3 animate-spin" />
-                Saving
+                <span className="hidden md:inline">Saving</span>
               </span>
             )}
           </div>
 
-          <div className="ml-auto flex items-center gap-1.5">
+          {/* Primary generate + reset */}
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
             {onNewSession && (
               <Button
                 type="button"
@@ -224,10 +244,11 @@ export const ContextCard = memo(function ContextCard({
                 onClick={onNewSession}
                 disabled={!hasSessionData && !isLoadingGenerate}
                 title="Start a new session (clears transcript, outputs, history & Ask AI chat)"
-                className="h-8 gap-1.5 px-2.5 text-[11px] text-text-secondary hover:bg-destructive-muted hover:text-destructive disabled:opacity-40"
+                aria-label="Start a new session"
+                className="h-8 gap-1 px-2 text-[11px] text-text-secondary hover:bg-destructive-muted hover:text-destructive disabled:opacity-40"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">New session</span>
+                <span className="hidden lg:inline">New</span>
               </Button>
             )}
             <Button
@@ -244,7 +265,7 @@ export const ContextCard = memo(function ContextCard({
         </div>
 
         {detailsOpen && (
-          <div className="space-y-2 border-b border-border-default px-3 py-2">
+          <div className="space-y-2 border-t border-border-default px-3 py-2">
             <div>
               <Label
                 htmlFor="interview_notes"
@@ -322,12 +343,6 @@ export const ContextCard = memo(function ContextCard({
               />
             </div>
           </div>
-        )}
-
-        {!detailsOpen && attached && (
-          <p className="border-b border-border-default px-3 py-1.5 font-mono text-[10px] text-text-tertiary">
-            Resume and JD saved. Open Context to edit.
-          </p>
         )}
       </form>
     </div>

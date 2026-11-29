@@ -1,6 +1,6 @@
 /** /api/export — markdown / printable-HTML export of saved notes. */
 
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { getDb } from "../db";
 import { savedNote } from "../db/schema";
 import {
@@ -10,10 +10,12 @@ import {
 } from "../middleware/auth";
 import { escapeHtml } from "../lib/html";
 import { jsonResponse } from "../lib/http";
+import { SAFE_RESOURCE_ID_RE } from "../lib/ids";
 import { renderMarkdownToHtml } from "../lib/markdown-to-html";
 import type { Env } from "../env";
 
 const MAX_NOTE_IDS_PER_EXPORT = 500;
+const D1_IN_CHUNK_SIZE = 80;
 
 interface ExportRequestBody {
   format: "markdown" | "pdf";
@@ -35,6 +37,9 @@ export async function handleExport(
   } catch {
     return jsonResponse({ error: "Invalid JSON" }, 400);
   }
+  if (!body || typeof body !== "object") {
+    return jsonResponse({ error: "Invalid body" }, 400);
+  }
 
   const format = body.format;
   if (format !== "markdown" && format !== "pdf") {
@@ -52,7 +57,7 @@ export async function handleExport(
       );
     }
     for (const id of body.noteIds) {
-      if (typeof id !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) {
+      if (typeof id !== "string" || !SAFE_RESOURCE_ID_RE.test(id)) {
         return jsonResponse({ error: "noteIds contains an invalid id" }, 400);
       }
     }
@@ -62,19 +67,21 @@ export async function handleExport(
 
   let notes;
   if (body.noteIds && body.noteIds.length > 0) {
-    notes = await db
-      .select()
-      .from(savedNote)
-      .where(
-        and(
-          eq(savedNote.userId, user.id),
-          sql`${savedNote.id} IN (${sql.join(
-            body.noteIds.map((id) => sql`${id}`),
-            sql`, `,
-          )})`,
-        ),
-      )
-      .orderBy(desc(savedNote.createdAt));
+    const chunks: string[][] = [];
+    for (let i = 0; i < body.noteIds.length; i += D1_IN_CHUNK_SIZE) {
+      chunks.push(body.noteIds.slice(i, i + D1_IN_CHUNK_SIZE));
+    }
+    const chunkResults = await Promise.all(
+      chunks.map((chunk) =>
+        db
+          .select()
+          .from(savedNote)
+          .where(and(eq(savedNote.userId, user.id), inArray(savedNote.id, chunk))),
+      ),
+    );
+    notes = chunkResults
+      .flat()
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
   } else {
     notes = await db
       .select()

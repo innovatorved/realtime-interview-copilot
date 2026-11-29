@@ -1,9 +1,9 @@
 /** Better Auth session listing + revocation. */
 
-import { and, count, desc, eq, like, or } from "drizzle-orm";
+import { and, count, desc, eq, or } from "drizzle-orm";
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import { session, user } from "../../../db/schema";
-import { parseLimit, parseOffset, parseAdminQuery, sanitizeSearch } from "../helpers";
+import { likeEscaped, parseLimit, parseOffset, parseAdminQuery, sanitizeSearch } from "../helpers";
 import {
   revokeAllSessionsSchema,
   revokeSessionSchema,
@@ -40,8 +40,7 @@ export function sessionEndpoints(deps: AdminDeps) {
 
         const conditions: ReturnType<typeof eq>[] = [];
         if (q) {
-          const safeQ = q.replace(/%/g, "\\%").replace(/_/g, "\\_");
-          conditions.push(or(like(user.email, `%${safeQ}%`), like(user.name, `%${safeQ}%`))!);
+          conditions.push(or(likeEscaped(user.email, q), likeEscaped(user.name, q))!);
         }
         const where = conditions.length > 0 ? and(...conditions) : undefined;
 

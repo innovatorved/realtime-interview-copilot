@@ -4,7 +4,7 @@ import { and, asc, count, desc, eq, gte, inArray, like, lte, or, sql } from "dri
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import { usageEvent } from "../../../db/schema";
 import { IMPORTANT_EVENT_ACTIONS } from "../constants";
-import { parseLimit, parseOffset, parseAdminQuery, sanitizeSearch } from "../helpers";
+import { likeEscaped, parseLimit, parseOffset, parseAdminQuery, sanitizeSearch } from "../helpers";
 import {
   importantEventsQuerySchema,
   resolveImportantEventActions,
@@ -57,13 +57,12 @@ export function importantEventsEndpoints(deps: AdminDeps) {
           conditions.push(like(usageEvent.metadata, `%"sessionId":"${sessionId}"%`));
         }
         if (q) {
-          const safeQ = q.replace(/%/g, "\\%").replace(/_/g, "\\_");
           conditions.push(
             or(
-              like(usageEvent.userEmail, `%${safeQ}%`),
-              like(usageEvent.metadata, `%${safeQ}%`),
-              like(usageEvent.errorCode, `%${safeQ}%`),
-              like(usageEvent.model, `%${safeQ}%`),
+              likeEscaped(usageEvent.userEmail, q),
+              likeEscaped(usageEvent.metadata, q),
+              likeEscaped(usageEvent.errorCode, q),
+              likeEscaped(usageEvent.model, q),
             )!,
           );
         }
