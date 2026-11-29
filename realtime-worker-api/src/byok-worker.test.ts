@@ -499,12 +499,6 @@ describe("POST /api/usage/report & GET /api/usage/me (quota-free)", () => {
     assert.equal(meta1.sessionId, liveSessId);
     assert.equal(meta1.audioSeconds, 45);
 
-    const lsRow = sqlite
-      .prepare(`SELECT eventCount, lastSeenAt FROM live_session WHERE id = ?`)
-      .get(liveSessId) as { eventCount: number; lastSeenAt: number };
-    assert.equal(lsRow.eventCount, 1);
-    assert.ok(lsRow.lastSeenAt >= nowSec);
-
     // 5. GET /api/usage/me returns quota-free usage summary
     {
       const { ctx } = createExecCtx();
@@ -672,7 +666,7 @@ describe("self-hosted-admin BYOK control plane", () => {
       assert.equal(body.stats.approvedUsers, 2);
       assert.equal(body.stats.pendingApproval, 1);
       assert.equal(body.stats.bannedUsers, 0);
-      assert.equal(body.stats.activeLiveSessions, 1);
+      assert.equal(body.stats.activeLiveSessions, 0);
       assert.equal(body.pendingUsers.length, 1);
       assert.equal(body.pendingUsers[0].id, pendingUserId);
       assert.equal(body.runtime.keyMode, "byok_local");
@@ -732,7 +726,7 @@ describe("self-hosted-admin BYOK control plane", () => {
       assert.equal("modelParamsOverride" in getBody, false);
       assert.equal("notesCount" in getBody, false);
       assert.equal("hasInterviewContext" in getBody, false);
-      assert.equal(getBody.activeLiveSessions, 1);
+      assert.equal(getBody.activeLiveSessions, 0);
       assert.ok(Array.isArray(getBody.usage.perModel));
       assert.equal(getBody.usage.perModel.length, 4);
     }
@@ -788,90 +782,7 @@ describe("self-hosted-admin BYOK control plane", () => {
       assert.equal(usrBody.perModel.length, 4);
     }
 
-    // 5. /self-hosted-admin/live-sessions -> 2h stale threshold & metadata included
-    {
-      const { ctx } = createExecCtx();
-      const res = await worker.fetch(
-        new Request(
-          "https://realtime-worker-api-prod.vedgupta.in/api/auth/self-hosted-admin/live-sessions",
-          { method: "GET", headers: adminHeaders },
-        ),
-        env,
-        ctx,
-      );
-      assert.equal(res.status, 200);
-      const body = (await res.json()) as {
-        staleAfterMs: number;
-        sessions: Array<{ id: string; metadata: string | null; status: string }>;
-      };
-      assert.equal(body.staleAfterMs, 2 * 60 * 60_000);
-      assert.equal(body.sessions[0].metadata, liveMeta);
-      assert.equal(body.sessions[0].status, "active");
-    }
-
-    // 6. /self-hosted-admin/live-session-terminate -> ends session, revokes auth session, never calls Deepgram
-    const origFetch = globalThis.fetch;
-    let fetchCalls = 0;
-    globalThis.fetch = (async () => {
-      fetchCalls += 1;
-      throw new Error("Upstream fetch must not be called");
-    }) as typeof fetch;
-
-    try {
-      const { ctx } = createExecCtx();
-      const termRes = await worker.fetch(
-        new Request(
-          "https://realtime-worker-api-prod.vedgupta.in/api/auth/self-hosted-admin/live-session-terminate",
-          {
-            method: "POST",
-            headers: {
-              ...adminHeaders,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              sessionId: liveSessId,
-              reason: "policy_check",
-            }),
-          },
-        ),
-        env,
-        ctx,
-      );
-      assert.equal(termRes.status, 200);
-      const termBody = (await termRes.json()) as {
-        ok: boolean;
-        sessionId: string;
-        deepgramRevoked: boolean;
-        deepgramError: string | null;
-        authSessionsRevoked: boolean;
-      };
-      assert.equal(termBody.ok, true);
-      assert.equal(termBody.sessionId, liveSessId);
-      assert.equal(termBody.deepgramRevoked, false);
-      assert.equal(termBody.deepgramError, null);
-      assert.equal(termBody.authSessionsRevoked, true);
-      assert.equal(fetchCalls, 0);
-
-      const endedRow = sqlite
-        .prepare(`SELECT endedAt, endedBy, endReason FROM live_session WHERE id = ?`)
-        .get(liveSessId) as {
-        endedAt: number | null;
-        endedBy: string | null;
-        endReason: string | null;
-      };
-      assert.ok(endedRow.endedAt !== null);
-      assert.equal(endedRow.endedBy, "admin:admin@vedgupta.in");
-      assert.equal(endedRow.endReason, "policy_check");
-
-      const remainingAuthSessions = sqlite
-        .prepare(`SELECT COUNT(*) as cnt FROM session WHERE userId = ?`)
-        .get(userId) as { cnt: number };
-      assert.equal(remainingAuthSessions.cnt, 0);
-    } finally {
-      globalThis.fetch = origFetch;
-    }
-
-    // 7. /self-hosted-admin/admins works & retired admin endpoints return 404
+    // 5. Retired admin endpoints (including live-sessions) return 404
     {
       const { ctx } = createExecCtx();
       const signupRes = await worker.fetch(
@@ -884,7 +795,14 @@ describe("self-hosted-admin BYOK control plane", () => {
       );
       assert.equal(signupRes.status, 200);
 
-      for (const retiredPath of ["admins", "quota", "notes", "config", "ai-gateway/logs"]) {
+      for (const retiredPath of [
+        "admins",
+        "quota",
+        "notes",
+        "config",
+        "ai-gateway/logs",
+        "live-sessions",
+      ]) {
         const retiredRes = await worker.fetch(
           new Request(
             `https://realtime-worker-api-prod.vedgupta.in/api/auth/self-hosted-admin/${retiredPath}`,
@@ -902,8 +820,6 @@ describe("self-hosted-admin BYOK control plane", () => {
     assert.deepEqual([...CLIENT_TRACKED_ACTIONS], ["terms_accepted"]);
     assert.deepEqual([...IMPORTANT_EVENT_ACTIONS], [
       "terms_accepted",
-      "session_started",
-      "session_ended",
       "completion",
       "stt_session",
       "ask_mic",

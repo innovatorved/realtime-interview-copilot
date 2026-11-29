@@ -30,7 +30,6 @@ import {
   loadPersistedSegmentsAsync,
   persistSegments,
 } from "@/lib/transcription/transcript-persistence";
-import { endLiveSession } from "@/lib/session-tracking";
 import type { TranscriptionSegment } from "@/lib/types";
 
 interface TranscriptionContextValue {
@@ -367,14 +366,12 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
 
   const stopSession = useCallback(() => {
     sessionIdRef.current++;
-    const sid = sessionHandleRef.current?.getLiveSessionId() ?? null;
     stopHandle();
     flushTranscriptPersist();
     setSessionState("idle");
     trackAnalyticsEvent("recording_stopped", {
       platform: isElectron ? "electron" : "browser",
     });
-    if (sid) void endLiveSession(sid, "user_stopped");
   }, [stopHandle, isElectron, flushTranscriptPersist]);
 
   const clearTranscription = useCallback(() => {
@@ -427,9 +424,7 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     return () => {
       // eslint-disable-next-line react-hooks/exhaustive-deps -- invalidate in-flight async on unmount
       sessionIdRef.current++;
-      const sid = sessionHandleRef.current?.getLiveSessionId() ?? null;
       stopHandle();
-      if (sid) void endLiveSession(sid, "client_unmount");
     };
   }, [stopHandle]);
 

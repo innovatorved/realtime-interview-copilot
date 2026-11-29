@@ -49,8 +49,6 @@ export const LEGACY_DROPPED_CLIENT_ACTIONS = [
  */
 export const IMPORTANT_EVENT_ACTIONS = [
   ...CLIENT_TRACKED_ACTIONS,
-  "session_started",
-  "session_ended",
   "completion",
   "stt_session",
   "ask_mic",

@@ -122,23 +122,5 @@ export async function handleUsageReport(
     metadata,
   });
 
-  if (data.sessionId) {
-    const sessionId = data.sessionId;
-    ctx.waitUntil(
-      (async () => {
-        try {
-          await env.DB.prepare(
-            `UPDATE live_session SET eventCount = eventCount + 1, lastSeenAt = ?1
-               WHERE id = ?2 AND userId = ?3 AND endedAt IS NULL`,
-          )
-            .bind(Math.floor(Date.now() / 1000), sessionId, authResult.id)
-            .run();
-        } catch (e) {
-          console.warn("[Worker] usage-report session event bump failed:", e);
-        }
-      })(),
-    );
-  }
-
   return jsonResponse({ ok: true });
 }

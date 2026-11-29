@@ -91,24 +91,5 @@ export async function handleEventTrack(
 
   recordUsage(env, ctx, request, authResult, action, { metadata: metaJson });
 
-  if (sessionId) {
-    // Bump the session's eventCount + lastSeenAt so admins can spot
-    // long-lived but quiet sessions.
-    ctx.waitUntil(
-      (async () => {
-        try {
-          await env.DB.prepare(
-            `UPDATE live_session SET eventCount = eventCount + 1, lastSeenAt = ?1
-               WHERE id = ?2 AND userId = ?3 AND endedAt IS NULL`,
-          )
-            .bind(Math.floor(Date.now() / 1000), sessionId, authResult.id)
-            .run();
-        } catch (e) {
-          console.warn("[Worker] session event bump failed:", e);
-        }
-      })(),
-    );
-  }
-
   return jsonResponse({ ok: true });
 }

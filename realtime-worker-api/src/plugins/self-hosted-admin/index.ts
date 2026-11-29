@@ -27,7 +27,6 @@ import { configEndpoints } from "./endpoints/config";
 import { dashboardEndpoints } from "./endpoints/dashboard";
 import { exportsEndpoints } from "./endpoints/exports";
 import { importantEventsEndpoints } from "./endpoints/important-events";
-import { liveSessionEndpoints } from "./endpoints/live-sessions";
 import { sessionEndpoints } from "./endpoints/sessions";
 import { usageEndpoints } from "./endpoints/usage";
 import { userEndpoints } from "./endpoints/users";
@@ -336,7 +335,6 @@ export const selfHostedAdmin = (opts: SelfHostedAdminOptions) => {
       ...configEndpoints(deps),
       ...exportsEndpoints(deps),
       ...usageEndpoints(deps),
-      ...liveSessionEndpoints(deps),
       ...importantEventsEndpoints(deps),
       ...announcementEndpoints(deps),
       ...cleanupEndpoints(deps),

@@ -1,10 +1,9 @@
 /** Identity (admin/me + app-config) + control-plane overview & health endpoints. */
 
-import { and, count, desc, eq, gte, isNull } from "drizzle-orm";
+import { and, count, desc, eq, gte } from "drizzle-orm";
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import {
   auditEvent,
-  liveSession,
   securityEvent,
   session,
   user,
@@ -12,8 +11,6 @@ import {
 import adminCfg from "../../../config.json";
 import { getByokUsage30d } from "../../../usage";
 import type { AdminDeps } from "../types";
-
-const LIVE_SESSION_STALE_MS = 2 * 60 * 60_000;
 
 export function dashboardEndpoints(deps: AdminDeps) {
   const { isAdmin, opts } = deps;
@@ -50,7 +47,6 @@ export function dashboardEndpoints(deps: AdminDeps) {
         const dayAgo = new Date(now.getTime() - 86_400_000);
         const weekAgo = new Date(now.getTime() - 7 * 86_400_000);
         const thirtyDaysAgo = new Date(now.getTime() - 30 * 86_400_000);
-        const liveStaleCutoff = new Date(now.getTime() - LIVE_SESSION_STALE_MS);
 
         const [
           [{ totalUsers }],
@@ -60,7 +56,6 @@ export function dashboardEndpoints(deps: AdminDeps) {
           [{ newUsers24h }],
           [{ newUsersWeek }],
           [{ activeSessions }],
-          [{ activeLiveSessions }],
           [{ totalAuditEvents }],
           [{ securityBlocks24h }],
           pendingUsers,
@@ -76,15 +71,6 @@ export function dashboardEndpoints(deps: AdminDeps) {
           db.select({ newUsers24h: count() }).from(user).where(gte(user.createdAt, dayAgo)),
           db.select({ newUsersWeek: count() }).from(user).where(gte(user.createdAt, weekAgo)),
           db.select({ activeSessions: count() }).from(session).where(gte(session.expiresAt, now)),
-          db
-            .select({ activeLiveSessions: count() })
-            .from(liveSession)
-            .where(
-              and(
-                isNull(liveSession.endedAt),
-                gte(liveSession.lastSeenAt, liveStaleCutoff),
-              ),
-            ),
           db.select({ totalAuditEvents: count() }).from(auditEvent),
           db
             .select({ securityBlocks24h: count() })
@@ -122,7 +108,7 @@ export function dashboardEndpoints(deps: AdminDeps) {
             newUsers24h,
             newUsersWeek,
             activeSessions,
-            activeLiveSessions,
+            activeLiveSessions: 0,
             totalAuditEvents,
             securityBlocks24h,
           },

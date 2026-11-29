@@ -13,10 +13,7 @@ import {
   resolveSttConfig,
   type ResolvedSttConfig,
 } from "@/lib/byok-local";
-import {
-  reportUsageTelemetry,
-  startLiveSession,
-} from "@/lib/session-tracking";
+import { reportUsageTelemetry } from "@/lib/session-tracking";
 import {
   closeDeepgramLive,
   connectDeepgramLiveFromByok,
@@ -71,7 +68,6 @@ export interface DeepgramSessionCallbacks {
 
 export interface DeepgramSessionHandle {
   stop: () => void;
-  getLiveSessionId: () => string | null;
 }
 
 /** Start a BYOK live transcription session (OpenAI STT or Deepgram). */
@@ -98,7 +94,6 @@ export async function startDeepgramSession(
   let mediaRecorder: MediaRecorder | null = null;
   let mediaStream: MediaStream | null = null;
 
-  let liveSessionId: string | null = null;
   let stale = false;
   let currentState: SessionState = "idle";
   let reconnectAttempt = 0;
@@ -141,7 +136,6 @@ export async function startDeepgramSession(
       durationMs,
       status,
       errorCode,
-      sessionId: liveSessionId,
       surface: isElectron ? "electron" : "web",
     });
   }
@@ -201,7 +195,6 @@ export async function startDeepgramSession(
 
   const handle: DeepgramSessionHandle = {
     stop,
-    getLiveSessionId: () => liveSessionId,
   };
 
   function markRecordingStarted(provider: "openai" | "deepgram") {
@@ -634,24 +627,7 @@ export async function startDeepgramSession(
   mediaStream = media;
   onMediaStream?.(media);
 
-  // 3. Register live session metadata once on start (no continuous heartbeats).
-  const live = await startLiveSession({
-    surface: isElectron ? "electron" : "web",
-    metadata: {
-      capture_mode: "system_audio_loopback",
-      key_mode: "byok_local",
-      stt_provider: initialStt.provider,
-      stt_model: initialStt.model,
-      llm_model: initialCfg.openai?.modelName ?? null,
-    },
-  });
-  if (stale) {
-    teardown();
-    return handle;
-  }
-  liveSessionId = live?.sessionId ?? null;
-
-  // 4. Open STT transport.
+  // 3. Open STT transport.
   setState("connecting");
   try {
     await openTransport(initialStt, media);

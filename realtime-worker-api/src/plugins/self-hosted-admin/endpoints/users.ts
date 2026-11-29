@@ -1,11 +1,10 @@
 /** User CRUD, listing, bulk operations, and export. */
 
-import { and, count, desc, eq, gte, inArray, isNull, or } from "drizzle-orm";
+import { and, count, desc, eq, inArray, or } from "drizzle-orm";
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import {
   account,
   auditEvent,
-  liveSession,
   savedNote,
   session,
   user,
@@ -22,8 +21,6 @@ import {
 } from "../schemas";
 import { listUsersQuerySchema, requiredUserIdQuerySchema } from "../query-schemas";
 import type { AdminDeps } from "../types";
-
-const LIVE_SESSION_STALE_MS = 2 * 60 * 60_000;
 
 export function userEndpoints(deps: AdminDeps) {
   const { isAdmin, opts, recordAudit } = deps;
@@ -185,11 +182,9 @@ export function userEndpoints(deps: AdminDeps) {
 
         const now = Date.now();
         const usageSince = new Date(now - 30 * 86_400_000);
-        const liveStaleCutoff = new Date(now - LIVE_SESSION_STALE_MS);
 
         const [
           sessions,
-          [{ activeLiveSessions }],
           recentAudit,
           usageSummary,
           perModel,
@@ -206,16 +201,6 @@ export function userEndpoints(deps: AdminDeps) {
             .where(eq(session.userId, userId))
             .orderBy(desc(session.createdAt))
             .limit(10),
-          db
-            .select({ activeLiveSessions: count() })
-            .from(liveSession)
-            .where(
-              and(
-                eq(liveSession.userId, userId),
-                isNull(liveSession.endedAt),
-                gte(liveSession.lastSeenAt, liveStaleCutoff),
-              ),
-            ),
           db
             .select()
             .from(auditEvent)
@@ -238,7 +223,7 @@ export function userEndpoints(deps: AdminDeps) {
         return ctx.json({
           user: targetUser,
           sessions,
-          activeLiveSessions,
+          activeLiveSessions: 0,
           recentAuditEvents: recentAudit,
           usage: {
             window: "30d",
