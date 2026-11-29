@@ -195,15 +195,51 @@ export function announcementEndpoints(deps: AdminDeps) {
           }
         }
 
-        await db.update(appAnnouncement).set(updates).where(eq(appAnnouncement.id, id));
+        // Rotate the announcement ID whenever content/targeting changes (not
+        // on pure pause/archive toggles) so older desktop clients that cache
+        // dismissed banner IDs in localStorage automatically show the updated
+        // announcement again without requiring a desktop app update.
+        const shouldRotateId =
+          fields.kind !== undefined ||
+          fields.severity !== undefined ||
+          fields.title !== undefined ||
+          fields.body !== undefined ||
+          fields.ctaLabel !== undefined ||
+          fields.ctaUrl !== undefined ||
+          fields.dismissable !== undefined ||
+          fields.belowAppVersion !== undefined ||
+          fields.targetPlatform !== undefined ||
+          fields.audience !== undefined ||
+          fields.targetUserIds !== undefined ||
+          fields.startsAt !== undefined ||
+          fields.expiresAt !== undefined;
+
+        let finalId = id;
+        if (shouldRotateId) {
+          finalId = crypto.randomUUID();
+          await db.insert(appAnnouncement).values({
+            ...existing,
+            ...updates,
+            id: finalId,
+          });
+          // Cascades old dismissal rows via FK ON DELETE CASCADE.
+          await db.delete(appAnnouncement).where(eq(appAnnouncement.id, id));
+        } else {
+          await db.update(appAnnouncement).set(updates).where(eq(appAnnouncement.id, id));
+        }
 
         await recordAudit({
           eventType: "admin_action",
           userEmail: adminEmail,
-          metadata: { action: "announcement_update", id, updated: Object.keys(updates) },
+          metadata: {
+            action: "announcement_update",
+            id: finalId,
+            previousId: shouldRotateId ? id : undefined,
+            updated: Object.keys(updates),
+          },
         });
 
-        return ctx.json({ ok: true });
+        return ctx.json({ ok: true, id: finalId });
       },
     ),
 
