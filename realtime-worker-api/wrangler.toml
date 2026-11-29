@@ -21,7 +21,7 @@ persist = true
 head_sampling_rate = 1
 
 [triggers]
-crons = ["0 * * * *"]
+crons = ["0 0 * * *"]
 
 [[d1_databases]]
 binding = "DB"
