@@ -2,6 +2,8 @@ name = "realtime-worker-api-prod"
 main = "src/index.ts"
 compatibility_date = "2025-03-25"
 compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+preview_urls = false
 
 [observability]
 enabled = true
