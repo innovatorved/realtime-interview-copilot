@@ -5,7 +5,6 @@ import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api
 import {
   auditEvent,
   savedNote,
-  securityEvent,
   session,
   user,
   userInterviewContext,
@@ -33,7 +32,6 @@ export function exportsEndpoints(deps: AdminDeps) {
           [{ totalNotes }],
           [{ totalInterviewContexts }],
           [{ totalAuditEvents }],
-          [securityStats],
         ] = await Promise.all([
           db
             .select({
@@ -49,13 +47,6 @@ export function exportsEndpoints(deps: AdminDeps) {
           db.select({ totalNotes: count() }).from(savedNote),
           db.select({ totalInterviewContexts: count() }).from(userInterviewContext),
           db.select({ totalAuditEvents: count() }).from(auditEvent),
-          db
-            .select({
-              securityBlocks24h: sql<number>`COALESCE(SUM(CASE WHEN ${gte(securityEvent.createdAt, dayAgo)} THEN 1 ELSE 0 END), 0)`,
-              securityBlocksWeek: count(),
-            })
-            .from(securityEvent)
-            .where(gte(securityEvent.createdAt, weekAgo)),
         ]);
 
         const totalUsers = Number(userStats?.totalUsers ?? 0);
@@ -64,8 +55,6 @@ export function exportsEndpoints(deps: AdminDeps) {
         const newUsersMonth = Number(userStats?.newUsersMonth ?? 0);
         const pendingApproval = Number(userStats?.pendingApproval ?? 0);
         const bannedUsers = Number(userStats?.bannedUsers ?? 0);
-        const securityBlocks24h = Number(securityStats?.securityBlocks24h ?? 0);
-        const securityBlocksWeek = Number(securityStats?.securityBlocksWeek ?? 0);
 
         const csvLines = [
           "metric,value",
@@ -79,8 +68,6 @@ export function exportsEndpoints(deps: AdminDeps) {
           `total_notes,${totalNotes}`,
           `total_interview_contexts,${totalInterviewContexts}`,
           `total_audit_events,${totalAuditEvents}`,
-          `security_blocks_24h,${securityBlocks24h}`,
-          `security_blocks_week,${securityBlocksWeek}`,
           `exported_at,${now.toISOString()}`,
         ];
 
@@ -96,8 +83,6 @@ export function exportsEndpoints(deps: AdminDeps) {
             totalNotes,
             totalInterviewContexts,
             totalAuditEvents,
-            securityBlocks24h,
-            securityBlocksWeek,
           },
           csv: csvLines.join("\n"),
           exportedAt: now.toISOString(),

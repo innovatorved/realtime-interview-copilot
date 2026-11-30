@@ -1,13 +1,12 @@
-/** Audit and security event listings + activity feed. */
+/** Audit event listings + activity feed. */
 
 import { and, count, desc, eq, or } from "drizzle-orm";
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
-import { auditEvent, securityEvent } from "../../../db/schema";
+import { auditEvent } from "../../../db/schema";
 import { likeEscaped, parseLimit, parseOffset, parseAdminQuery, sanitizeSearch } from "../helpers";
 import {
   activityQuerySchema,
   auditLogsQuerySchema,
-  securityEventsQuerySchema,
 } from "../query-schemas";
 import type { AdminDeps } from "../types";
 
@@ -48,42 +47,6 @@ export function auditEndpoints(deps: AdminDeps) {
           where
             ? db.select({ total: count() }).from(auditEvent).where(where)
             : db.select({ total: count() }).from(auditEvent),
-        ]);
-        return ctx.json({ events: rows, total });
-      },
-    ),
-
-    adminSecurityEvents: createAuthEndpoint(
-      "/self-hosted-admin/security-events",
-      { method: "GET", use: [sessionMiddleware] },
-      async (ctx) => {
-        if (!(await isAdmin(ctx.context.session.user.email)))
-          throw new APIError("FORBIDDEN");
-        const db = opts.getDb();
-        const url = new URL(ctx.request?.url ?? "http://localhost");
-        const query = parseAdminQuery(url, securityEventsQuerySchema, [
-          "limit",
-          "offset",
-          "eventType",
-          "q",
-        ]);
-        const limit = query.limit ?? parseLimit(null);
-        const offset = query.offset ?? parseOffset(null);
-        const eventType = query.eventType;
-        const q = sanitizeSearch(query.q ?? null);
-        const conditions: ReturnType<typeof eq>[] = [];
-        if (eventType) conditions.push(eq(securityEvent.eventType, eventType));
-        if (q) {
-          conditions.push(or(likeEscaped(securityEvent.userEmail, q), likeEscaped(securityEvent.ipAddress, q))!);
-        }
-        const where = conditions.length > 0 ? and(...conditions) : undefined;
-        const [rows, [{ total }]] = await Promise.all([
-          where
-            ? db.select().from(securityEvent).where(where).orderBy(desc(securityEvent.createdAt)).limit(limit).offset(offset)
-            : db.select().from(securityEvent).orderBy(desc(securityEvent.createdAt)).limit(limit).offset(offset),
-          where
-            ? db.select({ total: count() }).from(securityEvent).where(where)
-            : db.select({ total: count() }).from(securityEvent),
         ]);
         return ctx.json({ events: rows, total });
       },

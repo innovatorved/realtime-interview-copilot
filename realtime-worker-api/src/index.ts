@@ -10,7 +10,6 @@ import { handleOptions, withCors } from "./middleware/cors";
 import { csrfCheck } from "./middleware/csrf";
 import { jsonResponse } from "./lib/http";
 import { getDb } from "./db";
-import { recordSecurityEvent } from "./lib/security-log";
 import { handleHealth } from "./routes/health";
 import { handleDeepgram, handleDeepgramAsk } from "./routes/deepgram";
 import { handleCompletion } from "./routes/completion";
@@ -178,14 +177,6 @@ export default {
 
     const csrfFailure = csrfCheck(request);
     if (csrfFailure) {
-      ctx.waitUntil(
-        recordSecurityEvent(getDb(env), {
-          eventType: "csrf_blocked",
-          action: csrfFailure,
-          ipAddress: request.headers.get("CF-Connecting-IP"),
-          metadata: { path, method: request.method },
-        }),
-      );
       return withCors(
         jsonResponse(
           {

@@ -1,30 +1,18 @@
-/** Identity (admin/me + app-config) + control-plane overview & health endpoints. */
+/** Identity (admin/me) + control-plane overview & health endpoints. */
 
 import { and, count, desc, eq, gte, sql } from "drizzle-orm";
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import {
   auditEvent,
-  securityEvent,
   session,
   user,
 } from "../../../db/schema";
-import adminCfg from "../../../config.json";
 import { getByokUsage30d } from "../../../usage";
 import type { AdminDeps } from "../types";
 
 export function dashboardEndpoints(deps: AdminDeps) {
   const { isAdmin, opts } = deps;
   return {
-    adminAppConfig: createAuthEndpoint(
-      "/self-hosted-admin/app-config",
-      { method: "GET", use: [sessionMiddleware] },
-      async (ctx) => {
-        if (!(await isAdmin(ctx.context.session.user.email)))
-          throw new APIError("FORBIDDEN");
-        return ctx.json(adminCfg);
-      },
-    ),
-
     adminMe: createAuthEndpoint(
       "/self-hosted-admin/me",
       { method: "GET", use: [sessionMiddleware] },
@@ -52,7 +40,6 @@ export function dashboardEndpoints(deps: AdminDeps) {
           [userStats],
           [{ activeSessions }],
           [{ totalAuditEvents }],
-          [{ securityBlocks24h }],
           pendingUsers,
           byokUsage,
         ] = await Promise.all([
@@ -68,10 +55,6 @@ export function dashboardEndpoints(deps: AdminDeps) {
             .from(user),
           db.select({ activeSessions: count() }).from(session).where(gte(session.expiresAt, now)),
           db.select({ totalAuditEvents: count() }).from(auditEvent),
-          db
-            .select({ securityBlocks24h: count() })
-            .from(securityEvent)
-            .where(gte(securityEvent.createdAt, dayAgo)),
           db
             .select({
               id: user.id,
@@ -106,7 +89,6 @@ export function dashboardEndpoints(deps: AdminDeps) {
             activeSessions,
             activeLiveSessions: 0,
             totalAuditEvents,
-            securityBlocks24h,
           },
           pendingUsers,
           runtime: {

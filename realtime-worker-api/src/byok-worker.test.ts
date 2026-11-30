@@ -70,15 +70,6 @@ function createSqliteD1(): { sqlite: DatabaseSync; d1: D1Database } {
       metadata TEXT,
       createdAt INTEGER NOT NULL
     );
-    CREATE TABLE security_event (
-      id TEXT PRIMARY KEY,
-      eventType TEXT NOT NULL,
-      ipAddress TEXT,
-      userEmail TEXT,
-      action TEXT NOT NULL,
-      metadata TEXT,
-      createdAt INTEGER NOT NULL
-    );
     CREATE TABLE rate_limit (
       id TEXT PRIMARY KEY,
       key TEXT NOT NULL,
@@ -894,7 +885,7 @@ describe("self-hosted-admin BYOK control plane", () => {
       ["terms_accepted"],
     );
 
-    // Unknown /api/* 404 probe without CSRF header -> 404 with edge cache, 0 security_event rows
+    // Unknown /api/* 404 probe without CSRF header -> 404 with edge cache
     {
       const { ctx, flush } = createExecCtx();
       const res = await worker.fetch(
@@ -909,7 +900,7 @@ describe("self-hosted-admin BYOK control plane", () => {
       await flush();
     }
 
-    // Legacy discontinued route without CSRF header -> 403/410 with 0 security_event rows
+    // Legacy discontinued route without CSRF header -> 403
     {
       const { ctx, flush } = createExecCtx();
       const res = await worker.fetch(
@@ -922,11 +913,6 @@ describe("self-hosted-admin BYOK control plane", () => {
       assert.equal(res.status, 403);
       await flush();
     }
-
-    const secCount = sqlite
-      .prepare(`SELECT COUNT(*) as cnt FROM security_event`)
-      .get() as { cnt: number };
-    assert.equal(secCount.cnt, 0);
   });
 
   it("returns healthy with mode byok_local on /api/health without server keys", async () => {

@@ -1,7 +1,6 @@
 /**
- * self-hosted-admin — A Better Auth plugin that replicates Better Auth
- * Infrastructure features (dash + sentinel + audit logs) entirely
- * self-hosted on Cloudflare Workers + D1.
+ * self-hosted-admin — A Better Auth plugin providing the admin control plane
+ * and audit logs entirely self-hosted on Cloudflare Workers + D1.
  */
 
 import type { BetterAuthPlugin } from "better-auth";
@@ -63,20 +62,6 @@ export const selfHostedAdmin = (opts: SelfHostedAdminOptions) => {
           userEmail: { type: "string", required: false },
           ipAddress: { type: "string", required: false },
           userAgent: { type: "string", required: false },
-          metadata: { type: "string", required: false },
-          createdAt: {
-            type: "date",
-            required: false,
-            defaultValue: () => new Date(),
-          },
-        },
-      },
-      securityEvent: {
-        fields: {
-          eventType: { type: "string" },
-          ipAddress: { type: "string", required: false },
-          userEmail: { type: "string", required: false },
-          action: { type: "string" },
           metadata: { type: "string", required: false },
           createdAt: {
             type: "date",

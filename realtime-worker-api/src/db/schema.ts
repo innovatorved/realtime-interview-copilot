@@ -147,26 +147,6 @@ export const auditEvent = sqliteTable(
   ],
 );
 
-export const securityEvent = sqliteTable(
-  "security_event",
-  {
-    id: text("id").primaryKey(),
-    eventType: text("eventType").notNull(),
-    ipAddress: text("ipAddress"),
-    userEmail: text("userEmail"),
-    action: text("action").notNull(),
-    metadata: text("metadata"),
-    createdAt: integer("createdAt", { mode: "timestamp" })
-      .notNull()
-      .$defaultFn(() => new Date()),
-  },
-  (table) => [
-    index("security_event_type_idx").on(table.eventType),
-    index("security_event_ip_idx").on(table.ipAddress),
-    index("security_event_created_idx").on(table.createdAt),
-  ],
-);
-
 export const rateLimitEntry = sqliteTable(
   "rate_limit",
   {
