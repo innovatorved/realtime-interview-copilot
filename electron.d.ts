@@ -57,6 +57,9 @@ export interface ElectronAPI {
   ) => Promise<void>;
   windowFocus?: () => Promise<void>;
   windowSetFocusable?: (focusable: boolean) => Promise<boolean>;
+  windowGetPosition?: () => Promise<[number, number]>;
+  windowSetPosition?: (x: number, y: number) => Promise<void>;
+  onWindowStealthChanged?: (callback: (stealth: boolean) => void) => () => void;
   onWindowFocus?: (callback: () => void) => () => void;
   appRelaunch: () => Promise<void>;
   openExternal?: (url: string) => Promise<boolean>;

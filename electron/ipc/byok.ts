@@ -62,8 +62,23 @@ function safeHost(u: string): string | null {
   }
 }
 
+function sanitizeApiKey(raw: unknown): string {
+  return String(raw || "")
+    .trim()
+    .replace(/^["']+|["']+$/g, "")
+    .replace(/^bearer\s+/i, "")
+    .trim();
+}
+
 function joinOpenAiUrl(base: string, suffix: string): string {
-  const trimmed = base.replace(/\/+$/, "");
+  const trimmed = base
+    .trim()
+    .replace(/\/+$/, "")
+    .replace(
+      /\/(?:chat\/completions|completions|responses|models|audio\/transcriptions)$/i,
+      "",
+    )
+    .replace(/\/+$/, "");
   return trimmed.endsWith("/v1") ||
     trimmed.endsWith("/openai/v1") ||
     trimmed.endsWith("/openai")
@@ -119,13 +134,19 @@ function formatProviderHttpError(status: number, rawBody: string): string {
   const cleanDetail = scrubSecrets(detail).trim().slice(0, 200);
 
   if (status === 401 || status === 403) {
-    return `AI provider rejected your request (HTTP ${status}). Check your API key in Settings.`;
+    return cleanDetail
+      ? `AI provider rejected your request (HTTP ${status}): ${cleanDetail}`
+      : `AI provider rejected your request (HTTP ${status}). Check your API key in Settings.`;
   }
   if (status === 404) {
-    return `AI endpoint or model not found (HTTP 404). Check your Base URL and Model in Settings.`;
+    return cleanDetail
+      ? `AI endpoint or model not found (HTTP 404): ${cleanDetail}`
+      : `AI endpoint or model not found (HTTP 404). Check your Base URL and Model in Settings.`;
   }
   if (status === 429) {
-    return `Rate limited by your AI provider (HTTP 429). Please wait a moment and try again.`;
+    return cleanDetail
+      ? `Rate limit or quota error (HTTP 429): ${cleanDetail}`
+      : `Rate limited by your AI provider (HTTP 429). Please wait a moment and try again.`;
   }
   return cleanDetail
     ? `AI provider error (HTTP ${status}): ${cleanDetail}`
@@ -397,7 +418,7 @@ export function registerByokIpc(): void {
       if (partial.openai === null) {
         delete next.openai;
       } else {
-        const incomingToken = String(partial.openai.token || "").trim();
+        const incomingToken = sanitizeApiKey(partial.openai.token);
         const token = incomingToken || cachedConfig.openai?.token || "";
         const baseUrl = String(partial.openai.baseUrl || "").trim();
         const modelName = String(partial.openai.modelName || "").trim();
@@ -709,7 +730,7 @@ export function registerByokIpc(): void {
 
   ipcMain.handle("byok:test-llm", async (_e, args: TestLlmPayload) => {
     const baseUrl = String(args?.baseUrl || "").trim();
-    const apiKey = String(args?.apiKey || "").trim();
+    const apiKey = sanitizeApiKey(args?.apiKey);
     const model = String(args?.model || "").trim();
 
     if (!apiKey || !model || !validateHttpUrl(baseUrl)) {

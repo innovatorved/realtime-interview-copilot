@@ -455,7 +455,14 @@ export function resolveSttConfig(cfg: ByokRuntime): ResolvedSttConfig {
 }
 
 export function joinUrl(base: string, suffix: string): string {
-  const trimmed = base.replace(/\/+$/, "");
+  const trimmed = base
+    .trim()
+    .replace(/\/+$/, "")
+    .replace(
+      /\/(?:chat\/completions|completions|responses|models|audio\/transcriptions)$/i,
+      "",
+    )
+    .replace(/\/+$/, "");
   return trimmed.endsWith("/v1") ||
     trimmed.endsWith("/openai/v1") ||
     trimmed.endsWith("/openai")

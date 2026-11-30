@@ -62,13 +62,19 @@ function formatProviderHttpError(status: number, rawBody: string): string {
   const cleanDetail = scrubSecrets(detail).trim().slice(0, 200);
 
   if (status === 401 || status === 403) {
-    return `AI provider rejected your request (HTTP ${status}). Check your API key in Settings.`;
+    return cleanDetail
+      ? `AI provider rejected your request (HTTP ${status}): ${cleanDetail}`
+      : `AI provider rejected your request (HTTP ${status}). Check your API key in Settings.`;
   }
   if (status === 404) {
-    return `AI endpoint or model not found (HTTP 404). Check your Base URL and Model in Settings.`;
+    return cleanDetail
+      ? `AI endpoint or model not found (HTTP 404): ${cleanDetail}`
+      : `AI endpoint or model not found (HTTP 404). Check your Base URL and Model in Settings.`;
   }
   if (status === 429) {
-    return `Rate limited by your AI provider (HTTP 429). Please wait a moment and try again.`;
+    return cleanDetail
+      ? `Rate limit or quota error (HTTP 429): ${cleanDetail}`
+      : `Rate limited by your AI provider (HTTP 429). Please wait a moment and try again.`;
   }
   return cleanDetail
     ? `AI provider error (HTTP ${status}): ${cleanDetail}`

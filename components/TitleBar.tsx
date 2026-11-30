@@ -49,45 +49,55 @@ export default function TitleBar() {
       if (window.electronAPI.updaterGetVersion) {
         void window.electronAPI.updaterGetVersion().then(setAppVersion);
       }
+      const unsubs: Array<() => void> = [];
+      if (window.electronAPI.onWindowStealthChanged) {
+        unsubs.push(window.electronAPI.onWindowStealthChanged(setIsStealth));
+      }
       if (window.electronAPI.onUpdaterStatus) {
-        const unsubscribe = window.electronAPI.onUpdaterStatus((status) => {
-          setUpdateStateType(status.type);
-          switch (status.type) {
-            case "checking":
-              setUpdateStatus("Checking for updates…");
-              break;
-            case "available":
-              setUpdateStatus(`Update ${status.version} available`);
-              break;
-            case "downloading":
-              setUpdateStatus(
-                `Downloading update (${Math.round(status.percent)}%)`,
-              );
-              break;
-            case "downloaded":
-              setUpdateStatus(
-                `Update ${status.version} ready — restart to install`,
-              );
-              // Non-modal toast so the user can act even after dismissing
-              // the native dialog.
-              setUpdateToast(
-                `Update ${status.version} is ready — restart to install.`,
-              );
-              break;
-            case "not-available":
-              setUpdateStatus(`Up to date (${status.version})`);
-              break;
-            case "error":
-              setUpdateStatus("Update check failed");
-              setUpdateToast(
-                "Update check failed. You can retry from the download icon.",
-              );
-              break;
-            default:
-              setUpdateStatus(null);
-          }
-        });
-        return unsubscribe;
+        unsubs.push(
+          window.electronAPI.onUpdaterStatus((status) => {
+            setUpdateStateType(status.type);
+            switch (status.type) {
+              case "checking":
+                setUpdateStatus("Checking for updates…");
+                break;
+              case "available":
+                setUpdateStatus(`Update ${status.version} available`);
+                break;
+              case "downloading":
+                setUpdateStatus(
+                  `Downloading update (${Math.round(status.percent)}%)`,
+                );
+                break;
+              case "downloaded":
+                setUpdateStatus(
+                  `Update ${status.version} ready — restart to install`,
+                );
+                // Non-modal toast so the user can act even after dismissing
+                // the native dialog.
+                setUpdateToast(
+                  `Update ${status.version} is ready — restart to install.`,
+                );
+                break;
+              case "not-available":
+                setUpdateStatus(`Up to date (${status.version})`);
+                break;
+              case "error":
+                setUpdateStatus("Update check failed");
+                setUpdateToast(
+                  "Update check failed. You can retry from the download icon.",
+                );
+                break;
+              default:
+                setUpdateStatus(null);
+            }
+          }),
+        );
+      }
+      if (unsubs.length > 0) {
+        return () => {
+          for (const unsub of unsubs) unsub();
+        };
       }
     }
   }, []);
@@ -126,6 +136,58 @@ export default function TitleBar() {
     setIsStealth(nextStealth);
   };
 
+  // On Windows, Electron's `-webkit-app-region: drag` stops working when
+  // `setFocusable(false)` (Stealth Mode) is active. Fall back to pointer-based
+  // window dragging via IPC so the user can always move the window.
+  const handleStealthDragMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!isStealth || e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (
+      target?.closest(
+        "button, a, input, select, textarea, [role='tab'], [data-no-drag]",
+      )
+    ) {
+      return;
+    }
+    const api = window.electronAPI;
+    if (!api?.windowGetPosition || !api?.windowSetPosition) return;
+    e.preventDefault();
+
+    const startScreenX = e.screenX;
+    const startScreenY = e.screenY;
+    let cancelled = false;
+
+    const cleanup = () => {
+      cancelled = true;
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", cleanup);
+      window.removeEventListener("blur", cleanup);
+    };
+
+    let startWinX = 0;
+    let startWinY = 0;
+    let ready = false;
+
+    const onMove = (ev: MouseEvent) => {
+      if (!ready || cancelled) return;
+      void api.windowSetPosition?.(
+        startWinX + (ev.screenX - startScreenX),
+        startWinY + (ev.screenY - startScreenY),
+      );
+    };
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", cleanup);
+    window.addEventListener("blur", cleanup);
+
+    void api.windowGetPosition().then(([wx, wy]) => {
+      if (cancelled) return;
+      startWinX = wx;
+      startWinY = wy;
+      ready = true;
+    });
+  };
+
   const handleBackdropChange = (delta: number) => {
     if (window.electronAPI) {
       adjustBackdropOpacity(delta);
@@ -159,13 +221,23 @@ export default function TitleBar() {
   );
 
   const noDragStyle = { WebkitAppRegion: "no-drag" } as React.CSSProperties;
+  const stealthShortcutLabel =
+    typeof window !== "undefined" && window.electronAPI?.platform === "darwin"
+      ? "⌘⇧E"
+      : "Ctrl+Shift+E";
 
   return (
     <div
       data-clickable
       data-window-chrome
-      className="titlebar-chrome fixed left-0 right-0 top-0 z-50 flex h-8 select-none flex-col"
-      style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
+      onMouseDown={handleStealthDragMouseDown}
+      className={cn(
+        "titlebar-chrome fixed left-0 right-0 top-0 z-50 flex h-8 select-none flex-col",
+        isStealth && "cursor-grab active:cursor-grabbing",
+      )}
+      style={
+        { WebkitAppRegion: isStealth ? "no-drag" : "drag" } as React.CSSProperties
+      }
     >
       {isApprovedUser && !compactMode && <SignalStrip activeTab={activeTab} />}
       <div className="flex min-h-0 flex-1 items-center justify-between px-3">
@@ -191,7 +263,11 @@ export default function TitleBar() {
           )}
         </div>
 
-        <div className="flex items-center gap-1" style={noDragStyle}>
+        <div
+          className="flex items-center gap-1"
+          style={noDragStyle}
+          data-no-drag
+        >
           {isApprovedUser && session?.user && (
             <UserMenu
               user={session.user}
@@ -263,8 +339,8 @@ export default function TitleBar() {
               onClick={() => void handleToggleStealth()}
               title={
                 isStealth
-                  ? "Stealth mode ON (window won't steal focus when clicked)"
-                  : "Enable stealth mode (prevent focus stealing)"
+                  ? `Stealth mode ON (won't steal focus — drag titlebar to move, click or press ${stealthShortcutLabel} to exit)`
+                  : `Enable stealth mode (${stealthShortcutLabel})`
               }
             >
               {isStealth ? (

@@ -33,6 +33,18 @@ contextBridge.exposeInMainWorld("electronAPI", {
   windowFocus: () => ipcRenderer.invoke("window-focus"),
   windowSetFocusable: (focusable: boolean) =>
     ipcRenderer.invoke("window-set-focusable", focusable),
+  windowGetPosition: (): Promise<[number, number]> =>
+    ipcRenderer.invoke("window-get-position"),
+  windowSetPosition: (x: number, y: number): Promise<void> =>
+    ipcRenderer.invoke("window-set-position", x, y),
+  onWindowStealthChanged: (callback: (stealth: boolean) => void) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      stealth: boolean,
+    ) => callback(stealth);
+    ipcRenderer.on("window:stealth-changed", handler);
+    return () => ipcRenderer.removeListener("window:stealth-changed", handler);
+  },
   onWindowFocus: (callback: () => void) => {
     const handler = () => callback();
     ipcRenderer.on("window:focus", handler);

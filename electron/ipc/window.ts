@@ -1,10 +1,29 @@
-import { BrowserWindow, ipcMain, screen } from "electron";
+import { BrowserWindow, globalShortcut, ipcMain, screen } from "electron";
 
 import { writeStateValue } from "../windowState";
 
 const WINDOW_FOCUS_CHANNEL = "window:focus";
+const WINDOW_STEALTH_CHANNEL = "window:stealth-changed";
 
 type WindowAccessor = () => BrowserWindow | null;
+
+let stealthActive = false;
+
+function applyStealthMode(w: BrowserWindow, stealth: boolean): boolean {
+  stealthActive = stealth;
+  try {
+    w.setFocusable(!stealth);
+    if (!stealth) {
+      w.focus();
+    }
+  } catch {
+    stealthActive = false;
+  }
+  if (!w.isDestroyed()) {
+    w.webContents.send(WINDOW_STEALTH_CHANNEL, stealthActive);
+  }
+  return !stealthActive;
+}
 
 /** Window control IPC. Channel names and payload shapes are intentionally
  *  preserved verbatim — they are consumed by the preload script and any
@@ -26,7 +45,17 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
   });
 
   ipcMain.handle("window-close", () => {
-    getWindow()?.close();
+    const w = getWindow();
+    if (!w) return;
+    if (stealthActive) {
+      stealthActive = false;
+      try {
+        w.setFocusable(true);
+      } catch {
+        /* ignore */
+      }
+    }
+    w.close();
   });
 
   ipcMain.handle("window-always-on-top", (_, flag: boolean) => {
@@ -107,16 +136,35 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
   ipcMain.handle("window-set-focusable", (_, focusable: boolean) => {
     const w = getWindow();
     if (!w) return true;
-    try {
-      w.setFocusable(!!focusable);
-      if (focusable) {
-        w.focus();
-      }
-      return !!focusable;
-    } catch {
-      return true;
-    }
+    return applyStealthMode(w, !focusable);
   });
+
+  ipcMain.handle("window-get-position", () => {
+    const w = getWindow();
+    if (!w || w.isDestroyed()) return [0, 0];
+    return w.getPosition();
+  });
+
+  ipcMain.handle("window-set-position", (_, x: number, y: number) => {
+    const w = getWindow();
+    if (!w || w.isDestroyed()) return;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    w.setPosition(Math.round(x), Math.round(y), false);
+  });
+}
+
+/** Register global shortcut (Cmd/Ctrl+Shift+E) so users can always toggle
+ *  Stealth Mode on/off even when the window is non-focusable. */
+export function registerStealthShortcut(getWindow: WindowAccessor): void {
+  try {
+    globalShortcut.register("CommandOrControl+Shift+E", () => {
+      const w = getWindow();
+      if (!w || w.isDestroyed()) return;
+      applyStealthMode(w, !stealthActive);
+    });
+  } catch (err) {
+    console.warn("[window] Failed to register stealth shortcut:", err);
+  }
 }
 
 /** Notify renderer when the OS window gains focus (alt-tab back, etc.). */

@@ -1,6 +1,6 @@
 "use client";
 
-import { Loader2, Save, Trash2, Zap } from "lucide-react";
+import { ExternalLink, Loader2, Save, Trash2, Zap } from "lucide-react";
 import { trackAnalyticsEvent } from "@/lib/analytics";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -17,13 +17,24 @@ import {
 } from "@/lib/byok-local";
 import { cn } from "@/lib/utils";
 import {
+  COMPATIBLE_PROVIDER_PRESETS,
+  type CompatibleProviderPreset,
   type LlmPreset,
   OAI_DEFAULT_BASE,
   OAI_DEFAULT_MAX_TOKENS,
   OAI_DEFAULT_MODEL,
   OAI_MODEL_CHIPS,
+  PROVIDER_DOCS_URL,
   REASONING_OPTIONS,
 } from "./constants";
+
+function cleanPastedKey(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^["']+|["']+$/g, "")
+    .replace(/^bearer\s+/i, "")
+    .trim();
+}
 
 interface LlmSettingsSectionProps {
   status: ByokStatus | null;
@@ -87,12 +98,34 @@ export function LlmSettingsSection({
     }
   };
 
+  const applyCompatiblePreset = (preset: CompatibleProviderPreset) => {
+    setTestResult(null);
+    setCustomPresetSelected(true);
+    setOaiBase(preset.baseUrl);
+    setOaiModel(preset.model);
+  };
+
+  const cleanedToken = cleanPastedKey(oaiToken);
+  const mismatchedPreset: CompatibleProviderPreset | null =
+    normalizedBase === OAI_DEFAULT_BASE && cleanedToken
+      ? cleanedToken.startsWith("gsk_")
+        ? (COMPATIBLE_PROVIDER_PRESETS.find((p) => p.id === "groq") ?? null)
+        : cleanedToken.startsWith("sk-or-")
+          ? (COMPATIBLE_PROVIDER_PRESETS.find((p) => p.id === "openrouter") ??
+            null)
+          : cleanedToken.startsWith("AIza")
+            ? (COMPATIBLE_PROVIDER_PRESETS.find((p) => p.id === "gemini") ??
+              null)
+            : null
+      : null;
+
   const handleSave = async () => {
     onError(null);
     onInfo(null);
     setTestResult(null);
 
-    if (!status?.openai && !oaiToken.trim()) {
+    const tokenToSave = cleanPastedKey(oaiToken);
+    if (!status?.openai && !tokenToSave) {
       onError("Enter your OpenAI-compatible API key.");
       return;
     }
@@ -120,7 +153,7 @@ export function LlmSettingsSection({
     try {
       const res = await setByok({
         openai: {
-          token: oaiToken.trim(),
+          token: tokenToSave,
           baseUrl: oaiBase.trim(),
           modelName: oaiModel.trim(),
           maxTokens,
@@ -167,7 +200,7 @@ export function LlmSettingsSection({
     const timeout = window.setTimeout(() => controller.abort(), 15_000);
     try {
       const runtime = await getByok();
-      const token = oaiToken.trim() || runtime.openai?.token || "";
+      const token = cleanPastedKey(oaiToken) || runtime.openai?.token || "";
       if (!token) {
         setTestResult({
           ok: false,
@@ -288,12 +321,28 @@ export function LlmSettingsSection({
             OpenAI-compatible endpoint.
           </p>
         </div>
-        {status?.openai && (
-          <span className="eco-pill">
-            <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-            {status.openai.modelName} · ••••{status.openai.tokenLast4}
-          </span>
-        )}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              if (window.electronAPI?.openExternal) {
+                void window.electronAPI.openExternal(PROVIDER_DOCS_URL);
+              } else {
+                window.open(PROVIDER_DOCS_URL, "_blank", "noopener,noreferrer");
+              }
+            }}
+            className="inline-flex items-center gap-1 rounded-md border border-border-default bg-surface-elevated px-2 py-1 text-[11px] font-medium text-text-secondary transition-colors hover:text-text-primary cursor-pointer"
+          >
+            Setup Guide
+            <ExternalLink className="h-3 w-3" />
+          </button>
+          {status?.openai && (
+            <span className="eco-pill">
+              <span className="h-1.5 w-1.5 rounded-full bg-accent" />
+              {status.openai.modelName} · ••••{status.openai.tokenLast4}
+            </span>
+          )}
+        </div>
       </header>
 
       <div className="space-y-5">
@@ -327,6 +376,32 @@ export function LlmSettingsSection({
               </button>
             ))}
           </div>
+          {activePreset === "compatible" && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <span className="text-[11px] text-text-tertiary">
+                Quick fill:
+              </span>
+              {COMPATIBLE_PROVIDER_PRESETS.map((preset) => {
+                const selected =
+                  normalizedBase === preset.baseUrl.replace(/\/+$/, "");
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => applyCompatiblePreset(preset)}
+                    className={cn(
+                      "rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer",
+                      selected
+                        ? "border-border-strong bg-surface-active text-text-primary"
+                        : "border-border-default bg-surface-elevated text-text-secondary hover:text-text-primary",
+                    )}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         <div className="space-y-1.5">
@@ -447,6 +522,21 @@ export function LlmSettingsSection({
             autoComplete="off"
             spellCheck={false}
           />
+          {mismatchedPreset && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border-default bg-surface-elevated px-2.5 py-1.5 text-[11px] text-text-secondary">
+              <span>
+                This looks like a <strong>{mismatchedPreset.label}</strong> key,
+                but Base URL is set to OpenAI.
+              </span>
+              <button
+                type="button"
+                onClick={() => applyCompatiblePreset(mismatchedPreset)}
+                className="rounded border border-border-strong bg-surface-active px-2 py-0.5 text-[10px] font-medium text-text-primary hover:opacity-90 cursor-pointer"
+              >
+                Switch to {mismatchedPreset.label}
+              </button>
+            </div>
+          )}
           {status?.openai && (
             <p className="text-[11px] text-text-tertiary">
               Saved key:{" "}

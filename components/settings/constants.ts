@@ -13,6 +13,43 @@ export const OAI_MODEL_CHIPS = [
   "o4-mini",
 ];
 
+export interface CompatibleProviderPreset {
+  id: string;
+  label: string;
+  baseUrl: string;
+  model: string;
+}
+
+export const COMPATIBLE_PROVIDER_PRESETS: CompatibleProviderPreset[] = [
+  {
+    id: "groq",
+    label: "Groq (Free)",
+    baseUrl: "https://api.groq.com/openai/v1",
+    model: "llama-3.3-70b-versatile",
+  },
+  {
+    id: "openrouter",
+    label: "OpenRouter",
+    baseUrl: "https://openrouter.ai/api/v1",
+    model: "openai/gpt-4o-mini",
+  },
+  {
+    id: "gemini",
+    label: "Gemini",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+    model: "gemini-2.5-flash",
+  },
+  {
+    id: "ollama",
+    label: "Ollama (Local)",
+    baseUrl: "http://localhost:11434/v1",
+    model: "qwen2.5-coder",
+  },
+];
+
+export const PROVIDER_DOCS_URL =
+  "https://github.com/innovatorved/realtime-interview-copilot/blob/main/docs/providers.md";
+
 export const REASONING_OPTIONS: { value: ReasoningEffort; label: string }[] = [
   { value: "off", label: "Off (default)" },
   { value: "low", label: "Low" },

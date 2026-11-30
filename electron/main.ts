@@ -18,7 +18,11 @@ import {
 import { registerAppIpc } from "./ipc/app";
 import { initByokConfig, registerByokIpc } from "./ipc/byok";
 import { registerCaptureAndAskShortcut, registerScreenIpc } from "./ipc/screen";
-import { attachWindowFocusNotifier, registerWindowIpc } from "./ipc/window";
+import {
+  attachWindowFocusNotifier,
+  registerStealthShortcut,
+  registerWindowIpc,
+} from "./ipc/window";
 import {
   installCsp,
   installOriginHeaderInjection,
@@ -314,6 +318,7 @@ if (installSingleInstanceAndDeepLinks(getMainWindow)) {
     initAutoUpdater(getMainWindow);
 
     registerCaptureAndAskShortcut(getMainWindow);
+    registerStealthShortcut(getMainWindow);
 
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) {
