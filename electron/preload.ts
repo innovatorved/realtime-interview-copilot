@@ -21,6 +21,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
   windowAlwaysOnTop: (flag: boolean) =>
     ipcRenderer.invoke("window-always-on-top", flag),
   windowIsAlwaysOnTop: () => ipcRenderer.invoke("window-is-always-on-top"),
+  windowIsVisibleOnAllWorkspaces: (): Promise<boolean> =>
+    ipcRenderer.invoke("window-is-visible-on-all-workspaces"),
+  windowSetVisibleOnAllWorkspaces: (flag: boolean): Promise<boolean> =>
+    ipcRenderer.invoke("window-set-visible-on-all-workspaces", flag),
   windowIsMaximized: () => ipcRenderer.invoke("window-is-maximized"),
   windowSetSize: (width: number, height: number) =>
     ipcRenderer.invoke("window-set-size", width, height),
@@ -67,6 +71,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
     return () => ipcRenderer.removeListener("auth:deep-link-callback", handler);
   },
   updaterGetVersion: () => ipcRenderer.invoke("updater:get-version"),
+  updaterGetStatus: (): Promise<UpdaterStatusPayload> =>
+    ipcRenderer.invoke("updater:get-status"),
   updaterCheck: () => ipcRenderer.invoke("updater:check"),
   updaterInstall: () => ipcRenderer.invoke("updater:install"),
   onUpdaterStatus: (callback: (status: UpdaterStatusPayload) => void) => {

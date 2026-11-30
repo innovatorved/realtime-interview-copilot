@@ -1,6 +1,6 @@
 import type { ReasoningEffort } from "@/lib/byok-local";
 
-export type SettingsSection = "llm" | "stt" | "prompts" | "privacy";
+export type SettingsSection = "llm" | "stt" | "prompts" | "privacy" | "updates";
 export type LlmPreset = "openai" | "compatible";
 
 export const OAI_DEFAULT_BASE = "https://api.openai.com/v1";

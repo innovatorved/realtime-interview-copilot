@@ -1,6 +1,6 @@
 import { BrowserWindow, globalShortcut, ipcMain, screen } from "electron";
 
-import { writeStateValue } from "../windowState";
+import { loadWindowState, writeStateValue } from "../windowState";
 
 const WINDOW_FOCUS_CHANNEL = "window:focus";
 const WINDOW_STEALTH_CHANNEL = "window:stealth-changed";
@@ -121,6 +121,27 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
   ipcMain.handle("window-is-always-on-top", () => {
     return getWindow()?.isAlwaysOnTop() || false;
   });
+
+  ipcMain.handle("window-is-visible-on-all-workspaces", () => {
+    return loadWindowState().visibleOnAllWorkspaces === true;
+  });
+
+  ipcMain.handle(
+    "window-set-visible-on-all-workspaces",
+    (_, flag: boolean) => {
+      const next = Boolean(flag);
+      const w = getWindow();
+      if (w && !w.isDestroyed() && process.platform === "darwin") {
+        try {
+          w.setVisibleOnAllWorkspaces(next, { visibleOnFullScreen: next });
+        } catch {
+          /* not supported on this macOS version */
+        }
+      }
+      writeStateValue("visibleOnAllWorkspaces", next);
+      return next;
+    },
+  );
 
   ipcMain.handle("window-is-maximized", () => {
     return getWindow()?.isMaximized() || false;

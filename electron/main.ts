@@ -154,15 +154,17 @@ async function createWindow() {
     } catch {
       // Content protection not available
     }
-    // Stay visible even when the interviewer's app goes fullscreen (Zoom,
-    // Meet, Teams). Content protection still hides us from any screen
-    // recording / screen share happening on the remote side.
-    try {
-      mainWindow.setVisibleOnAllWorkspaces(true, {
-        visibleOnFullScreen: true,
-      });
-    } catch {
-      // Not supported on this macOS version
+    // Only follow across macOS Spaces / fullscreen apps if the user explicitly
+    // opted in via Settings (off by default so switching Desktops doesn't pull
+    // the window onto every screen).
+    if (loadWindowState().visibleOnAllWorkspaces === true) {
+      try {
+        mainWindow.setVisibleOnAllWorkspaces(true, {
+          visibleOnFullScreen: true,
+        });
+      } catch {
+        // Not supported on this macOS version
+      }
     }
   }
 

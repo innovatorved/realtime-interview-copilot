@@ -12,9 +12,16 @@ export type ScreenCaptureResult =
 export type UpdaterStatusPayload =
   | { type: "idle" }
   | { type: "checking" }
-  | { type: "available"; version: string }
+  | { type: "available"; version: string; manualOnly?: boolean }
   | { type: "not-available"; version: string }
-  | { type: "downloading"; percent: number }
+  | {
+      type: "downloading";
+      version?: string;
+      percent: number;
+      transferred?: number;
+      total?: number;
+      bytesPerSecond?: number;
+    }
   | { type: "downloaded"; version: string }
   | { type: "error"; message: string };
 

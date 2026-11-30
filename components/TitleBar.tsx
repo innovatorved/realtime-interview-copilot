@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  Download,
   Eye,
   EyeOff,
   Maximize2,
@@ -31,8 +30,6 @@ export default function TitleBar() {
   const [isAlwaysOnTop, setIsAlwaysOnTop] = useState(true);
   const [isMaximized, setIsMaximized] = useState(false);
   const [isStealth, setIsStealth] = useState(false);
-  const [appVersion, setAppVersion] = useState<string | null>(null);
-  const [updateStatus, setUpdateStatus] = useState<string | null>(null);
   const [updateStateType, setUpdateStateType] = useState<string | null>(null);
   const [updateToast, setUpdateToast] = useState<string | null>(null);
   const { backdropOpacity, adjustBackdropOpacity, isElectron } =
@@ -46,8 +43,10 @@ export default function TitleBar() {
       window.electronAPI.windowIsAlwaysOnTop().then(setIsAlwaysOnTop);
       window.electronAPI.windowIsMaximized().then(setIsMaximized);
 
-      if (window.electronAPI.updaterGetVersion) {
-        void window.electronAPI.updaterGetVersion().then(setAppVersion);
+      if (window.electronAPI.updaterGetStatus) {
+        void window.electronAPI
+          .updaterGetStatus()
+          .then((s) => setUpdateStateType(s.type));
       }
       const unsubs: Array<() => void> = [];
       if (window.electronAPI.onWindowStealthChanged) {
@@ -57,39 +56,12 @@ export default function TitleBar() {
         unsubs.push(
           window.electronAPI.onUpdaterStatus((status) => {
             setUpdateStateType(status.type);
-            switch (status.type) {
-              case "checking":
-                setUpdateStatus("Checking for updates…");
-                break;
-              case "available":
-                setUpdateStatus(`Update ${status.version} available`);
-                break;
-              case "downloading":
-                setUpdateStatus(
-                  `Downloading update (${Math.round(status.percent)}%)`,
-                );
-                break;
-              case "downloaded":
-                setUpdateStatus(
-                  `Update ${status.version} ready — restart to install`,
-                );
-                // Non-modal toast so the user can act even after dismissing
-                // the native dialog.
-                setUpdateToast(
-                  `Update ${status.version} is ready — restart to install.`,
-                );
-                break;
-              case "not-available":
-                setUpdateStatus(`Up to date (${status.version})`);
-                break;
-              case "error":
-                setUpdateStatus("Update check failed");
-                setUpdateToast(
-                  "Update check failed. You can retry from the download icon.",
-                );
-                break;
-              default:
-                setUpdateStatus(null);
+            if (status.type === "downloaded") {
+              // Non-modal toast so the user can act even after dismissing
+              // the native dialog.
+              setUpdateToast(
+                `Update v${status.version} is ready — restart to install.`,
+              );
             }
           }),
         );
@@ -194,12 +166,6 @@ export default function TitleBar() {
     }
   };
 
-  const handleCheckForUpdates = async () => {
-    if (!window.electronAPI?.updaterCheck) return;
-    setUpdateStatus("Checking for updates…");
-    await window.electronAPI.updaterCheck();
-  };
-
   const handleLogout = () => void signOutAndTrack();
 
   const toggleCompactMode = () => {
@@ -282,7 +248,7 @@ export default function TitleBar() {
               size="icon"
               variant="ghost"
               className={cn(
-                "h-6 w-6 inline-flex",
+                "relative h-6 w-6 inline-flex",
                 activeTab === "settings" &&
                   !compactMode &&
                   "bg-surface-active text-accent-text",
@@ -301,6 +267,17 @@ export default function TitleBar() {
               aria-label="Open Settings"
             >
               <Settings className="h-3.5 w-3.5" />
+              {(updateStateType === "available" ||
+                updateStateType === "downloading" ||
+                updateStateType === "downloaded") && (
+                <span
+                  aria-hidden
+                  className={cn(
+                    "absolute right-1 top-1 h-1.5 w-1.5 rounded-full",
+                    updateStateType === "downloaded" ? "bg-accent" : "bg-info",
+                  )}
+                />
+              )}
             </Button>
           )}
 
@@ -387,32 +364,6 @@ export default function TitleBar() {
               </>
             ) : (
               <Rows3 className="h-3 w-3" />
-            )}
-          </Button>
-
-          <Button
-            size="icon"
-            variant="ghost"
-            className="relative h-6 w-6"
-            onClick={() => void handleCheckForUpdates()}
-            title={
-              updateStatus ??
-              (appVersion
-                ? `Check for updates (v${appVersion})`
-                : "Check for updates")
-            }
-          >
-            <Download className="h-3 w-3" />
-            {(updateStateType === "available" ||
-              updateStateType === "downloading" ||
-              updateStateType === "downloaded") && (
-              <span
-                aria-hidden
-                className={cn(
-                  "absolute right-1 top-1 h-1.5 w-1.5 rounded-full",
-                  updateStateType === "downloaded" ? "bg-accent" : "bg-info",
-                )}
-              />
             )}
           </Button>
 

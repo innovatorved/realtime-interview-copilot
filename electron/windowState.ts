@@ -21,6 +21,7 @@ interface WindowBounds {
 interface PersistedWindowState {
   bounds?: WindowBounds;
   alwaysOnTop?: boolean;
+  visibleOnAllWorkspaces?: boolean;
 }
 
 /** Generic small-persist helper reused for other launch-once flags

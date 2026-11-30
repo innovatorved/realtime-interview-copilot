@@ -1,6 +1,13 @@
 "use client";
 
-import { ArrowLeft, Cpu, Mic, ShieldCheck, Sparkles } from "lucide-react";
+import {
+  ArrowLeft,
+  Cpu,
+  Download,
+  Mic,
+  ShieldCheck,
+  Sparkles,
+} from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useAppBackdrop } from "@/components/AppBackdropContext";
 import {
@@ -12,6 +19,8 @@ import { LlmSettingsSection } from "@/components/settings/LlmSettingsSection";
 import { PrivacySettingsSection } from "@/components/settings/PrivacySettingsSection";
 import { PromptsSettingsSection } from "@/components/settings/PromptsSettingsSection";
 import { SttSettingsSection } from "@/components/settings/SttSettingsSection";
+import { UpdatesSettingsSection } from "@/components/settings/UpdatesSettingsSection";
+import type { UpdaterStatusPayload } from "@/electron/types";
 import { useClientReady } from "@/hooks/useClientReady";
 import { type ByokStatus, getByokStatus, isByokReady } from "@/lib/byok-local";
 import { cn } from "@/lib/utils";
@@ -29,6 +38,9 @@ export default function SettingsPanel({ onBack }: SettingsPanelProps = {}) {
   const [info, setInfo] = useState<string | null>(null);
   const [termsOpen, setTermsOpen] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
+  const [updaterStateType, setUpdaterStateType] = useState<
+    UpdaterStatusPayload["type"] | null
+  >(null);
 
   const refreshStatus = useCallback(async () => {
     const next = await getByokStatus();
@@ -44,7 +56,19 @@ export default function SettingsPanel({ onBack }: SettingsPanelProps = {}) {
       void refreshStatus();
     };
     window.addEventListener("byok:updated", onUpdated);
-    return () => window.removeEventListener("byok:updated", onUpdated);
+
+    const api = window.electronAPI;
+    if (api?.updaterGetStatus) {
+      void api.updaterGetStatus().then((s) => setUpdaterStateType(s.type));
+    }
+    const unsubUpdater = api?.onUpdaterStatus?.((s) =>
+      setUpdaterStateType(s.type),
+    );
+
+    return () => {
+      window.removeEventListener("byok:updated", onUpdated);
+      unsubUpdater?.();
+    };
   }, [refreshStatus]);
 
   if (!ready) return null;
@@ -76,6 +100,17 @@ export default function SettingsPanel({ onBack }: SettingsPanelProps = {}) {
     },
     { id: "prompts", label: "System Prompts", icon: Sparkles },
     { id: "privacy", label: "Privacy & Data", icon: ShieldCheck },
+    {
+      id: "updates",
+      label: "App & Updates",
+      icon: Download,
+      statusDot:
+        updaterStateType === "available" ||
+        updaterStateType === "downloading" ||
+        updaterStateType === "downloaded"
+          ? "ready"
+          : undefined,
+    },
   ];
 
   const selectSection = (section: SettingsSection) => {
@@ -225,6 +260,14 @@ export default function SettingsPanel({ onBack }: SettingsPanelProps = {}) {
               termsAccepted={termsAccepted}
               onOpenTerms={() => setTermsOpen(true)}
               onCleared={refreshStatus}
+              onError={setError}
+              onInfo={setInfo}
+            />
+          )}
+
+          {activeSection === "updates" && (
+            <UpdatesSettingsSection
+              isElectron={isElectron}
               onError={setError}
               onInfo={setInfo}
             />

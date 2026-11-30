@@ -3,6 +3,7 @@ import { app, ipcMain, shell } from "electron";
 import {
   checkForUpdates,
   getAppVersion,
+  getUpdaterStatus,
   installDownloadedUpdate,
 } from "../updater";
 
@@ -45,7 +46,9 @@ export function registerAppIpc(): void {
 
   ipcMain.handle("updater:get-version", () => getAppVersion());
 
-  ipcMain.handle("updater:check", () => checkForUpdates(true));
+  ipcMain.handle("updater:get-status", () => getUpdaterStatus());
+
+  ipcMain.handle("updater:check", () => checkForUpdates());
 
   ipcMain.handle("updater:install", () => {
     installDownloadedUpdate();

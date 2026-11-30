@@ -1,0 +1,379 @@
+"use client";
+
+import {
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  Loader2,
+  RefreshCw,
+  RotateCcw,
+} from "lucide-react";
+import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import type { UpdaterStatusPayload } from "@/electron/types";
+import { cn } from "@/lib/utils";
+
+const LATEST_RELEASE_URL =
+  "https://github.com/innovatorved/realtime-interview-copilot/releases/latest";
+const BREW_UPGRADE_CMD =
+  "brew update && brew upgrade --cask realtime-interview-copilot";
+
+function formatBytes(bytes?: number): string {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 0) {
+    return "";
+  }
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 1) return `${mb.toFixed(1)} MB`;
+  const kb = bytes / 1024;
+  return `${Math.round(kb)} KB`;
+}
+
+function formatSpeed(bps?: number): string {
+  if (typeof bps !== "number" || !Number.isFinite(bps) || bps <= 0) return "";
+  const mbps = bps / (1024 * 1024);
+  if (mbps >= 1) return `${mbps.toFixed(1)} MB/s`;
+  return `${Math.round(bps / 1024)} KB/s`;
+}
+
+interface UpdatesSettingsSectionProps {
+  isElectron: boolean;
+  onError: (message: string | null) => void;
+  onInfo: (message: string | null) => void;
+}
+
+export function UpdatesSettingsSection({
+  isElectron,
+  onError,
+  onInfo,
+}: UpdatesSettingsSectionProps) {
+  const [appVersion, setAppVersion] = useState<string | null>(null);
+  const [updaterStatus, setUpdaterStatus] = useState<UpdaterStatusPayload>({
+    type: "idle",
+  });
+  const [copiedBrew, setCopiedBrew] = useState(false);
+  const [followSpaces, setFollowSpaces] = useState(false);
+  const [savingSpaces, setSavingSpaces] = useState(false);
+
+  const platform =
+    typeof window !== "undefined" ? window.electronAPI?.platform : undefined;
+  const isMac = platform === "darwin";
+
+  useEffect(() => {
+    if (!isElectron || typeof window === "undefined") return;
+    const api = window.electronAPI;
+    if (!api) return;
+
+    if (api.updaterGetVersion) {
+      void api.updaterGetVersion().then(setAppVersion);
+    }
+    if (api.updaterGetStatus) {
+      void api.updaterGetStatus().then(setUpdaterStatus);
+    }
+    if (isMac && api.windowIsVisibleOnAllWorkspaces) {
+      void api.windowIsVisibleOnAllWorkspaces().then(setFollowSpaces);
+    }
+    if (api.onUpdaterStatus) {
+      return api.onUpdaterStatus(setUpdaterStatus);
+    }
+  }, [isElectron, isMac]);
+
+  const handleCheck = async () => {
+    onError(null);
+    onInfo(null);
+    const api = window.electronAPI;
+    if (!api?.updaterCheck) return;
+    setUpdaterStatus({ type: "checking" });
+    try {
+      const next = await api.updaterCheck();
+      if (next && typeof next === "object" && "type" in next) {
+        setUpdaterStatus(next);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setUpdaterStatus({ type: "error", message: msg });
+    }
+  };
+
+  const handleInstall = () => {
+    const api = window.electronAPI;
+    if (api?.updaterInstall) {
+      void api.updaterInstall();
+    } else {
+      void api?.appRelaunch();
+    }
+  };
+
+  const handleOpenReleases = () => {
+    if (window.electronAPI?.openExternal) {
+      void window.electronAPI.openExternal(LATEST_RELEASE_URL);
+    } else {
+      window.open(LATEST_RELEASE_URL, "_blank", "noopener,noreferrer");
+    }
+  };
+
+  const handleCopyBrew = async () => {
+    try {
+      await navigator.clipboard.writeText(BREW_UPGRADE_CMD);
+      setCopiedBrew(true);
+      window.setTimeout(() => setCopiedBrew(false), 2000);
+    } catch {
+      onError("Could not copy command to clipboard.");
+    }
+  };
+
+  const handleToggleFollowSpaces = async () => {
+    const api = window.electronAPI;
+    if (!api?.windowSetVisibleOnAllWorkspaces) return;
+    setSavingSpaces(true);
+    try {
+      const next = await api.windowSetVisibleOnAllWorkspaces(!followSpaces);
+      setFollowSpaces(next);
+      onInfo(
+        next
+          ? "Window will now follow across macOS Desktops (Spaces)."
+          : "Window will stay on its current macOS Desktop.",
+      );
+    } finally {
+      setSavingSpaces(false);
+    }
+  };
+
+  const isChecking = updaterStatus.type === "checking";
+  const isDownloading = updaterStatus.type === "downloading";
+  const percent =
+    updaterStatus.type === "downloading"
+      ? Math.max(0, Math.min(100, Math.round(updaterStatus.percent)))
+      : 0;
+
+  const statusPill = (() => {
+    switch (updaterStatus.type) {
+      case "checking":
+        return { label: "Checking…", tone: "info" as const };
+      case "available":
+        return {
+          label: `v${updaterStatus.version} available`,
+          tone: "accent" as const,
+        };
+      case "downloading":
+        return {
+          label: `Downloading ${percent}%`,
+          tone: "info" as const,
+        };
+      case "downloaded":
+        return {
+          label: `v${updaterStatus.version} ready`,
+          tone: "accent" as const,
+        };
+      case "not-available":
+        return { label: "Up to date", tone: "neutral" as const };
+      case "error":
+        return { label: "Check failed", tone: "destructive" as const };
+      default:
+        return { label: "Ready", tone: "neutral" as const };
+    }
+  })();
+
+  return (
+    <section className="w-full space-y-6">
+      <header className="flex flex-wrap items-start justify-between gap-2 border-b border-border-subtle pb-4">
+        <div>
+          <h2 className="text-[15px] font-semibold text-text-primary">
+            App &amp; Updates
+          </h2>
+          <p className="mt-0.5 text-xs text-text-secondary">
+            Check for new releases, track download progress, and configure
+            desktop window behavior.
+          </p>
+        </div>
+        <span className="eco-pill">
+          <span
+            className={cn(
+              "h-1.5 w-1.5 rounded-full",
+              statusPill.tone === "accent" && "bg-accent",
+              statusPill.tone === "info" && "bg-info",
+              statusPill.tone === "destructive" && "bg-destructive",
+              statusPill.tone === "neutral" && "bg-text-tertiary",
+            )}
+          />
+          {statusPill.label}
+        </span>
+      </header>
+
+      {/* Version & Update Status Card */}
+      <div className="space-y-4 rounded-lg border border-border-default bg-surface-elevated p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-medium text-text-primary">
+              Current version:{" "}
+              <span className="font-mono">
+                {appVersion ? `v${appVersion}` : isElectron ? "…" : "Web"}
+              </span>
+            </p>
+            <p className="mt-0.5 text-[11px] text-text-secondary">
+              {updaterStatus.type === "idle" &&
+                "Automatic checks run on startup and every 8 hours."}
+              {updaterStatus.type === "checking" &&
+                "Checking GitHub Releases for a newer version…"}
+              {updaterStatus.type === "not-available" &&
+                `You are on the latest version (v${updaterStatus.version}).`}
+              {updaterStatus.type === "available" &&
+                (updaterStatus.manualOnly
+                  ? `Version v${updaterStatus.version} is available. Update via Homebrew or GitHub Releases below.`
+                  : `Version v${updaterStatus.version} is available — starting download…`)}
+              {updaterStatus.type === "downloading" &&
+                `Downloading${updaterStatus.version ? ` v${updaterStatus.version}` : " update"}…`}
+              {updaterStatus.type === "downloaded" &&
+                `Version v${updaterStatus.version} is downloaded and ready to install.`}
+              {updaterStatus.type === "error" && updaterStatus.message}
+            </p>
+          </div>
+        </div>
+
+        {/* Live Download Progress Bar */}
+        {updaterStatus.type === "downloading" && (
+          <div className="space-y-1.5">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-surface-inset">
+              <div
+                className="h-full rounded-full bg-accent transition-[width] duration-200"
+                style={{ width: `${percent}%` }}
+              />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-text-secondary">
+              <span>{percent}%</span>
+              <span>
+                {[
+                  updaterStatus.transferred && updaterStatus.total
+                    ? `${formatBytes(updaterStatus.transferred)} / ${formatBytes(updaterStatus.total)}`
+                    : "",
+                  formatSpeed(updaterStatus.bytesPerSecond),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Actions */}
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          {isElectron && (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => void handleCheck()}
+              disabled={isChecking || isDownloading}
+            >
+              {isChecking || isDownloading ? (
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+              )}
+              {isChecking
+                ? "Checking…"
+                : isDownloading
+                  ? `Downloading (${percent}%)`
+                  : "Check for Updates"}
+            </Button>
+          )}
+
+          {updaterStatus.type === "downloaded" && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleInstall}
+              className="bg-primary text-on-primary hover:bg-primary-pressed"
+            >
+              <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+              Restart &amp; Install v{updaterStatus.version}
+            </Button>
+          )}
+
+          <Button
+            type="button"
+            size="sm"
+            variant={
+              updaterStatus.type === "available" && updaterStatus.manualOnly
+                ? "default"
+                : "outline"
+            }
+            onClick={handleOpenReleases}
+          >
+            <Download className="mr-1.5 h-3.5 w-3.5" />
+            GitHub Releases
+            <ExternalLink className="ml-1.5 h-3 w-3" />
+          </Button>
+        </div>
+
+        {/* macOS Homebrew / Unsigned note */}
+        {isMac && (
+          <div className="space-y-2 border-t border-border-subtle pt-3">
+            <p className="text-[11px] text-text-secondary">
+              macOS beta builds are unsigned, so updates are installed via
+              Homebrew or by downloading the latest DMG from GitHub Releases:
+            </p>
+            <div className="flex items-center justify-between gap-2 rounded-md border border-border-default bg-surface-inset px-2.5 py-1.5">
+              <code className="truncate font-mono text-[11px] text-text-primary">
+                {BREW_UPGRADE_CMD}
+              </code>
+              <button
+                type="button"
+                onClick={() => void handleCopyBrew()}
+                className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-text-secondary hover:bg-surface-overlay hover:text-text-primary cursor-pointer"
+              >
+                {copiedBrew ? (
+                  <>
+                    <Check className="h-3 w-3 text-accent-text" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" />
+                    Copy
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* macOS Desktop / Spaces Behavior */}
+      {isMac && (
+        <div className="flex items-start justify-between gap-4 rounded-lg border border-border-default bg-surface-elevated p-4">
+          <div className="space-y-1">
+            <h3 className="text-xs font-semibold text-text-primary">
+              Follow across macOS Desktops (Spaces)
+            </h3>
+            <p className="text-[11px] leading-relaxed text-text-secondary">
+              Off by default so the app stays on the Desktop where you opened
+              it. Enable this if you want the window to follow you onto every
+              Desktop and over fullscreen meeting apps.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={followSpaces}
+            disabled={savingSpaces}
+            onClick={() => void handleToggleFollowSpaces()}
+            className={cn(
+              "relative mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer",
+              followSpaces
+                ? "border-accent bg-accent"
+                : "border-border-strong bg-surface-inset",
+            )}
+          >
+            <span
+              className={cn(
+                "inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform",
+                followSpaces ? "translate-x-4" : "translate-x-0.5",
+              )}
+            />
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}

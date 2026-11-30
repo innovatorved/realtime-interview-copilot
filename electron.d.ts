@@ -41,6 +41,8 @@ export interface ElectronAPI {
   windowClose: () => Promise<void>;
   windowAlwaysOnTop: (flag: boolean) => Promise<boolean>;
   windowIsAlwaysOnTop: () => Promise<boolean>;
+  windowIsVisibleOnAllWorkspaces?: () => Promise<boolean>;
+  windowSetVisibleOnAllWorkspaces?: (flag: boolean) => Promise<boolean>;
   windowIsMaximized: () => Promise<boolean>;
   windowSetSize: (width: number, height: number) => Promise<void>;
   windowSetResizable: (resizable: boolean) => Promise<boolean>;
@@ -70,7 +72,8 @@ export interface ElectronAPI {
     }) => void,
   ) => () => void;
   updaterGetVersion?: () => Promise<string>;
-  updaterCheck?: () => Promise<void>;
+  updaterGetStatus?: () => Promise<UpdaterStatusPayload>;
+  updaterCheck?: () => Promise<UpdaterStatusPayload | void>;
   updaterInstall?: () => Promise<void>;
   onUpdaterStatus?: (
     callback: (status: UpdaterStatusPayload) => void,
