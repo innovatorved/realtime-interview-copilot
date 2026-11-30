@@ -76,6 +76,7 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
   // leaving the user stuck with inline errors.
   useEffect(() => {
     return onSessionExpired(() => {
+      resetAnalyticsUser();
       setForcedSignedOut(true);
       setAuthenticated(false);
     });

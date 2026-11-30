@@ -30,6 +30,10 @@ import {
   type CopilotTurn,
 } from "@/lib/interview-memory";
 import { FLAGS } from "@/lib/types";
+import {
+  createAndStoreAiSessionId,
+  getOrCreateAiSessionId,
+} from "@/lib/ai-observability";
 import { useTranscription } from "@/components/TranscriptionContext";
 
 export type AutoAnswerStatus = "off" | "listening" | "speaking" | "thinking";
@@ -51,6 +55,7 @@ type CopilotSessionValue = {
   setAutoAnswerStatus: (s: AutoAnswerStatus) => void;
   focusedQuestion: string;
   setFocusedQuestion: (q: string) => void;
+  aiSessionId: string;
   turns: CopilotTurn[];
   activeTurnIndex: number;
   canGoPrevTurn: boolean;
@@ -86,6 +91,9 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
   const [autoAnswerStatus, setAutoAnswerStatus] =
     useState<AutoAnswerStatus>("off");
   const [focusedQuestion, setFocusedQuestion] = useState("");
+  const [aiSessionId, setAiSessionId] = useState(() =>
+    getOrCreateAiSessionId(APP_SESSION_KEYS.copilotAiSession, "copilot"),
+  );
   const [turns, setTurns] = useState<CopilotTurn[]>([]);
   const [activeTurnIndex, setActiveTurnIndex] = useState(-1);
   const [ready, setReady] = useState(false);
@@ -241,6 +249,9 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
     setTurns([]);
     setActiveTurnIndex(-1);
     setFocusedQuestion("");
+    setAiSessionId(
+      createAndStoreAiSessionId(APP_SESSION_KEYS.copilotAiSession, "copilot"),
+    );
     void clearPersistedTurns(TURN_SESSION_ID);
   }, []);
 
@@ -264,6 +275,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
       setAutoAnswerStatus,
       focusedQuestion,
       setFocusedQuestion,
+      aiSessionId,
       turns,
       activeTurnIndex,
       canGoPrevTurn,
@@ -282,6 +294,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
       setAutoAnswer,
       autoAnswerStatus,
       focusedQuestion,
+      aiSessionId,
       turns,
       activeTurnIndex,
       canGoPrevTurn,

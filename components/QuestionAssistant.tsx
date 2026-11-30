@@ -285,12 +285,15 @@ export function QuestionAssistant({
     if (!md || typeof navigator === "undefined") return;
     try {
       await navigator.clipboard.writeText(md);
+      trackAnalyticsEvent("ask_thread_copied", {
+        turn_count: Math.floor(messages.length / 2),
+      });
       setCopiedThread(true);
       setTimeout(() => setCopiedThread(false), 1800);
     } catch {
       /* ignore clipboard error */
     }
-  }, [formatThreadMarkdown]);
+  }, [formatThreadMarkdown, messages.length]);
 
   const handleExportThread = useCallback(() => {
     const md = formatThreadMarkdown();
@@ -305,7 +308,11 @@ export function QuestionAssistant({
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-  }, [formatThreadMarkdown]);
+    trackAnalyticsEvent("ask_thread_exported", {
+      format: "markdown",
+      turn_count: Math.floor(messages.length / 2),
+    });
+  }, [formatThreadMarkdown, messages.length]);
 
   useAskKeyboard({
     enabled: isActive,

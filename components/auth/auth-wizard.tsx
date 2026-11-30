@@ -138,18 +138,14 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
         const sessionUser = sessionRes?.data?.user as
           | { id?: string; email?: string; name?: string }
           | undefined;
-        const userEmail = sessionUser?.email;
-        const distinctId = sessionUser?.id || userEmail;
-        if (distinctId) {
-          identifyAnalyticsUser(distinctId, {
-            email: userEmail,
-            name: sessionUser?.name,
-            user_id: sessionUser?.id,
+        if (sessionUser?.id) {
+          identifyAnalyticsUser(sessionUser.id, {
+            email: sessionUser.email,
+            name: sessionUser.name,
           });
         }
         trackAnalyticsEvent("user_signed_in", {
           method: "vedgupta_sso",
-          email: userEmail,
         });
         acceptCurrentTerms();
         trackEvent("terms_accepted", {

@@ -29,6 +29,7 @@ import {
   installPermissionRequestHandler,
 } from "./security/permissions";
 import { isTrustedOrigin } from "./security/origin";
+import { logDesktopLifecycle, shutdownPostHogLogs } from "./posthog-logs";
 import { initAutoUpdater } from "./updater";
 import {
   loadRestoredBounds,
@@ -220,6 +221,9 @@ async function createWindow() {
     } else {
       await mainWindow.loadFile(indexFile);
     }
+    logDesktopLifecycle("desktop_window_loaded", {
+      source: isDev ? "development_server" : "static_export",
+    });
     if (debugMode) {
       mainWindow.webContents.openDevTools({ mode: "detach" });
     }
@@ -255,6 +259,7 @@ if (installSingleInstanceAndDeepLinks(getMainWindow)) {
   app.whenReady().then(async () => {
     app.setName(loadDisplayName());
     initByokConfig();
+    logDesktopLifecycle("desktop_app_ready", { is_packaged: app.isPackaged });
     if (process.platform === "darwin" && app.dock) {
       const dockIcon = resolveIconPath();
       if (fs.existsSync(dockIcon)) {
@@ -327,6 +332,15 @@ if (installSingleInstanceAndDeepLinks(getMainWindow)) {
   registerScreenIpc(getMainWindow);
   registerAppIpc();
   registerByokIpc();
+
+  let isQuitting = false;
+  app.on("before-quit", (event) => {
+    if (isQuitting) return;
+    isQuitting = true;
+    event.preventDefault();
+    logDesktopLifecycle("desktop_app_quitting");
+    void shutdownPostHogLogs().finally(() => app.quit());
+  });
 
   app.on("will-quit", () => {
     if (!app.isReady()) return;

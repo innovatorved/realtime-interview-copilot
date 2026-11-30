@@ -1,5 +1,10 @@
 "use client";
 
+import {
+  createAiObservabilityId,
+  createAndStoreAiSessionId,
+  getOrCreateAiSessionId,
+} from "@/lib/ai-observability";
 import { trackAnalyticsException } from "@/lib/analytics";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -166,6 +171,10 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
   const [canRegenerate, setCanRegenerate] = useState(false);
 
   const controllerRef = useRef<AbortController | null>(null);
+  const aiSessionStorageKey = storageKey ? `${storageKey}:ai-session` : undefined;
+  const aiSessionIdRef = useRef(
+    getOrCreateAiSessionId(aiSessionStorageKey, "ask"),
+  );
   const lastFailedSendRef = useRef<{ text: string; images?: string[] } | null>(
     null,
   );
@@ -240,6 +249,10 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
     setIsLoading(false);
     setCanRegenerate(false);
     lastFailedSendRef.current = null;
+    aiSessionIdRef.current = createAndStoreAiSessionId(
+      aiSessionStorageKey,
+      "ask",
+    );
     const key = optsRef.current.storageKey;
     if (key && typeof window !== "undefined") {
       try {
@@ -248,7 +261,7 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
         /* ignore */
       }
     }
-  }, []);
+  }, [aiSessionStorageKey]);
 
   const clearError = useCallback(() => {
     setError(null);
@@ -338,6 +351,7 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
           );
         };
 
+        const aiTraceId = createAiObservabilityId("ask-trace");
         const flusher = createStreamFlusher(() => {
           setMessages((prev) =>
             prev.map((msg) =>
@@ -351,6 +365,9 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
             apiKey: o.token,
             model: o.modelName,
             messages: openAiMessages,
+            aiSessionId: aiSessionIdRef.current,
+            aiTraceId,
+            aiSpanName: "ask_ai_completion",
             signal: controller.signal,
             maxTokens: o.maxTokens,
             reasoningEffort: o.reasoningEffort,

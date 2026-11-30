@@ -4,6 +4,7 @@
  *  auto-answer VAD trigger for both full and compact Copilot surfaces,
  *  using direct BYOK streaming + 3-tier rolling memory. */
 
+import { createAiObservabilityId } from "@/lib/ai-observability";
 import { trackAnalyticsEvent, trackAnalyticsException } from "@/lib/analytics";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
@@ -76,6 +77,7 @@ export function useCopilotSubmit({
   const {
     completion,
     setCompletion,
+    aiSessionId,
     turns,
     autoAnswer,
     setAutoAnswerStatus,
@@ -228,6 +230,7 @@ export function useCopilotSubmit({
             flag: isSummarizer ? "summarizer" : "copilot",
           });
 
+        const aiTraceId = createAiObservabilityId("copilot-trace");
         const flusher = createStreamFlusher(() => setCompletion(acc));
         const runStream = (messages: ReturnType<typeof buildMessages>) =>
           streamChatCompletion({
@@ -235,6 +238,11 @@ export function useCopilotSubmit({
             apiKey: o.token,
             model: o.modelName,
             messages,
+            aiSessionId,
+            aiTraceId,
+            aiSpanName: isSummarizer
+              ? "interview_summary_completion"
+              : "copilot_completion",
             signal: controller.current?.signal,
             maxTokens: o.maxTokens,
             reasoningEffort: o.reasoningEffort,
@@ -364,6 +372,7 @@ export function useCopilotSubmit({
       setCompletion,
       setFocusedQuestion,
       surface,
+      aiSessionId,
     ],
   );
 

@@ -203,7 +203,8 @@ export const auth = (env: Env) => {
               promise.catch(() => {
                 tokenExchangeCache.delete(code);
               });
-              setTimeout(() => tokenExchangeCache.delete(code), 60_000);
+              const cleanupTimer = setTimeout(() => tokenExchangeCache.delete(code), 60_000);
+              (cleanupTimer as { unref?: () => void }).unref?.();
               return promise;
             },
             getUserInfo: async (tokens) => {
@@ -248,13 +249,18 @@ export const auth = (env: Env) => {
               let resolvedApproved = isPrimaryAdmin;
               let effectiveRole = resolvedRole;
               let existingUser:
-                | { isApproved: boolean | null; role: string | null }
+                | {
+                    isApproved: boolean | null;
+                    isBanned: boolean | null;
+                    role: string | null;
+                  }
                 | undefined;
 
               try {
                 [existingUser] = await db
                   .select({
                     isApproved: schema.user.isApproved,
+                    isBanned: schema.user.isBanned,
                     role: schema.user.role,
                   })
                   .from(schema.user)
@@ -262,7 +268,6 @@ export const auth = (env: Env) => {
                   .limit(1);
 
                 if (existingUser) {
-                  // Existing user: preserve the admin's approval decision in Interview Copilot
                   resolvedApproved =
                     isPrimaryAdmin ||
                     Boolean(existingUser.isApproved) ||
@@ -271,22 +276,22 @@ export const auth = (env: Env) => {
                     effectiveRole = existingUser.role;
                   }
                 } else {
-                  // New user: check admin-controlled auto_approve_signups setting.
-                  // When disabled (default), new users wait for manual admin approval.
-                  let autoApprove = false;
+                  effectiveRole = "user";
+                }
+
+                if (!resolvedApproved && !existingUser?.isBanned) {
                   try {
                     const [cfgRow] = await db
                       .select({ value: schema.adminConfig.value })
                       .from(schema.adminConfig)
                       .where(eq(schema.adminConfig.key, "auto_approve_signups"))
                       .limit(1);
-                    autoApprove =
-                      cfgRow?.value === "true" || cfgRow?.value === "1";
+                    if (cfgRow?.value === "true" || cfgRow?.value === "1") {
+                      resolvedApproved = true;
+                    }
                   } catch {
-                    autoApprove = false;
+                    // Leave resolvedApproved false on config lookup error
                   }
-                  resolvedApproved = isPrimaryAdmin || autoApprove;
-                  effectiveRole = "user";
                 }
               } catch (e) {
                 console.warn("[SSO] Failed to lookup existing user approval status:", e);
@@ -319,6 +324,11 @@ export const auth = (env: Env) => {
                 isApproved: resolvedApproved,
               };
             },
+            // Better Auth's genericOAuth strips extra getUserInfo fields on new user creation unless mapped here.
+            mapProfileToUser: (profile) => ({
+              role: typeof profile.role === "string" ? profile.role : "user",
+              isApproved: Boolean(profile.isApproved),
+            }),
           },
         ],
       }),

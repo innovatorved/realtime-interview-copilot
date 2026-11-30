@@ -13,6 +13,8 @@ import posthog from "posthog-js";
 
 export type AnalyticsProperties = Record<string, unknown>;
 
+let identifiedDistinctId: string | null = null;
+
 export function trackAnalyticsEvent(
   event: string,
   properties?: AnalyticsProperties,
@@ -43,7 +45,10 @@ export function identifyAnalyticsUser(
 ): void {
   if (typeof window === "undefined" || !distinctId) return;
   try {
+    if (identifiedDistinctId === distinctId) return;
+    if (identifiedDistinctId) posthog.reset(true);
     posthog.identify(distinctId, properties);
+    identifiedDistinctId = distinctId;
   } catch {
     // Analytics must never break app flows.
   }
@@ -53,6 +58,7 @@ export function resetAnalyticsUser(): void {
   if (typeof window === "undefined") return;
   try {
     posthog.reset(true);
+    identifiedDistinctId = null;
   } catch {
     // Analytics must never break app flows.
   }

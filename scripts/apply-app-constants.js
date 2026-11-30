@@ -42,3 +42,18 @@ fs.writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
 console.log(
   `Applied displayName "${displayName}" to package.json build config.`,
 );
+
+const posthogToken =
+  process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN ||
+  process.env.NEXT_PUBLIC_POSTHOG_KEY ||
+  "";
+const posthogHost =
+  process.env.NEXT_PUBLIC_POSTHOG_HOST || "https://eu.i.posthog.com";
+const posthogConfigPath = path.join(root, "electron/posthog-config.js");
+fs.writeFileSync(
+  posthogConfigPath,
+  `// Auto-generated at build time by scripts/apply-app-constants.js (gitignored).\nmodule.exports = ${JSON.stringify({ token: posthogToken, host: posthogHost }, null, 2)};\n`,
+);
+console.log(
+  `Wrote electron/posthog-config.js (PostHog ${posthogToken ? "enabled" : "disabled"}).`,
+);

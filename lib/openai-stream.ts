@@ -1,5 +1,6 @@
 "use client";
 
+import { captureAiGeneration } from "@/lib/ai-observability";
 import { scrubSecrets } from "@/lib/api-errors";
 import { joinUrl } from "@/lib/byok-local";
 import { truncateContextForBudget } from "@/lib/prompt-context";
@@ -29,6 +30,9 @@ interface StreamArgs {
   apiKey: string;
   model: string;
   messages: ChatMessage[];
+  aiSessionId: string;
+  aiTraceId: string;
+  aiSpanName: string;
   onDelta: (delta: string) => void;
   signal?: AbortSignal;
   maxTokens?: number;
@@ -151,139 +155,183 @@ export async function streamChatCompletion({
   apiKey,
   model,
   messages,
+  aiSessionId,
+  aiTraceId,
+  aiSpanName,
   onDelta,
   signal,
   maxTokens,
   reasoningEffort,
 }: StreamArgs): Promise<void> {
-  if (
-    typeof window !== "undefined" &&
-    typeof window.electronAPI?.byok?.chatStream === "function"
-  ) {
-    return streamViaElectronIpc({
-      baseUrl,
-      apiKey,
-      model,
-      messages,
-      onDelta,
-      signal,
-      maxTokens,
-      reasoningEffort,
-    });
-  }
-
-  const url = joinUrl(baseUrl, "/chat/completions");
-  const openRouter = isOpenRouterHost(baseUrl);
-
-  const buildBody = (
-    tokenField: "max_completion_tokens" | "max_tokens" | null,
-  ): Record<string, unknown> => {
-    const b: Record<string, unknown> = { model, messages, stream: true };
-    if (tokenField && typeof maxTokens === "number" && maxTokens > 0) {
-      b[tokenField] = maxTokens;
+  const startedAt = performance.now();
+  let output = "";
+  let timeToFirstTokenSeconds: number | undefined;
+  let generationError: string | undefined;
+  const handleDelta = (delta: string) => {
+    if (timeToFirstTokenSeconds === undefined) {
+      timeToFirstTokenSeconds = (performance.now() - startedAt) / 1000;
     }
-    if (reasoningEffort && reasoningEffort !== "off") {
-      b.reasoning_effort = reasoningEffort;
-      if (openRouter) {
-        b.reasoning = { effort: reasoningEffort };
-      }
-    }
-    return b;
+    output += delta;
+    onDelta(delta);
   };
 
-  const post = (body: Record<string, unknown>) =>
-    fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify(body),
-      signal,
-    });
-
-  // Prefer the modern field. Fall back to legacy `max_tokens` if the provider
-  // rejects it, then drop the cap entirely as a last resort.
-  let res = await post(buildBody("max_completion_tokens"));
-  if (res.status === 400 && typeof maxTokens === "number" && maxTokens > 0) {
-    let errText = "";
-    try {
-      errText = await res.text();
-    } catch {
-      /* ignore */
-    }
-    const lower = errText.toLowerCase();
+  try {
     if (
-      lower.includes("max_completion_tokens") ||
-      lower.includes("max_tokens")
+      typeof window !== "undefined" &&
+      typeof window.electronAPI?.byok?.chatStream === "function"
     ) {
-      res = await post(buildBody("max_tokens"));
-      if (res.status === 400) {
-        try {
-          errText = await res.text();
-        } catch {
-          /* ignore */
-        }
-        if (errText.toLowerCase().includes("max")) {
-          res = await post(buildBody(null));
-        } else {
-          throw new Error(formatProviderHttpError(res.status, errText));
+      await streamViaElectronIpc({
+        baseUrl,
+        apiKey,
+        model,
+        messages,
+        aiSessionId,
+        aiTraceId,
+        aiSpanName,
+        onDelta: handleDelta,
+        signal,
+        maxTokens,
+        reasoningEffort,
+      });
+      return;
+    }
+
+    const url = joinUrl(baseUrl, "/chat/completions");
+    const openRouter = isOpenRouterHost(baseUrl);
+
+    const buildBody = (
+      tokenField: "max_completion_tokens" | "max_tokens" | null,
+    ): Record<string, unknown> => {
+      const b: Record<string, unknown> = { model, messages, stream: true };
+      if (tokenField && typeof maxTokens === "number" && maxTokens > 0) {
+        b[tokenField] = maxTokens;
+      }
+      if (reasoningEffort && reasoningEffort !== "off") {
+        b.reasoning_effort = reasoningEffort;
+        if (openRouter) {
+          b.reasoning = { effort: reasoningEffort };
         }
       }
-    } else {
-      throw new Error(formatProviderHttpError(res.status, errText));
-    }
-  }
+      return b;
+    };
 
-  if (!res.ok || !res.body) {
-    let text = "";
-    try {
-      text = await res.text();
-    } catch {
-      /* ignore */
-    }
-    throw new Error(formatProviderHttpError(res.status, text));
-  }
+    const post = (body: Record<string, unknown>) =>
+      fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify(body),
+        signal,
+      });
 
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-
-    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
-    if (buffer.length > SSE_BUFFER_MAX) {
-      throw new Error("SSE buffer overflow");
-    }
-
-    let sepIdx: number;
-    while ((sepIdx = buffer.indexOf("\n\n")) !== -1) {
-      const eventStr = buffer.slice(0, sepIdx);
-      buffer = buffer.slice(sepIdx + 2);
-      if (!eventStr.trim()) continue;
-
-      const lines = eventStr.split("\n");
-      const dataLines = lines
-        .filter((l) => l.startsWith("data:"))
-        .map((l) => l.slice(5).replace(/^ /, ""));
-      if (dataLines.length === 0) continue;
-      const data = dataLines.join("\n");
-      if (data === "[DONE]") return;
+    // Prefer the modern field. Fall back to legacy `max_tokens` if the provider
+    // rejects it, then drop the cap entirely as a last resort.
+    let res = await post(buildBody("max_completion_tokens"));
+    if (
+      res.status === 400 &&
+      typeof maxTokens === "number" &&
+      maxTokens > 0
+    ) {
+      let errText = "";
       try {
-        const parsed = JSON.parse(data);
-        const delta =
-          parsed?.choices?.[0]?.delta?.content ??
-          parsed?.choices?.[0]?.message?.content ??
-          "";
-        if (typeof delta === "string" && delta.length > 0) {
-          onDelta(delta);
-        }
+        errText = await res.text();
       } catch {
-        // some servers emit non-JSON pings; ignore.
+        /* ignore */
+      }
+      const lower = errText.toLowerCase();
+      if (
+        lower.includes("max_completion_tokens") ||
+        lower.includes("max_tokens")
+      ) {
+        res = await post(buildBody("max_tokens"));
+        if (res.status === 400) {
+          try {
+            errText = await res.text();
+          } catch {
+            /* ignore */
+          }
+          if (errText.toLowerCase().includes("max")) {
+            res = await post(buildBody(null));
+          } else {
+            throw new Error(formatProviderHttpError(res.status, errText));
+          }
+        }
+      } else {
+        throw new Error(formatProviderHttpError(res.status, errText));
       }
     }
+
+    if (!res.ok || !res.body) {
+      let text = "";
+      try {
+        text = await res.text();
+      } catch {
+        /* ignore */
+      }
+      throw new Error(formatProviderHttpError(res.status, text));
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+      if (buffer.length > SSE_BUFFER_MAX) {
+        throw new Error("SSE buffer overflow");
+      }
+
+      let sepIdx: number;
+      while ((sepIdx = buffer.indexOf("\n\n")) !== -1) {
+        const eventStr = buffer.slice(0, sepIdx);
+        buffer = buffer.slice(sepIdx + 2);
+        if (!eventStr.trim()) continue;
+
+        const lines = eventStr.split("\n");
+        const dataLines = lines
+          .filter((l) => l.startsWith("data:"))
+          .map((l) => l.slice(5).replace(/^ /, ""));
+        if (dataLines.length === 0) continue;
+        const data = dataLines.join("\n");
+        if (data === "[DONE]") return;
+        try {
+          const parsed = JSON.parse(data);
+          const delta =
+            parsed?.choices?.[0]?.delta?.content ??
+            parsed?.choices?.[0]?.message?.content ??
+            "";
+          if (typeof delta === "string" && delta.length > 0) {
+            handleDelta(delta);
+          }
+        } catch {
+          // some servers emit non-JSON pings; ignore.
+        }
+      }
+    }
+  } catch (error) {
+    generationError = scrubSecrets(
+      error instanceof Error ? error.message : String(error),
+    );
+    throw error;
+  } finally {
+    captureAiGeneration({
+      sessionId: aiSessionId,
+      traceId: aiTraceId,
+      spanName: aiSpanName,
+      model,
+      baseUrl,
+      messages,
+      output,
+      latencySeconds: (performance.now() - startedAt) / 1000,
+      timeToFirstTokenSeconds,
+      maxTokens,
+      error: generationError,
+    });
   }
 }
 

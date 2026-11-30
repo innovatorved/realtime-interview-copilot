@@ -2,6 +2,7 @@
 
 import { RotateCcw, Save } from "lucide-react";
 import { useEffect, useState } from "react";
+import { trackAnalyticsEvent } from "@/lib/analytics";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -36,6 +37,10 @@ export function PromptsSettingsSection({
     try {
       writePrompt(COPILOT_SYSTEM_PROMPT_KEY, copilotPrompt);
       writePrompt(ASK_SYSTEM_PROMPT_KEY, askPrompt);
+      trackAnalyticsEvent("system_prompts_saved", {
+        has_copilot_prompt: Boolean(copilotPrompt.trim()),
+        has_ask_prompt: Boolean(askPrompt.trim()),
+      });
       onInfo("System prompts saved locally.");
     } catch (err) {
       onError(err instanceof Error ? err.message : String(err));

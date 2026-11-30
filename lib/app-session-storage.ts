@@ -5,6 +5,7 @@ export const APP_SESSION_KEYS = {
   flag: "app-copilot-flag",
   outputMode: "app-copilot-output-mode",
   askChat: "app-ask-chat-messages",
+  copilotAiSession: "app-copilot-ai-session",
   interviewDraft: "app-interview-context-draft",
 } as const;
 

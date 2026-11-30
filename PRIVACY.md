@@ -104,11 +104,12 @@ To manage access, licensing, and diagnostics, the hosted backend records:
    - **Notes** you explicitly save to the Notes tab (`/api/notes`).
    - **Interview Context** (resume text, job description, interview notes)
      synced to your account (`/api/interview-context`).
-4. **Application Diagnostics (PostHog):**
-   - When `NEXT_PUBLIC_POSTHOG_KEY` is configured in a release build, PostHog
-     receives pageviews, release version tags, and unhandled app errors /
-     diagnostics (`eu.i.posthog.com` by default). No API keys, audio, or
-     transcript contents are sent to PostHog.
+4. **Application Diagnostics & Analytics (PostHog):**
+   - When `NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN` (or `NEXT_PUBLIC_POSTHOG_KEY`)
+     is configured in a build, PostHog receives pageviews, product events,
+     session recordings, desktop lifecycle logs, AI generation observability
+     telemetry, release version tags, and unhandled app errors
+     (`eu.i.posthog.com` by default). API keys are never sent to PostHog.
 
 ---
 

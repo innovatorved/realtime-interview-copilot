@@ -4,54 +4,10 @@ import { Suspense, useEffect, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import posthog from "posthog-js";
 import { authClient } from "@/lib/auth-client";
+import { identifyAnalyticsUser } from "@/lib/analytics";
 import { getByokStatus } from "@/lib/byok-local";
 
-const POSTHOG_KEY = process.env.NEXT_PUBLIC_POSTHOG_KEY;
-const POSTHOG_HOST = process.env.NEXT_PUBLIC_POSTHOG_HOST;
-
-let initialized = false;
 let appOpenedCaptured = false;
-
-function isPostHogDebugEnabled(): boolean {
-  if (process.env.NODE_ENV !== "development") return false;
-  try {
-    return window.localStorage.getItem("posthog_debug") === "1";
-  } catch {
-    return false;
-  }
-}
-
-function initPostHog(): boolean {
-  if (initialized) return true;
-  if (typeof window === "undefined") return false;
-  if (!POSTHOG_KEY) {
-    if (process.env.NODE_ENV === "development") {
-      console.warn(
-        "[posthog] NEXT_PUBLIC_POSTHOG_KEY not set — analytics disabled.",
-      );
-    }
-    return false;
-  }
-  const isFileProtocol = window.location.protocol === "file:";
-  posthog.init(POSTHOG_KEY, {
-    api_host: POSTHOG_HOST || "https://eu.i.posthog.com",
-    person_profiles: "identified_only",
-    capture_pageview: false,
-    capture_pageleave: false,
-    capture_exceptions: true,
-    // Explicit capture() calls cover all product events; keep autocapture &
-    // session replay off so live interview transcripts/prompts are never scraped.
-    autocapture: false,
-    disable_session_recording: true,
-    // Cookies do not work on Electron's file:// origin.
-    persistence: isFileProtocol ? "localStorage" : "localStorage+cookie",
-    loaded: (ph) => {
-      if (isPostHogDebugEnabled()) ph.debug();
-    },
-  });
-  initialized = true;
-  return true;
-}
 
 function buildCurrentUrl(url: string): string {
   if (typeof window === "undefined") return url;
@@ -89,15 +45,13 @@ function PostHogIdentifyOnSession({ ready }: { ready: boolean }) {
 
   useEffect(() => {
     if (!ready) return;
-    const u = session?.user as
+    const user = session?.user as
       | { id?: string; email?: string; name?: string }
       | undefined;
-    const distinctId = u?.id || u?.email;
-    if (!distinctId) return;
-    posthog.identify(distinctId, {
-      email: u?.email,
-      name: u?.name,
-      user_id: u?.id,
+    if (!user?.id) return;
+    identifyAnalyticsUser(user.id, {
+      email: user.email,
+      name: user.name,
     });
   }, [ready, session]);
 
@@ -105,12 +59,14 @@ function PostHogIdentifyOnSession({ ready }: { ready: boolean }) {
 }
 
 export function PostHogProvider({ children }: { children: React.ReactNode }) {
-  const [ready, setReady] = useState(initialized);
+  const ready = Boolean(
+    process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN ||
+      process.env.NEXT_PUBLIC_POSTHOG_KEY,
+  );
   const [versionReady, setVersionReady] = useState(false);
 
   useEffect(() => {
-    if (!initPostHog()) return;
-    setReady(true);
+    if (!ready) return;
 
     let settled = false;
     const surface = window.electronAPI ? "electron" : "web";
@@ -167,7 +123,7 @@ export function PostHogProvider({ children }: { children: React.ReactNode }) {
         window.clearTimeout(timeoutId);
         finish(resolvedVersion);
       });
-  }, []);
+  }, [ready]);
 
   return (
     <>

@@ -112,7 +112,7 @@ export function WaitingForApproval({
   const handleCheckStatus = async () => {
     if (checking) return;
     setChecking(true);
-    trackAnalyticsEvent("approval_status_checked", { email });
+    trackAnalyticsEvent("approval_status_checked");
     try {
       if (onCheckStatus) {
         await onCheckStatus();

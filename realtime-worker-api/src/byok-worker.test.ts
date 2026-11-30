@@ -956,3 +956,190 @@ describe("self-hosted-admin BYOK control plane", () => {
     assert.deepEqual(body.checks, { database: { ok: true } });
   });
 });
+
+describe("SSO auto_approve_signups end-to-end", () => {
+  function makeJwt(claims: Record<string, unknown>): string {
+    const header = Buffer.from('{"alg":"none"}').toString("base64url");
+    const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
+    return `${header}.${payload}.sig`;
+  }
+
+  function extractCookieHeader(headers: Headers): string {
+    const setCookies =
+      typeof headers.getSetCookie === "function"
+        ? headers.getSetCookie()
+        : [headers.get("set-cookie")].filter((v): v is string => Boolean(v));
+    return setCookies.map((c) => c.split(";")[0]).join("; ");
+  }
+
+  async function runSsoLogin(
+    d1: D1Database,
+    opts: { code: string; sub: string; email: string; name: string },
+  ) {
+    const { ctx, flush } = createExecCtx();
+    const env = createTestEnv(d1, {
+      SSO_SERVICE: {
+        fetch: async (req: Request) => {
+          const url = new URL(req.url);
+          if (url.pathname === "/api/auth/oauth2/token") {
+            return new Response(
+              JSON.stringify({
+                access_token: `access_${opts.code}`,
+                id_token: makeJwt({
+                  sub: opts.sub,
+                  email: opts.email,
+                  name: opts.name,
+                  email_verified: true,
+                }),
+                expires_in: 3600,
+              }),
+              {
+                status: 200,
+                headers: { "content-type": "application/json" },
+              },
+            );
+          }
+          return new Response("Not found", { status: 404 });
+        },
+      } as unknown as Fetcher,
+    });
+
+    const startRes = await worker.fetch(
+      new Request("https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/start"),
+      env,
+      ctx,
+    );
+    assert.equal(startRes.status, 302);
+    const authUrl = new URL(startRes.headers.get("Location")!);
+    const state = authUrl.searchParams.get("state");
+    const redirectUri = authUrl.searchParams.get("redirect_uri");
+    assert.ok(state, "Expected OAuth state in redirect URL");
+    assert.ok(redirectUri, "Expected OAuth redirect_uri in redirect URL");
+
+    const callbackUrl = new URL(redirectUri);
+    callbackUrl.searchParams.set("code", opts.code);
+    callbackUrl.searchParams.set("state", state);
+
+    const callbackRes = await worker.fetch(
+      new Request(callbackUrl.toString()),
+      env,
+      ctx,
+    );
+    await flush();
+    return { env, callbackRes, cookie: extractCookieHeader(callbackRes.headers) };
+  }
+
+  it("auto-approves new and existing non-banned users when enabled, skips banned users, and keeps new users pending when disabled", async () => {
+    const { sqlite, d1 } = createSqliteD1();
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    sqlite
+      .prepare(
+        `INSERT INTO admin_config (key, value, updatedAt) VALUES ('auto_approve_signups', 'true', ?)`,
+      )
+      .run(nowSec);
+
+    seedUserAndSession(sqlite, {
+      userId: "user_pending_existing",
+      email: "pending@example.com",
+      name: "Pending User",
+      role: "user",
+      isApproved: false,
+      isBanned: false,
+    });
+    seedUserAndSession(sqlite, {
+      userId: "user_banned_existing",
+      email: "banned@example.com",
+      name: "Banned User",
+      role: "user",
+      isApproved: false,
+      isBanned: true,
+    });
+
+    // 1. New user with auto_approve_signups = true -> persisted isApproved = 1 and complete page shows Authenticated
+    {
+      const { env, callbackRes, cookie } = await runSsoLogin(d1, {
+        code: "code_new_1",
+        sub: "sub_new_1",
+        email: "new@example.com",
+        name: "New User",
+      });
+      assert.equal(callbackRes.status, 302);
+      assert.equal(
+        callbackRes.headers.get("Location"),
+        "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/complete",
+      );
+
+      const row = sqlite
+        .prepare(`SELECT isApproved FROM user WHERE email = ?`)
+        .get("new@example.com") as { isApproved: number } | undefined;
+      assert.equal(row?.isApproved, 1);
+
+      const { ctx } = createExecCtx();
+      const completeRes = await worker.fetch(
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/complete",
+          { headers: { Cookie: cookie } },
+        ),
+        env,
+        ctx,
+      );
+      assert.equal(completeRes.status, 200);
+      const html = await completeRes.text();
+      assert.ok(html.includes("Signed in to Realtime Interview Copilot"));
+      assert.ok(!html.includes("Account Pending Approval"));
+    }
+
+    // 2. Existing unapproved non-banned user with auto_approve_signups = true -> updated to isApproved = 1
+    {
+      const { callbackRes } = await runSsoLogin(d1, {
+        code: "code_pending_1",
+        sub: "sub_pending_1",
+        email: "pending@example.com",
+        name: "Pending User",
+      });
+      assert.equal(callbackRes.status, 302);
+      const row = sqlite
+        .prepare(`SELECT isApproved FROM user WHERE email = ?`)
+        .get("pending@example.com") as { isApproved: number } | undefined;
+      assert.equal(row?.isApproved, 1);
+    }
+
+    // 3. Existing banned user with auto_approve_signups = true -> stays isApproved = 0 and redirects with access_denied
+    {
+      const { callbackRes } = await runSsoLogin(d1, {
+        code: "code_banned_1",
+        sub: "sub_banned_1",
+        email: "banned@example.com",
+        name: "Banned User",
+      });
+      assert.equal(callbackRes.status, 302);
+      const location = callbackRes.headers.get("Location") ?? "";
+      assert.ok(location.includes("error=access_denied"));
+      const row = sqlite
+        .prepare(`SELECT isApproved FROM user WHERE email = ?`)
+        .get("banned@example.com") as { isApproved: number } | undefined;
+      assert.equal(row?.isApproved, 0);
+    }
+
+    // 4. New user with auto_approve_signups = false -> created with isApproved = 0
+    sqlite
+      .prepare(
+        `UPDATE admin_config SET value = 'false', updatedAt = ? WHERE key = 'auto_approve_signups'`,
+      )
+      .run(nowSec);
+    {
+      const { callbackRes } = await runSsoLogin(d1, {
+        code: "code_off_1",
+        sub: "sub_off_1",
+        email: "manual@example.com",
+        name: "Manual User",
+      });
+      assert.equal(callbackRes.status, 302);
+      const row = sqlite
+        .prepare(`SELECT isApproved FROM user WHERE email = ?`)
+        .get("manual@example.com") as { isApproved: number } | undefined;
+      assert.equal(row?.isApproved, 0);
+    }
+  });
+});

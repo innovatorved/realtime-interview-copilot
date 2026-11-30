@@ -12,6 +12,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { trackAnalyticsEvent } from "@/lib/analytics";
 import SafeMarkdown from "@/components/SafeMarkdown";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -98,6 +99,7 @@ export default function History({
   const handleCopy = async (note: SavedNote) => {
     try {
       await navigator.clipboard.writeText(note.content);
+      trackAnalyticsEvent("note_copied", { note_type: note.tag });
       setCopiedId(note.id);
       setTimeout(() => {
         setCopiedId((prev) => (prev === note.id ? null : prev));
