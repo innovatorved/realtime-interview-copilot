@@ -5,7 +5,7 @@ import {
   queryPostHogAuditEvents,
   queryPostHogInsights,
 } from "../../../lib/posthog-audit";
-import { parseLimit, parseOffset, parseAdminQuery, sanitizeSearch } from "../helpers";
+import { parseLimit, parseAdminQuery, sanitizeSearch } from "../helpers";
 import {
   activityQuerySchema,
   auditLogsQuerySchema,
@@ -24,14 +24,14 @@ export function auditEndpoints(deps: AdminDeps) {
         const url = new URL(ctx.request?.url ?? "http://localhost");
         const query = parseAdminQuery(url, auditLogsQuerySchema, [
           "limit",
-          "offset",
+          "cursor",
           "eventType",
           "userId",
           "q",
           "window",
         ]);
         const limit = query.limit ?? parseLimit(null);
-        const offset = query.offset ?? parseOffset(null);
+        const cursor = query.cursor;
         const eventType = query.eventType;
         const userId = query.userId;
         const q = sanitizeSearch(query.q ?? null);
@@ -39,7 +39,7 @@ export function auditEndpoints(deps: AdminDeps) {
 
         const result = await queryPostHogAuditEvents(opts.env, {
           limit,
-          offset,
+          cursor,
           eventType,
           userId,
           q: q ?? undefined,
@@ -49,6 +49,8 @@ export function auditEndpoints(deps: AdminDeps) {
         return ctx.json({
           events: result.events,
           total: result.total,
+          hasMore: result.hasMore,
+          nextCursor: result.nextCursor,
           source: result.source,
           configured: result.configured,
           ...(result.error ? { error: result.error } : {}),
@@ -67,7 +69,6 @@ export function auditEndpoints(deps: AdminDeps) {
         const limit = query.limit ?? parseLimit(null);
         const result = await queryPostHogAuditEvents(opts.env, {
           limit,
-          offset: 0,
           window: "7d",
         });
         return ctx.json({

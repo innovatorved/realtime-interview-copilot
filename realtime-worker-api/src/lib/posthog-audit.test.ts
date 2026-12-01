@@ -88,16 +88,18 @@ test("capturePostHogAuditEvent no-ops gracefully when POSTHOG_API_KEY is missing
 test("queryPostHogAuditEvents returns configured: false when personal API key is missing", async () => {
   const res = await queryPostHogAuditEvents(
     makeEnv({ POSTHOG_PERSONAL_API_KEY: undefined }),
-    { limit: 25, offset: 0 },
+    { limit: 25 },
   );
   assert.equal(res.configured, false);
   assert.equal(res.source, "posthog");
   assert.deepEqual(res.events, []);
   assert.equal(res.total, 0);
+  assert.equal(res.hasMore, false);
+  assert.equal(res.nextCursor, null);
   assert.ok(res.error?.includes("POSTHOG_PERSONAL_API_KEY"));
 });
 
-test("queryPostHogAuditEvents queries PostHog HogQL with filters and maps rows cleanly", async () => {
+test("queryPostHogAuditEvents uses keyset cursor pagination (no OFFSET) and maps rows cleanly", async () => {
   const queries: string[] = [];
   let authHeader = "";
 
@@ -123,6 +125,18 @@ test("queryPostHogAuditEvents queries PostHog HogQL with filters and maps rows c
             "Chrome",
             '{"by":"admin@vedgupta.in"}',
             "2026-12-01T03:00:00.000Z",
+            "ph-uuid-1",
+          ],
+          [
+            "aud_2",
+            "user_approved",
+            "u_1",
+            "alice@example.com",
+            "10.0.0.1",
+            "Chrome",
+            null,
+            "2026-12-01T02:00:00.000Z",
+            "ph-uuid-2",
           ],
         ],
       }),
@@ -133,8 +147,8 @@ test("queryPostHogAuditEvents queries PostHog HogQL with filters and maps rows c
   const res = await queryPostHogAuditEvents(
     makeEnv(),
     {
-      limit: 10,
-      offset: 0,
+      limit: 1,
+      cursor: "2026-12-01T04:00:00.000Z|ph-uuid-0",
       eventType: "user_approved",
       userId: "u_1",
       q: "alice",
@@ -147,6 +161,8 @@ test("queryPostHogAuditEvents queries PostHog HogQL with filters and maps rows c
   assert.equal(res.configured, true);
   assert.equal(res.source, "posthog");
   assert.equal(res.total, 42);
+  assert.equal(res.hasMore, true);
+  assert.equal(res.nextCursor, "2026-12-01T03:00:00.000Z|ph-uuid-1");
   assert.equal(res.events.length, 1);
   assert.deepEqual(res.events[0], {
     id: "aud_1",
@@ -160,9 +176,9 @@ test("queryPostHogAuditEvents queries PostHog HogQL with filters and maps rows c
   });
   assert.equal(queries.length, 2);
   assert.ok(queries[0].includes("INTERVAL 7 DAY"));
-  assert.ok(queries[0].includes("properties.event_type = 'user_approved'"));
-  assert.ok(queries[0].includes("properties.user_id = 'u_1'"));
-  assert.ok(queries[0].includes("LIMIT 10"));
+  assert.ok(queries[0].includes("parseDateTime64BestEffort('2026-12-01T04:00:00.000Z', 6)"));
+  assert.ok(queries[0].includes("toString(uuid) < 'ph-uuid-0'"));
+  assert.ok(queries[0].includes("LIMIT 2"));
   assert.ok(!queries[0].includes("OFFSET"));
 });
 

@@ -38,6 +38,7 @@ export const auditLogsQuerySchema = paginationQuerySchema.extend({
   eventType: z.string().max(64).optional(),
   userId: safeIdSchema.optional(),
   window: auditWindowQuerySchema,
+  cursor: z.string().max(128).optional(),
 });
 
 export const activityQuerySchema = z.object({

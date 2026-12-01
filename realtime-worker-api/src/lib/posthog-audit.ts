@@ -35,7 +35,8 @@ export interface AuditCaptureParams {
 
 export interface AuditQueryParams {
   limit?: number;
-  offset?: number;
+  /** Keyset pagination cursor: "<isoTimestamp>|<uuid>" from previous response's `nextCursor`. */
+  cursor?: string;
   eventType?: string;
   userId?: string;
   q?: string;
@@ -45,6 +46,8 @@ export interface AuditQueryParams {
 export interface AuditQueryResult {
   events: AuditEventRecord[];
   total: number;
+  hasMore: boolean;
+  nextCursor: string | null;
   source: "posthog";
   configured: boolean;
   error?: string;
@@ -203,6 +206,8 @@ export async function queryPostHogAuditEvents(
     return {
       events: [],
       total: 0,
+      hasMore: false,
+      nextCursor: null,
       source: "posthog",
       configured: false,
       error:
@@ -215,33 +220,51 @@ export async function queryPostHogAuditEvents(
   ).replace(/\/+$/, "");
 
   const limit = Math.min(Math.max(Math.trunc(params.limit ?? 50), 1), 100);
-  const offset = Math.max(Math.trunc(params.offset ?? 0), 0);
 
-  const clauses: string[] = [`event = '${POSTHOG_AUDIT_EVENT_NAME}'`];
+  const baseClauses: string[] = [`event = '${POSTHOG_AUDIT_EVENT_NAME}'`];
   const windowClause = windowToHogQLClause(params.window);
-  if (windowClause) clauses.push(windowClause);
+  if (windowClause) baseClauses.push(windowClause);
 
   if (params.eventType) {
-    clauses.push(
+    baseClauses.push(
       `properties.event_type = '${escapeHogQLString(params.eventType)}'`,
     );
   }
   if (params.userId) {
-    clauses.push(`properties.user_id = '${escapeHogQLString(params.userId)}'`);
+    baseClauses.push(`properties.user_id = '${escapeHogQLString(params.userId)}'`);
   }
   if (params.q && params.q.trim().length > 0) {
     const pattern = `%${escapeHogQLLike(params.q.trim())}%`;
-    clauses.push(
+    baseClauses.push(
       `(ilike(coalesce(toString(properties.user_email), ''), '${pattern}') OR ilike(coalesce(toString(properties.ip_address), ''), '${pattern}'))`,
     );
   }
 
-  const whereSql = clauses.join(" AND ");
+  const countWhereSql = baseClauses.join(" AND ");
+  const listClauses = [...baseClauses];
 
-  // PostHog HogQL rejects OFFSET with personal API keys — fetch up to (offset + limit)
-  // rows capped at 500 and slice in-memory so page-number pagination works cleanly.
-  const fetchLimit = Math.min(offset + limit, 500);
+  // Keyset pagination cursor: "<timestamp>|<uuid>" (PostHog-recommended approach
+  // since OFFSET is unsupported on Personal API Key HogQL queries).
+  if (params.cursor && params.cursor.trim().length > 0) {
+    const [rawTs, rawUuid] = params.cursor.trim().split("|");
+    if (rawTs && Number.isFinite(Date.parse(rawTs))) {
+      const safeTs = escapeHogQLString(rawTs);
+      if (rawUuid && rawUuid.length > 0) {
+        const safeUuid = escapeHogQLString(rawUuid);
+        listClauses.push(
+          `(timestamp < parseDateTime64BestEffort('${safeTs}', 6) OR (timestamp = parseDateTime64BestEffort('${safeTs}', 6) AND toString(uuid) < '${safeUuid}'))`,
+        );
+      } else {
+        listClauses.push(
+          `timestamp < parseDateTime64BestEffort('${safeTs}', 6)`,
+        );
+      }
+    }
+  }
 
+  const listWhereSql = listClauses.join(" AND ");
+
+  // Fetch limit + 1 rows to determine `hasMore` accurately without OFFSET.
   const listQuery = [
     "SELECT",
     "  coalesce(toString(properties.audit_id), toString(uuid)) AS id,",
@@ -251,14 +274,15 @@ export async function queryPostHogAuditEvents(
     "  properties.ip_address AS ip_address,",
     "  properties.user_agent AS user_agent,",
     "  properties.metadata AS metadata,",
-    "  timestamp",
+    "  timestamp,",
+    "  toString(uuid) AS ph_uuid",
     "FROM events",
-    `WHERE ${whereSql}`,
-    "ORDER BY timestamp DESC",
-    `LIMIT ${fetchLimit}`,
+    `WHERE ${listWhereSql}`,
+    "ORDER BY timestamp DESC, toString(uuid) DESC",
+    `LIMIT ${limit + 1}`,
   ].join("\n");
 
-  const countQuery = `SELECT count() FROM events WHERE ${whereSql}`;
+  const countQuery = `SELECT count() FROM events WHERE ${countWhereSql}`;
 
   const [listRes, countRes] = await Promise.all([
     runHogQLQuery(queryHost, projectId, personalApiKey, listQuery, fetchImpl),
@@ -269,14 +293,16 @@ export async function queryPostHogAuditEvents(
     return {
       events: [],
       total: 0,
+      hasMore: false,
+      nextCursor: null,
       source: "posthog",
       configured: true,
       error: listRes.error,
     };
   }
 
-  const pageRows =
-    offset > 0 ? listRes.results.slice(offset, offset + limit) : listRes.results.slice(0, limit);
+  const hasMore = listRes.results.length > limit;
+  const pageRows = hasMore ? listRes.results.slice(0, limit) : listRes.results;
 
   const events: AuditEventRecord[] = pageRows.map((row) => ({
     id: asNullableString(row[0]) ?? crypto.randomUUID(),
@@ -289,6 +315,12 @@ export async function queryPostHogAuditEvents(
     createdAt: asNullableString(row[7]) ?? new Date().toISOString(),
   }));
 
+  const lastRow = hasMore ? pageRows[pageRows.length - 1] : null;
+  const lastTs = lastRow ? asNullableString(lastRow[7]) : null;
+  const lastUuid = lastRow ? asNullableString(lastRow[8]) : null;
+  const nextCursor =
+    hasMore && lastTs ? (lastUuid ? `${lastTs}|${lastUuid}` : lastTs) : null;
+
   const total =
     countRes.ok && countRes.results.length > 0
       ? Number(countRes.results[0]?.[0] ?? events.length)
@@ -297,6 +329,8 @@ export async function queryPostHogAuditEvents(
   return {
     events,
     total: Number.isFinite(total) ? total : events.length,
+    hasMore,
+    nextCursor,
     source: "posthog",
     configured: true,
   };
@@ -457,7 +491,7 @@ export async function queryPostHogInsights(
     "SELECT",
     "  timestamp,",
     "  distinct_id,",
-    "  coalesce(nullIf(toString(properties.$exception_message), ''), nullIf(toString(properties.$exception_type), ''), 'Exception') AS msg,",
+    "  coalesce(nullIf(JSONExtractString(toString(properties.$exception_list), 1, 'value'), ''), nullIf(JSONExtractString(toString(properties.$exception_list), 1, 'type'), ''), nullIf(toString(properties.$exception_message), ''), nullIf(toString(properties.$exception_type), ''), 'Exception') AS msg,",
     "  nullIf(toString(properties.app_version), '') AS ver,",
     "  nullIf(toString(properties.platform), '') AS plat",
     "FROM events",
