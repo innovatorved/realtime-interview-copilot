@@ -201,7 +201,19 @@ test("queryPostHogInsights aggregates DAU/WAU, versions, top events, and excepti
     const q = body.query.query;
     if (q.includes("dau24h")) {
       return new Response(
-        JSON.stringify({ results: [[12, 34, 88, 210, 2, 450]] }),
+        JSON.stringify({ results: [[12, 34, 88, 210, 2, 450, 20, 14, 10, 9, 8, 7, 6]] }),
+        { status: 200 },
+      );
+    }
+    if (q.includes("byok_connection_tested")) {
+      return new Response(
+        JSON.stringify({ results: [["groq", 15, 13, 2, 420]] }),
+        { status: 200 },
+      );
+    }
+    if (q.includes("event = '$ai_generation'")) {
+      return new Response(
+        JSON.stringify({ results: [["groq", "llama-3.3-70b", 12, 1, 1.45]] }),
         { status: 200 },
       );
     }
@@ -238,7 +250,20 @@ test("queryPostHogInsights aggregates DAU/WAU, versions, top events, and excepti
     aiGenerations: 210,
     exceptions: 2,
     totalEvents: 450,
+    activeAppUsers: 20,
+    usersWithLlmKey: 14,
+    usersWithSttKey: 10,
   });
+  assert.deepEqual(res.funnel, {
+    opened: 20,
+    keySaved: 9,
+    connectionTested: 8,
+    usedFeature: 7,
+    completed: 6,
+  });
+  assert.equal(res.connectionTests[0]?.provider, "groq");
+  assert.equal(res.connectionTests[0]?.passed, 13);
+  assert.equal(res.aiObservability[0]?.model, "llama-3.3-70b");
   assert.equal(res.versions[0]?.version, "0.25.0");
   assert.equal(res.topEvents[0]?.event, "app_opened");
   assert.equal(res.recentExceptions[0]?.message, "TypeError: foo");

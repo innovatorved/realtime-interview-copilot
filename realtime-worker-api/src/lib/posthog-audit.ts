@@ -150,6 +150,7 @@ async function runHogQLQuery(
   personalApiKey: string,
   hogql: string,
   fetchImpl: typeof fetch,
+  refresh: "blocking" | "force_blocking" = "blocking",
 ): Promise<{ ok: true; results: unknown[][] } | { ok: false; error: string }> {
   try {
     const res = await fetchImpl(
@@ -161,6 +162,7 @@ async function runHogQLQuery(
           Authorization: `Bearer ${personalApiKey}`,
         },
         body: JSON.stringify({
+          refresh,
           query: {
             kind: "HogQLQuery",
             query: hogql,
@@ -284,8 +286,22 @@ export async function queryPostHogAuditEvents(
   const countQuery = `SELECT count() FROM events WHERE ${countWhereSql}`;
 
   const [listRes, countRes] = await Promise.all([
-    runHogQLQuery(queryHost, projectId, personalApiKey, listQuery, fetchImpl),
-    runHogQLQuery(queryHost, projectId, personalApiKey, countQuery, fetchImpl),
+    runHogQLQuery(
+      queryHost,
+      projectId,
+      personalApiKey,
+      listQuery,
+      fetchImpl,
+      "force_blocking",
+    ),
+    runHogQLQuery(
+      queryHost,
+      projectId,
+      personalApiKey,
+      countQuery,
+      fetchImpl,
+      "force_blocking",
+    ),
   ]);
 
   if (!listRes.ok) {
@@ -320,14 +336,17 @@ export async function queryPostHogAuditEvents(
   const nextCursor =
     hasMore && lastTs ? (lastUuid ? `${lastTs}|${lastUuid}` : lastTs) : null;
 
-  const total =
+  const parsedTotal =
     countRes.ok && countRes.results.length > 0
       ? Number(countRes.results[0]?.[0] ?? events.length)
       : events.length;
+  const total = Number.isFinite(parsedTotal)
+    ? Math.max(parsedTotal, events.length)
+    : events.length;
 
   return {
     events,
-    total: Number.isFinite(total) ? total : events.length,
+    total,
     hasMore,
     nextCursor,
     source: "posthog",
@@ -359,6 +378,7 @@ export async function countPostHogAuditEvents(
     personalApiKey,
     countQuery,
     fetchImpl,
+    "force_blocking",
   );
   if (!res.ok || res.results.length === 0) return 0;
   const n = Number(res.results[0]?.[0] ?? 0);
@@ -377,7 +397,31 @@ export interface PostHogInsightsResult {
     aiGenerations: number;
     exceptions: number;
     totalEvents: number;
+    activeAppUsers: number;
+    usersWithLlmKey: number;
+    usersWithSttKey: number;
   };
+  funnel: {
+    opened: number;
+    keySaved: number;
+    connectionTested: number;
+    usedFeature: number;
+    completed: number;
+  };
+  connectionTests: {
+    provider: string;
+    total: number;
+    passed: number;
+    failed: number;
+    avgLatencyMs: number;
+  }[];
+  aiObservability: {
+    provider: string;
+    model: string;
+    count: number;
+    errors: number;
+    avgLatencySec: number;
+  }[];
   versions: {
     version: string;
     platform: string;
@@ -427,7 +471,19 @@ export async function queryPostHogInsights(
       aiGenerations: 0,
       exceptions: 0,
       totalEvents: 0,
+      activeAppUsers: 0,
+      usersWithLlmKey: 0,
+      usersWithSttKey: 0,
     },
+    funnel: {
+      opened: 0,
+      keySaved: 0,
+      connectionTested: 0,
+      usedFeature: 0,
+      completed: 0,
+    },
+    connectionTests: [],
+    aiObservability: [],
     versions: [],
     topEvents: [],
     recentExceptions: [],
@@ -455,9 +511,44 @@ export async function queryPostHogInsights(
     `  countIf(event = 'app_opened' AND timestamp >= now() - ${intervalSql}) AS app_opens,`,
     `  countIf(event = '$ai_generation' AND timestamp >= now() - ${intervalSql}) AS ai_gens,`,
     `  countIf(event = '$exception' AND timestamp >= now() - ${intervalSql}) AS exceptions,`,
-    `  countIf(timestamp >= now() - ${intervalSql}) AS total_events`,
+    `  countIf(timestamp >= now() - ${intervalSql}) AS total_events,`,
+    `  uniqIf(distinct_id, event = 'app_opened' AND timestamp >= now() - ${intervalSql}) AS opened_users,`,
+    `  uniqIf(distinct_id, event = 'app_opened' AND toString(properties.has_llm_key) = 'true' AND timestamp >= now() - ${intervalSql}) AS llm_ready_users,`,
+    `  uniqIf(distinct_id, event = 'app_opened' AND toString(properties.has_stt_key) = 'true' AND timestamp >= now() - ${intervalSql}) AS stt_ready_users,`,
+    `  uniqIf(distinct_id, event = 'byok_key_saved' AND timestamp >= now() - ${intervalSql}) AS key_saved_users,`,
+    `  uniqIf(distinct_id, event = 'byok_connection_tested' AND timestamp >= now() - ${intervalSql}) AS conn_tested_users,`,
+    `  uniqIf(distinct_id, event IN ('recording_started', 'question_asked', 'ask_mic_finished', 'stt_session_finished') AND timestamp >= now() - ${intervalSql}) AS used_feature_users,`,
+    `  uniqIf(distinct_id, event IN ('completion_finished', '$ai_generation') AND timestamp >= now() - ${intervalSql}) AS completed_users`,
     "FROM events",
     `WHERE timestamp >= now() - ${window === "30d" ? "INTERVAL 30 DAY" : "INTERVAL 7 DAY"}`,
+  ].join("\n");
+
+  const connectionTestsSql = [
+    "SELECT",
+    "  coalesce(nullIf(toString(properties.provider), ''), 'unknown') AS prov,",
+    "  count() AS total,",
+    "  countIf(toString(properties.ok) = 'true') AS passed,",
+    "  countIf(toString(properties.ok) != 'true') AS failed,",
+    "  round(avgOrNull(toFloat64OrNull(toString(properties.latency_ms)))) AS avg_ms",
+    "FROM events",
+    `WHERE event = 'byok_connection_tested' AND timestamp >= now() - ${intervalSql}`,
+    "GROUP BY prov",
+    "ORDER BY total DESC",
+    "LIMIT 8",
+  ].join("\n");
+
+  const aiObsSql = [
+    "SELECT",
+    "  coalesce(nullIf(toString(properties.$ai_provider), ''), 'unknown') AS prov,",
+    "  coalesce(nullIf(toString(properties.$ai_model), ''), 'unknown') AS mdl,",
+    "  count() AS cnt,",
+    "  countIf(toString(properties.$ai_is_error) = 'true') AS errs,",
+    "  round(avgOrNull(toFloat64OrNull(toString(properties.$ai_latency))), 2) AS avg_sec",
+    "FROM events",
+    `WHERE event = '$ai_generation' AND timestamp >= now() - ${intervalSql}`,
+    "GROUP BY prov, mdl",
+    "ORDER BY cnt DESC",
+    "LIMIT 8",
   ].join("\n");
 
   const versionsSql = [
@@ -499,11 +590,13 @@ export async function queryPostHogInsights(
     "LIMIT 8",
   ].join("\n");
 
-  const [sumRes, verRes, topRes, excRes] = await Promise.all([
+  const [sumRes, verRes, topRes, excRes, connRes, aiRes] = await Promise.all([
     runHogQLQuery(queryHost, projectId, personalApiKey, summarySql, fetchImpl),
     runHogQLQuery(queryHost, projectId, personalApiKey, versionsSql, fetchImpl),
     runHogQLQuery(queryHost, projectId, personalApiKey, topEventsSql, fetchImpl),
     runHogQLQuery(queryHost, projectId, personalApiKey, exceptionsSql, fetchImpl),
+    runHogQLQuery(queryHost, projectId, personalApiKey, connectionTestsSql, fetchImpl),
+    runHogQLQuery(queryHost, projectId, personalApiKey, aiObsSql, fetchImpl),
   ]);
 
   if (!sumRes.ok) {
@@ -520,6 +613,8 @@ export async function queryPostHogInsights(
     return Number.isFinite(n) ? n : 0;
   };
 
+  const activeAppUsers = num(sRow[6]);
+
   return {
     configured: true,
     window,
@@ -532,7 +627,35 @@ export async function queryPostHogInsights(
       aiGenerations: num(sRow[3]),
       exceptions: num(sRow[4]),
       totalEvents: num(sRow[5]),
+      activeAppUsers,
+      usersWithLlmKey: num(sRow[7]),
+      usersWithSttKey: num(sRow[8]),
     },
+    funnel: {
+      opened: activeAppUsers,
+      keySaved: num(sRow[9]),
+      connectionTested: num(sRow[10]),
+      usedFeature: num(sRow[11]),
+      completed: num(sRow[12]),
+    },
+    connectionTests: connRes.ok
+      ? connRes.results.map((r) => ({
+          provider: asNullableString(r[0]) ?? "unknown",
+          total: num(r[1]),
+          passed: num(r[2]),
+          failed: num(r[3]),
+          avgLatencyMs: num(r[4]),
+        }))
+      : [],
+    aiObservability: aiRes.ok
+      ? aiRes.results.map((r) => ({
+          provider: asNullableString(r[0]) ?? "unknown",
+          model: asNullableString(r[1]) ?? "unknown",
+          count: num(r[2]),
+          errors: num(r[3]),
+          avgLatencySec: num(r[4]),
+        }))
+      : [],
     versions: verRes.ok
       ? verRes.results.map((r) => ({
           version: asNullableString(r[0]) ?? "unknown",
