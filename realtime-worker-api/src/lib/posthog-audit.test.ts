@@ -176,7 +176,7 @@ test("queryPostHogAuditEvents uses keyset cursor pagination (no OFFSET) and maps
   });
   assert.equal(queries.length, 2);
   assert.ok(queries[0].includes("INTERVAL 7 DAY"));
-  assert.ok(queries[0].includes("parseDateTime64BestEffort('2026-12-01T04:00:00.000Z', 6)"));
+  assert.ok(queries[0].includes("parseDateTimeBestEffort('2026-12-01T04:00:00.000Z')"));
   assert.ok(queries[0].includes("toString(uuid) < 'ph-uuid-0'"));
   assert.ok(queries[0].includes("LIMIT 2"));
   assert.ok(!queries[0].includes("OFFSET"));

@@ -247,17 +247,16 @@ export async function queryPostHogAuditEvents(
   // since OFFSET is unsupported on Personal API Key HogQL queries).
   if (params.cursor && params.cursor.trim().length > 0) {
     const [rawTs, rawUuid] = params.cursor.trim().split("|");
-    if (rawTs && Number.isFinite(Date.parse(rawTs))) {
-      const safeTs = escapeHogQLString(rawTs);
+    const parsedMs = rawTs ? Date.parse(rawTs) : Number.NaN;
+    if (rawTs && Number.isFinite(parsedMs)) {
+      const utcIso = escapeHogQLString(new Date(parsedMs).toISOString());
       if (rawUuid && rawUuid.length > 0) {
         const safeUuid = escapeHogQLString(rawUuid);
         listClauses.push(
-          `(timestamp < parseDateTime64BestEffort('${safeTs}', 6) OR (timestamp = parseDateTime64BestEffort('${safeTs}', 6) AND toString(uuid) < '${safeUuid}'))`,
+          `(timestamp < parseDateTimeBestEffort('${utcIso}') OR (timestamp = parseDateTimeBestEffort('${utcIso}') AND toString(uuid) < '${safeUuid}'))`,
         );
       } else {
-        listClauses.push(
-          `timestamp < parseDateTime64BestEffort('${safeTs}', 6)`,
-        );
+        listClauses.push(`timestamp < parseDateTimeBestEffort('${utcIso}')`);
       }
     }
   }
