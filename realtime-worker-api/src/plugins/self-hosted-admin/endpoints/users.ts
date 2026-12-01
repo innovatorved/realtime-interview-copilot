@@ -9,7 +9,10 @@ import {
   user,
   userInterviewContext,
 } from "../../../db/schema";
-import { queryPostHogAuditEvents } from "../../../lib/posthog-audit";
+import {
+  queryPostHogAuditEvents,
+  queryPostHogUserProfile,
+} from "../../../lib/posthog-audit";
 import { getUsagePerModel, getUserUsageSummary } from "../../../usage";
 import { chunkArray, likeEscaped, parseLimit, parseOffset, parseAdminQuery, sanitizeSearch } from "../helpers";
 import {
@@ -198,6 +201,7 @@ export function userEndpoints(deps: AdminDeps) {
           recentAudit,
           usageSummary,
           perModel,
+          posthogProfile,
         ] = await Promise.all([
           db
             .select({
@@ -229,6 +233,9 @@ export function userEndpoints(deps: AdminDeps) {
             console.warn("[admin] usage perModel failed", e);
             return [];
           }),
+          queryPostHogUserProfile(opts.env, userId, targetUser.email).catch(
+            () => null,
+          ),
         ]);
 
         return ctx.json({
@@ -236,6 +243,7 @@ export function userEndpoints(deps: AdminDeps) {
           sessions,
           activeLiveSessions: 0,
           recentAuditEvents: recentAudit,
+          posthog: posthogProfile,
           usage: {
             window: "30d",
             since: usageSince.toISOString(),

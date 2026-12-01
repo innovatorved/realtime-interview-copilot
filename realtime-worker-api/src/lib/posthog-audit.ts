@@ -682,3 +682,254 @@ export async function queryPostHogInsights(
       : [],
   };
 }
+
+export interface PostHogUserProfile {
+  configured: boolean;
+  personUrl: string | null;
+  lastSeenAt: string | null;
+  firstSeenAt: string | null;
+  appVersion: string | null;
+  platform: string | null;
+  surface: string | null;
+  os: string | null;
+  osVersion: string | null;
+  screenResolution: string | null;
+  language: string | null;
+  location: {
+    city: string | null;
+    region: string | null;
+    country: string | null;
+    countryCode: string | null;
+    timezone: string | null;
+  };
+  hasLlmKey: boolean | null;
+  hasSttKey: boolean | null;
+  sttProvider: string | null;
+  summary30d: {
+    sessions: number;
+    totalEvents: number;
+    appOpens: number;
+    aiGenerations: number;
+    connectionTestsTotal: number;
+    connectionTestsPassed: number;
+    exceptions: number;
+  };
+  recentEvents: {
+    timestamp: string;
+    event: string;
+    detail: string | null;
+    version: string | null;
+    platform: string | null;
+  }[];
+  error?: string;
+}
+
+/**
+ * Query per-user PostHog profile details (last seen, app version/platform,
+ * BYOK key readiness, 30d activity counts, and recent product timeline).
+ */
+export async function queryPostHogUserProfile(
+  env: Env | undefined,
+  userId: string,
+  userEmail?: string | null,
+  fetchImpl: typeof fetch = fetch,
+): Promise<PostHogUserProfile> {
+  const personalApiKey = env?.POSTHOG_PERSONAL_API_KEY?.trim();
+  const projectId = env?.POSTHOG_PROJECT_ID?.trim() || null;
+  const queryHost = (
+    env?.POSTHOG_QUERY_HOST?.trim() || DEFAULT_QUERY_HOST
+  ).replace(/\/+$/, "");
+  const personUrl = projectId
+    ? `${queryHost}/project/${projectId}/person/${encodeURIComponent(userId)}`
+    : null;
+
+  const empty: PostHogUserProfile = {
+    configured: false,
+    personUrl,
+    lastSeenAt: null,
+    firstSeenAt: null,
+    appVersion: null,
+    platform: null,
+    surface: null,
+    os: null,
+    osVersion: null,
+    screenResolution: null,
+    language: null,
+    location: {
+      city: null,
+      region: null,
+      country: null,
+      countryCode: null,
+      timezone: null,
+    },
+    hasLlmKey: null,
+    hasSttKey: null,
+    sttProvider: null,
+    summary30d: {
+      sessions: 0,
+      totalEvents: 0,
+      appOpens: 0,
+      aiGenerations: 0,
+      connectionTestsTotal: 0,
+      connectionTestsPassed: 0,
+      exceptions: 0,
+    },
+    recentEvents: [],
+  };
+
+  if (!personalApiKey || !projectId) {
+    return empty;
+  }
+
+  const safeUid = escapeHogQLString(userId);
+  const identityPredicates = [
+    `distinct_id = '${safeUid}'`,
+    `toString(properties.user_id) = '${safeUid}'`,
+  ];
+  if (userEmail && userEmail.trim().length > 0) {
+    const safeEmail = escapeHogQLString(userEmail.trim());
+    identityPredicates.push(`distinct_id = '${safeEmail}'`);
+    identityPredicates.push(`toString(properties.user_email) = '${safeEmail}'`);
+  }
+  const userWhere = `(${identityPredicates.join(" OR ")})`;
+
+  const profileSql = [
+    "SELECT",
+    "  max(timestamp) AS last_seen,",
+    "  min(timestamp) AS first_seen,",
+    "  argMaxIf(nullIf(toString(properties.app_version), ''), timestamp, nullIf(toString(properties.app_version), '') IS NOT NULL) AS app_version,",
+    "  argMaxIf(nullIf(toString(properties.platform), ''), timestamp, nullIf(toString(properties.platform), '') IS NOT NULL) AS platform,",
+    "  argMaxIf(nullIf(toString(properties.surface), ''), timestamp, nullIf(toString(properties.surface), '') IS NOT NULL) AS surface,",
+    "  argMaxIf(toString(properties.has_llm_key), timestamp, event = 'app_opened' AND properties.has_llm_key IS NOT NULL) AS has_llm_key,",
+    "  argMaxIf(toString(properties.has_stt_key), timestamp, event = 'app_opened' AND properties.has_stt_key IS NOT NULL) AS has_stt_key,",
+    "  argMaxIf(nullIf(toString(properties.stt_provider), ''), timestamp, event = 'app_opened' AND nullIf(toString(properties.stt_provider), '') IS NOT NULL) AS stt_provider,",
+    "  countIf(timestamp >= now() - INTERVAL 30 DAY) AS events_30d,",
+    "  countIf(event = 'app_opened' AND timestamp >= now() - INTERVAL 30 DAY) AS opens_30d,",
+    "  countIf(event = '$ai_generation' AND timestamp >= now() - INTERVAL 30 DAY) AS ai_30d,",
+    "  countIf(event = 'byok_connection_tested' AND timestamp >= now() - INTERVAL 30 DAY) AS conn_total_30d,",
+    "  countIf(event = 'byok_connection_tested' AND toString(properties.ok) = 'true' AND timestamp >= now() - INTERVAL 30 DAY) AS conn_pass_30d,",
+    "  countIf(event = '$exception' AND timestamp >= now() - INTERVAL 30 DAY) AS exc_30d,",
+    "  uniqIf(nullIf(toString(properties.$session_id), ''), timestamp >= now() - INTERVAL 30 DAY) AS sessions_30d,",
+    "  argMaxIf(nullIf(toString(properties.$os), ''), timestamp, nullIf(toString(properties.$os), '') IS NOT NULL) AS os,",
+    "  argMaxIf(nullIf(toString(properties.$os_version), ''), timestamp, nullIf(toString(properties.$os_version), '') IS NOT NULL) AS os_ver,",
+    "  argMaxIf(nullIf(toString(properties.$screen_width), ''), timestamp, nullIf(toString(properties.$screen_width), '') IS NOT NULL) AS scr_w,",
+    "  argMaxIf(nullIf(toString(properties.$screen_height), ''), timestamp, nullIf(toString(properties.$screen_height), '') IS NOT NULL) AS scr_h,",
+    "  argMaxIf(nullIf(toString(properties.$browser_language), ''), timestamp, nullIf(toString(properties.$browser_language), '') IS NOT NULL) AS lang,",
+    "  argMaxIf(nullIf(toString(properties.$geoip_city_name), ''), timestamp, nullIf(toString(properties.$geoip_city_name), '') IS NOT NULL) AS city,",
+    "  argMaxIf(nullIf(toString(properties.$geoip_subdivision_1_name), ''), timestamp, nullIf(toString(properties.$geoip_subdivision_1_name), '') IS NOT NULL) AS region,",
+    "  argMaxIf(nullIf(toString(properties.$geoip_country_name), ''), timestamp, nullIf(toString(properties.$geoip_country_name), '') IS NOT NULL) AS country,",
+    "  argMaxIf(nullIf(toString(properties.$geoip_country_code), ''), timestamp, nullIf(toString(properties.$geoip_country_code), '') IS NOT NULL) AS country_code,",
+    "  argMaxIf(coalesce(nullIf(toString(properties.$geoip_time_zone), ''), nullIf(toString(properties.$timezone), '')), timestamp, coalesce(nullIf(toString(properties.$geoip_time_zone), ''), nullIf(toString(properties.$timezone), '')) IS NOT NULL) AS tz",
+    "FROM events",
+    `WHERE ${userWhere} AND timestamp >= now() - INTERVAL 90 DAY`,
+  ].join("\n");
+
+  const timelineSql = [
+    "SELECT",
+    "  timestamp,",
+    "  event,",
+    "  coalesce(",
+    "    nullIf(JSONExtractString(toString(properties.$exception_list), 1, 'value'), ''),",
+    "    nullIf(toString(properties.$ai_model), ''),",
+    "    nullIf(toString(properties.model), ''),",
+    "    nullIf(toString(properties.provider), ''),",
+    "    nullIf(toString(properties.event_type), ''),",
+    "    nullIf(toString(properties.mode), ''),",
+    "    ''",
+    "  ) AS detail,",
+    "  nullIf(toString(properties.app_version), '') AS ver,",
+    "  nullIf(toString(properties.platform), '') AS plat,",
+    "  toString(properties.ok) AS ok_flag",
+    "FROM events",
+    `WHERE ${userWhere} AND timestamp >= now() - INTERVAL 30 DAY`,
+    "  AND event NOT IN ('$pageview', '$pageleave', '$autocapture', '$set', '$identify', '$web_vitals', '$feature_flag_called')",
+    "ORDER BY timestamp DESC",
+    "LIMIT 15",
+  ].join("\n");
+
+  const [profRes, timeRes] = await Promise.all([
+    runHogQLQuery(queryHost, projectId, personalApiKey, profileSql, fetchImpl, "blocking"),
+    runHogQLQuery(queryHost, projectId, personalApiKey, timelineSql, fetchImpl, "blocking"),
+  ]);
+
+  if (!profRes.ok) {
+    return {
+      ...empty,
+      configured: true,
+      error: profRes.error,
+    };
+  }
+
+  const row = profRes.results[0] ?? [];
+  const num = (v: unknown) => {
+    const n = Number(v ?? 0);
+    return Number.isFinite(n) ? n : 0;
+  };
+  const parseTriBool = (v: unknown): boolean | null => {
+    const s = asNullableString(v);
+    if (s === "true" || s === "1") return true;
+    if (s === "false" || s === "0") return false;
+    return null;
+  };
+
+  const totalEvents30d = num(row[8]);
+  // ClickHouse max(timestamp) on 0 matching rows can return epoch 1970-01-01; guard it.
+  const rawLastSeen = asNullableString(row[0]);
+  const rawFirstSeen = asNullableString(row[1]);
+  const validTs = (ts: string | null) =>
+    ts && !ts.startsWith("1970-01-01") ? ts : null;
+
+  const scrW = asNullableString(row[17]);
+  const scrH = asNullableString(row[18]);
+
+  return {
+    configured: true,
+    personUrl,
+    lastSeenAt: validTs(rawLastSeen),
+    firstSeenAt: validTs(rawFirstSeen),
+    appVersion: asNullableString(row[2]),
+    platform: asNullableString(row[3]),
+    surface: asNullableString(row[4]),
+    os: asNullableString(row[15]),
+    osVersion: asNullableString(row[16]),
+    screenResolution: scrW && scrH ? `${scrW}×${scrH}` : null,
+    language: asNullableString(row[19]),
+    location: {
+      city: asNullableString(row[20]),
+      region: asNullableString(row[21]),
+      country: asNullableString(row[22]),
+      countryCode: asNullableString(row[23]),
+      timezone: asNullableString(row[24]),
+    },
+    hasLlmKey: parseTriBool(row[5]),
+    hasSttKey: parseTriBool(row[6]),
+    sttProvider: asNullableString(row[7]),
+    summary30d: {
+      sessions: num(row[14]),
+      totalEvents: totalEvents30d,
+      appOpens: num(row[9]),
+      aiGenerations: num(row[10]),
+      connectionTestsTotal: num(row[11]),
+      connectionTestsPassed: num(row[12]),
+      exceptions: num(row[13]),
+    },
+    recentEvents: timeRes.ok
+      ? timeRes.results.map((r) => {
+          const evName = asNullableString(r[1]) ?? "event";
+          const baseDetail = asNullableString(r[2]);
+          const okFlag = asNullableString(r[5]);
+          const detail =
+            evName === "byok_connection_tested" && (okFlag === "true" || okFlag === "false")
+              ? `${baseDetail ? `${baseDetail} · ` : ""}${okFlag === "true" ? "passed" : "failed"}`
+              : baseDetail;
+          return {
+            timestamp: asNullableString(r[0]) ?? new Date().toISOString(),
+            event: evName,
+            detail,
+            version: asNullableString(r[3]),
+            platform: asNullableString(r[4]),
+          };
+        })
+      : [],
+  };
+}
