@@ -7,6 +7,7 @@ import {
   escapeHogQLString,
   POSTHOG_AUDIT_EVENT_NAME,
   queryPostHogAuditEvents,
+  queryPostHogInsights,
 } from "./posthog-audit";
 import type { Env } from "../env";
 
@@ -133,7 +134,7 @@ test("queryPostHogAuditEvents queries PostHog HogQL with filters and maps rows c
     makeEnv(),
     {
       limit: 10,
-      offset: 5,
+      offset: 0,
       eventType: "user_approved",
       userId: "u_1",
       q: "alice",
@@ -161,7 +162,8 @@ test("queryPostHogAuditEvents queries PostHog HogQL with filters and maps rows c
   assert.ok(queries[0].includes("INTERVAL 7 DAY"));
   assert.ok(queries[0].includes("properties.event_type = 'user_approved'"));
   assert.ok(queries[0].includes("properties.user_id = 'u_1'"));
-  assert.ok(queries[0].includes("LIMIT 10 OFFSET 5"));
+  assert.ok(queries[0].includes("LIMIT 10"));
+  assert.ok(!queries[0].includes("OFFSET"));
 });
 
 test("countPostHogAuditEvents returns integer count or 0 when unconfigured", async () => {
@@ -173,4 +175,55 @@ test("countPostHogAuditEvents returns integer count or 0 when unconfigured", asy
   const mockFetch = (async () =>
     new Response(JSON.stringify({ results: [[19]] }), { status: 200 })) as typeof fetch;
   assert.equal(await countPostHogAuditEvents(makeEnv(), 30, mockFetch), 19);
+});
+
+test("queryPostHogInsights aggregates DAU/WAU, versions, top events, and exceptions from HogQL", async () => {
+  const mockFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? "{}")) as {
+      query: { query: string };
+    };
+    const q = body.query.query;
+    if (q.includes("dau24h")) {
+      return new Response(
+        JSON.stringify({ results: [[12, 34, 88, 210, 2, 450]] }),
+        { status: 200 },
+      );
+    }
+    if (q.includes("event = 'app_opened'")) {
+      return new Response(
+        JSON.stringify({ results: [["0.25.0", "darwin", 15, 42]] }),
+        { status: 200 },
+      );
+    }
+    if (q.includes("GROUP BY event")) {
+      return new Response(
+        JSON.stringify({ results: [["app_opened", 88, 34], ["audit_event", 19, 10]] }),
+        { status: 200 },
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        results: [
+          ["2026-12-01T04:00:00Z", "u_9", "TypeError: foo", "0.25.0", "darwin"],
+        ],
+      }),
+      { status: 200 },
+    );
+  }) as typeof fetch;
+
+  const res = await queryPostHogInsights(makeEnv(), "7d", mockFetch);
+  assert.equal(res.configured, true);
+  assert.equal(res.window, "7d");
+  assert.equal(res.projectUrl, "https://eu.posthog.com/project/114678");
+  assert.deepEqual(res.summary, {
+    dau24h: 12,
+    wau7d: 34,
+    appOpens: 88,
+    aiGenerations: 210,
+    exceptions: 2,
+    totalEvents: 450,
+  });
+  assert.equal(res.versions[0]?.version, "0.25.0");
+  assert.equal(res.topEvents[0]?.event, "app_opened");
+  assert.equal(res.recentExceptions[0]?.message, "TypeError: foo");
 });

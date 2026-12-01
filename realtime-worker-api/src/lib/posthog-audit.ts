@@ -238,6 +238,10 @@ export async function queryPostHogAuditEvents(
 
   const whereSql = clauses.join(" AND ");
 
+  // PostHog HogQL rejects OFFSET with personal API keys — fetch up to (offset + limit)
+  // rows capped at 500 and slice in-memory so page-number pagination works cleanly.
+  const fetchLimit = Math.min(offset + limit, 500);
+
   const listQuery = [
     "SELECT",
     "  coalesce(toString(properties.audit_id), toString(uuid)) AS id,",
@@ -251,7 +255,7 @@ export async function queryPostHogAuditEvents(
     "FROM events",
     `WHERE ${whereSql}`,
     "ORDER BY timestamp DESC",
-    `LIMIT ${limit} OFFSET ${offset}`,
+    `LIMIT ${fetchLimit}`,
   ].join("\n");
 
   const countQuery = `SELECT count() FROM events WHERE ${whereSql}`;
@@ -271,7 +275,10 @@ export async function queryPostHogAuditEvents(
     };
   }
 
-  const events: AuditEventRecord[] = listRes.results.map((row) => ({
+  const pageRows =
+    offset > 0 ? listRes.results.slice(offset, offset + limit) : listRes.results.slice(0, limit);
+
+  const events: AuditEventRecord[] = pageRows.map((row) => ({
     id: asNullableString(row[0]) ?? crypto.randomUUID(),
     eventType: asNullableString(row[1]) ?? "admin_action",
     userId: asNullableString(row[2]),
@@ -323,4 +330,199 @@ export async function countPostHogAuditEvents(
   if (!res.ok || res.results.length === 0) return 0;
   const n = Number(res.results[0]?.[0] ?? 0);
   return Number.isFinite(n) ? n : 0;
+}
+
+export interface PostHogInsightsResult {
+  configured: boolean;
+  window: "24h" | "7d" | "30d";
+  projectId: string | null;
+  projectUrl: string | null;
+  summary: {
+    dau24h: number;
+    wau7d: number;
+    appOpens: number;
+    aiGenerations: number;
+    exceptions: number;
+    totalEvents: number;
+  };
+  versions: {
+    version: string;
+    platform: string;
+    users: number;
+    opens: number;
+  }[];
+  topEvents: {
+    event: string;
+    count: number;
+    users: number;
+  }[];
+  recentExceptions: {
+    timestamp: string;
+    distinctId: string;
+    message: string;
+    version: string | null;
+    platform: string | null;
+  }[];
+  error?: string;
+}
+
+/**
+ * Query live PostHog product telemetry (DAU/WAU, version adoption, top events,
+ * and recent exceptions) via HogQL for the Admin Overview dashboard.
+ */
+export async function queryPostHogInsights(
+  env: Env | undefined,
+  window: "24h" | "7d" | "30d" = "7d",
+  fetchImpl: typeof fetch = fetch,
+): Promise<PostHogInsightsResult> {
+  const personalApiKey = env?.POSTHOG_PERSONAL_API_KEY?.trim();
+  const projectId = env?.POSTHOG_PROJECT_ID?.trim() || null;
+  const queryHost = (
+    env?.POSTHOG_QUERY_HOST?.trim() || DEFAULT_QUERY_HOST
+  ).replace(/\/+$/, "");
+  const projectUrl = projectId ? `${queryHost}/project/${projectId}` : null;
+
+  const empty: PostHogInsightsResult = {
+    configured: false,
+    window,
+    projectId,
+    projectUrl,
+    summary: {
+      dau24h: 0,
+      wau7d: 0,
+      appOpens: 0,
+      aiGenerations: 0,
+      exceptions: 0,
+      totalEvents: 0,
+    },
+    versions: [],
+    topEvents: [],
+    recentExceptions: [],
+  };
+
+  if (!personalApiKey || !projectId) {
+    return {
+      ...empty,
+      error:
+        "POSTHOG_PERSONAL_API_KEY secret is not configured on realtime-worker-api.",
+    };
+  }
+
+  const intervalSql =
+    window === "24h"
+      ? "INTERVAL 24 HOUR"
+      : window === "30d"
+        ? "INTERVAL 30 DAY"
+        : "INTERVAL 7 DAY";
+
+  const summarySql = [
+    "SELECT",
+    "  uniqIf(distinct_id, timestamp >= now() - INTERVAL 24 HOUR) AS dau24h,",
+    "  uniqIf(distinct_id, timestamp >= now() - INTERVAL 7 DAY) AS wau7d,",
+    `  countIf(event = 'app_opened' AND timestamp >= now() - ${intervalSql}) AS app_opens,`,
+    `  countIf(event = '$ai_generation' AND timestamp >= now() - ${intervalSql}) AS ai_gens,`,
+    `  countIf(event = '$exception' AND timestamp >= now() - ${intervalSql}) AS exceptions,`,
+    `  countIf(timestamp >= now() - ${intervalSql}) AS total_events`,
+    "FROM events",
+    `WHERE timestamp >= now() - ${window === "30d" ? "INTERVAL 30 DAY" : "INTERVAL 7 DAY"}`,
+  ].join("\n");
+
+  const versionsSql = [
+    "SELECT",
+    "  coalesce(nullIf(toString(properties.app_version), ''), 'unknown') AS ver,",
+    "  coalesce(nullIf(toString(properties.platform), ''), 'unknown') AS plat,",
+    "  uniq(distinct_id) AS users,",
+    "  count() AS opens",
+    "FROM events",
+    `WHERE event = 'app_opened' AND timestamp >= now() - ${intervalSql}`,
+    "GROUP BY ver, plat",
+    "ORDER BY users DESC, opens DESC",
+    "LIMIT 10",
+  ].join("\n");
+
+  const topEventsSql = [
+    "SELECT",
+    "  event,",
+    "  count() AS cnt,",
+    "  uniq(distinct_id) AS users",
+    "FROM events",
+    `WHERE timestamp >= now() - ${intervalSql}`,
+    "  AND event NOT IN ('$pageview', '$pageleave', '$autocapture', '$set', '$identify', '$web_vitals', '$feature_flag_called')",
+    "GROUP BY event",
+    "ORDER BY cnt DESC",
+    "LIMIT 10",
+  ].join("\n");
+
+  const exceptionsSql = [
+    "SELECT",
+    "  timestamp,",
+    "  distinct_id,",
+    "  coalesce(nullIf(toString(properties.$exception_message), ''), nullIf(toString(properties.$exception_type), ''), 'Exception') AS msg,",
+    "  nullIf(toString(properties.app_version), '') AS ver,",
+    "  nullIf(toString(properties.platform), '') AS plat",
+    "FROM events",
+    `WHERE event = '$exception' AND timestamp >= now() - ${intervalSql}`,
+    "ORDER BY timestamp DESC",
+    "LIMIT 8",
+  ].join("\n");
+
+  const [sumRes, verRes, topRes, excRes] = await Promise.all([
+    runHogQLQuery(queryHost, projectId, personalApiKey, summarySql, fetchImpl),
+    runHogQLQuery(queryHost, projectId, personalApiKey, versionsSql, fetchImpl),
+    runHogQLQuery(queryHost, projectId, personalApiKey, topEventsSql, fetchImpl),
+    runHogQLQuery(queryHost, projectId, personalApiKey, exceptionsSql, fetchImpl),
+  ]);
+
+  if (!sumRes.ok) {
+    return {
+      ...empty,
+      configured: true,
+      error: sumRes.error,
+    };
+  }
+
+  const sRow = sumRes.results[0] ?? [];
+  const num = (v: unknown) => {
+    const n = Number(v ?? 0);
+    return Number.isFinite(n) ? n : 0;
+  };
+
+  return {
+    configured: true,
+    window,
+    projectId,
+    projectUrl,
+    summary: {
+      dau24h: num(sRow[0]),
+      wau7d: num(sRow[1]),
+      appOpens: num(sRow[2]),
+      aiGenerations: num(sRow[3]),
+      exceptions: num(sRow[4]),
+      totalEvents: num(sRow[5]),
+    },
+    versions: verRes.ok
+      ? verRes.results.map((r) => ({
+          version: asNullableString(r[0]) ?? "unknown",
+          platform: asNullableString(r[1]) ?? "unknown",
+          users: num(r[2]),
+          opens: num(r[3]),
+        }))
+      : [],
+    topEvents: topRes.ok
+      ? topRes.results.map((r) => ({
+          event: asNullableString(r[0]) ?? "unknown",
+          count: num(r[1]),
+          users: num(r[2]),
+        }))
+      : [],
+    recentExceptions: excRes.ok
+      ? excRes.results.map((r) => ({
+          timestamp: asNullableString(r[0]) ?? new Date().toISOString(),
+          distinctId: asNullableString(r[1]) ?? "unknown",
+          message: asNullableString(r[2]) ?? "Exception",
+          version: asNullableString(r[3]),
+          platform: asNullableString(r[4]),
+        }))
+      : [],
+  };
 }

@@ -1,7 +1,10 @@
 /** Audit event listings + activity feed — queried directly from PostHog via HogQL. */
 
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
-import { queryPostHogAuditEvents } from "../../../lib/posthog-audit";
+import {
+  queryPostHogAuditEvents,
+  queryPostHogInsights,
+} from "../../../lib/posthog-audit";
 import { parseLimit, parseOffset, parseAdminQuery, sanitizeSearch } from "../helpers";
 import {
   activityQuerySchema,
@@ -72,6 +75,21 @@ export function auditEndpoints(deps: AdminDeps) {
           source: result.source,
           configured: result.configured,
         });
+      },
+    ),
+
+    adminPostHogInsights: createAuthEndpoint(
+      "/self-hosted-admin/posthog/insights",
+      { method: "GET", use: [sessionMiddleware] },
+      async (ctx) => {
+        if (!(await isAdmin(ctx.context.session.user.email)))
+          throw new APIError("FORBIDDEN");
+        const url = new URL(ctx.request?.url ?? "http://localhost");
+        const rawWindow = url.searchParams.get("window");
+        const window: "24h" | "7d" | "30d" =
+          rawWindow === "24h" || rawWindow === "30d" ? rawWindow : "7d";
+        const insights = await queryPostHogInsights(opts.env, window);
+        return ctx.json(insights);
       },
     ),
   };
