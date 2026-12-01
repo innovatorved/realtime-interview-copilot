@@ -60,16 +60,6 @@ function createSqliteD1(): { sqlite: DatabaseSync; d1: D1Database } {
       createdAt INTEGER,
       updatedAt INTEGER
     );
-    CREATE TABLE audit_event (
-      id TEXT PRIMARY KEY,
-      eventType TEXT NOT NULL,
-      userId TEXT,
-      userEmail TEXT,
-      ipAddress TEXT,
-      userAgent TEXT,
-      metadata TEXT,
-      createdAt INTEGER NOT NULL
-    );
     CREATE TABLE rate_limit (
       id TEXT PRIMARY KEY,
       key TEXT NOT NULL,

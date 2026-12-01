@@ -4,12 +4,12 @@ import { and, count, desc, eq, inArray, or } from "drizzle-orm";
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import {
   account,
-  auditEvent,
   savedNote,
   session,
   user,
   userInterviewContext,
 } from "../../../db/schema";
+import { queryPostHogAuditEvents } from "../../../lib/posthog-audit";
 import { getUsagePerModel, getUserUsageSummary } from "../../../usage";
 import { chunkArray, likeEscaped, parseLimit, parseOffset, parseAdminQuery, sanitizeSearch } from "../helpers";
 import {
@@ -211,12 +211,13 @@ export function userEndpoints(deps: AdminDeps) {
             .where(eq(session.userId, userId))
             .orderBy(desc(session.createdAt))
             .limit(10),
-          db
-            .select()
-            .from(auditEvent)
-            .where(eq(auditEvent.userId, userId))
-            .orderBy(desc(auditEvent.createdAt))
-            .limit(20),
+          queryPostHogAuditEvents(opts.env, {
+            userId,
+            limit: 20,
+            window: "90d",
+          })
+            .then((r) => r.events)
+            .catch(() => []),
           getUserUsageSummary(db, userId, usageSince).catch((e) => {
             console.warn("[admin] usage summary failed", e);
             return {

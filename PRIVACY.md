@@ -148,5 +148,5 @@ personal information from them.
 
 ## 8. Contact
 
-Ved Gupta · vedgupta@protonmail.com ·
+Ved Gupta · contact@vedgupta.in ·
 https://github.com/innovatorved/realtime-interview-copilot/issues

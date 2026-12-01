@@ -126,27 +126,6 @@ export const verification = sqliteTable("verification", {
   updatedAt: integer("updatedAt", { mode: "timestamp" }),
 });
 
-export const auditEvent = sqliteTable(
-  "audit_event",
-  {
-    id: text("id").primaryKey(),
-    eventType: text("eventType").notNull(),
-    userId: text("userId").references(() => user.id, { onDelete: "set null" }),
-    userEmail: text("userEmail"),
-    ipAddress: text("ipAddress"),
-    userAgent: text("userAgent"),
-    metadata: text("metadata"),
-    createdAt: integer("createdAt", { mode: "timestamp" })
-      .notNull()
-      .$defaultFn(() => new Date()),
-  },
-  (table) => [
-    index("audit_event_type_idx").on(table.eventType),
-    index("audit_event_user_idx").on(table.userId),
-    index("audit_event_created_idx").on(table.createdAt),
-  ],
-);
-
 export const rateLimitEntry = sqliteTable(
   "rate_limit",
   {

@@ -29,7 +29,7 @@ import type { AdminDeps, SelfHostedAdminOptions } from "./types";
 export const selfHostedAdmin = (opts: SelfHostedAdminOptions) => {
   const envAdmins = new Set(opts.adminEmails.map((e) => e.toLowerCase()));
 
-  const recordAudit = createRecordAudit(opts.getDb);
+  const recordAudit = createRecordAudit(opts.env);
   const { isAdmin } = createAdminSet(envAdmins);
 
   const deps: AdminDeps = {
@@ -49,25 +49,6 @@ export const selfHostedAdmin = (opts: SelfHostedAdminOptions) => {
           isBanned: { type: "boolean", required: false, defaultValue: false },
           banReason: { type: "string", required: false },
           lastActiveAt: { type: "date", required: false },
-        },
-      },
-      auditEvent: {
-        fields: {
-          eventType: { type: "string" },
-          userId: {
-            type: "string",
-            required: false,
-            references: { model: "user", field: "id", onDelete: "set null" },
-          },
-          userEmail: { type: "string", required: false },
-          ipAddress: { type: "string", required: false },
-          userAgent: { type: "string", required: false },
-          metadata: { type: "string", required: false },
-          createdAt: {
-            type: "date",
-            required: false,
-            defaultValue: () => new Date(),
-          },
         },
       },
       rateLimitEntry: {

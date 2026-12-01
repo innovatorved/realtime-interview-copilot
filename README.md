@@ -67,3 +67,4 @@ See the [Provider Setup Guide](./docs/providers.md) for OpenAI-compatible exampl
 - [Privacy Policy](./PRIVACY.md)
 - [License](./LICENSE)
 - [Issues](https://github.com/innovatorved/realtime-interview-copilot/issues)
+- Contact: [contact@vedgupta.in](mailto:contact@vedgupta.in)

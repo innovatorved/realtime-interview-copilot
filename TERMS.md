@@ -80,5 +80,5 @@ agree to these Terms of Service and our [Privacy Policy](./PRIVACY.md).
 
 - Material updates to these Terms will increment the version identifier
   (`CURRENT_TERMS_VERSION`) and require renewed acceptance on sign-in.
-- Questions: Ved Gupta · `vedgupta@protonmail.com` ·
+- Questions: Ved Gupta · `contact@vedgupta.in` ·
   https://github.com/innovatorved/realtime-interview-copilot/issues

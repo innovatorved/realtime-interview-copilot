@@ -1,9 +1,8 @@
-/** Audit event listings + activity feed. */
+/** Audit event listings + activity feed — queried directly from PostHog via HogQL. */
 
-import { and, count, desc, eq, or } from "drizzle-orm";
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
-import { auditEvent } from "../../../db/schema";
-import { likeEscaped, parseLimit, parseOffset, parseAdminQuery, sanitizeSearch } from "../helpers";
+import { queryPostHogAuditEvents } from "../../../lib/posthog-audit";
+import { parseLimit, parseOffset, parseAdminQuery, sanitizeSearch } from "../helpers";
 import {
   activityQuerySchema,
   auditLogsQuerySchema,
@@ -19,7 +18,6 @@ export function auditEndpoints(deps: AdminDeps) {
       async (ctx) => {
         if (!(await isAdmin(ctx.context.session.user.email)))
           throw new APIError("FORBIDDEN");
-        const db = opts.getDb();
         const url = new URL(ctx.request?.url ?? "http://localhost");
         const query = parseAdminQuery(url, auditLogsQuerySchema, [
           "limit",
@@ -27,28 +25,31 @@ export function auditEndpoints(deps: AdminDeps) {
           "eventType",
           "userId",
           "q",
+          "window",
         ]);
         const limit = query.limit ?? parseLimit(null);
         const offset = query.offset ?? parseOffset(null);
         const eventType = query.eventType;
         const userId = query.userId;
         const q = sanitizeSearch(query.q ?? null);
-        const conditions: ReturnType<typeof eq>[] = [];
-        if (eventType) conditions.push(eq(auditEvent.eventType, eventType));
-        if (userId) conditions.push(eq(auditEvent.userId, userId));
-        if (q) {
-          conditions.push(or(likeEscaped(auditEvent.userEmail, q), likeEscaped(auditEvent.ipAddress, q))!);
-        }
-        const where = conditions.length > 0 ? and(...conditions) : undefined;
-        const [rows, [{ total }]] = await Promise.all([
-          where
-            ? db.select().from(auditEvent).where(where).orderBy(desc(auditEvent.createdAt)).limit(limit).offset(offset)
-            : db.select().from(auditEvent).orderBy(desc(auditEvent.createdAt)).limit(limit).offset(offset),
-          where
-            ? db.select({ total: count() }).from(auditEvent).where(where)
-            : db.select({ total: count() }).from(auditEvent),
-        ]);
-        return ctx.json({ events: rows, total });
+        const window = query.window ?? "30d";
+
+        const result = await queryPostHogAuditEvents(opts.env, {
+          limit,
+          offset,
+          eventType,
+          userId,
+          q: q ?? undefined,
+          window,
+        });
+
+        return ctx.json({
+          events: result.events,
+          total: result.total,
+          source: result.source,
+          configured: result.configured,
+          ...(result.error ? { error: result.error } : {}),
+        });
       },
     ),
 
@@ -58,12 +59,19 @@ export function auditEndpoints(deps: AdminDeps) {
       async (ctx) => {
         if (!(await isAdmin(ctx.context.session.user.email)))
           throw new APIError("FORBIDDEN");
-        const db = opts.getDb();
         const url = new URL(ctx.request?.url ?? "http://localhost");
         const query = parseAdminQuery(url, activityQuerySchema, ["limit"]);
         const limit = query.limit ?? parseLimit(null);
-        const rows = await db.select().from(auditEvent).orderBy(desc(auditEvent.createdAt)).limit(limit);
-        return ctx.json({ events: rows });
+        const result = await queryPostHogAuditEvents(opts.env, {
+          limit,
+          offset: 0,
+          window: "7d",
+        });
+        return ctx.json({
+          events: result.events,
+          source: result.source,
+          configured: result.configured,
+        });
       },
     ),
   };

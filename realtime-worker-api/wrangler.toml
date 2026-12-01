@@ -47,3 +47,5 @@ simple = { limit = 30, period = 60 }
 ADMIN_EMAILS = "admin@vedgupta.in"
 SSO_BASE_URL = "https://sso.vedgupta.in"
 SSO_CLIENT_ID = "realtime-interview-copilot-app"
+POSTHOG_PROJECT_ID = "114678"
+POSTHOG_QUERY_HOST = "https://eu.posthog.com"

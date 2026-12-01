@@ -3,12 +3,12 @@
 import { and, count, eq, gte, sql } from "drizzle-orm";
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import {
-  auditEvent,
   savedNote,
   session,
   user,
   userInterviewContext,
 } from "../../../db/schema";
+import { countPostHogAuditEvents } from "../../../lib/posthog-audit";
 import type { AdminDeps } from "../types";
 
 export function exportsEndpoints(deps: AdminDeps) {
@@ -31,7 +31,7 @@ export function exportsEndpoints(deps: AdminDeps) {
           [{ activeSessions }],
           [{ totalNotes }],
           [{ totalInterviewContexts }],
-          [{ totalAuditEvents }],
+          totalAuditEvents,
         ] = await Promise.all([
           db
             .select({
@@ -46,7 +46,7 @@ export function exportsEndpoints(deps: AdminDeps) {
           db.select({ activeSessions: count() }).from(session).where(gte(session.expiresAt, now)),
           db.select({ totalNotes: count() }).from(savedNote),
           db.select({ totalInterviewContexts: count() }).from(userInterviewContext),
-          db.select({ totalAuditEvents: count() }).from(auditEvent),
+          countPostHogAuditEvents(opts.env, 30).catch(() => 0),
         ]);
 
         const totalUsers = Number(userStats?.totalUsers ?? 0);

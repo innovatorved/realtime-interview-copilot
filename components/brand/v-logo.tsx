@@ -6,26 +6,24 @@ type VLogoProps = React.SVGProps<SVGSVGElement> & {
 };
 
 /**
- * Meeting Copilot question-mark (`?`) mark — exact geometry from the original
- * Copilot app icon in the signature green theme.
+ * Meeting Copilot 3-bar waveform mark — matches the desktop app icon
+ * (SayItDev-style rounded 3-bar waveform in the signature forest-green theme).
  */
 export function VLogo({ size = 20, className, ...props }: VLogoProps) {
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 512 512"
+      viewBox="0 0 64 64"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"
       className={cn("shrink-0", className)}
       {...props}
     >
-      <path
-        d="M 240 64 L 270 64 L 298 68 L 319 74 L 343 86 L 357 96 L 380 121 L 390 138 L 398 165 L 398 193 L 392 214 L 386 226 L 352 251 L 323 283 L 303 319 L 296 339 L 292 360 L 289 363 L 217 363 L 214 359 L 214 329 L 218 303 L 230 276 L 255 248 L 297 213 L 307 203 L 313 193 L 316 182 L 315 168 L 309 154 L 301 145 L 285 135 L 267 131 L 250 131 L 230 136 L 218 143 L 205 156 L 197 170 L 191 191 L 185 196 L 120 188 L 114 186 L 112 182 L 116 157 L 126 132 L 139 113 L 156 96 L 176 82 L 199 72 L 218 67 L 239 65 Z"
-        fill="currentColor"
-      />
-      <rect x="222" y="378" width="70" height="70" rx="8" fill="currentColor" />
+      <rect x="11" y="21" width="10" height="22" rx="5" fill="currentColor" />
+      <rect x="27" y="10" width="10" height="44" rx="5" fill="currentColor" />
+      <rect x="43" y="17" width="10" height="30" rx="5" fill="currentColor" />
     </svg>
   );
 }

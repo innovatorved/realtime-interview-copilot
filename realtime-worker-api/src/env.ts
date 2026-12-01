@@ -21,4 +21,14 @@ export interface Env {
   COMPLETION_LIMITER?: {
     limit: (opts: { key: string }) => Promise<{ success: boolean }>;
   };
+  /** PostHog project ingestion key (phc_...) for server-side audit event capture. */
+  POSTHOG_API_KEY?: string;
+  /** PostHog ingestion host (e.g. https://eu.i.posthog.com). */
+  POSTHOG_HOST?: string;
+  /** PostHog personal API key (phx_...) with query:read scope for Admin Console HogQL queries. */
+  POSTHOG_PERSONAL_API_KEY?: string;
+  /** PostHog numeric project ID for HogQL queries. */
+  POSTHOG_PROJECT_ID?: string;
+  /** PostHog app/query host (e.g. https://eu.posthog.com). */
+  POSTHOG_QUERY_HOST?: string;
 }

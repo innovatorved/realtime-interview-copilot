@@ -1,14 +1,11 @@
-/** Audit event writer — factory takes the db handle and returns a
- *  closure-style recorder so callers don't have to thread the db through. */
+/** Audit event writer — forwards all audit events directly to PostHog
+ *  (zero D1 writes). */
 
-import { auditEvent } from "../../../db/schema";
-import type { DrizzleD1Database } from "drizzle-orm/d1";
-import type * as schemaTypes from "../../../db/schema";
+import { capturePostHogAuditEvent } from "../../../lib/posthog-audit";
+import type { Env } from "../../../env";
 import type { AuditEventType } from "../types";
 
-type DbHandle = DrizzleD1Database<typeof schemaTypes>;
-
-export function createRecordAudit(getDb: () => DbHandle) {
+export function createRecordAudit(env?: Env) {
   return async function recordAudit(params: {
     eventType: AuditEventType;
     userId?: string | null;
@@ -17,20 +14,6 @@ export function createRecordAudit(getDb: () => DbHandle) {
     userAgent?: string | null;
     metadata?: Record<string, unknown>;
   }) {
-    try {
-      const db = getDb();
-      await db.insert(auditEvent).values({
-        id: crypto.randomUUID(),
-        eventType: params.eventType,
-        userId: params.userId ?? null,
-        userEmail: params.userEmail ?? null,
-        ipAddress: params.ipAddress ?? null,
-        userAgent: params.userAgent ?? null,
-        metadata: params.metadata ? JSON.stringify(params.metadata) : null,
-        createdAt: new Date(),
-      });
-    } catch (e) {
-      console.error("[SelfHostedAdmin] audit write failed:", e);
-    }
+    await capturePostHogAuditEvent(env, params);
   };
 }

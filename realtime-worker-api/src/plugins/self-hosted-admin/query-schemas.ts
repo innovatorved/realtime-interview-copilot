@@ -30,9 +30,14 @@ export const listUsersQuerySchema = paginationQuerySchema.extend({
 
 export const listSessionsQuerySchema = paginationQuerySchema;
 
+export const auditWindowQuerySchema = z
+  .enum(["24h", "7d", "30d", "90d", "all"])
+  .optional();
+
 export const auditLogsQuerySchema = paginationQuerySchema.extend({
   eventType: z.string().max(64).optional(),
   userId: safeIdSchema.optional(),
+  window: auditWindowQuerySchema,
 });
 
 export const activityQuerySchema = z.object({
