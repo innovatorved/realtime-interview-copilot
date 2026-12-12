@@ -3,6 +3,7 @@
 /** Context toolbar on the full Copilot surface. */
 
 import {
+  ArrowRight,
   ChevronDown,
   FileText,
   Loader2,
@@ -10,7 +11,6 @@ import {
   Square,
   Upload,
   X,
-  Zap,
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import {
@@ -20,6 +20,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { AutoAnswerToggle } from "@/components/copilot/AutoAnswerToggle";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -47,9 +48,8 @@ interface ContextCardProps {
   isSaving?: boolean;
   isLoading?: boolean;
   formRef: RefObject<HTMLFormElement | null>;
-  flag: FLAGS;
+  activeFlag: FLAGS | null;
   isLoadingGenerate: boolean;
-  onFlagChange: (checked: boolean) => void;
   autoAnswer: boolean;
   autoAnswerStatus: "off" | "listening" | "speaking" | "thinking";
   onToggleAutoAnswer: () => void;
@@ -57,6 +57,7 @@ interface ContextCardProps {
   onStop: (e?: React.MouseEvent<HTMLButtonElement>) => void;
   onNewSession?: () => void;
   hasSessionData?: boolean;
+  hasTranscript?: boolean;
 }
 
 export const ContextCard = memo(function ContextCard({
@@ -71,9 +72,8 @@ export const ContextCard = memo(function ContextCard({
   isSaving = false,
   isLoading = false,
   formRef,
-  flag,
+  activeFlag,
   isLoadingGenerate,
-  onFlagChange,
   autoAnswer,
   autoAnswerStatus,
   onToggleAutoAnswer,
@@ -81,6 +81,7 @@ export const ContextCard = memo(function ContextCard({
   onStop,
   onNewSession,
   hasSessionData = false,
+  hasTranscript = false,
 }: ContextCardProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [parseError, setParseError] = useState<string | null>(null);
@@ -89,6 +90,8 @@ export const ContextCard = memo(function ContextCard({
   const [detailsOpen, setDetailsOpen] = useState(false);
 
   const attached = hasAttachedContext({ resumeText, jobDescription });
+  const isSummarizing = isLoadingGenerate && activeFlag === FLAGS.SUMMARIZER;
+  const isCopilotGenerating = isLoadingGenerate && !isSummarizing;
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -118,86 +121,15 @@ export const ContextCard = memo(function ContextCard({
     <div className="app-toolbar shrink-0 overflow-hidden rounded-lg border border-border-default">
       <form ref={formRef} onSubmit={onSubmit} className="flex flex-col">
         <div className="flex items-center gap-2 overflow-x-auto px-3 py-2 custom-scrollbar">
-          {/* Primary live + mode controls */}
+          {/* Primary live + auto-answer controls */}
           <div className="flex shrink-0 items-center gap-1.5">
             <RecorderTranscriber />
 
-            <fieldset
-              aria-label="Response mode"
-              className="m-0 inline-flex items-center rounded-md border border-border-default bg-surface-inset p-0.5"
-            >
-              <button
-                type="button"
-                aria-pressed={flag === FLAGS.COPILOT}
-                onClick={() => onFlagChange(true)}
-                title="Copilot mode (C)"
-                className={cn(
-                  "rounded px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer",
-                  flag === FLAGS.COPILOT
-                    ? "bg-accent-muted text-accent-text"
-                    : "text-text-tertiary hover:text-text-secondary",
-                )}
-              >
-                Copilot
-              </button>
-              <button
-                type="button"
-                aria-pressed={flag === FLAGS.SUMMARIZER}
-                onClick={() => onFlagChange(false)}
-                title="Summarize mode (S)"
-                className={cn(
-                  "rounded px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer",
-                  flag === FLAGS.SUMMARIZER
-                    ? "bg-info/15 text-info"
-                    : "text-text-tertiary hover:text-text-secondary",
-                )}
-              >
-                Summarize
-              </button>
-            </fieldset>
-
-            <button
-              type="button"
-              aria-pressed={autoAnswer}
-              onClick={onToggleAutoAnswer}
-              title={
-                autoAnswer
-                  ? "Hands-free Auto-Answer ON — answers automatically when a question finishes"
-                  : "Enable hands-free Auto-Answer (VAD)"
-              }
-              className={cn(
-                "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap",
-                autoAnswer
-                  ? autoAnswerStatus === "thinking"
-                    ? "border-info/35 bg-info/15 text-info"
-                    : "border-accent/35 bg-accent-muted text-accent-text"
-                  : "border-border-default bg-surface-elevated/80 text-text-tertiary hover:text-text-secondary",
-              )}
-            >
-              <span
-                aria-hidden
-                className={cn(
-                  "h-1.5 w-1.5 rounded-full",
-                  !autoAnswer
-                    ? "bg-text-tertiary/60"
-                    : autoAnswerStatus === "thinking"
-                      ? "animate-pulse bg-info"
-                      : autoAnswerStatus === "speaking"
-                        ? "animate-pulse bg-accent"
-                        : "bg-accent",
-                )}
-              />
-              <span>Auto</span>
-              {autoAnswer && (
-                <span className="hidden font-mono text-[9px] uppercase tracking-[0.04em] opacity-85 lg:inline">
-                  {autoAnswerStatus === "thinking"
-                    ? "Thinking"
-                    : autoAnswerStatus === "speaking"
-                      ? "Speaking"
-                      : "Listening"}
-                </span>
-              )}
-            </button>
+            <AutoAnswerToggle
+              enabled={autoAnswer}
+              status={autoAnswerStatus}
+              onToggle={onToggleAutoAnswer}
+            />
           </div>
 
           <span className="h-4 w-px shrink-0 bg-border-subtle" aria-hidden />
@@ -213,10 +145,10 @@ export const ContextCard = memo(function ContextCard({
                   : "Add interview notes, resume, or job description"
               }
               className={cn(
-                "inline-flex h-7 items-center gap-1.5 rounded-md border px-2 font-mono text-[10px] uppercase tracking-[0.04em] transition-colors cursor-pointer",
+                "inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap",
                 detailsOpen
-                  ? "border-accent/35 bg-accent-muted text-accent-text"
-                  : "border-border-subtle bg-surface-inset/60 text-text-secondary hover:border-border-default hover:text-text-primary",
+                  ? "border-accent/30 bg-accent-muted text-accent-text"
+                  : "border-border-default bg-surface-overlay/60 text-text-secondary hover:bg-surface-overlay hover:text-text-primary",
               )}
               aria-expanded={detailsOpen}
             >
@@ -242,7 +174,7 @@ export const ContextCard = memo(function ContextCard({
             )}
           </div>
 
-          {/* Primary generate + reset */}
+          {/* Primary answer + session reset */}
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
             {onNewSession && (
               <Button
@@ -253,27 +185,42 @@ export const ContextCard = memo(function ContextCard({
                 disabled={!hasSessionData && !isLoadingGenerate}
                 title="Start a new session (clears transcript, outputs, history & Ask AI chat)"
                 aria-label="Start a new session"
-                className="h-8 gap-1 px-2 text-[11px] text-text-secondary hover:bg-destructive-muted hover:text-destructive disabled:opacity-40"
+                className="h-8 gap-1.5 px-2.5 text-xs text-text-secondary hover:bg-destructive-muted hover:text-destructive disabled:opacity-40"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 <span className="hidden lg:inline">New</span>
               </Button>
             )}
-            <Button
-              type={isLoadingGenerate ? "button" : "submit"}
-              variant={isLoadingGenerate ? "destructive" : "default"}
-              size="sm"
-              onClick={isLoadingGenerate ? onStop : undefined}
-              title={isLoadingGenerate ? "Stop generating" : "Generate (Enter)"}
-              className="gap-1.5"
-            >
-              {isLoadingGenerate ? (
-                <Square className="h-3 w-3" />
-              ) : (
-                <Zap className="h-3.5 w-3.5" />
+            <button
+              type={isCopilotGenerating ? "button" : "submit"}
+              disabled={isSummarizing}
+              onClick={isCopilotGenerating ? onStop : undefined}
+              title={
+                isCopilotGenerating
+                  ? "Stop generating"
+                  : hasTranscript
+                    ? "Answer the latest question (Enter)"
+                    : "Answer the latest question (Enter) — start listening first"
+              }
+              className={cn(
+                "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-3 text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45 cursor-pointer",
+                isCopilotGenerating
+                  ? "border-destructive/30 bg-destructive-muted text-destructive hover:bg-destructive/20"
+                  : "border-accent/30 bg-accent-muted text-accent-text hover:bg-accent/20",
               )}
-              {isLoadingGenerate ? "Stop" : "Generate"}
-            </Button>
+            >
+              {isCopilotGenerating ? (
+                <>
+                  <Square className="h-2.5 w-2.5 fill-current" />
+                  <span>Stop</span>
+                </>
+              ) : (
+                <>
+                  <span>Answer</span>
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+                </>
+              )}
+            </button>
           </div>
         </div>
 

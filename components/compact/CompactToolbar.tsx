@@ -5,6 +5,7 @@
  *  is supplied by the parent CompactCopilot. */
 
 import {
+  ArrowRight,
   BookmarkPlus,
   Camera,
   Check,
@@ -17,11 +18,11 @@ import {
   Mic,
   RotateCcw,
   Settings2,
-  Zap,
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useCallback, useState } from "react";
 import { LogoMark } from "@/components/brand/v-logo";
+import { AutoAnswerToggle } from "@/components/copilot/AutoAnswerToggle";
 import { overlayTextShadow } from "@/components/compact/compactTextStyles";
 import { Button } from "@/components/ui/button";
 import { formatShortcut } from "@/components/ui/Kbd";
@@ -123,45 +124,17 @@ export function CompactToolbar({
       {!isElectron && <LogoMark size="xs" className="mr-0.5" />}
       <RecorderTranscriber compact />
 
-      <button
-        type="button"
-        aria-pressed={autoAnswer}
-        onClick={onToggleAutoAnswer}
-        title={
-          autoAnswer
-            ? "Hands-free Auto-Answer ON"
-            : "Enable hands-free Auto-Answer (VAD)"
-        }
-        className={cn(
-          "inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors cursor-pointer",
-          autoAnswer
-            ? autoAnswerStatus === "thinking"
-              ? "border-info/35 bg-info/15 text-info"
-              : "border-accent/35 bg-accent-muted text-accent-text"
-            : "border-border-subtle bg-surface-overlay text-text-secondary hover:text-text-primary",
-        )}
-      >
-        <span
-          aria-hidden
-          className={cn(
-            "h-1.5 w-1.5 rounded-full",
-            !autoAnswer
-              ? "bg-text-tertiary"
-              : autoAnswerStatus === "thinking"
-                ? "animate-pulse bg-info"
-                : autoAnswerStatus === "speaking"
-                  ? "animate-pulse bg-accent"
-                  : "bg-accent",
-          )}
-        />
-        <span>Auto</span>
-      </button>
+      <AutoAnswerToggle
+        compact
+        enabled={autoAnswer}
+        status={autoAnswerStatus}
+        onToggle={onToggleAutoAnswer}
+      />
 
       <span className="h-4 w-px shrink-0 bg-border-subtle" aria-hidden />
 
-      <Button
+      <button
         type="button"
-        size="sm"
         onClick={() =>
           isLoading && activeFlag === FLAGS.COPILOT
             ? onStop()
@@ -175,32 +148,28 @@ export function CompactToolbar({
           isLoading && activeFlag === FLAGS.COPILOT
             ? "Stop generating"
             : transcribedText.trim()
-              ? `Generate copilot answer (${formatShortcut(["Mod", "Enter"])})`
+              ? `Answer the latest question (${formatShortcut(["Mod", "Enter"])})`
               : "Start transcription first"
         }
         className={cn(
-          "h-7 gap-1.5 rounded-md px-2.5 text-[11px] font-medium",
+          "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md border px-2.5 text-[11px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           isLoading && activeFlag === FLAGS.COPILOT
-            ? "border border-info/25 bg-info/10 text-info hover:bg-info/15"
-            : "",
+            ? "border-info/30 bg-info/15 text-info hover:bg-info/20 cursor-pointer"
+            : "border-accent/30 bg-accent-muted text-accent-text hover:bg-accent/20 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer",
         )}
-        variant={
-          isLoading && activeFlag === FLAGS.COPILOT ? "secondary" : "default"
-        }
       >
         {isLoading && activeFlag === FLAGS.COPILOT ? (
           <LoadingDots color="bg-info" />
         ) : (
           <>
-            <Zap className="h-3 w-3" />
             <span className="hidden sm:inline">Answer</span>
+            <ArrowRight className="h-3 w-3" aria-hidden />
           </>
         )}
-      </Button>
+      </button>
 
-      <Button
+      <button
         type="button"
-        size="sm"
         onClick={() =>
           isLoading && activeFlag === FLAGS.SUMMARIZER
             ? onStop()
@@ -214,26 +183,27 @@ export function CompactToolbar({
           isLoading && activeFlag === FLAGS.SUMMARIZER
             ? "Stop summarizing"
             : transcribedText.trim()
-              ? `Summarize transcription (${formatShortcut(["Mod", "Shift", "Enter"])})`
-              : "Start transcription first"
+              ? `Summarize full transcript into notes (${formatShortcut(["Mod", "Shift", "Enter"])})`
+              : "Start transcription first to summarize"
         }
         className={cn(
-          "h-7 gap-1.5 rounded-md border px-2.5 text-[11px] font-medium",
+          "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           isLoading && activeFlag === FLAGS.SUMMARIZER
-            ? "border-info/25 bg-info/10 text-info hover:bg-info/15"
-            : "border-border-default bg-surface-overlay text-text-primary hover:bg-surface-active disabled:opacity-50",
+            ? "border-info/30 bg-info/15 text-info hover:bg-info/20 cursor-pointer"
+            : transcribedText.trim() && !isLoading
+              ? "border-border-default bg-surface-overlay/60 text-text-secondary hover:bg-surface-overlay hover:text-text-primary cursor-pointer"
+              : "border-border-subtle bg-surface-overlay/45 text-text-tertiary cursor-not-allowed",
         )}
-        variant="secondary"
       >
         {isLoading && activeFlag === FLAGS.SUMMARIZER ? (
           <LoadingDots color="bg-info" />
         ) : (
           <>
             <FileText className="h-3 w-3" />
-            <span className="hidden sm:inline">Summarize</span>
+            <span className="hidden sm:inline">Summary</span>
           </>
         )}
-      </Button>
+      </button>
 
       <span className="h-4 w-px shrink-0 bg-border-subtle" aria-hidden />
 

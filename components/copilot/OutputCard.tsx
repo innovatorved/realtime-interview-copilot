@@ -6,6 +6,7 @@ import {
   Copy,
   CornerDownRight,
   Download,
+  FileText,
 } from "lucide-react";
 import { memo, useCallback, useState } from "react";
 import {
@@ -23,6 +24,7 @@ interface OutputCardProps {
   completion: string;
   onSave: () => Promise<boolean> | boolean | void;
   focusedQuestion?: string;
+  isSummary?: boolean;
   turnsCount?: number;
   activeTurnIndex?: number;
   canGoPrevTurn?: boolean;
@@ -35,6 +37,7 @@ export const OutputCard = memo(function OutputCard({
   completion,
   onSave,
   focusedQuestion,
+  isSummary = false,
   turnsCount = 0,
   activeTurnIndex = 0,
   canGoPrevTurn = false,
@@ -74,11 +77,18 @@ export const OutputCard = memo(function OutputCard({
     >
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border-default px-4">
         <div className="flex min-w-0 items-center gap-2.5">
-          <span
-            className={`shrink-0 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-text-tertiary ${overlayTextShadow}`}
-          >
-            Output
-          </span>
+          {isSummary ? (
+            <span className="inline-flex shrink-0 items-center gap-1 rounded border border-info/30 bg-info/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-info">
+              <FileText className="h-3 w-3" aria-hidden />
+              Call summary
+            </span>
+          ) : (
+            <span
+              className={`shrink-0 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-text-tertiary ${overlayTextShadow}`}
+            >
+              Answer
+            </span>
+          )}
 
           {turnsCount > 0 && onPrevTurn && onNextTurn && (
             <TurnStepper
@@ -166,9 +176,13 @@ export const OutputCard = memo(function OutputCard({
               Ready when you are
             </p>
             <p className="mt-1 inline-flex flex-wrap items-center gap-1.5 text-xs text-text-tertiary">
-              Capture live audio first, then press
+              Capture live audio, then press
               <Kbd keys="↵" size="sm" />
-              or click Generate
+              or click any transcript line to answer — or turn on{" "}
+              <span className="font-medium text-text-secondary">
+                Auto-Answer
+              </span>{" "}
+              for hands-free replies.
             </p>
           </div>
         ) : (

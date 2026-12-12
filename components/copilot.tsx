@@ -48,8 +48,6 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     hasRestoredTranscript,
   } = useTranscription();
   const {
-    flag,
-    setFlag,
     autoAnswer,
     setAutoAnswer,
     autoAnswerStatus,
@@ -85,23 +83,25 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     completion,
     setCompletion,
     isLoading,
+    activeFlag,
     error,
     setError,
+    generate,
     submit,
     submitQuestion,
     stop,
     regenerate,
     canRegenerate,
   } = useCopilotSubmit({
-    flag,
+    flag: FLAGS.COPILOT,
     bg: effectiveBg,
     getTranscribedText,
   });
 
   useAutoAnswer({
     enabled: isActive && !compactMode,
-    isBusy: isLoading || flag !== FLAGS.COPILOT,
-    onTrigger: (question) => void submitQuestion(question),
+    isBusy: isLoading,
+    onTrigger: (question) => void submitQuestion(question, FLAGS.COPILOT),
   });
 
   const handleAnswerLine = useCallback(
@@ -109,55 +109,40 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
       const trimmed = lineText.trim();
       if (!trimmed || isLoading) return;
       setFocusedQuestion(trimmed);
-      void submitQuestion(trimmed);
+      void submitQuestion(trimmed, FLAGS.COPILOT);
     },
     [isLoading, setFocusedQuestion, submitQuestion],
   );
 
-  const handleFlag = useCallback(
-    (checked: boolean) => {
-      if (!checked) {
-        setFlag(FLAGS.SUMMARIZER);
-        trackAnalyticsEvent("mode_switched", {
-          mode: "summarizer",
-          previous_mode: "copilot",
-        });
-      } else {
-        setFlag(FLAGS.COPILOT);
-        trackAnalyticsEvent("mode_switched", {
-          mode: "copilot",
-          previous_mode: "summarizer",
-        });
-      }
-    },
-    [setFlag],
-  );
+  const handleSummarize = useCallback(() => {
+    if (isLoading && activeFlag === FLAGS.SUMMARIZER) {
+      stop();
+      return;
+    }
+    if (isLoading) return;
+    void generate(FLAGS.SUMMARIZER);
+  }, [activeFlag, generate, isLoading, stop]);
 
   const formRef = useRef<HTMLFormElement>(null);
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (isEditableTarget(event.target, { includeButtons: true })) return;
 
-      switch (event.key.toLowerCase()) {
-        case "enter":
+      if (event.key === "Enter") {
+        if ((event.metaKey || event.ctrlKey) && event.shiftKey) {
           event.preventDefault();
-          formRef.current?.dispatchEvent(
-            new Event("submit", { cancelable: true, bubbles: true }),
-          );
-          break;
-        case "s":
-          event.preventDefault();
-          setFlag(FLAGS.SUMMARIZER);
-          break;
-        case "c":
-          event.preventDefault();
-          setFlag(FLAGS.COPILOT);
-          break;
+          handleSummarize();
+          return;
+        }
+        if (event.altKey || event.shiftKey) return;
+        event.preventDefault();
+        formRef.current?.dispatchEvent(
+          new Event("submit", { cancelable: true, bubbles: true }),
+        );
       }
     },
-    [setFlag],
+    [handleSummarize],
   );
 
   useEffect(() => {
@@ -167,13 +152,17 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
   }, [handleKeyDown, isActive]);
 
   const handleSave = async (): Promise<boolean> => {
+    const activeTurn =
+      activeTurnIndex >= 0 ? turns[activeTurnIndex] : undefined;
+    const resolvedMode =
+      activeTurn?.kind === "summarizer" ? "summarizer" : "copilot";
     const ok = await addInSavedData({
       data: completion,
-      tag: flag === FLAGS.COPILOT ? "Copilot" : "Summarizer",
+      tag: resolvedMode === "copilot" ? "Copilot" : "Summarizer",
     });
     if (ok !== false) {
       trackAnalyticsEvent("completion_saved", {
-        mode: flag === FLAGS.COPILOT ? "copilot" : "summarizer",
+        mode: resolvedMode,
         completion_length: completion.length,
       });
       return true;
@@ -188,16 +177,21 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     setError(null);
     clearTurns();
     resetAskChat();
-    setFlag(FLAGS.COPILOT);
   }, [
     clearTranscription,
     clearTurns,
     resetAskChat,
     setCompletion,
     setError,
-    setFlag,
     stop,
   ]);
+
+  const isSummarizing = isLoading && activeFlag === FLAGS.SUMMARIZER;
+  const isCopilotGenerating = isLoading && !isSummarizing;
+  const activeTurn =
+    activeTurnIndex >= 0 ? turns[activeTurnIndex] : undefined;
+  const isSummaryOutput =
+    isSummarizing || (activeTurn?.kind === "summarizer" && Boolean(completion));
 
   const hasSessionData =
     transcriptionSegments.length > 0 ||
@@ -243,9 +237,8 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
         isSaving={isSaving}
         isLoading={contextLoading}
         formRef={formRef}
-        flag={flag}
+        activeFlag={activeFlag}
         isLoadingGenerate={isLoading}
-        onFlagChange={handleFlag}
         autoAnswer={autoAnswer}
         autoAnswerStatus={autoAnswerStatus}
         onToggleAutoAnswer={() => setAutoAnswer(!autoAnswer)}
@@ -253,6 +246,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
         onStop={stop}
         onNewSession={handleNewSession}
         hasSessionData={hasSessionData}
+        hasTranscript={transcriptionSegments.length > 0}
       />
 
       <div className="mt-3 flex min-h-0 flex-1 flex-col gap-0 overflow-hidden rounded-lg border border-border-default bg-transparent md:flex-row">
@@ -268,6 +262,9 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
             hasRestoredTranscript={hasRestoredTranscript}
             focusedQuestion={focusedQuestion}
             onAnswerLine={handleAnswerLine}
+            onSummarize={handleSummarize}
+            isSummarizing={isSummarizing}
+            summarizeDisabled={isCopilotGenerating}
           />
         </div>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -275,6 +272,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
             completion={completion}
             onSave={handleSave}
             focusedQuestion={focusedQuestion}
+            isSummary={isSummaryOutput}
             turnsCount={turns.length}
             activeTurnIndex={activeTurnIndex}
             canGoPrevTurn={canGoPrevTurn}

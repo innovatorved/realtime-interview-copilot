@@ -42,7 +42,8 @@ See the [Provider Setup Guide](./docs/providers.md) for OpenAI-compatible exampl
 
 ## Key Features
 
-- **Hands-Free Auto-Answer** — Toggle Auto in Copilot or Compact mode to detect when the interviewer finishes speaking and answer the latest question automatically, or click Answer this on any transcript line.
+- **Hands-Free Auto-Answer** — Toggle **Auto-Answer** (`OFF` / `ON`) in Full or Compact mode to detect when the speaker pauses and answer the latest question automatically, or click **Answer** / any transcript line to reply on demand.
+- **One-Shot Call Summary** — Click **Summarize** in the Live Transcript header (or **Summary** in Compact mode, or press `⌘⇧Enter` / `Ctrl+Shift+Enter`) anytime to turn the full call into structured notes without leaving Answer mode.
 - **Smart Conversation Memory** — Keeps your resume/notes pinned, summarizes older history automatically, lets you browse past answers with Prev / Next, and focuses on the latest unanswered question.
 - **System Audio & Push-to-Talk** — Captures system audio directly (no virtual audio driver needed on macOS) plus Spacebar dictation in Ask AI.
 - **Compact Overlay** — Picture-in-picture floating bar with click-through empty space, transparency controls, and screen-share hiding.
@@ -52,8 +53,8 @@ See the [Provider Setup Guide](./docs/providers.md) for OpenAI-compatible exampl
 | Action | macOS | Windows |
 | --- | --- | --- |
 | Switch tabs | ⌥C · ⌥A · ⌥N · ⌥S | Alt+C · A · N · S |
-| Generate answer | ⌘Enter | Ctrl+Enter |
-| Summarize | ⌘⇧Enter | Ctrl+Shift+Enter |
+| Answer latest question | Enter · ⌘Enter | Enter · Ctrl+Enter |
+| Summarize transcript | ⌘⇧Enter | Ctrl+Shift+Enter |
 | Attach screenshot | ⌘⇧1 (global) | Ctrl+Shift+1 (global) |
 | Toggle Stealth Mode | ⌘⇧E (global) | Ctrl+Shift+E (global) |
 | Push-to-talk mic | Space (hold) | Space (hold) |

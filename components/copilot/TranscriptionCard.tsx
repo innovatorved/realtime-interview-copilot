@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Copy, FileDown, Mic } from "lucide-react";
+import { Check, Copy, FileDown, FileText, Mic, Square } from "lucide-react";
 import { type RefObject, useState } from "react";
 import {
   overlayPanel,
@@ -27,6 +27,9 @@ interface TranscriptionCardProps {
   hasRestoredTranscript?: boolean;
   focusedQuestion?: string;
   onAnswerLine?: (text: string) => void;
+  onSummarize?: () => void;
+  isSummarizing?: boolean;
+  summarizeDisabled?: boolean;
 }
 
 export function TranscriptionCard({
@@ -40,6 +43,9 @@ export function TranscriptionCard({
   hasRestoredTranscript = false,
   focusedQuestion,
   onAnswerLine,
+  onSummarize,
+  isSummarizing = false,
+  summarizeDisabled = false,
 }: TranscriptionCardProps) {
   const [copied, setCopied] = useState(false);
 
@@ -67,7 +73,45 @@ export function TranscriptionCard({
           />
           Live transcript
         </span>
-        <div className="flex items-center gap-0.5">
+        <div className="flex items-center gap-1">
+          {onSummarize && (
+            <>
+              <button
+                type="button"
+                onClick={onSummarize}
+                disabled={
+                  (!isSummarizing && segments.length === 0) || summarizeDisabled
+                }
+                title={
+                  isSummarizing
+                    ? "Stop summarizing"
+                    : segments.length > 0
+                      ? "Summarize this entire transcript into structured notes (⌘⇧Enter)"
+                      : "Capture live audio first to summarize"
+                }
+                aria-label={
+                  isSummarizing ? "Stop summarizing" : "Summarize transcript"
+                }
+                className={cn(
+                  "inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors disabled:pointer-events-none disabled:opacity-40 cursor-pointer",
+                  isSummarizing
+                    ? "border border-info/30 bg-info/15 text-info hover:bg-info/20"
+                    : "text-text-secondary hover:bg-surface-overlay hover:text-text-primary",
+                )}
+              >
+                {isSummarizing ? (
+                  <Square className="h-2.5 w-2.5" />
+                ) : (
+                  <FileText className="h-3 w-3" />
+                )}
+                <span>{isSummarizing ? "Stop" : "Summarize"}</span>
+              </button>
+              <span
+                className="mx-0.5 h-3.5 w-px shrink-0 bg-border-subtle"
+                aria-hidden
+              />
+            </>
+          )}
           <button
             type="button"
             className="rounded px-2 py-1 text-[11px] font-medium text-text-tertiary transition-colors hover:bg-surface-overlay hover:text-text-secondary disabled:pointer-events-none disabled:opacity-40 cursor-pointer"

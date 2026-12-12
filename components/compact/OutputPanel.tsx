@@ -10,7 +10,7 @@
  *    - a "generating…" indicator with the appropriate copy
  */
 
-import { CornerDownRight, X } from "lucide-react";
+import { CornerDownRight, FileText, X } from "lucide-react";
 import {
   compactTextSurface,
   overlayErrorBlock,
@@ -33,6 +33,7 @@ interface OutputPanelProps {
   error: string | null;
   activeFlag: FLAGS | null;
   focusedQuestion?: string;
+  isSummary?: boolean;
   turnsCount?: number;
   activeTurnIndex?: number;
   canGoPrevTurn?: boolean;
@@ -81,6 +82,7 @@ export function OutputPanel({
   error,
   activeFlag,
   focusedQuestion,
+  isSummary = false,
   turnsCount = 0,
   activeTurnIndex = 0,
   canGoPrevTurn = false,
@@ -127,19 +129,29 @@ export function OutputPanel({
           data-clickable
           className={`rounded-lg px-2.5 py-1.5 text-xs leading-relaxed text-text-primary ${compactTextSurface} ${overlayTextShadow}`}
         >
-          {(focusedQuestion?.trim() || turnsCount > 0) && (
+          {(isSummary || focusedQuestion?.trim() || turnsCount > 0) && (
             <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-border-subtle/50 pb-1 text-[10px] text-text-secondary">
               <div className="flex min-w-0 items-center gap-1.5">
-                {focusedQuestion?.trim() && (
-                  <>
-                    <CornerDownRight
-                      className="h-2.5 w-2.5 shrink-0 text-accent-text"
-                      aria-hidden
-                    />
-                    <span className="min-w-0 truncate" title={focusedQuestion}>
-                      {focusedQuestion}
-                    </span>
-                  </>
+                {isSummary ? (
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded border border-info/30 bg-info/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] text-info">
+                    <FileText className="h-2.5 w-2.5" aria-hidden />
+                    Call summary
+                  </span>
+                ) : (
+                  focusedQuestion?.trim() && (
+                    <>
+                      <CornerDownRight
+                        className="h-2.5 w-2.5 shrink-0 text-accent-text"
+                        aria-hidden
+                      />
+                      <span
+                        className="min-w-0 truncate"
+                        title={focusedQuestion}
+                      >
+                        {focusedQuestion}
+                      </span>
+                    </>
+                  )
                 )}
               </div>
               {turnsCount > 0 && onPrevTurn && onNextTurn && (

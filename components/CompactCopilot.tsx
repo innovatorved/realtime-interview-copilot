@@ -477,6 +477,11 @@ export function CompactCopilot({
           error={error}
           activeFlag={activeFlag}
           focusedQuestion={focusedQuestion}
+          isSummary={
+            (isLoading && activeFlag === FLAGS.SUMMARIZER) ||
+            (activeTurnIndex >= 0 &&
+              turns[activeTurnIndex]?.kind === "summarizer")
+          }
           turnsCount={turns.length}
           activeTurnIndex={activeTurnIndex}
           canGoPrevTurn={canGoPrevTurn}

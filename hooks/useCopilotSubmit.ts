@@ -402,12 +402,12 @@ export function useCopilotSubmit({
   );
 
   const submitQuestion = useCallback(
-    async (questionText: string, runFlag: FLAGS = flag) => {
+    async (questionText: string, runFlag: FLAGS = FLAGS.COPILOT) => {
       const trimmed = questionText.trim();
       if (!trimmed) return;
       await runCompletion(runFlag, bg, trimmed, trimmed);
     },
-    [bg, flag, runCompletion],
+    [bg, runCompletion],
   );
 
   const regenerate = useCallback(async () => {
