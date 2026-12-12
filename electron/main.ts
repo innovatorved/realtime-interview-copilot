@@ -25,6 +25,7 @@ import {
   applyOverlayPinBehavior,
   attachWindowFocusNotifier,
   registerWindowIpc,
+  revealWindowInactive,
 } from "./ipc/window";
 import {
   installCsp,
@@ -186,6 +187,9 @@ async function createWindow() {
       showFallbackTimer = null;
       if (!win.isDestroyed() && !win.isVisible()) {
         win.show();
+        if (savedAlwaysOnTop !== false) {
+          win.setAlwaysOnTop(true, "screen-saver", 1);
+        }
       }
     },
     3000,
@@ -339,6 +343,8 @@ if (installSingleInstanceAndDeepLinks(getMainWindow)) {
         createWindow().catch((error) => {
           console.error("Failed to recreate Electron window:", error);
         });
+      } else if (mainWindow && !mainWindow.isDestroyed()) {
+        revealWindowInactive(mainWindow);
       }
     });
   }).catch((error) => {

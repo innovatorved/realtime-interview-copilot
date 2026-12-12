@@ -284,7 +284,7 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
   ipcMain.handle("window-focus", () => {
     const w = getWindow();
     if (!w || w.isDestroyed() || stealthActive || clickThroughActive) return;
-    if (!w.isVisible()) w.show();
+    revealWindowInactive(w);
     w.focus();
   });
 

@@ -154,11 +154,8 @@ export function triggerCaptureAndAsk(getWindow: WindowAccessor): void {
         pendingCaptureTimer = null;
       }, SHORTCUT_CAPTURE_TTL_MS + 100);
 
-      if (isStealthActive() || isClickThroughActive()) {
-        revealWindowInactive(w);
-      } else {
-        if (w.isMinimized()) w.restore();
-        if (!w.isVisible()) w.show();
+      revealWindowInactive(w);
+      if (!isStealthActive() && !isClickThroughActive()) {
         w.focus();
       }
       w.webContents.send("screen:capture-and-ask");
