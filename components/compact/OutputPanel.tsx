@@ -95,6 +95,7 @@ export function OutputPanel({
   return (
     <div
       data-clickable
+      data-copilot-scroll
       className="custom-scrollbar scroll-fade-y min-h-[96px] flex-1 overflow-y-auto border-t border-border-subtle/40 px-3 py-2"
     >
       {outputMode === "chat" ? (

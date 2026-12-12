@@ -11,6 +11,8 @@ import type {
   ByokWsEvent,
   ByokWsOpenArgs,
   ByokWsSendArgs,
+  GlobalShortcutAction,
+  GlobalShortcutsStatus,
   ScreenAccessStatus,
   ScreenCaptureResult,
   UpdaterStatusPayload,
@@ -37,8 +39,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
     options?: { forward?: boolean },
   ) => ipcRenderer.invoke("window-set-ignore-mouse-events", ignore, options),
   windowFocus: () => ipcRenderer.invoke("window-focus"),
+  windowIsStealth: (): Promise<boolean> =>
+    ipcRenderer.invoke("window-is-stealth"),
   windowSetFocusable: (focusable: boolean) =>
     ipcRenderer.invoke("window-set-focusable", focusable),
+  windowIsClickThrough: (): Promise<boolean> =>
+    ipcRenderer.invoke("window-is-click-through"),
+  windowSetClickThrough: (enabled: boolean): Promise<boolean> =>
+    ipcRenderer.invoke("window-set-click-through", enabled),
   windowGetPosition: (): Promise<[number, number]> =>
     ipcRenderer.invoke("window-get-position"),
   windowSetPosition: (x: number, y: number): Promise<void> =>
@@ -50,6 +58,15 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ) => callback(stealth);
     ipcRenderer.on("window:stealth-changed", handler);
     return () => ipcRenderer.removeListener("window:stealth-changed", handler);
+  },
+  onWindowClickThroughChanged: (callback: (clickThrough: boolean) => void) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      clickThrough: boolean,
+    ) => callback(clickThrough);
+    ipcRenderer.on("window:click-through-changed", handler);
+    return () =>
+      ipcRenderer.removeListener("window:click-through-changed", handler);
   },
   onWindowFocus: (callback: () => void) => {
     const handler = () => callback();
@@ -100,6 +117,31 @@ contextBridge.exposeInMainWorld("electronAPI", {
       ipcRenderer.on("screen:capture-and-ask", handler);
       return () =>
         ipcRenderer.removeListener("screen:capture-and-ask", handler);
+    },
+  },
+  shortcuts: {
+    getStatus: (): Promise<GlobalShortcutsStatus> =>
+      ipcRenderer.invoke("shortcuts:get-status"),
+    setEnabled: (enabled: boolean): Promise<GlobalShortcutsStatus> =>
+      ipcRenderer.invoke("shortcuts:set-enabled", enabled),
+    reregister: (): Promise<GlobalShortcutsStatus> =>
+      ipcRenderer.invoke("shortcuts:reregister"),
+    onAction: (callback: (action: GlobalShortcutAction) => void) => {
+      const handler = (
+        _event: Electron.IpcRendererEvent,
+        action: GlobalShortcutAction,
+      ) => callback(action);
+      ipcRenderer.on("shortcuts:action", handler);
+      return () => ipcRenderer.removeListener("shortcuts:action", handler);
+    },
+    onStatusChanged: (callback: (status: GlobalShortcutsStatus) => void) => {
+      const handler = (
+        _event: Electron.IpcRendererEvent,
+        status: GlobalShortcutsStatus,
+      ) => callback(status);
+      ipcRenderer.on("shortcuts:status-changed", handler);
+      return () =>
+        ipcRenderer.removeListener("shortcuts:status-changed", handler);
     },
   },
   byok: {

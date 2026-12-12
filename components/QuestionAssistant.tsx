@@ -27,7 +27,9 @@ import { LevelMeter } from "@/components/ui/LevelMeter";
 import { useSharedAskChat } from "@/components/AskChatProvider";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
 import { useTab } from "@/components/TabContext";
+import type { GlobalShortcutAction } from "@/electron";
 import { useAskMic } from "@/hooks/useAskMic";
+import { GLOBAL_SHORTCUT_DOM_EVENT } from "@/hooks/useGlobalShortcuts";
 import { useMicPushToTalk } from "@/hooks/useMicPushToTalk";
 import { hasAttachedContext } from "@/lib/prompt-context";
 import { sessionDisplayName } from "@/lib/session-display";
@@ -189,6 +191,23 @@ export function QuestionAssistant({
     enableHotkey: isActive,
     disabled: isLoading,
   });
+
+  useEffect(() => {
+    if (compactMode) return;
+    const onGlobalAction = (event: Event) => {
+      const action = (event as CustomEvent<GlobalShortcutAction>).detail;
+      if (action !== "toggle-ask-mic") return;
+      if (askMic.isActive) {
+        askMic.stop();
+      } else if (!isLoading) {
+        onMicArm();
+        void askMic.start();
+      }
+    };
+    window.addEventListener(GLOBAL_SHORTCUT_DOM_EVENT, onGlobalAction);
+    return () =>
+      window.removeEventListener(GLOBAL_SHORTCUT_DOM_EVENT, onGlobalAction);
+  }, [askMic, compactMode, isLoading, onMicArm]);
 
   // Declared up here (above the keydown effect) so the effect's dep
   // array can reference these without hitting a temporal-dead-zone
@@ -566,6 +585,7 @@ export function QuestionAssistant({
       <div className="flex-1 min-h-0 relative">
         <div
           ref={scrollRef}
+          data-copilot-scroll
           onScroll={handleScroll}
           className="h-full overflow-y-auto custom-scrollbar"
         >

@@ -1,19 +1,108 @@
-import { BrowserWindow, globalShortcut, ipcMain, screen } from "electron";
+import { BrowserWindow, ipcMain, screen } from "electron";
 
 import { loadWindowState, writeStateValue } from "../windowState";
 
 const WINDOW_FOCUS_CHANNEL = "window:focus";
 const WINDOW_STEALTH_CHANNEL = "window:stealth-changed";
+const WINDOW_CLICK_THROUGH_CHANNEL = "window:click-through-changed";
 
 type WindowAccessor = () => BrowserWindow | null;
 
 let stealthActive = false;
+let clickThroughActive = false;
+
+export function isStealthActive(): boolean {
+  return stealthActive;
+}
+
+export function isClickThroughActive(): boolean {
+  return clickThroughActive;
+}
+
+/** Reveal the overlay if hidden without stealing keyboard focus from the
+ *  active browser or webpage. */
+export function revealWindowInactive(w: BrowserWindow): void {
+  if (w.isDestroyed()) return;
+  if (w.isMinimized()) {
+    w.restore();
+  }
+  if (!w.isVisible()) {
+    w.showInactive();
+    if (w.isAlwaysOnTop()) {
+      w.setAlwaysOnTop(true, "screen-saver", 1);
+    }
+  }
+}
+
+export function toggleWindowVisibility(w: BrowserWindow): boolean {
+  if (w.isDestroyed()) return false;
+  if (w.isVisible()) {
+    w.hide();
+    return false;
+  }
+  if (w.isMinimized()) {
+    w.restore();
+  }
+  w.showInactive();
+  if (w.isAlwaysOnTop()) {
+    w.setAlwaysOnTop(true, "screen-saver", 1);
+  }
+  return true;
+}
+
+/** Apply overlay pin behavior so a pinned window stays above fullscreen apps
+ *  (Chrome, Zoom, Safari, VS Code) and follows across macOS Spaces / Desktops.
+ *  When unpinned, it stays on its current Space and behaves like a normal window. */
+export function applyOverlayPinBehavior(
+  w: BrowserWindow,
+  alwaysOnTop: boolean,
+): void {
+  if (w.isDestroyed()) return;
+  const followSpaces = loadWindowState().visibleOnAllWorkspaces !== false;
+
+  if (process.platform === "darwin") {
+    const shouldFollow = alwaysOnTop && followSpaces;
+    const wasVisible = w.isVisible();
+    try {
+      w.setFullScreenable(false);
+    } catch {
+      /* best-effort */
+    }
+    if (alwaysOnTop) {
+      // "screen-saver" window level reliably floats above macOS fullscreen
+      // Spaces without dropping behind when clicking inside the fullscreen app.
+      w.setAlwaysOnTop(true, "screen-saver", 1);
+    } else {
+      w.setAlwaysOnTop(false);
+    }
+    try {
+      w.setVisibleOnAllWorkspaces(shouldFollow, {
+        visibleOnFullScreen: shouldFollow,
+      });
+    } catch {
+      /* not supported on this macOS version */
+    }
+    // Calling setVisibleOnAllWorkspaces on macOS may briefly toggle process
+    // type and hide the window; re-reveal without stealing focus if it was
+    // visible before the call.
+    if (wasVisible && !w.isDestroyed() && !w.isVisible()) {
+      w.showInactive();
+    }
+  } else if (alwaysOnTop) {
+    w.setAlwaysOnTop(true, "screen-saver", 1);
+  } else {
+    w.setAlwaysOnTop(false);
+  }
+}
 
 function applyStealthMode(w: BrowserWindow, stealth: boolean): boolean {
   stealthActive = stealth;
   try {
     w.setFocusable(!stealth);
-    if (!stealth) {
+    if (w.isAlwaysOnTop()) {
+      applyOverlayPinBehavior(w, true);
+    }
+    if (!stealth && !clickThroughActive && w.isVisible()) {
       w.focus();
     }
   } catch {
@@ -23,6 +112,36 @@ function applyStealthMode(w: BrowserWindow, stealth: boolean): boolean {
     w.webContents.send(WINDOW_STEALTH_CHANNEL, stealthActive);
   }
   return !stealthActive;
+}
+
+export function toggleStealthMode(w: BrowserWindow): boolean {
+  if (w.isDestroyed()) return false;
+  applyStealthMode(w, !stealthActive);
+  return stealthActive;
+}
+
+function applyClickThroughMode(w: BrowserWindow, enabled: boolean): boolean {
+  clickThroughActive = enabled;
+  try {
+    if (enabled) {
+      // Pass 100% of mouse events straight to the app/webpage behind — no
+      // forwarding, so hovering over toolbar buttons never re-captures clicks.
+      w.setIgnoreMouseEvents(true);
+    } else {
+      w.setIgnoreMouseEvents(false);
+    }
+  } catch {
+    clickThroughActive = false;
+  }
+  if (!w.isDestroyed()) {
+    w.webContents.send(WINDOW_CLICK_THROUGH_CHANNEL, clickThroughActive);
+  }
+  return clickThroughActive;
+}
+
+export function toggleClickThroughMode(w: BrowserWindow): boolean {
+  if (w.isDestroyed()) return false;
+  return applyClickThroughMode(w, !clickThroughActive);
 }
 
 /** Window control IPC. Channel names and payload shapes are intentionally
@@ -48,6 +167,14 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
   ipcMain.handle("window-close", () => {
     const w = getWindow();
     if (!w || w.isDestroyed()) return;
+    if (clickThroughActive) {
+      clickThroughActive = false;
+      try {
+        w.setIgnoreMouseEvents(false);
+      } catch {
+        /* ignore */
+      }
+    }
     if (stealthActive) {
       stealthActive = false;
       try {
@@ -62,8 +189,10 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
   ipcMain.handle("window-always-on-top", (_, flag: boolean) => {
     const next = Boolean(flag);
     const w = getWindow();
-    if (w && !w.isDestroyed()) w.setAlwaysOnTop(next);
     writeStateValue("alwaysOnTop", next);
+    if (w && !w.isDestroyed()) {
+      applyOverlayPinBehavior(w, next);
+    }
     return next;
   });
 
@@ -111,7 +240,7 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
     "window-set-ignore-mouse-events",
     (_, ignore: boolean, options?: { forward?: boolean }) => {
       const w = getWindow();
-      if (!w || w.isDestroyed()) return;
+      if (!w || w.isDestroyed() || clickThroughActive) return;
       const safeOptions =
         options && typeof options === "object" && "forward" in options
           ? { forward: Boolean(options.forward) }
@@ -130,7 +259,7 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
   });
 
   ipcMain.handle("window-is-visible-on-all-workspaces", () => {
-    return loadWindowState().visibleOnAllWorkspaces === true;
+    return loadWindowState().visibleOnAllWorkspaces !== false;
   });
 
   ipcMain.handle(
@@ -138,15 +267,11 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
     (_, flag: boolean) => {
       if (process.platform !== "darwin") return false;
       const next = Boolean(flag);
+      writeStateValue("visibleOnAllWorkspaces", next);
       const w = getWindow();
       if (w && !w.isDestroyed()) {
-        try {
-          w.setVisibleOnAllWorkspaces(next, { visibleOnFullScreen: next });
-        } catch {
-          /* not supported on this macOS version */
-        }
+        applyOverlayPinBehavior(w, w.isAlwaysOnTop());
       }
-      writeStateValue("visibleOnAllWorkspaces", next);
       return next;
     },
   );
@@ -158,15 +283,25 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
 
   ipcMain.handle("window-focus", () => {
     const w = getWindow();
-    if (!w || w.isDestroyed() || stealthActive) return;
+    if (!w || w.isDestroyed() || stealthActive || clickThroughActive) return;
     if (!w.isVisible()) w.show();
     w.focus();
   });
+
+  ipcMain.handle("window-is-stealth", () => stealthActive);
 
   ipcMain.handle("window-set-focusable", (_, focusable: boolean) => {
     const w = getWindow();
     if (!w || w.isDestroyed()) return true;
     return applyStealthMode(w, !focusable);
+  });
+
+  ipcMain.handle("window-is-click-through", () => clickThroughActive);
+
+  ipcMain.handle("window-set-click-through", (_, enabled: boolean) => {
+    const w = getWindow();
+    if (!w || w.isDestroyed()) return false;
+    return applyClickThroughMode(w, Boolean(enabled));
   });
 
   ipcMain.handle("window-get-position", () => {
@@ -183,28 +318,10 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
   });
 }
 
-/** Register global shortcut (Cmd/Ctrl+Shift+E) so users can always toggle
- *  Stealth Mode on/off even when the window is non-focusable. */
-export function registerStealthShortcut(getWindow: WindowAccessor): void {
-  try {
-    const ok = globalShortcut.register("CommandOrControl+Shift+E", () => {
-      const w = getWindow();
-      if (!w || w.isDestroyed()) return;
-      applyStealthMode(w, !stealthActive);
-    });
-    if (!ok) {
-      console.warn(
-        "[window] Could not register CommandOrControl+Shift+E (already in use).",
-      );
-    }
-  } catch (err) {
-    console.warn("[window] Failed to register stealth shortcut:", err);
-  }
-}
-
 /** Notify renderer when the OS window gains focus (alt-tab back, etc.). */
 export function attachWindowFocusNotifier(window: BrowserWindow): void {
   stealthActive = false;
+  clickThroughActive = false;
   const notify = () => {
     if (!window.isDestroyed()) {
       window.webContents.send(WINDOW_FOCUS_CHANNEL);
@@ -213,5 +330,6 @@ export function attachWindowFocusNotifier(window: BrowserWindow): void {
   window.on("focus", notify);
   window.on("closed", () => {
     stealthActive = false;
+    clickThroughActive = false;
   });
 }

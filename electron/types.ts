@@ -156,3 +156,28 @@ export interface ByokWsEvent {
   code?: number;
   reason?: string;
 }
+
+export type GlobalShortcutAction =
+  | "generate-answer"
+  | "generate-summary"
+  | "capture-and-ask"
+  | "toggle-ask-mic"
+  | "toggle-transcription"
+  | "toggle-visibility"
+  | "toggle-click-through"
+  | "toggle-stealth"
+  | "scroll-up"
+  | "scroll-down";
+
+export interface GlobalShortcutEntry {
+  action: GlobalShortcutAction;
+  accelerator: string;
+  label: string;
+  description: string;
+  registered: boolean;
+}
+
+export interface GlobalShortcutsStatus {
+  enabled: boolean;
+  shortcuts: GlobalShortcutEntry[];
+}

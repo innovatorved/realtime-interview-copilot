@@ -1,7 +1,6 @@
 import {
   BrowserWindow,
   desktopCapturer,
-  globalShortcut,
   ipcMain,
   screen,
   shell,
@@ -9,6 +8,11 @@ import {
 } from "electron";
 
 import type { ScreenAccessStatus, ScreenCaptureResult } from "../types";
+import {
+  isClickThroughActive,
+  isStealthActive,
+  revealWindowInactive,
+} from "./window";
 
 type WindowAccessor = () => BrowserWindow | null;
 
@@ -126,46 +130,40 @@ export function registerScreenIpc(getWindow: WindowAccessor): void {
   });
 }
 
-/** Register the global hotkey that captures the screen BEFORE showing/focusing
- *  the window, then triggers Ask AI with the screenshot pre-attached. */
-export function registerCaptureAndAskShortcut(getWindow: WindowAccessor): void {
-  try {
-    const ok = globalShortcut.register("CommandOrControl+Shift+1", () => {
-      if (captureInFlight) return;
-      captureInFlight = true;
-      void (async () => {
-        try {
-          const w = getWindow();
-          if (!w || w.isDestroyed()) return;
+/** Capture the display BEFORE revealing the window, then trigger Ask AI with
+ *  the screenshot pre-attached. Respects Stealth & Click-Through modes so the
+ *  browser/webpage keeps focus when non-focusing overlay mode is active. */
+export function triggerCaptureAndAsk(getWindow: WindowAccessor): void {
+  if (captureInFlight) return;
+  captureInFlight = true;
+  void (async () => {
+    try {
+      const w = getWindow();
+      if (!w || w.isDestroyed()) return;
 
-          const captured = await captureWindowDisplay(w);
-          if (w.isDestroyed()) return;
+      const captured = await captureWindowDisplay(w);
+      if (w.isDestroyed()) return;
 
-          clearPendingShortcutCapture();
-          pendingShortcutCapture = {
-            result: captured,
-            capturedAt: Date.now(),
-          };
-          pendingCaptureTimer = setTimeout(() => {
-            pendingShortcutCapture = null;
-            pendingCaptureTimer = null;
-          }, SHORTCUT_CAPTURE_TTL_MS + 100);
+      clearPendingShortcutCapture();
+      pendingShortcutCapture = {
+        result: captured,
+        capturedAt: Date.now(),
+      };
+      pendingCaptureTimer = setTimeout(() => {
+        pendingShortcutCapture = null;
+        pendingCaptureTimer = null;
+      }, SHORTCUT_CAPTURE_TTL_MS + 100);
 
-          if (w.isMinimized()) w.restore();
-          if (!w.isVisible()) w.show();
-          w.focus();
-          w.webContents.send("screen:capture-and-ask");
-        } finally {
-          captureInFlight = false;
-        }
-      })();
-    });
-    if (!ok) {
-      console.warn(
-        "[screen] Could not register CommandOrControl+Shift+1 (already in use).",
-      );
+      if (isStealthActive() || isClickThroughActive()) {
+        revealWindowInactive(w);
+      } else {
+        if (w.isMinimized()) w.restore();
+        if (!w.isVisible()) w.show();
+        w.focus();
+      }
+      w.webContents.send("screen:capture-and-ask");
+    } finally {
+      captureInFlight = false;
     }
-  } catch (err) {
-    console.error("Failed to register global shortcut:", err);
-  }
+  })();
 }

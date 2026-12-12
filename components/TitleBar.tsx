@@ -3,6 +3,7 @@
 import {
   Eye,
   EyeOff,
+  Ghost,
   Maximize2,
   Minimize2,
   Minus,
@@ -34,6 +35,7 @@ export default function TitleBar() {
   const [isAlwaysOnTop, setIsAlwaysOnTop] = useState(true);
   const [isMaximized, setIsMaximized] = useState(false);
   const [isStealth, setIsStealth] = useState(false);
+  const [isClickThrough, setIsClickThrough] = useState(false);
   const [updateStateType, setUpdateStateType] = useState<string | null>(null);
   const [updateToast, setUpdateToast] = useState<string | null>(null);
   const { backdropOpacity, adjustBackdropOpacity, isElectron } =
@@ -47,6 +49,8 @@ export default function TitleBar() {
     if (typeof window !== "undefined" && window.electronAPI) {
       window.electronAPI.windowIsAlwaysOnTop().then(setIsAlwaysOnTop);
       window.electronAPI.windowIsMaximized().then(setIsMaximized);
+      window.electronAPI.windowIsStealth?.().then(setIsStealth);
+      window.electronAPI.windowIsClickThrough?.().then(setIsClickThrough);
 
       if (window.electronAPI.updaterGetStatus) {
         void window.electronAPI
@@ -56,6 +60,11 @@ export default function TitleBar() {
       const unsubs: Array<() => void> = [];
       if (window.electronAPI.onWindowStealthChanged) {
         unsubs.push(window.electronAPI.onWindowStealthChanged(setIsStealth));
+      }
+      if (window.electronAPI.onWindowClickThroughChanged) {
+        unsubs.push(
+          window.electronAPI.onWindowClickThroughChanged(setIsClickThrough),
+        );
       }
       if (window.electronAPI.onUpdaterStatus) {
         unsubs.push(
@@ -111,6 +120,13 @@ export default function TitleBar() {
     const nextStealth = !isStealth;
     setIsStealth(nextStealth);
     await window.electronAPI.windowSetFocusable(!nextStealth);
+  };
+
+  const handleToggleClickThrough = async () => {
+    if (!window.electronAPI?.windowSetClickThrough) return;
+    const next = !isClickThrough;
+    setIsClickThrough(next);
+    await window.electronAPI.windowSetClickThrough(next);
   };
 
   // On Windows, Electron's `-webkit-app-region: drag` stops working when
@@ -185,10 +201,10 @@ export default function TitleBar() {
   const isApprovedUser = isApprovedSessionUser(session?.user);
 
   const noDragStyle = { WebkitAppRegion: "no-drag" } as React.CSSProperties;
-  const stealthShortcutLabel =
-    typeof window !== "undefined" && window.electronAPI?.platform === "darwin"
-      ? "⌘⇧E"
-      : "Ctrl+Shift+E";
+  const isMac =
+    typeof window !== "undefined" && window.electronAPI?.platform === "darwin";
+  const stealthShortcutLabel = isMac ? "⌘⇧E" : "Ctrl+Shift+E";
+  const clickThroughShortcutLabel = isMac ? "⌘⇧K" : "Ctrl+Shift+K";
 
   return (
     <div
@@ -325,10 +341,33 @@ export default function TitleBar() {
             <Button
               size="icon"
               variant="ghost"
+              className={cn(
+                "h-5 w-5",
+                isClickThrough && "bg-accent-muted text-accent-text",
+              )}
+              onClick={() => void handleToggleClickThrough()}
+              title={
+                isClickThrough
+                  ? `Click-through ON (all clicks pass to webpage — press ${clickThroughShortcutLabel} to exit)`
+                  : `Enable full click-through / ghost mode (${clickThroughShortcutLabel})`
+              }
+              aria-label={
+                isClickThrough
+                  ? "Disable click-through mode"
+                  : "Enable click-through mode"
+              }
+            >
+              <Ghost className="h-3 w-3" />
+            </Button>
+            <Button
+              size="icon"
+              variant="ghost"
               className={cn("h-5 w-5", isAlwaysOnTop && "text-info")}
               onClick={handleToggleAlwaysOnTop}
               title={
-                isAlwaysOnTop ? "Disable always on top" : "Enable always on top"
+                isAlwaysOnTop
+                  ? "Pinned on top (follows across screens & fullscreen — click to unpin)"
+                  : "Pin on top (follows across screens & fullscreen)"
               }
             >
               {isAlwaysOnTop ? (

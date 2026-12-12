@@ -13,6 +13,9 @@ import type {
   ByokWsOpenArgs,
   ByokWsSendArgs,
   DeepgramKeys,
+  GlobalShortcutAction,
+  GlobalShortcutEntry,
+  GlobalShortcutsStatus,
   OpenAIKeys,
   OpenAISttKeys,
   ReasoningEffort,
@@ -26,6 +29,9 @@ export type {
   ByokRuntime,
   ByokStatus,
   DeepgramKeys,
+  GlobalShortcutAction,
+  GlobalShortcutEntry,
+  GlobalShortcutsStatus,
   OpenAIKeys,
   OpenAISttKeys,
   ReasoningEffort,
@@ -58,10 +64,16 @@ export interface ElectronAPI {
     options?: { forward?: boolean },
   ) => Promise<void>;
   windowFocus?: () => Promise<void>;
+  windowIsStealth?: () => Promise<boolean>;
   windowSetFocusable?: (focusable: boolean) => Promise<boolean>;
+  windowIsClickThrough?: () => Promise<boolean>;
+  windowSetClickThrough?: (enabled: boolean) => Promise<boolean>;
   windowGetPosition?: () => Promise<[number, number]>;
   windowSetPosition?: (x: number, y: number) => Promise<void>;
   onWindowStealthChanged?: (callback: (stealth: boolean) => void) => () => void;
+  onWindowClickThroughChanged?: (
+    callback: (clickThrough: boolean) => void,
+  ) => () => void;
   onWindowFocus?: (callback: () => void) => () => void;
   appRelaunch: () => Promise<void>;
   openExternal?: (url: string) => Promise<boolean>;
@@ -85,6 +97,15 @@ export interface ElectronAPI {
     triggerPrompt: () => Promise<ScreenAccessStatus>;
     capture: () => Promise<ScreenCaptureResult>;
     onCaptureAndAsk: (callback: () => void) => () => void;
+  };
+  shortcuts?: {
+    getStatus: () => Promise<GlobalShortcutsStatus>;
+    setEnabled: (enabled: boolean) => Promise<GlobalShortcutsStatus>;
+    reregister: () => Promise<GlobalShortcutsStatus>;
+    onAction: (callback: (action: GlobalShortcutAction) => void) => () => void;
+    onStatusChanged: (
+      callback: (status: GlobalShortcutsStatus) => void,
+    ) => () => void;
   };
   byok: {
     getStatus: () => Promise<ByokStatus>;

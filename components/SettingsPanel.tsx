@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   Cpu,
   Download,
+  Keyboard,
   Mic,
   ShieldCheck,
   Sparkles,
@@ -18,6 +19,7 @@ import type { SettingsSection } from "@/components/settings/constants";
 import { LlmSettingsSection } from "@/components/settings/LlmSettingsSection";
 import { PrivacySettingsSection } from "@/components/settings/PrivacySettingsSection";
 import { PromptsSettingsSection } from "@/components/settings/PromptsSettingsSection";
+import { ShortcutsSettingsSection } from "@/components/settings/ShortcutsSettingsSection";
 import { SttSettingsSection } from "@/components/settings/SttSettingsSection";
 import { UpdatesSettingsSection } from "@/components/settings/UpdatesSettingsSection";
 import type { UpdaterStatusPayload } from "@/electron";
@@ -99,6 +101,7 @@ export default function SettingsPanel({ onBack }: SettingsPanelProps = {}) {
       statusDot: sttConfigured ? "ready" : "missing",
     },
     { id: "prompts", label: "System Prompts", icon: Sparkles },
+    { id: "shortcuts", label: "Global Shortcuts", icon: Keyboard },
     { id: "privacy", label: "Privacy & Data", icon: ShieldCheck },
     {
       id: "updates",
@@ -251,6 +254,14 @@ export default function SettingsPanel({ onBack }: SettingsPanelProps = {}) {
 
           {activeSection === "prompts" && (
             <PromptsSettingsSection onError={setError} onInfo={setInfo} />
+          )}
+
+          {activeSection === "shortcuts" && (
+            <ShortcutsSettingsSection
+              isElectron={isElectron}
+              onError={setError}
+              onInfo={setInfo}
+            />
           )}
 
           {activeSection === "privacy" && (

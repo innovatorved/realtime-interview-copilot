@@ -146,10 +146,10 @@ export function CompactToolbar({
         }
         title={
           isLoading && activeFlag === FLAGS.COPILOT
-            ? "Stop generating"
+            ? `Stop generating (${formatShortcut(["Mod", "Shift", "G"])})`
             : transcribedText.trim()
-              ? `Answer the latest question (${formatShortcut(["Mod", "Enter"])})`
-              : "Start transcription first"
+              ? `Answer the latest question (${formatShortcut(["Mod", "Shift", "G"])} global · ${formatShortcut(["Mod", "Enter"])})`
+              : `Start transcription first (${formatShortcut(["Mod", "Shift", "L"])})`
         }
         className={cn(
           "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md border px-2.5 text-[11px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -181,10 +181,10 @@ export function CompactToolbar({
         }
         title={
           isLoading && activeFlag === FLAGS.SUMMARIZER
-            ? "Stop summarizing"
+            ? `Stop summarizing (${formatShortcut(["Mod", "Shift", "S"])})`
             : transcribedText.trim()
-              ? `Summarize full transcript into notes (${formatShortcut(["Mod", "Shift", "Enter"])})`
-              : "Start transcription first to summarize"
+              ? `Summarize full transcript into notes (${formatShortcut(["Mod", "Shift", "S"])} global · ${formatShortcut(["Mod", "Shift", "Enter"])})`
+              : `Start transcription first to summarize (${formatShortcut(["Mod", "Shift", "L"])})`
         }
         className={cn(
           "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -238,9 +238,9 @@ export function CompactToolbar({
         title={
           askMic.state === "recording"
             ? ptt.isTapLocked
-              ? `Tap to stop & send (or ${formatShortcut(["Space"])})`
+              ? `Tap to stop & send (${formatShortcut(["Mod", "Shift", "M"])} global or ${formatShortcut(["Space"])})`
               : "Release to send"
-            : `Tap to start · Hold to push-to-talk (${formatShortcut(["Space"])})`
+            : `Tap to start · Hold to push-to-talk (${formatShortcut(["Mod", "Shift", "M"])} global · ${formatShortcut(["Space"])})`
         }
         className={cn(
           "relative flex h-7 shrink-0 items-center gap-1 rounded-md px-2 transition-all select-none touch-none cursor-pointer",

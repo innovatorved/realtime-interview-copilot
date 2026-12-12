@@ -11,8 +11,10 @@ import { useInterviewContext } from "@/components/InterviewContextProvider";
 import { AlertBanner } from "@/components/shell/AlertBanner";
 import { useTab } from "@/components/TabContext";
 import { useTranscription } from "@/components/TranscriptionContext";
+import type { GlobalShortcutAction } from "@/electron";
 import { useClientReady } from "@/hooks/useClientReady";
 import { useAutoAnswer, useCopilotSubmit } from "@/hooks/useCopilotSubmit";
+import { GLOBAL_SHORTCUT_DOM_EVENT } from "@/hooks/useGlobalShortcuts";
 import { useStickToBottom } from "@/hooks/useStickToBottom";
 import { isEditableTarget } from "@/lib/browser-utils";
 import { buildContextBlock } from "@/lib/prompt-context";
@@ -150,6 +152,35 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [handleKeyDown, isActive]);
+
+  useEffect(() => {
+    if (compactMode) return;
+    const onGlobalAction = (event: Event) => {
+      const action = (event as CustomEvent<GlobalShortcutAction>).detail;
+      if (action === "generate-answer") {
+        if (isLoading && activeFlag !== FLAGS.SUMMARIZER) {
+          stop();
+        } else if (!isLoading && getTranscribedText().trim()) {
+          void generate(FLAGS.COPILOT);
+        }
+        return;
+      }
+      if (action === "generate-summary") {
+        handleSummarize();
+      }
+    };
+    window.addEventListener(GLOBAL_SHORTCUT_DOM_EVENT, onGlobalAction);
+    return () =>
+      window.removeEventListener(GLOBAL_SHORTCUT_DOM_EVENT, onGlobalAction);
+  }, [
+    activeFlag,
+    compactMode,
+    generate,
+    getTranscribedText,
+    handleSummarize,
+    isLoading,
+    stop,
+  ]);
 
   const handleSave = async (): Promise<boolean> => {
     const activeTurn =

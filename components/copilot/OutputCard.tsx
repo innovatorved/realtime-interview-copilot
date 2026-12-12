@@ -167,7 +167,10 @@ export const OutputCard = memo(function OutputCard({
         </div>
       )}
 
-      <div className="custom-scrollbar scroll-fade-y min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5 sm:py-5">
+      <div
+        data-copilot-scroll
+        className="custom-scrollbar scroll-fade-y min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5 sm:py-5"
+      >
         {!completion ? (
           <div
             className={`flex h-full min-h-[80px] flex-col items-start justify-center px-1 ${overlayTextShadow}`}

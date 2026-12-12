@@ -19,6 +19,8 @@ import { useTab } from "@/components/TabContext";
 import { useTranscription } from "@/components/TranscriptionContext";
 import { useAskMic } from "@/hooks/useAskMic";
 import { useAutoAnswer, useCopilotSubmit } from "@/hooks/useCopilotSubmit";
+import { GLOBAL_SHORTCUT_DOM_EVENT } from "@/hooks/useGlobalShortcuts";
+import type { GlobalShortcutAction } from "@/electron";
 import {
   type CompactLayoutState,
   resolveCompactHeight,
@@ -332,6 +334,52 @@ export function CompactCopilot({
     handleGenerate,
     isLoading,
     toggleAskComposer,
+  ]);
+
+  // OS-level global shortcuts (Cmd/Ctrl+Shift+G/S/M) that fire even when a
+  // browser webpage has keyboard focus.
+  useEffect(() => {
+    if (!compactMode) return;
+    const onGlobalAction = (event: Event) => {
+      const action = (event as CustomEvent<GlobalShortcutAction>).detail;
+      if (action === "generate-answer") {
+        if (isLoading && activeFlag === FLAGS.COPILOT) {
+          abortGeneration();
+        } else if (!isLoading && getTranscribedText().trim()) {
+          handleGenerate(FLAGS.COPILOT);
+        }
+        return;
+      }
+      if (action === "generate-summary") {
+        if (isLoading && activeFlag === FLAGS.SUMMARIZER) {
+          abortGeneration();
+        } else if (!isLoading && getTranscribedText().trim()) {
+          handleGenerate(FLAGS.SUMMARIZER);
+        }
+        return;
+      }
+      if (action === "toggle-ask-mic") {
+        if (askMic.isActive) {
+          askMic.stop();
+        } else if (!isAnyStreaming) {
+          onMicArm();
+          void askMic.start();
+        }
+      }
+    };
+    window.addEventListener(GLOBAL_SHORTCUT_DOM_EVENT, onGlobalAction);
+    return () =>
+      window.removeEventListener(GLOBAL_SHORTCUT_DOM_EVENT, onGlobalAction);
+  }, [
+    abortGeneration,
+    activeFlag,
+    askMic,
+    compactMode,
+    getTranscribedText,
+    handleGenerate,
+    isAnyStreaming,
+    isLoading,
+    onMicArm,
   ]);
 
   const handleSave = useCallback(async (): Promise<boolean> => {

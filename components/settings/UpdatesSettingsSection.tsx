@@ -53,7 +53,7 @@ export function UpdatesSettingsSection({
     type: "idle",
   });
   const [copiedBrew, setCopiedBrew] = useState(false);
-  const [followSpaces, setFollowSpaces] = useState(false);
+  const [followSpaces, setFollowSpaces] = useState(true);
   const [savingSpaces, setSavingSpaces] = useState(false);
 
   const platform =
@@ -338,12 +338,12 @@ export function UpdatesSettingsSection({
         <div className="flex items-start justify-between gap-4 rounded-lg border border-border-default bg-surface-elevated p-4">
           <div className="space-y-1">
             <h3 className="text-xs font-semibold text-text-primary">
-              Follow across macOS Desktops (Spaces)
+              Follow across macOS Desktops &amp; Fullscreen Apps
             </h3>
             <p className="text-[11px] leading-relaxed text-text-secondary">
-              Off by default so the app stays on the Desktop where you opened
-              it. Enable this if you want the window to follow you onto every
-              Desktop and over fullscreen meeting apps.
+              Enabled by default whenever the overlay is pinned so it follows
+              you across Spaces and floats above fullscreen browsers and meeting
+              apps. Turn off to keep the overlay locked to one Desktop.
             </p>
           </div>
           <button

@@ -27,6 +27,7 @@ import { useTranscription } from "@/components/TranscriptionContext";
 import { Button } from "@/components/ui/button";
 import { useCaptureAndAsk } from "@/hooks/useCaptureAndAsk";
 import { useClickThrough } from "@/hooks/useClickThrough";
+import { useGlobalShortcuts } from "@/hooks/useGlobalShortcuts";
 import {
   COMPACT_HEIGHT_IDLE,
   useCompactWindowSize,
@@ -87,6 +88,12 @@ export default function MainPage() {
     compactMode,
     setActiveTab,
     onError: setCaptureError,
+  });
+  useGlobalShortcuts({
+    compactMode,
+    byokReady,
+    activeTab,
+    setActiveTab,
   });
   useCompactWindowSize(compactMode, compactHeight);
 

@@ -16,10 +16,14 @@ import {
 } from "./deepLink";
 import { openSafeExternalUrl, registerAppIpc } from "./ipc/app";
 import { initByokConfig, registerByokIpc } from "./ipc/byok";
-import { registerCaptureAndAskShortcut, registerScreenIpc } from "./ipc/screen";
+import { registerScreenIpc } from "./ipc/screen";
 import {
+  initGlobalShortcuts,
+  registerShortcutsIpc,
+} from "./ipc/shortcuts";
+import {
+  applyOverlayPinBehavior,
   attachWindowFocusNotifier,
-  registerStealthShortcut,
   registerWindowIpc,
 } from "./ipc/window";
 import {
@@ -122,6 +126,7 @@ async function createWindow() {
     y: restored?.y ?? 0,
     frame: false,
     resizable: true,
+    fullscreenable: false,
     transparent: true,
     alwaysOnTop: savedAlwaysOnTop !== false,
     backgroundColor: "#00000000",
@@ -153,19 +158,8 @@ async function createWindow() {
 
   if (process.platform === "darwin") {
     win.setWindowButtonVisibility(false);
-    // Only follow across macOS Spaces / fullscreen apps if the user explicitly
-    // opted in via Settings (off by default so switching Desktops doesn't pull
-    // the window onto every screen).
-    if (loadWindowState().visibleOnAllWorkspaces === true) {
-      try {
-        win.setVisibleOnAllWorkspaces(true, {
-          visibleOnFullScreen: true,
-        });
-      } catch {
-        // Not supported on this macOS version
-      }
-    }
   }
+  applyOverlayPinBehavior(win, savedAlwaysOnTop !== false);
 
   // Lock navigation to trusted origins and attach lifecycle listeners BEFORE
   // loading content so `ready-to-show` is never missed and initial navigation
@@ -209,6 +203,9 @@ async function createWindow() {
     // Whole-window opacity is not used for "see-through" (that is CSS backdrop only).
     win.setOpacity(1);
     win.show();
+    if (savedAlwaysOnTop !== false) {
+      win.setAlwaysOnTop(true, "screen-saver", 1);
+    }
   });
 
   win.webContents.on("did-finish-load", () => {
@@ -335,8 +332,7 @@ if (installSingleInstanceAndDeepLinks(getMainWindow)) {
 
     initAutoUpdater(getMainWindow);
 
-    registerCaptureAndAskShortcut(getMainWindow);
-    registerStealthShortcut(getMainWindow);
+    initGlobalShortcuts(getMainWindow);
 
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) {
@@ -358,6 +354,7 @@ if (installSingleInstanceAndDeepLinks(getMainWindow)) {
 
   registerWindowIpc(getMainWindow);
   registerScreenIpc(getMainWindow);
+  registerShortcutsIpc(getMainWindow);
   registerAppIpc();
   registerByokIpc();
 
