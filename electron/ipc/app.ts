@@ -7,15 +7,36 @@ import {
   installDownloadedUpdate,
 } from "../updater";
 
-const ALLOWED_EXTERNAL_HOSTS = new Set([
+const ALLOWED_HTTPS_HOSTS = new Set([
   "github.com",
   "sso.vedgupta.in",
   "realtime-worker-api-prod.vedgupta.in",
   "copilot.vedgupta.in",
   "admin.copilot.vedgupta.in",
-  "localhost",
-  "127.0.0.1",
 ]);
+
+const DEV_LOCAL_HOSTS = new Set(["localhost", "127.0.0.1"]);
+
+export async function openSafeExternalUrl(rawUrl: unknown): Promise<boolean> {
+  if (typeof rawUrl !== "string") return false;
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    const isAllowedHttps =
+      parsed.protocol === "https:" && ALLOWED_HTTPS_HOSTS.has(host);
+    const isAllowedDevLocal =
+      !app.isPackaged &&
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      DEV_LOCAL_HOSTS.has(host);
+    if (!isAllowedHttps && !isAllowedDevLocal) {
+      return false;
+    }
+    await shell.openExternal(parsed.toString());
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** App lifecycle IPC: relaunch + updater + safe external URL opener.
  *
@@ -27,22 +48,9 @@ export function registerAppIpc(): void {
     app.exit(0);
   });
 
-  ipcMain.handle("app:open-external", async (_event, rawUrl: unknown) => {
-    if (typeof rawUrl !== "string") return false;
-    try {
-      const parsed = new URL(rawUrl);
-      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-        return false;
-      }
-      if (!ALLOWED_EXTERNAL_HOSTS.has(parsed.hostname.toLowerCase())) {
-        return false;
-      }
-      await shell.openExternal(parsed.toString());
-      return true;
-    } catch {
-      return false;
-    }
-  });
+  ipcMain.handle("app:open-external", (_event, rawUrl: unknown) =>
+    openSafeExternalUrl(rawUrl),
+  );
 
   ipcMain.handle("updater:get-version", () => getAppVersion());
 

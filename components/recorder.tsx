@@ -60,14 +60,17 @@ export default function RecorderTranscriber({
             ? "Starting transcription…"
             : "Start transcription";
 
+    const canClickStop = isActive || isReconnecting;
+    const isStarting = isBusy && !isReconnecting;
+
     return (
       <Button
         type="button"
         size="sm"
         title={tooltip}
         aria-label={tooltip}
-        onClick={isActive ? stopSession : startSession}
-        disabled={isBusy || !isClientReady}
+        onClick={canClickStop ? stopSession : startSession}
+        disabled={isStarting || !isClientReady}
         className={cn(
           "h-7 gap-1.5 px-2.5 text-[11px] font-semibold rounded-md border transition-all",
           sessionState === "live"
@@ -107,22 +110,30 @@ export default function RecorderTranscriber({
         ? "Starting transcription…"
         : `Start listening (${sourceHint})`;
 
+  const canClickStop = isActive || isReconnecting;
+  const isStarting = isBusy && !isReconnecting;
+
   return (
     <Button
       type="button"
       size="sm"
       title={errorMessage ?? listenTitle}
       aria-label={listenTitle}
-      onClick={isActive ? stopSession : startSession}
-      disabled={isBusy || !isClientReady}
+      onClick={canClickStop ? stopSession : startSession}
+      disabled={isStarting || !isClientReady}
       className={cn(
         "h-8 px-3 text-xs font-semibold shrink-0 gap-1.5 rounded-md whitespace-nowrap border",
-        sessionState === "live"
+        sessionState === "live" || isReconnecting
           ? "bg-destructive-muted text-destructive border-destructive/30 hover:bg-destructive/20"
           : "bg-accent-muted text-accent-text border-accent/30 hover:bg-accent/20",
       )}
     >
-      {isBusy ? (
+      {isReconnecting ? (
+        <>
+          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+          Reconnecting (Stop)
+        </>
+      ) : isBusy ? (
         <>
           <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
           Starting…

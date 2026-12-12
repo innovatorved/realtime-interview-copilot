@@ -16,21 +16,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { authClient, setStoredSessionToken } from "@/lib/auth-client";
+import { openExternalUrl } from "@/lib/browser-utils";
 import { APP_DISPLAY_NAME, BACKEND_API_URL } from "@/lib/constant";
-import { authTokens as TOKEN } from "@/lib/design-tokens";
 import { RIC_CLIENT_HEADER } from "@/lib/ric-fetch";
 import { trackEvent } from "@/lib/session-tracking";
 
 interface AuthWizardProps {
   onSuccess?: () => void;
-}
-
-async function openUrlInSystemBrowser(url: string): Promise<void> {
-  if (typeof window !== "undefined" && window.electronAPI?.openExternal) {
-    const ok = await window.electronAPI.openExternal(url);
-    if (ok) return;
-  }
-  window.open(url, "_blank", "noopener,noreferrer");
 }
 
 export function AuthWizard({ onSuccess }: AuthWizardProps) {
@@ -203,14 +195,11 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
     acceptCurrentTerms();
     setAwaitingBrowser(true);
     const startUrl = `${BACKEND_API_URL}/api/sso/desktop/start`;
-    await openUrlInSystemBrowser(startUrl);
+    await openExternalUrl(startUrl);
   };
 
   return (
-    <div
-      className="min-h-screen w-full flex items-center justify-center px-4 py-10"
-      style={{ backgroundColor: TOKEN.pageBg }}
-    >
+    <div className="flex min-h-screen w-full items-center justify-center bg-surface-base/92 px-4 py-10">
       <TermsPrivacyModal
         isOpen={termsModalOpen}
         onClose={() => setTermsModalOpen(false)}
@@ -223,17 +212,13 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
         title={modalTitle}
       >
         <p
-          style={{
-            color:
-              modalTone === "error"
-                ? TOKEN.semanticError
-                : modalTone === "success"
-                  ? TOKEN.semanticSuccess
-                  : TOKEN.charcoal,
-            margin: 0,
-            fontSize: 13.5,
-            lineHeight: 1.55,
-          }}
+          className={`m-0 text-[13.5px] leading-[1.55] ${
+            modalTone === "error"
+              ? "text-destructive"
+              : modalTone === "success"
+                ? "text-accent-text"
+                : "text-text-primary"
+          }`}
         >
           {modalMessage}
         </p>
@@ -244,17 +229,7 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
         </div>
       </Modal>
 
-      <div
-        className="w-full max-w-[380px] rounded-xl p-6"
-        style={{
-          backgroundColor: TOKEN.cardBg,
-          backdropFilter: "blur(24px)",
-          WebkitBackdropFilter: "blur(24px)",
-          border: `1px solid ${TOKEN.cardBorder}`,
-          boxShadow:
-            "0 4px 12px rgba(0,0,0,0.35), 0 24px 48px -16px rgba(0,0,0,0.45)",
-        }}
-      >
+      <div className="w-full max-w-[380px] rounded-xl border border-border-default bg-surface-raised p-6 backdrop-blur-xl shadow-[0_4px_12px_rgba(0,0,0,0.35),0_24px_48px_-16px_rgba(0,0,0,0.45)]">
         <div className="mb-6">
           <div className="flex items-center justify-between mb-4">
             <LogoMark size="sm" />
@@ -372,9 +347,7 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
           Managed centrally via{" "}
           <button
             type="button"
-            onClick={() =>
-              void openUrlInSystemBrowser("https://sso.vedgupta.in")
-            }
+            onClick={() => void openExternalUrl("https://sso.vedgupta.in")}
             className="underline text-text-primary hover:opacity-85 cursor-pointer"
           >
             sso.vedgupta.in

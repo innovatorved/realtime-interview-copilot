@@ -21,6 +21,7 @@ export function useStickToBottom(
 ): StickToBottom {
   const ref = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
+  const ignoreScrollUntilRef = useRef(0);
   const [showLatest, setShowLatest] = useState(false);
 
   // The dep below exists to re-run this effect on every streaming update;
@@ -37,6 +38,9 @@ export function useStickToBottom(
     if (!el) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     const atBottom = distanceFromBottom < threshold;
+    if (!atBottom && Date.now() < ignoreScrollUntilRef.current) {
+      return;
+    }
     stickToBottomRef.current = atBottom;
     setShowLatest(!atBottom && el.scrollHeight > el.clientHeight + 80);
   }, [threshold]);
@@ -44,9 +48,10 @@ export function useStickToBottom(
   const scrollToLatest = useCallback(() => {
     const el = ref.current;
     if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    ignoreScrollUntilRef.current = Date.now() + 450;
     stickToBottomRef.current = true;
     setShowLatest(false);
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   }, []);
 
   return { ref, stickToBottomRef, showLatest, handleScroll, scrollToLatest };

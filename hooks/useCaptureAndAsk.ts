@@ -9,7 +9,7 @@
  *  `setTimeout(…, 0)` mount-buffer all mirror the original inline
  *  effect in `components/main.tsx`. */
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { isVisionScreenshotDataUrl } from "@/lib/vision-screenshot";
 import type { useTab } from "@/components/TabContext";
 
@@ -25,22 +25,30 @@ export function useCaptureAndAsk({
   setActiveTab,
   onError,
 }: UseCaptureAndAskArgs) {
+  const latestRef = useRef({ compactMode, setActiveTab, onError });
+  latestRef.current = { compactMode, setActiveTab, onError };
+
   useEffect(() => {
     if (typeof window === "undefined") return;
     const api = window.electronAPI;
     if (!api?.screen?.onCaptureAndAsk) return;
 
+    let cancelled = false;
     let attachTimer: number | null = null;
 
     const off = api.screen.onCaptureAndAsk(async () => {
       try {
         const result = await api.screen.capture();
+        if (cancelled) return;
+        const {
+          compactMode: isCompact,
+          setActiveTab: switchTab,
+          onError: reportError,
+        } = latestRef.current;
         if (!result.success) {
           console.error("Screen capture failed:", result.error);
-          const isWin =
-            typeof navigator !== "undefined" &&
-            /win/i.test(navigator.userAgent || navigator.platform || "");
-          onError?.(
+          const isWin = api.platform === "win32";
+          reportError?.(
             isWin
               ? "Screenshot capture failed. Please check display permissions and try again."
               : "Screenshot capture failed. Check Screen Recording permission in System Settings, then try again.",
@@ -48,18 +56,16 @@ export function useCaptureAndAsk({
           return;
         }
         if (!isVisionScreenshotDataUrl(result.dataUrl)) {
-          console.error(
-            "[CaptureAndAsk] Unexpected image payload (worker would reject)",
-          );
-          onError?.(
+          console.error("[CaptureAndAsk] Unexpected image payload");
+          reportError?.(
             "Screenshot could not be attached (invalid image data). Try again.",
           );
           return;
         }
         // In compact mode QuestionAssistant isn't mounted; CompactCopilot
         // listens for the same event. Only swap tabs in full UI.
-        if (!compactMode) {
-          setActiveTab("ask-ai");
+        if (!isCompact) {
+          switchTab("ask-ai");
         }
         // React may not have mounted Ask AI yet — sync dispatch can drop the event.
         const detail = result.dataUrl.trim();
@@ -68,6 +74,7 @@ export function useCaptureAndAsk({
         }
         attachTimer = window.setTimeout(() => {
           attachTimer = null;
+          if (cancelled) return;
           window.dispatchEvent(
             new CustomEvent<string>("ask-ai:attach-screenshot", {
               detail,
@@ -75,17 +82,21 @@ export function useCaptureAndAsk({
           );
         }, 0);
       } catch (err) {
+        if (cancelled) return;
         console.error("Failed to handle screen capture hotkey:", err);
-        onError?.("Screenshot capture failed. Please try again.");
+        latestRef.current.onError?.(
+          "Screenshot capture failed. Please try again.",
+        );
       }
     });
 
     return () => {
+      cancelled = true;
       off();
       if (attachTimer !== null) {
         window.clearTimeout(attachTimer);
         attachTimer = null;
       }
     };
-  }, [compactMode, setActiveTab, onError]);
+  }, []);
 }

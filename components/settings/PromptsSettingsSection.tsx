@@ -6,7 +6,7 @@ import { trackAnalyticsEvent } from "@/lib/analytics";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { DEFAULT_PROMPTS } from "@/lib/openai-stream";
+import { ASK_SYSTEM_PROMPT_PLACEHOLDER } from "@/lib/openai-stream";
 import {
   ASK_SYSTEM_PROMPT_KEY,
   COPILOT_SYSTEM_PROMPT_KEY,
@@ -74,10 +74,11 @@ export function PromptsSettingsSection({
           </div>
           <Textarea
             id="copilot-prompt"
+            name="copilotPrompt"
             value={copilotPrompt}
             onChange={(e) => setCopilotPrompt(e.target.value)}
-            placeholder={DEFAULT_PROMPTS.copilot}
-            className="min-h-[140px] font-mono text-xs"
+            placeholder="Leave empty to use the built-in first-person interview copilot prompt."
+            className="min-h-[130px] font-mono text-xs"
           />
         </div>
 
@@ -95,20 +96,16 @@ export function PromptsSettingsSection({
           </div>
           <Textarea
             id="ask-prompt"
+            name="askPrompt"
             value={askPrompt}
             onChange={(e) => setAskPrompt(e.target.value)}
-            placeholder={DEFAULT_PROMPTS.ask}
+            placeholder={ASK_SYSTEM_PROMPT_PLACEHOLDER}
             className="min-h-[110px] font-mono text-xs"
           />
         </div>
 
         <div className="border-t border-border-subtle pt-4">
-          <Button
-            type="button"
-            size="sm"
-            onClick={handleSave}
-            className="bg-primary text-on-primary hover:bg-primary-pressed"
-          >
+          <Button type="button" size="sm" onClick={handleSave}>
             <Save className="mr-1.5 h-3.5 w-3.5" />
             Save Prompts
           </Button>

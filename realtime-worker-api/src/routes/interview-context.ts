@@ -64,7 +64,10 @@ export async function handlePatchInterviewContext(
 
   const parsed = interviewContextPatchSchema.safeParse(body);
   if (!parsed.success) {
-    return jsonResponse({ error: parsed.error.message }, 400);
+    const msg = parsed.error.issues
+      .map((i) => (i.path.length > 0 ? `${i.path.join(".")}: ${i.message}` : i.message))
+      .join("; ");
+    return jsonResponse({ error: msg || "Invalid interview context payload" }, 400);
   }
 
   const db = getDb(env);

@@ -1,4 +1,3 @@
-import { Slot } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
 import * as React from "react";
 
@@ -11,8 +10,6 @@ const buttonVariants = cva(
       variant: {
         default:
           "bg-accent text-accent-foreground font-medium hover:bg-accent-hover",
-        primary:
-          "bg-accent text-accent-foreground font-medium hover:bg-accent-hover",
         secondary:
           "border border-border-subtle bg-surface-overlay text-text-primary hover:bg-surface-raised",
         destructive:
@@ -21,12 +18,10 @@ const buttonVariants = cva(
           "border border-border-default bg-transparent text-text-primary hover:bg-surface-overlay",
         ghost:
           "text-text-secondary hover:bg-surface-overlay hover:text-text-primary",
-        link: "text-accent-text underline-offset-4 hover:underline",
       },
       size: {
         default: "h-9 px-3.5 py-2",
         sm: "h-8 rounded-md px-2.5 text-xs",
-        lg: "h-10 rounded-md px-5",
         icon: "h-8 w-8",
       },
     },
@@ -39,21 +34,16 @@ const buttonVariants = cva(
 
 export interface ButtonProps
   extends React.ButtonHTMLAttributes<HTMLButtonElement>,
-    VariantProps<typeof buttonVariants> {
-  asChild?: boolean;
-}
+    VariantProps<typeof buttonVariants> {}
 
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, asChild = false, ...props }, ref) => {
-    const Comp = asChild ? Slot : "button";
-    return (
-      <Comp
-        className={cn(buttonVariants({ variant, size, className }))}
-        ref={ref}
-        {...props}
-      />
-    );
-  },
+  ({ className, variant, size, ...props }, ref) => (
+    <button
+      className={cn(buttonVariants({ variant, size, className }))}
+      ref={ref}
+      {...props}
+    />
+  ),
 );
 Button.displayName = "Button";
 

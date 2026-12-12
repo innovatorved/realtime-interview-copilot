@@ -2,8 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { classifyErrorCode, scrubSecrets } from "@/lib/api-errors";
-import type { ResolvedSttConfig } from "@/lib/byok-local";
-import { reportUsageTelemetry } from "@/lib/session-tracking";
+import {
+  getByok,
+  resolveSttConfig,
+  type ResolvedSttConfig,
+} from "@/lib/byok-local";
 import {
   closeDeepgramLive,
   connectDeepgramLiveFromByok,
@@ -16,25 +19,36 @@ import {
   type OpenAiAudioPcmHandle,
 } from "@/lib/transcription/openaiAudioPcm";
 import {
+  shouldUseOpenAiRealtimeStt,
   startOpenAiRealtimeStt,
   transcribeAudioBlob,
   type OpenAiRealtimeSttHandle,
 } from "@/lib/transcription/openaiRealtimeStt";
-import { fetchAskMicStt } from "./mic/keyFetch";
+import {
+  extractDeepgramTranscript,
+  reportSttUsageTelemetry,
+  stopMediaRecorderSafe,
+  stopMediaStreamSafe,
+} from "@/lib/transcription/sttHelpers";
 import { createLevelMeter, type LevelMeterHandle } from "./mic/levelMeter";
 import { tryStartMediaRecorder } from "./mic/mimePicker";
-import type { AskMicState } from "./mic/types";
 
-export type { AskMicState } from "./mic/types";
+type AskMicState =
+  | "idle"
+  | "fetching-key"
+  | "connecting"
+  | "recording"
+  | "stopping";
 
-interface DeepgramWord {
-  word: string;
-  punctuated_word?: string;
-}
-
-interface DeepgramAlternative {
-  transcript?: string;
-  words?: DeepgramWord[];
+async function fetchAskMicStt(): Promise<ResolvedSttConfig> {
+  const cfg = await getByok();
+  const resolved = resolveSttConfig(cfg);
+  if (!resolved) {
+    throw new Error(
+      "Configure your OpenAI, OpenAI-compatible, or Deepgram Speech-to-Text API key in Settings.",
+    );
+  }
+  return resolved;
 }
 
 interface UseAskMicOptions {
@@ -134,15 +148,10 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
         return;
       }
       telemetryReportedRef.current = true;
-      const stt = activeSttRef.current;
-      const durationMs = Math.max(0, Date.now() - recordingStartedAtRef.current);
-      reportUsageTelemetry({
+      reportSttUsageTelemetry({
         action: "ask_mic",
-        provider: stt.provider,
-        model: stt.model,
-        host: stt.host || null,
-        audioSeconds: Math.max(0, Math.round(durationMs / 1000)),
-        durationMs,
+        stt: activeSttRef.current,
+        startedAtMs: recordingStartedAtRef.current,
         status,
         errorCode,
         surface:
@@ -160,14 +169,8 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
       uploadAbortRef.current.abort();
       uploadAbortRef.current = null;
     }
-    if (mediaRecorderRef.current) {
-      try {
-        mediaRecorderRef.current.stop();
-      } catch {
-        /* already stopped */
-      }
-      mediaRecorderRef.current = null;
-    }
+    stopMediaRecorderSafe(mediaRecorderRef.current);
+    mediaRecorderRef.current = null;
     if (openAiPcmRef.current) {
       openAiPcmRef.current.stop();
       openAiPcmRef.current = null;
@@ -180,12 +183,8 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
       closeDeepgramLive(deepgramConnRef.current);
       deepgramConnRef.current = null;
     }
-    if (mediaStreamRef.current) {
-      mediaStreamRef.current.getTracks().forEach((t) => {
-        t.stop();
-      });
-      mediaStreamRef.current = null;
-    }
+    stopMediaStreamSafe(mediaStreamRef.current);
+    mediaStreamRef.current = null;
     recordedChunksRef.current = [];
   }, [stopLevelMeter]);
 
@@ -212,14 +211,21 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
 
     setState("fetching-key");
 
+    const mediaPromise =
+      typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia
+        ? navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
+          })
+        : Promise.reject(
+            new Error("Microphone access is not supported in this browser."),
+          );
+
     const [mediaResult, sttResult] = await Promise.allSettled([
-      navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      }),
+      mediaPromise,
       fetchAskMicStt(),
     ]);
 
@@ -252,7 +258,6 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
       return;
     }
     mediaStreamRef.current = media;
-    startLevelMeter(media);
 
     if (sttResult.status === "rejected") {
       const msg = scrubSecrets(
@@ -267,6 +272,7 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
     }
     const stt = sttResult.value;
     activeSttRef.current = stt;
+    startLevelMeter(media);
 
     if (isStale()) {
       teardown();
@@ -362,6 +368,14 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
       conn.on("close", () => {
         if (deepgramConnRef.current !== conn) return;
         if (sessionIdRef.current === thisSession) {
+          const wasRecording =
+            stateRef.current === "recording" ||
+            stateRef.current === "connecting";
+          if (wasRecording) {
+            reportMicTelemetry("error", "websocket_error");
+            setError("Transcription connection closed unexpectedly. Try again.");
+          }
+          teardown();
           setState("idle");
         }
       });
@@ -369,19 +383,7 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
       conn.on("message", (data: unknown) => {
         if (isStale() || !isDeepgramResultsMessage(data)) return;
         const isFinal = !!data.is_final;
-        const alt = data.channel?.alternatives?.[0] as
-          | DeepgramAlternative
-          | undefined;
-        if (!alt) return;
-
-        const words = Array.isArray(alt.words) ? alt.words : [];
-        const caption =
-          words.length > 0
-            ? words
-                .map((w) => w.punctuated_word ?? w.word)
-                .join(" ")
-                .trim()
-            : (alt.transcript ?? "").trim();
+        const caption = extractDeepgramTranscript(data);
         if (!caption) return;
 
         if (isFinal) {
@@ -402,12 +404,13 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
       return;
     }
 
-    // Branch 2: OpenAI Realtime STT (api.openai.com)
-    if (stt.isOfficialOpenAi) {
+    // Branch 2: OpenAI Realtime STT (api.openai.com, excluding batch-only gpt-transcribe)
+    if (shouldUseOpenAiRealtimeStt(stt)) {
       const rt = startOpenAiRealtimeStt({
         token: stt.token,
         model: stt.model,
         language: stt.language,
+        autoCommitOnSilence: true,
         onOpen: () => {
           if (isStale() || openAiRtRef.current !== rt) {
             rt.close();
@@ -415,9 +418,9 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
           }
           recordingStartedAtRef.current = Date.now();
           setState("recording");
-          void startOpenAiAudioPcm(media, (base64Chunk) => {
+          void startOpenAiAudioPcm(media, (base64Chunk, rms) => {
             if (isStale() || openAiRtRef.current !== rt) return;
-            rt.appendAudio(base64Chunk);
+            rt.appendAudio(base64Chunk, rms);
           })
             .then((pcm) => {
               if (isStale() || openAiRtRef.current !== rt) {
@@ -470,6 +473,16 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
         onClose: () => {
           if (openAiRtRef.current !== rt) return;
           if (sessionIdRef.current === thisSession) {
+            const wasRecording =
+              stateRef.current === "recording" ||
+              stateRef.current === "connecting";
+            if (wasRecording) {
+              reportMicTelemetry("error", "websocket_error");
+              setError(
+                "Transcription connection closed unexpectedly. Try again.",
+              );
+            }
+            teardown();
             setState("idle");
           }
         },
@@ -509,7 +522,11 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
   }, [teardown, composeText, startLevelMeter, reportMicTelemetry]);
 
   const waitForTrailingFinal = useCallback(
-    async (maxMs: number, forceWait = false): Promise<void> => {
+    async (
+      maxMs: number,
+      forceWait = false,
+      isStillStopping?: () => boolean,
+    ): Promise<void> => {
       const hadInterim = interimTextRef.current.length > 0;
       if (!hadInterim && !forceWait) return;
       const finalsBefore = finalTextRef.current;
@@ -518,7 +535,8 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
         const id = setInterval(() => {
           const elapsed = Date.now() - startTs;
           const finalsChanged = finalTextRef.current !== finalsBefore;
-          if (finalsChanged || elapsed >= maxMs) {
+          const aborted = isStillStopping ? !isStillStopping() : false;
+          if (finalsChanged || aborted || elapsed >= maxMs) {
             clearInterval(id);
             resolve();
           }
@@ -529,27 +547,38 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
   );
 
   const stop = useCallback(async (): Promise<string> => {
-    if (stateRef.current === "idle") return "";
+    if (stateRef.current === "idle" || stateRef.current === "stopping") {
+      return "";
+    }
+    const stoppingSession = sessionIdRef.current;
+    const isStillStopping = () => sessionIdRef.current === stoppingSession;
     setState("stopping");
 
     const stt = activeSttRef.current;
 
-    // OpenAI-compatible HTTP single-blob upload on stop
-    if (stt && stt.provider === "openai" && !stt.isOfficialOpenAi) {
+    // OpenAI-compatible HTTP (or batch-only gpt-transcribe) single-blob upload on stop
+    if (stt && stt.provider === "openai" && !shouldUseOpenAiRealtimeStt(stt)) {
       const mic = mediaRecorderRef.current;
       mediaRecorderRef.current = null;
       if (mic && mic.state !== "inactive") {
         await new Promise<void>((resolve) => {
-          const onStop = () => resolve();
-          mic.addEventListener("stop", onStop, { once: true });
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve();
+          };
+          const timer = setTimeout(finish, 400);
+          mic.addEventListener("stop", finish, { once: true });
           try {
             mic.stop();
           } catch {
-            resolve();
+            finish();
           }
-          setTimeout(resolve, 400);
         });
       }
+      if (!isStillStopping()) return "";
       if (mediaStreamRef.current) {
         mediaStreamRef.current.getTracks().forEach((t) => {
           t.stop();
@@ -579,7 +608,10 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
             });
             reportMicTelemetry("ok", null);
           } catch (err) {
-            if (!(err instanceof Error && err.name === "AbortError")) {
+            if (
+              isStillStopping() &&
+              !(err instanceof Error && err.name === "AbortError")
+            ) {
               const code = classifyErrorCode(err);
               reportMicTelemetry(
                 code === "rate_limited" ? "rate_limited" : "error",
@@ -594,7 +626,9 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
               );
             }
           } finally {
-            uploadAbortRef.current = null;
+            if (uploadAbortRef.current === ac) {
+              uploadAbortRef.current = null;
+            }
           }
         } else {
           reportMicTelemetry("ok", null);
@@ -603,6 +637,7 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
         reportMicTelemetry("ok", null);
       }
 
+      if (!isStillStopping()) return "";
       if (text) {
         finalTextRef.current = text;
         interimTextRef.current = "";
@@ -616,7 +651,7 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
     }
 
     // OpenAI Realtime WS stop: flush PCM, commitBuffer(), wait briefly for final
-    if (stt && stt.provider === "openai" && stt.isOfficialOpenAi) {
+    if (stt && shouldUseOpenAiRealtimeStt(stt)) {
       if (openAiPcmRef.current) {
         openAiPcmRef.current.stop();
         openAiPcmRef.current = null;
@@ -629,8 +664,9 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
       }
       if (openAiRtRef.current) {
         openAiRtRef.current.commitBuffer();
-        await waitForTrailingFinal(600, true);
-        openAiRtRef.current.close();
+        await waitForTrailingFinal(600, true, isStillStopping);
+        if (!isStillStopping()) return "";
+        openAiRtRef.current?.close();
         openAiRtRef.current = null;
       }
       stopLevelMeter();
@@ -645,13 +681,28 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
 
     // Deepgram WS stop
     if (mediaRecorderRef.current) {
-      try {
-        mediaRecorderRef.current.stop();
-      } catch {
-        /* already stopped */
-      }
+      const rec = mediaRecorderRef.current;
       mediaRecorderRef.current = null;
+      if (rec.state !== "inactive") {
+        await new Promise<void>((resolve) => {
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve();
+          };
+          const timer = setTimeout(finish, 250);
+          rec.addEventListener("stop", finish, { once: true });
+          try {
+            rec.stop();
+          } catch {
+            finish();
+          }
+        });
+      }
     }
+    if (!isStillStopping()) return "";
     if (mediaStreamRef.current) {
       mediaStreamRef.current.getTracks().forEach((t) => {
         t.stop();
@@ -659,7 +710,8 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
       mediaStreamRef.current = null;
     }
 
-    await waitForTrailingFinal(150);
+    await waitForTrailingFinal(250, true, isStillStopping);
+    if (!isStillStopping()) return "";
 
     stopLevelMeter();
     if (deepgramConnRef.current) {
@@ -682,7 +734,6 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
 
   const cancel = useCallback(async (): Promise<void> => {
     if (stateRef.current === "idle") return;
-    setState("stopping");
     sessionIdRef.current++;
     teardown();
     finalTextRef.current = "";

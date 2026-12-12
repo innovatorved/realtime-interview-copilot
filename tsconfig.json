@@ -25,11 +25,10 @@
   "include": [
     "**/*.ts",
     "**/*.tsx",
-    ".env.d.ts",
     ".next/types/**/*.ts",
     "next-env.d.ts",
     "out/types/**/*.ts",
     ".next/dev/types/**/*.ts"
   ],
-  "exclude": ["node_modules", "realtime-worker-api"]
+  "exclude": ["node_modules", "electron", "realtime-worker-api"]
 }

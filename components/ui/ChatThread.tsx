@@ -9,12 +9,12 @@ import {
 } from "@/components/compact/compactTextStyles";
 import SafeMarkdown from "@/components/SafeMarkdown";
 import type { ChatMessage } from "@/hooks/useAskChat";
+import { copyToClipboard } from "@/lib/browser-utils";
 import { cn } from "@/lib/utils";
 
 interface ChatThreadProps {
   messages: ChatMessage[];
   userLabel?: string;
-  onImageClick?: (dataUrl: string) => void;
   density?: "default" | "compact";
   className?: string;
 }
@@ -22,7 +22,6 @@ interface ChatThreadProps {
 export const ChatThread = memo(function ChatThread({
   messages,
   userLabel,
-  onImageClick,
   density = "default",
   className,
 }: ChatThreadProps) {
@@ -44,7 +43,6 @@ export const ChatThread = memo(function ChatThread({
           key={msg.id}
           message={msg}
           userLabel={userLabel}
-          onImageClick={onImageClick}
           density={density}
         />
       ))}
@@ -55,12 +53,10 @@ export const ChatThread = memo(function ChatThread({
 const ChatBubble = memo(function ChatBubble({
   message,
   userLabel,
-  onImageClick,
   density,
 }: {
   message: ChatMessage;
   userLabel?: string;
-  onImageClick?: (dataUrl: string) => void;
   density: "default" | "compact";
 }) {
   const isUser = message.role === "user";
@@ -87,21 +83,9 @@ const ChatBubble = memo(function ChatBubble({
           )}
         >
           {message.images.map((src) => (
-            <button
+            <div
               key={`${src.length}-${src.slice(-32)}`}
-              type="button"
-              onClick={onImageClick ? () => onImageClick(src) : undefined}
-              disabled={!onImageClick}
-              className={cn(
-                "block overflow-hidden rounded-md border border-border-subtle transition-colors",
-                onImageClick &&
-                  "cursor-zoom-in hover:border-accent/40 active:opacity-80",
-              )}
-              aria-label={
-                onImageClick
-                  ? "View attached screenshot"
-                  : "Attached screenshot"
-              }
+              className="block overflow-hidden rounded-md border border-border-subtle"
             >
               {/* biome-ignore lint/performance/noImgElement: data URLs from screen capture */}
               {/* eslint-disable-next-line @next/next/no-img-element -- data URLs from screen capture */}
@@ -115,7 +99,7 @@ const ChatBubble = memo(function ChatBubble({
                     : "max-h-32 max-w-[180px]",
                 )}
               />
-            </button>
+            </div>
           ))}
         </div>
       )}
@@ -194,12 +178,9 @@ function CopyButton({ text }: { text: string }) {
     <button
       type="button"
       onClick={() => {
-        try {
-          void navigator.clipboard.writeText(text);
-          setCopied(true);
-        } catch {
-          /* clipboard unavailable */
-        }
+        void copyToClipboard(text).then((ok) => {
+          if (ok) setCopied(true);
+        });
       }}
       className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-text-tertiary transition-colors hover:text-text-secondary"
       title="Copy answer"

@@ -30,12 +30,13 @@ function applyStealthMode(w: BrowserWindow, stealth: boolean): boolean {
  *  rename would silently break the renderer. */
 export function registerWindowIpc(getWindow: WindowAccessor): void {
   ipcMain.handle("window-minimize", () => {
-    getWindow()?.minimize();
+    const w = getWindow();
+    if (w && !w.isDestroyed()) w.minimize();
   });
 
   ipcMain.handle("window-maximize", () => {
     const w = getWindow();
-    if (!w) return false;
+    if (!w || w.isDestroyed()) return false;
     if (w.isMaximized()) {
       w.unmaximize();
       return false;
@@ -46,7 +47,7 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
 
   ipcMain.handle("window-close", () => {
     const w = getWindow();
-    if (!w) return;
+    if (!w || w.isDestroyed()) return;
     if (stealthActive) {
       stealthActive = false;
       try {
@@ -60,14 +61,15 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
 
   ipcMain.handle("window-always-on-top", (_, flag: boolean) => {
     const next = Boolean(flag);
-    getWindow()?.setAlwaysOnTop(next);
+    const w = getWindow();
+    if (w && !w.isDestroyed()) w.setAlwaysOnTop(next);
     writeStateValue("alwaysOnTop", next);
     return next;
   });
 
   ipcMain.handle("window-set-size", (_, width: number, height: number) => {
     const w = getWindow();
-    if (!w) return;
+    if (!w || w.isDestroyed()) return;
     const [currentWidth, currentHeight] = w.getSize();
     const display = screen.getDisplayMatching(w.getBounds());
     const maxW = display.workAreaSize.width;
@@ -92,7 +94,7 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
 
   ipcMain.handle("window-set-resizable", (_, resizable: boolean) => {
     const w = getWindow();
-    if (!w) return false;
+    if (!w || w.isDestroyed()) return false;
     // setResizable on macOS also disables the green "zoom" button which is
     // exactly what we want in compact mode — no drag-edge resize, no zoom.
     w.setResizable(!!resizable);
@@ -109,9 +111,13 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
     "window-set-ignore-mouse-events",
     (_, ignore: boolean, options?: { forward?: boolean }) => {
       const w = getWindow();
-      if (!w) return;
+      if (!w || w.isDestroyed()) return;
+      const safeOptions =
+        options && typeof options === "object" && "forward" in options
+          ? { forward: Boolean(options.forward) }
+          : undefined;
       try {
-        w.setIgnoreMouseEvents(!!ignore, options ?? undefined);
+        w.setIgnoreMouseEvents(!!ignore, safeOptions);
       } catch {
         /* destroyed mid-call — ignore */
       }
@@ -119,7 +125,8 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
   );
 
   ipcMain.handle("window-is-always-on-top", () => {
-    return getWindow()?.isAlwaysOnTop() || false;
+    const w = getWindow();
+    return w && !w.isDestroyed() ? w.isAlwaysOnTop() : false;
   });
 
   ipcMain.handle("window-is-visible-on-all-workspaces", () => {
@@ -129,9 +136,10 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
   ipcMain.handle(
     "window-set-visible-on-all-workspaces",
     (_, flag: boolean) => {
+      if (process.platform !== "darwin") return false;
       const next = Boolean(flag);
       const w = getWindow();
-      if (w && !w.isDestroyed() && process.platform === "darwin") {
+      if (w && !w.isDestroyed()) {
         try {
           w.setVisibleOnAllWorkspaces(next, { visibleOnFullScreen: next });
         } catch {
@@ -144,19 +152,20 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
   );
 
   ipcMain.handle("window-is-maximized", () => {
-    return getWindow()?.isMaximized() || false;
+    const w = getWindow();
+    return w && !w.isDestroyed() ? w.isMaximized() : false;
   });
 
   ipcMain.handle("window-focus", () => {
     const w = getWindow();
-    if (!w) return;
+    if (!w || w.isDestroyed() || stealthActive) return;
     if (!w.isVisible()) w.show();
     w.focus();
   });
 
   ipcMain.handle("window-set-focusable", (_, focusable: boolean) => {
     const w = getWindow();
-    if (!w) return true;
+    if (!w || w.isDestroyed()) return true;
     return applyStealthMode(w, !focusable);
   });
 
@@ -178,11 +187,16 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
  *  Stealth Mode on/off even when the window is non-focusable. */
 export function registerStealthShortcut(getWindow: WindowAccessor): void {
   try {
-    globalShortcut.register("CommandOrControl+Shift+E", () => {
+    const ok = globalShortcut.register("CommandOrControl+Shift+E", () => {
       const w = getWindow();
       if (!w || w.isDestroyed()) return;
       applyStealthMode(w, !stealthActive);
     });
+    if (!ok) {
+      console.warn(
+        "[window] Could not register CommandOrControl+Shift+E (already in use).",
+      );
+    }
   } catch (err) {
     console.warn("[window] Failed to register stealth shortcut:", err);
   }
@@ -190,10 +204,14 @@ export function registerStealthShortcut(getWindow: WindowAccessor): void {
 
 /** Notify renderer when the OS window gains focus (alt-tab back, etc.). */
 export function attachWindowFocusNotifier(window: BrowserWindow): void {
+  stealthActive = false;
   const notify = () => {
     if (!window.isDestroyed()) {
       window.webContents.send(WINDOW_FOCUS_CHANNEL);
     }
   };
   window.on("focus", notify);
+  window.on("closed", () => {
+    stealthActive = false;
+  });
 }

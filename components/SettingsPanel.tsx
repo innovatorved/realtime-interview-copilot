@@ -20,7 +20,7 @@ import { PrivacySettingsSection } from "@/components/settings/PrivacySettingsSec
 import { PromptsSettingsSection } from "@/components/settings/PromptsSettingsSection";
 import { SttSettingsSection } from "@/components/settings/SttSettingsSection";
 import { UpdatesSettingsSection } from "@/components/settings/UpdatesSettingsSection";
-import type { UpdaterStatusPayload } from "@/electron/types";
+import type { UpdaterStatusPayload } from "@/electron";
 import { useClientReady } from "@/hooks/useClientReady";
 import { type ByokStatus, getByokStatus, isByokReady } from "@/lib/byok-local";
 import { cn } from "@/lib/utils";
@@ -210,7 +210,7 @@ export default function SettingsPanel({ onBack }: SettingsPanelProps = {}) {
 
       {/* Full-Height Independent Scrollable Content Pane */}
       <div className="h-full min-h-0 min-w-0 flex-1 overflow-y-auto custom-scrollbar">
-        <div className="w-full space-y-6 px-7 py-6 sm:px-10 sm:py-7">
+        <div className="mx-auto w-full max-w-2xl space-y-4 px-6 py-5 sm:px-8 sm:py-6">
           {error && (
             <div
               role="alert"

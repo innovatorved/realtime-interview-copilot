@@ -9,13 +9,12 @@ import {
 } from "electron";
 import * as fs from "fs";
 import * as path from "path";
-import { pathToFileURL } from "url";
 
 import {
   flushPendingDeepLink,
   installSingleInstanceAndDeepLinks,
 } from "./deepLink";
-import { registerAppIpc } from "./ipc/app";
+import { openSafeExternalUrl, registerAppIpc } from "./ipc/app";
 import { initByokConfig, registerByokIpc } from "./ipc/byok";
 import { registerCaptureAndAskShortcut, registerScreenIpc } from "./ipc/screen";
 import {
@@ -34,7 +33,7 @@ import {
 } from "./security/permissions";
 import { isTrustedOrigin } from "./security/origin";
 import { logDesktopLifecycle, shutdownPostHogLogs } from "./posthog-logs";
-import { initAutoUpdater } from "./updater";
+import { initAutoUpdater, isInstallingUpdate } from "./updater";
 import {
   loadRestoredBounds,
   loadWindowState,
@@ -116,7 +115,7 @@ async function createWindow() {
   const defaultWidth = 1000;
   const defaultHeight = 600;
 
-  mainWindow = new BrowserWindow({
+  const win = new BrowserWindow({
     width: restored?.width ?? defaultWidth,
     height: restored?.height ?? defaultHeight,
     x: restored?.x ?? Math.floor((width - defaultWidth) / 2),
@@ -139,27 +138,27 @@ async function createWindow() {
     skipTaskbar: false,
     show: false,
   });
+  mainWindow = win;
 
-  trackWindowState(mainWindow);
-  attachWindowFocusNotifier(mainWindow);
+  trackWindowState(win);
+  attachWindowFocusNotifier(win);
 
   const isDev = !app.isPackaged && Boolean(process.env.DEV_PORT);
-  installCsp(mainWindow.webContents.session, pickCsp(!isDev));
-  installOriginHeaderInjection(mainWindow.webContents.session);
+
+  try {
+    win.setContentProtection(true);
+  } catch {
+    // Content protection not available on this platform
+  }
 
   if (process.platform === "darwin") {
-    mainWindow.setWindowButtonVisibility(false);
-    try {
-      mainWindow.setContentProtection(true);
-    } catch {
-      // Content protection not available
-    }
+    win.setWindowButtonVisibility(false);
     // Only follow across macOS Spaces / fullscreen apps if the user explicitly
     // opted in via Settings (off by default so switching Desktops doesn't pull
     // the window onto every screen).
     if (loadWindowState().visibleOnAllWorkspaces === true) {
       try {
-        mainWindow.setVisibleOnAllWorkspaces(true, {
+        win.setVisibleOnAllWorkspaces(true, {
           visibleOnFullScreen: true,
         });
       } catch {
@@ -168,45 +167,61 @@ async function createWindow() {
     }
   }
 
-  if (process.platform === "win32" || process.platform === "linux") {
-    try {
-      mainWindow.setContentProtection(true);
-    } catch {
-      // Content protection not available on this platform
-    }
-  }
-
   // Lock navigation to trusted origins and attach lifecycle listeners BEFORE
   // loading content so `ready-to-show` is never missed and initial navigation
   // is guarded from the start.
-  mainWindow.webContents.on("will-navigate", (event, url) => {
+  win.webContents.on("will-navigate", (event, url) => {
     if (!isTrustedOrigin(url)) {
       event.preventDefault();
-      shell.openExternal(url).catch((e) => console.error("openExternal:", e));
+      void openSafeExternalUrl(url).catch((e) =>
+        console.error("openExternal:", e),
+      );
     }
   });
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (isTrustedOrigin(url)) {
-      return { action: "allow" };
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (!isTrustedOrigin(url)) {
+      void openSafeExternalUrl(url).catch((e) =>
+        console.error("openExternal:", e),
+      );
     }
-    shell.openExternal(url).catch((e) => console.error("openExternal:", e));
     return { action: "deny" };
   });
 
-  mainWindow.once("ready-to-show", () => {
+  let showFallbackTimer: ReturnType<typeof setTimeout> | null = setTimeout(
+    () => {
+      showFallbackTimer = null;
+      if (!win.isDestroyed() && !win.isVisible()) {
+        win.show();
+      }
+    },
+    3000,
+  );
+  const clearShowFallback = () => {
+    if (showFallbackTimer) {
+      clearTimeout(showFallbackTimer);
+      showFallbackTimer = null;
+    }
+  };
+
+  win.once("ready-to-show", () => {
+    clearShowFallback();
+    if (win.isDestroyed()) return;
     // Whole-window opacity is not used for "see-through" (that is CSS backdrop only).
-    mainWindow?.setOpacity(1);
-    mainWindow?.show();
+    win.setOpacity(1);
+    win.show();
   });
 
-  mainWindow.webContents.on("did-finish-load", () => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      flushPendingDeepLink(mainWindow);
+  win.webContents.on("did-finish-load", () => {
+    if (!win.isDestroyed()) {
+      flushPendingDeepLink(win);
     }
   });
 
-  mainWindow.on("closed", () => {
-    mainWindow = null;
+  win.on("closed", () => {
+    clearShowFallback();
+    if (mainWindow === win) {
+      mainWindow = null;
+    }
   });
 
   const buildPath = path.join(app.getAppPath(), "out");
@@ -223,40 +238,38 @@ async function createWindow() {
   try {
     if (isDev) {
       const devUrl = `http://localhost:${devPort}`;
-      await mainWindow.loadURL(devUrl);
+      await win.loadURL(devUrl);
     } else {
-      await mainWindow.loadFile(indexFile);
+      await win.loadFile(indexFile);
     }
+    if (win.isDestroyed()) return;
     logDesktopLifecycle("desktop_window_loaded", {
       source: isDev ? "development_server" : "static_export",
     });
     if (debugMode) {
-      mainWindow.webContents.openDevTools({ mode: "detach" });
+      win.webContents.openDevTools({ mode: "detach" });
     }
   } catch (error) {
     console.error("Error loading window content:", error);
-    mainWindow.show();
+    if (win.isDestroyed()) return;
+    clearShowFallback();
+    win.show();
     const safeMsg = escapeHtml(
       error instanceof Error ? error.message : String(error),
     );
-    // Render via data URL with an explicit charset; content is fully escaped.
-    // The retry button reloads the real target (dev URL / index.html) so a
-    // transient failure (e.g. `next dev` not up yet) is recoverable in-app.
-    const retryTarget = isDev
-      ? `http://localhost:${devPort}`
-      : pathToFileURL(indexFile).href;
-    mainWindow.loadURL(
-      `data:text/html;charset=utf-8,${encodeURIComponent(
-        `<!doctype html><html><body style="font-family:system-ui;background:#141210;color:#edeceb;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0"><div style="text-align:center;max-width:32rem;padding:2rem"><h1 style="font-size:1.1rem;margin:0 0 .5rem">Error loading application</h1><p style="opacity:.7;font-size:.85rem;margin:0 0 1.25rem">${safeMsg}</p><button onclick="location.href='${retryTarget}'" style="background:#34d399;color:#0a0a0a;border:none;padding:.55rem 1.1rem;border-radius:.5rem;font-weight:600;font-size:.85rem;cursor:pointer">Retry</button></div></body></html>`,
-      )}`,
-    );
+    const retryBlock = isDev
+      ? `<a href="${escapeHtml(`http://localhost:${devPort}`)}" style="display:inline-block;background:#34d399;color:#0a0a0a;text-decoration:none;padding:.55rem 1.1rem;border-radius:.5rem;font-weight:600;font-size:.85rem">Retry</a>`
+      : `<p style="opacity:.55;font-size:.78rem;margin:0">Please quit and relaunch the app.</p>`;
+    void win
+      .loadURL(
+        `data:text/html;charset=utf-8,${encodeURIComponent(
+          `<!doctype html><html><body style="font-family:system-ui;background:#141210;color:#edeceb;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0"><div style="text-align:center;max-width:32rem;padding:2rem"><h1 style="font-size:1.1rem;margin:0 0 .5rem">Error loading application</h1><p style="opacity:.7;font-size:.85rem;margin:0 0 1.25rem">${safeMsg}</p>${retryBlock}</div></body></html>`,
+        )}`,
+      )
+      .catch(() => {
+        /* fallback render best-effort */
+      });
   }
-
-  setTimeout(() => {
-    if (mainWindow && !mainWindow.isVisible()) {
-      mainWindow.show();
-    }
-  }, 3000);
 }
 
 // Acquire single-instance lock before wiring app lifecycle or IPC handlers so
@@ -264,7 +277,7 @@ async function createWindow() {
 if (installSingleInstanceAndDeepLinks(getMainWindow)) {
   app.whenReady().then(async () => {
     app.setName(loadDisplayName());
-    initByokConfig();
+    await initByokConfig();
     logDesktopLifecycle("desktop_app_ready", { is_packaged: app.isPackaged });
     if (process.platform === "darwin" && app.dock) {
       const dockIcon = resolveIconPath();
@@ -277,6 +290,9 @@ if (installSingleInstanceAndDeepLinks(getMainWindow)) {
       }
     }
 
+    const isDev = !app.isPackaged && Boolean(process.env.DEV_PORT);
+    installCsp(session.defaultSession, pickCsp(!isDev));
+    installOriginHeaderInjection(session.defaultSession);
     installPermissionRequestHandler(session.defaultSession);
     installDisplayMediaHandler(session.defaultSession);
 
@@ -324,9 +340,14 @@ if (installSingleInstanceAndDeepLinks(getMainWindow)) {
 
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) {
-        createWindow();
+        createWindow().catch((error) => {
+          console.error("Failed to recreate Electron window:", error);
+        });
       }
     });
+  }).catch((error) => {
+    console.error("Failed during Electron startup:", error);
+    app.quit();
   });
 
   app.on("window-all-closed", () => {
@@ -342,7 +363,7 @@ if (installSingleInstanceAndDeepLinks(getMainWindow)) {
 
   let isQuitting = false;
   app.on("before-quit", (event) => {
-    if (isQuitting) return;
+    if (isQuitting || isInstallingUpdate()) return;
     isQuitting = true;
     event.preventDefault();
     logDesktopLifecycle("desktop_app_quitting");

@@ -8,6 +8,7 @@ import {
   getAuthenticatedUser,
   isAuthed,
 } from "../middleware/auth";
+import { chunkArray } from "../lib/collections";
 import { escapeHtml } from "../lib/html";
 import { jsonResponse } from "../lib/http";
 import { SAFE_RESOURCE_ID_RE } from "../lib/ids";
@@ -15,7 +16,6 @@ import { renderMarkdownToHtml } from "../lib/markdown-to-html";
 import type { Env } from "../env";
 
 const MAX_NOTE_IDS_PER_EXPORT = 500;
-const D1_IN_CHUNK_SIZE = 80;
 
 interface ExportRequestBody {
   format: "markdown" | "pdf";
@@ -66,11 +66,12 @@ export async function handleExport(
   const db = getDb(env);
 
   let notes;
-  if (body.noteIds && body.noteIds.length > 0) {
-    const chunks: string[][] = [];
-    for (let i = 0; i < body.noteIds.length; i += D1_IN_CHUNK_SIZE) {
-      chunks.push(body.noteIds.slice(i, i + D1_IN_CHUNK_SIZE));
+  if (body.noteIds !== undefined) {
+    const uniqueIds = Array.from(new Set(body.noteIds));
+    if (uniqueIds.length === 0) {
+      return jsonResponse({ error: "No notes found to export" }, 404);
     }
+    const chunks = chunkArray(uniqueIds);
     const chunkResults = await Promise.all(
       chunks.map((chunk) =>
         db
@@ -154,15 +155,13 @@ function buildExportHTML(markdown: string, userName: string): string {
   const renderedBody = renderMarkdownToHtml(markdown);
   const escapedName = escapeHtml(userName ?? "");
 
-  // Tight CSP so the generated file cannot load remote resources. We allow
-  // `'unsafe-inline'` on script-src only for the one print() invocation, but
-  // connect/img/etc stay `'none'` so no data can be exfiltrated if any
-  // injection slipped through.
+  // Tight script-free CSP: printing is triggered by the host app's sandboxed
+  // iframe (`hooks/useExport.ts`), so no inline script or `unsafe-inline` is needed.
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'none'; connect-src 'none'; font-src 'none';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src 'none'; connect-src 'none'; font-src 'none';">
   <title>Interview Notes — ${escapedName}</title>
   <style>
     body { font-family: 'Inter', -apple-system, sans-serif; max-width: 800px; margin: 2rem auto; padding: 0 1rem; color: #1a1a1a; line-height: 1.7; }
@@ -183,7 +182,6 @@ function buildExportHTML(markdown: string, userName: string): string {
 </head>
 <body>
   ${renderedBody}
-  <script>window.onload = function() { window.print(); }</script>
 </body>
 </html>`;
 }

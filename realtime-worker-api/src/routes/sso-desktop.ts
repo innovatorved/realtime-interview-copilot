@@ -3,6 +3,7 @@ import { auth } from "../auth";
 import { getDb } from "../db";
 import { user, verification } from "../db/schema";
 import type { Env } from "../env";
+import { isEnvAdminEmail } from "../lib/admin-emails";
 import { escapeHtml } from "../lib/html";
 import { jsonResponse } from "../lib/http";
 
@@ -551,9 +552,19 @@ export async function handleDesktopSsoStart(
   const headers = new Headers();
   headers.set("Location", data.url);
   headers.set("Cache-Control", "no-store");
-  const setCookie = res.headers.get("set-cookie");
-  if (setCookie) {
-    headers.set("Set-Cookie", setCookie);
+  const cookies =
+    typeof res.headers.getSetCookie === "function"
+      ? res.headers.getSetCookie()
+      : [];
+  if (cookies.length > 0) {
+    for (const c of cookies) {
+      headers.append("Set-Cookie", c);
+    }
+  } else {
+    const setCookie = res.headers.get("set-cookie");
+    if (setCookie) {
+      headers.append("Set-Cookie", setCookie);
+    }
   }
 
   return new Response(null, { status: 302, headers });
@@ -569,17 +580,23 @@ export async function handleDesktopSsoComplete(
   const reqUrl = new URL(request.url);
   const errorParam = reqUrl.searchParams.get("error");
   if (errorParam) {
+    const isAccessDenied = errorParam === "access_denied";
+    const title = isAccessDenied ? "Access Denied" : "Access Pending Approval";
+    const pillClass = isAccessDenied ? "eco-pill--red" : "eco-pill--amber";
+    const pillLabel = isAccessDenied ? "Access denied" : "Pending approval";
     const desc = escapeHtml(
       reqUrl.searchParams.get("error_description") ||
-        "Your account requires administrator approval before signing in.",
+        (isAccessDenied
+          ? "Your account is not permitted to sign in. Contact an administrator if you believe this is an error."
+          : "Your account requires administrator approval before signing in."),
     );
     return renderHtml(
-      "Access Pending Approval",
+      title,
       `<div class="card-header">
          <div class="card-badge-row">
-           <span class="eco-pill eco-pill--amber"><span class="eco-dot"></span>Pending approval</span>
+           <span class="eco-pill ${pillClass}"><span class="eco-dot"></span>${pillLabel}</span>
          </div>
-         <h1>Access Pending Approval</h1>
+         <h1>${title}</h1>
          <p style="margin-bottom:0">${desc}</p>
        </div>
        <a class="btn" href="${escapeHtml(baseURL)}/api/sso/desktop/start">Try Again</a>`,
@@ -612,7 +629,42 @@ export async function handleDesktopSsoComplete(
     isBanned?: boolean | null;
     banned?: boolean | null;
   };
-  if (sessionUser.isBanned === true || sessionUser.banned === true) {
+  const isPrimaryAdmin = isEnvAdminEmail(sessionUser.email, env.ADMIN_EMAILS);
+
+  let isBanned =
+    sessionUser.isBanned === true || sessionUser.banned === true;
+  let isApproved =
+    isPrimaryAdmin ||
+    sessionUser.role === "admin" ||
+    Boolean(sessionUser.isApproved) ||
+    Boolean(sessionUser.approved);
+
+  const needsBannedCheck =
+    sessionUser.isBanned === undefined && sessionUser.banned === undefined;
+  if ((!isApproved || needsBannedCheck) && env.DB) {
+    try {
+      const [u] = await getDb(env)
+        .select({
+          isApproved: user.isApproved,
+          isBanned: user.isBanned,
+          role: user.role,
+        })
+        .from(user)
+        .where(eq(user.id, sessionUser.id))
+        .limit(1);
+      if (u) {
+        if (needsBannedCheck) isBanned = u.isBanned === true;
+        if (!isApproved) {
+          isApproved =
+            isPrimaryAdmin || u.role === "admin" || Boolean(u.isApproved);
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  if (isBanned) {
     return renderHtml(
       "Account Suspended",
       `<div class="card-header">
@@ -624,35 +676,6 @@ export async function handleDesktopSsoComplete(
        </div>`,
       403,
     );
-  }
-
-  const isPrimaryAdmin =
-    sessionUser.email?.toLowerCase() === "admin@vedgupta.in" ||
-    (env.ADMIN_EMAILS ?? "")
-      .split(",")
-      .map((e) => e.trim().toLowerCase())
-      .includes(sessionUser.email?.toLowerCase() ?? "");
-
-  let isApproved =
-    isPrimaryAdmin ||
-    sessionUser.role === "admin" ||
-    Boolean(sessionUser.isApproved) ||
-    Boolean(sessionUser.approved);
-
-  if (!isApproved && env.DB) {
-    try {
-      const [u] = await getDb(env)
-        .select({ isApproved: user.isApproved, role: user.role })
-        .from(user)
-        .where(eq(user.id, sessionUser.id))
-        .limit(1);
-      if (u) {
-        isApproved =
-          isPrimaryAdmin || u.role === "admin" || Boolean(u.isApproved);
-      }
-    } catch {
-      /* ignore */
-    }
   }
 
   const ticket = crypto.randomUUID();
@@ -816,14 +839,18 @@ export async function handleDesktopSsoExchange(
     return jsonResponse({ consumed: !isAvailable }, 200);
   }
 
-  let body: { ticket?: string } = {};
+  let body: unknown = null;
   try {
-    body = (await request.json()) as { ticket?: string };
+    body = await request.json();
   } catch {
     return jsonResponse({ error: "Invalid JSON body" }, 400);
   }
 
-  const ticket = body.ticket?.trim();
+  const rawTicket =
+    body && typeof body === "object"
+      ? (body as { ticket?: unknown }).ticket
+      : undefined;
+  const ticket = typeof rawTicket === "string" ? rawTicket.trim() : "";
   if (!ticket || ticket.length < 10) {
     return jsonResponse({ error: "Missing or invalid ticket" }, 400);
   }

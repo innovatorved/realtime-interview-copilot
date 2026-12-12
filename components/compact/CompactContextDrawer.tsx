@@ -29,7 +29,10 @@ export function CompactContextDrawer({
         </p>
       )}
       <Textarea
-        placeholder="Optional: paste JD, resume or topic context for higher-quality answers…"
+        id="compact-interview-notes"
+        name="compactInterviewNotes"
+        aria-label="Interview notes"
+        placeholder="Optional: add quick interview notes or talking points…"
         className={cn(
           "max-h-[120px] min-h-[64px] resize-none text-xs leading-relaxed",
           overlayInput,

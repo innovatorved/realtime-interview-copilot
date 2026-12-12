@@ -187,6 +187,14 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
 
   const writePersist = useCallback((key: string | undefined) => {
     if (!key || typeof window === "undefined") return;
+    if (messagesRef.current.length === 0) {
+      try {
+        sessionStorage.removeItem(key);
+      } catch {
+        /* ignore */
+      }
+      return;
+    }
     const persistable = messagesRef.current.map(
       ({ pending: _pending, ...rest }) => rest,
     );
@@ -206,6 +214,7 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
 
   useEffect(() => {
     if (!storageKey || typeof window === "undefined") return;
+    if (messages.length === 0) return;
     if (persistTimerRef.current !== null) return;
     persistTimerRef.current = setTimeout(() => {
       persistTimerRef.current = null;
@@ -244,6 +253,11 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
       controllerRef.current.abort();
       controllerRef.current = null;
     }
+    if (persistTimerRef.current !== null) {
+      clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = null;
+    }
+    messagesRef.current = [];
     setMessages([]);
     setError(null);
     setIsLoading(false);
@@ -389,8 +403,8 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
               throw streamErr;
             }
           }
-          flusher.flush();
         } finally {
+          flusher.flush();
           flusher.dispose();
         }
 
@@ -471,8 +485,10 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
           }
         }
       } finally {
-        controllerRef.current = null;
-        setIsLoading(false);
+        if (controllerRef.current === controller) {
+          controllerRef.current = null;
+          setIsLoading(false);
+        }
       }
     },
     [],
@@ -483,7 +499,10 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
     if (!last || controllerRef.current) return;
     const current = messagesRef.current;
     const tail = current[current.length - 1];
-    if (tail && tail.role === "user" && tail.text === last.text) {
+    const sameImages =
+      (tail?.images?.length ?? 0) === (last.images?.length ?? 0) &&
+      (tail?.images ?? []).every((img, idx) => img === last.images?.[idx]);
+    if (tail && tail.role === "user" && tail.text === last.text && sameImages) {
       const trimmed = current.slice(0, -1);
       messagesRef.current = trimmed;
       setMessages(trimmed);

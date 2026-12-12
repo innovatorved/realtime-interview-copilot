@@ -2,6 +2,7 @@
 
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import type * as schemaTypes from "../../db/schema";
+import type { createRequireAdminMiddleware } from "./middleware";
 
 export type AuditEventType =
   | "user_signed_up"
@@ -36,8 +37,8 @@ export interface SelfHostedAdminOptions {
 /** Internal helpers passed to every endpoint group. */
 export interface AdminDeps {
   opts: SelfHostedAdminOptions;
-  envAdmins: Set<string>;
   isAdmin: (email: string) => Promise<boolean>;
+  requireAdmin: ReturnType<typeof createRequireAdminMiddleware>;
   recordAudit: (params: {
     eventType: AuditEventType;
     userId?: string | null;

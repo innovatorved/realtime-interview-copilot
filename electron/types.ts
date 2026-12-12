@@ -134,3 +134,25 @@ export interface ByokTranscribeAudioArgs {
   mimeType: string;
   fileName: string;
 }
+
+export type ByokWsProvider = "deepgram" | "openai-realtime";
+
+export interface ByokWsOpenArgs {
+  wsId: string;
+  provider: ByokWsProvider;
+  url: string;
+}
+
+export interface ByokWsSendArgs {
+  wsId: string;
+  data: string | Uint8Array | ArrayBuffer;
+}
+
+export interface ByokWsEvent {
+  wsId: string;
+  type: "open" | "message" | "error" | "close";
+  data?: string;
+  error?: string;
+  code?: number;
+  reason?: string;
+}

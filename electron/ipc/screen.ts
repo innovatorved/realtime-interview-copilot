@@ -19,12 +19,22 @@ let pendingShortcutCapture: {
   result: ScreenCaptureResult;
   capturedAt: number;
 } | null = null;
+let pendingCaptureTimer: ReturnType<typeof setTimeout> | null = null;
+let captureInFlight = false;
+
+function clearPendingShortcutCapture(): void {
+  pendingShortcutCapture = null;
+  if (pendingCaptureTimer) {
+    clearTimeout(pendingCaptureTimer);
+    pendingCaptureTimer = null;
+  }
+}
 
 /** macOS gates screen capture behind a TCC permission; everywhere else
  *  capture is unconditionally allowed. We treat lookup failures as
  *  `unknown` so the renderer can still attempt a capture (which will
  *  surface a real OS error if it actually fails). */
-export function getScreenAccess(): ScreenAccessStatus {
+function getScreenAccess(): ScreenAccessStatus {
   if (process.platform !== "darwin") return "granted";
   try {
     return systemPreferences.getMediaAccessStatus(
@@ -89,10 +99,6 @@ export function registerScreenIpc(getWindow: WindowAccessor): void {
       );
       return true;
     }
-    if (process.platform === "win32") {
-      await shell.openExternal("ms-settings:sound");
-      return true;
-    }
     return false;
   });
 
@@ -111,7 +117,7 @@ export function registerScreenIpc(getWindow: WindowAccessor): void {
   ipcMain.handle("screen:capture", async () => {
     if (pendingShortcutCapture) {
       const pending = pendingShortcutCapture;
-      pendingShortcutCapture = null;
+      clearPendingShortcutCapture();
       if (Date.now() - pending.capturedAt <= SHORTCUT_CAPTURE_TTL_MS) {
         return pending.result;
       }
@@ -124,25 +130,41 @@ export function registerScreenIpc(getWindow: WindowAccessor): void {
  *  the window, then triggers Ask AI with the screenshot pre-attached. */
 export function registerCaptureAndAskShortcut(getWindow: WindowAccessor): void {
   try {
-    globalShortcut.register("CommandOrControl+Shift+1", () => {
+    const ok = globalShortcut.register("CommandOrControl+Shift+1", () => {
+      if (captureInFlight) return;
+      captureInFlight = true;
       void (async () => {
-        const w = getWindow();
-        if (!w || w.isDestroyed()) return;
+        try {
+          const w = getWindow();
+          if (!w || w.isDestroyed()) return;
 
-        const captured = await captureWindowDisplay(w);
-        if (w.isDestroyed()) return;
+          const captured = await captureWindowDisplay(w);
+          if (w.isDestroyed()) return;
 
-        pendingShortcutCapture = {
-          result: captured,
-          capturedAt: Date.now(),
-        };
+          clearPendingShortcutCapture();
+          pendingShortcutCapture = {
+            result: captured,
+            capturedAt: Date.now(),
+          };
+          pendingCaptureTimer = setTimeout(() => {
+            pendingShortcutCapture = null;
+            pendingCaptureTimer = null;
+          }, SHORTCUT_CAPTURE_TTL_MS + 100);
 
-        if (w.isMinimized()) w.restore();
-        if (!w.isVisible()) w.show();
-        w.focus();
-        w.webContents.send("screen:capture-and-ask");
+          if (w.isMinimized()) w.restore();
+          if (!w.isVisible()) w.show();
+          w.focus();
+          w.webContents.send("screen:capture-and-ask");
+        } finally {
+          captureInFlight = false;
+        }
       })();
     });
+    if (!ok) {
+      console.warn(
+        "[screen] Could not register CommandOrControl+Shift+1 (already in use).",
+      );
+    }
   } catch (err) {
     console.error("Failed to register global shortcut:", err);
   }

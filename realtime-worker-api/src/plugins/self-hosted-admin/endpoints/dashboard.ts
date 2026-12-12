@@ -1,7 +1,7 @@
 /** Identity (admin/me) + control-plane overview & health endpoints. */
 
 import { and, count, desc, eq, gte, sql } from "drizzle-orm";
-import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
+import { createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import {
   session,
   user,
@@ -11,25 +11,21 @@ import { getByokUsage30d } from "../../../usage";
 import type { AdminDeps } from "../types";
 
 export function dashboardEndpoints(deps: AdminDeps) {
-  const { isAdmin, opts } = deps;
+  const { requireAdmin, opts } = deps;
   return {
     adminMe: createAuthEndpoint(
       "/self-hosted-admin/me",
-      { method: "GET", use: [sessionMiddleware] },
+      { method: "GET", use: [sessionMiddleware, requireAdmin] },
       async (ctx) => {
         const u = ctx.context.session.user;
-        if (!(await isAdmin(u.email)))
-          throw new APIError("FORBIDDEN", { message: "Not an admin" });
         return ctx.json({ admin: true, email: u.email, name: u.name });
       },
     ),
 
     adminOverview: createAuthEndpoint(
       "/self-hosted-admin/overview",
-      { method: "GET", use: [sessionMiddleware] },
+      { method: "GET", use: [sessionMiddleware, requireAdmin] },
       async (ctx) => {
-        if (!(await isAdmin(ctx.context.session.user.email)))
-          throw new APIError("FORBIDDEN");
         const db = opts.getDb();
         const now = new Date();
         const dayAgo = new Date(now.getTime() - 86_400_000);
@@ -47,7 +43,7 @@ export function dashboardEndpoints(deps: AdminDeps) {
             .select({
               totalUsers: count(),
               approvedUsers: sql<number>`COALESCE(SUM(CASE WHEN ${eq(user.isApproved, true)} THEN 1 ELSE 0 END), 0)`,
-              pendingApproval: sql<number>`COALESCE(SUM(CASE WHEN ${and(eq(user.isApproved, false), eq(user.isBanned, false))} THEN 1 ELSE 0 END), 0)`,
+              pendingApproval: sql<number>`COALESCE(SUM(CASE WHEN COALESCE(${user.isApproved}, 0) = 0 AND COALESCE(${user.isBanned}, 0) = 0 THEN 1 ELSE 0 END), 0)`,
               bannedUsers: sql<number>`COALESCE(SUM(CASE WHEN ${eq(user.isBanned, true)} THEN 1 ELSE 0 END), 0)`,
               newUsers24h: sql<number>`COALESCE(SUM(CASE WHEN ${gte(user.createdAt, dayAgo)} THEN 1 ELSE 0 END), 0)`,
               newUsersWeek: sql<number>`COALESCE(SUM(CASE WHEN ${gte(user.createdAt, weekAgo)} THEN 1 ELSE 0 END), 0)`,
@@ -63,7 +59,12 @@ export function dashboardEndpoints(deps: AdminDeps) {
               createdAt: user.createdAt,
             })
             .from(user)
-            .where(and(eq(user.isApproved, false), eq(user.isBanned, false)))
+            .where(
+              and(
+                sql`COALESCE(${user.isApproved}, 0) = 0`,
+                sql`COALESCE(${user.isBanned}, 0) = 0`,
+              ),
+            )
             .orderBy(desc(user.createdAt))
             .limit(8),
           getByokUsage30d(db, thirtyDaysAgo).catch(() => ({
@@ -101,39 +102,39 @@ export function dashboardEndpoints(deps: AdminDeps) {
 
     adminChartSignups: createAuthEndpoint(
       "/self-hosted-admin/chart-signups",
-      { method: "GET", use: [sessionMiddleware] },
+      { method: "GET", use: [sessionMiddleware, requireAdmin] },
       async (ctx) => {
-        if (!(await isAdmin(ctx.context.session.user.email)))
-          throw new APIError("FORBIDDEN");
         const weeks = 8;
         const now = new Date();
         const weekMs = 7 * 86_400_000;
-        const startTs = new Date(
+        // Anchor end of final bucket to tomorrow 00:00 UTC so every bucket is strictly 7 days wide.
+        const endTs = new Date(
           Date.UTC(
             now.getUTCFullYear(),
             now.getUTCMonth(),
-            now.getUTCDate(),
+            now.getUTCDate() + 1,
           ),
         );
-        startTs.setUTCDate(startTs.getUTCDate() - weeks * 7);
+        const startTs = new Date(endTs.getTime() - weeks * weekMs);
         const startEpoch = Math.floor(startTs.getTime() / 1000);
+        const endEpoch = Math.floor(endTs.getTime() / 1000);
         const weekSecs = 7 * 24 * 60 * 60;
 
         const rawResult = await opts.d1
           .prepare(
             `SELECT ((createdAt - ?1) / ?2) AS bucket, COUNT(*) AS cnt
              FROM user
-             WHERE createdAt >= ?1
+             WHERE createdAt >= ?1 AND createdAt < ?3
              GROUP BY bucket`,
           )
-          .bind(startEpoch, weekSecs)
+          .bind(startEpoch, weekSecs, endEpoch)
           .all<{ bucket: number; cnt: number }>();
 
         const counts = new Array<number>(weeks).fill(0);
         for (const row of rawResult.results) {
           const bucket = Number(row.bucket);
           if (bucket >= 0 && bucket < weeks) {
-            counts[bucket] = Number(row.cnt ?? 0);
+            counts[bucket] += Number(row.cnt ?? 0);
           }
         }
 
@@ -153,10 +154,8 @@ export function dashboardEndpoints(deps: AdminDeps) {
 
     adminHealth: createAuthEndpoint(
       "/self-hosted-admin/health",
-      { method: "GET", use: [sessionMiddleware] },
+      { method: "GET", use: [sessionMiddleware, requireAdmin] },
       async (ctx) => {
-        if (!(await isAdmin(ctx.context.session.user.email)))
-          throw new APIError("FORBIDDEN");
         const db = opts.getDb();
         const now = new Date();
 

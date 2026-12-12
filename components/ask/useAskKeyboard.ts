@@ -14,7 +14,7 @@
  *  differs: QuestionAssistant clears the composer, CompactCopilot
  *  aborts the legacy single-shot generation controller. */
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 interface UseAskKeyboardArgs {
   /** Gate the handler — typically `isActive` on the full surface, or
@@ -40,40 +40,50 @@ export function useAskKeyboard({
   onNewChat,
   onEscapeFallback,
 }: UseAskKeyboardArgs) {
-  useEffect(() => {
-    if (!enabled) return;
-    const handler = (e: KeyboardEvent) => {
-      const modKey = e.ctrlKey || e.metaKey;
-      if (modKey && e.shiftKey && e.key.toLowerCase() === "n") {
-        e.preventDefault();
-        onNewChat();
-        return;
-      }
-      if (e.key !== "Escape") return;
-      if (isMicActive) {
-        e.preventDefault();
-        onMicCancel();
-        return;
-      }
-      if (isChatStreaming) {
-        e.preventDefault();
-        onChatAbort();
-        return;
-      }
-      const handled = onEscapeFallback?.();
-      if (handled) {
-        e.preventDefault();
-      }
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [
-    enabled,
+  const stateRef = useRef({
     isMicActive,
     isChatStreaming,
     onMicCancel,
     onChatAbort,
     onNewChat,
     onEscapeFallback,
-  ]);
+  });
+  stateRef.current = {
+    isMicActive,
+    isChatStreaming,
+    onMicCancel,
+    onChatAbort,
+    onNewChat,
+    onEscapeFallback,
+  };
+
+  useEffect(() => {
+    if (!enabled) return;
+    const handler = (e: KeyboardEvent) => {
+      const s = stateRef.current;
+      const modKey = e.ctrlKey || e.metaKey;
+      if (modKey && e.shiftKey && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        s.onNewChat();
+        return;
+      }
+      if (e.key !== "Escape") return;
+      if (s.isMicActive) {
+        e.preventDefault();
+        s.onMicCancel();
+        return;
+      }
+      if (s.isChatStreaming) {
+        e.preventDefault();
+        s.onChatAbort();
+        return;
+      }
+      const handled = s.onEscapeFallback?.();
+      if (handled) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [enabled]);
 }

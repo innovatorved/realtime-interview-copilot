@@ -20,7 +20,6 @@ interface CompactAskComposerProps {
   askInput: string;
   setAskInput: (value: string) => void;
   askInputRef: RefObject<HTMLInputElement | null>;
-  askFormRef: RefObject<HTMLFormElement | null>;
   attachedImages: string[];
   removeImageAt: (index: number) => void;
   clearAttachedImages: () => void;
@@ -37,7 +36,6 @@ export function CompactAskComposer({
   askInput,
   setAskInput,
   askInputRef,
-  askFormRef,
   attachedImages,
   removeImageAt,
   clearAttachedImages,
@@ -115,7 +113,6 @@ export function CompactAskComposer({
       )}
 
       <form
-        ref={askFormRef}
         className="flex items-center gap-1.5"
         onSubmit={(e) => {
           e.preventDefault();
@@ -124,6 +121,9 @@ export function CompactAskComposer({
       >
         <input
           ref={askInputRef}
+          id="compact-ask-input"
+          name="compactQuestion"
+          aria-label="Ask AI question"
           type="text"
           value={askInput}
           onChange={(e) => setAskInput(e.target.value)}
@@ -158,7 +158,7 @@ export function CompactAskComposer({
       </form>
 
       {askMic.error && (
-        <p className="text-[10px] text-red-300/90">{askMic.error}</p>
+        <p className="text-[10px] text-destructive">{askMic.error}</p>
       )}
     </div>
   );

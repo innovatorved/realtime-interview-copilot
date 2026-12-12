@@ -7,16 +7,21 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
+import { isEditableTarget } from "@/lib/browser-utils";
 
-export type TabType = "copilot" | "ask-ai" | "notes" | "settings";
+export type WorkspaceTabType = "copilot" | "ask-ai" | "notes";
+export type TabType = WorkspaceTabType | "settings";
 
 const COMPACT_MODE_STORAGE_KEY = "interview-copilot-compact-mode";
 
 interface TabContextType {
   activeTab: TabType;
   setActiveTab: (tab: TabType) => void;
+  toggleSettings: () => void;
+  exitSettings: () => void;
   compactMode: boolean;
   setCompactMode: (value: boolean) => void;
 }
@@ -24,8 +29,26 @@ interface TabContextType {
 const TabContext = createContext<TabContextType | undefined>(undefined);
 
 export function TabProvider({ children }: { children: ReactNode }) {
-  const [activeTab, setActiveTab] = useState<TabType>("copilot");
+  const [activeTab, setActiveTabState] = useState<TabType>("copilot");
   const [compactMode, setCompactModeState] = useState<boolean>(false);
+  const lastWorkspaceTabRef = useRef<WorkspaceTabType>("copilot");
+
+  const setActiveTab = useCallback((tab: TabType) => {
+    if (tab !== "settings") {
+      lastWorkspaceTabRef.current = tab;
+    }
+    setActiveTabState(tab);
+  }, []);
+
+  const exitSettings = useCallback(() => {
+    setActiveTabState(lastWorkspaceTabRef.current);
+  }, []);
+
+  const toggleSettings = useCallback(() => {
+    setActiveTabState((prev) =>
+      prev === "settings" ? lastWorkspaceTabRef.current : "settings",
+    );
+  }, []);
 
   // Hydrate compact mode preference from localStorage on mount.
   useEffect(() => {
@@ -53,33 +76,10 @@ export function TabProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const onSetTab = (e: Event) => {
-      const detail = (e as CustomEvent<TabType>).detail;
-      if (
-        detail === "copilot" ||
-        detail === "ask-ai" ||
-        detail === "notes" ||
-        detail === "settings"
-      ) {
-        setActiveTab(detail);
-      }
-    };
-    window.addEventListener("ric:set-tab", onSetTab);
-    return () => window.removeEventListener("ric:set-tab", onSetTab);
-  }, []);
-
-  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (compactMode) return;
       if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
-          target.isContentEditable)
-      ) {
+      if (isEditableTarget(e.target)) {
         return;
       }
 
@@ -100,11 +100,25 @@ export function TabProvider({ children }: { children: ReactNode }) {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [compactMode]);
+  }, [compactMode, setActiveTab]);
 
   const value = useMemo(
-    () => ({ activeTab, setActiveTab, compactMode, setCompactMode }),
-    [activeTab, compactMode, setCompactMode],
+    () => ({
+      activeTab,
+      setActiveTab,
+      toggleSettings,
+      exitSettings,
+      compactMode,
+      setCompactMode,
+    }),
+    [
+      activeTab,
+      setActiveTab,
+      toggleSettings,
+      exitSettings,
+      compactMode,
+      setCompactMode,
+    ],
   );
 
   return <TabContext.Provider value={value}>{children}</TabContext.Provider>;

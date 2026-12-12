@@ -2,11 +2,17 @@
 
 import { captureAiGeneration } from "@/lib/ai-observability";
 import { scrubSecrets } from "@/lib/api-errors";
-import { joinUrl } from "@/lib/byok-local";
+import { joinUrl, type ReasoningEffort } from "@/lib/byok-local";
+import {
+  formatProviderHttpError,
+  isOpenRouterHost,
+  SSE_BUFFER_MAX,
+} from "@/lib/byok-shared";
 import { truncateContextForBudget } from "@/lib/prompt-context";
-import { VISION_FALLBACK_PROMPT } from "@/lib/vision-screenshot";
-
-export type ReasoningEffort = "off" | "low" | "medium" | "high";
+import {
+  isVisionScreenshotDataUrl,
+  VISION_FALLBACK_PROMPT,
+} from "@/lib/vision-screenshot";
 
 export interface ChatPart {
   type: "text" | "image_url";
@@ -39,56 +45,6 @@ interface StreamArgs {
   reasoningEffort?: ReasoningEffort;
 }
 
-const SSE_BUFFER_MAX = 2_000_000;
-
-function formatProviderHttpError(status: number, rawBody: string): string {
-  let detail = "";
-  try {
-    const parsed = JSON.parse(rawBody) as {
-      error?: { message?: string } | string;
-    };
-    if (typeof parsed.error === "string") {
-      detail = parsed.error;
-    } else if (
-      parsed.error &&
-      typeof parsed.error === "object" &&
-      typeof parsed.error.message === "string"
-    ) {
-      detail = parsed.error.message;
-    }
-  } catch {
-    detail = rawBody;
-  }
-  const cleanDetail = scrubSecrets(detail).trim().slice(0, 200);
-
-  if (status === 401 || status === 403) {
-    return cleanDetail
-      ? `AI provider rejected your request (HTTP ${status}): ${cleanDetail}`
-      : `AI provider rejected your request (HTTP ${status}). Check your API key in Settings.`;
-  }
-  if (status === 404) {
-    return cleanDetail
-      ? `AI endpoint or model not found (HTTP 404): ${cleanDetail}`
-      : `AI endpoint or model not found (HTTP 404). Check your Base URL and Model in Settings.`;
-  }
-  if (status === 429) {
-    return cleanDetail
-      ? `Rate limit or quota error (HTTP 429): ${cleanDetail}`
-      : `Rate limited by your AI provider (HTTP 429). Please wait a moment and try again.`;
-  }
-  return cleanDetail
-    ? `AI provider error (HTTP ${status}): ${cleanDetail}`
-    : `AI provider error (HTTP ${status}).`;
-}
-
-function isOpenRouterHost(baseUrl: string): boolean {
-  try {
-    return new URL(baseUrl).host.toLowerCase().includes("openrouter.ai");
-  } catch {
-    return false;
-  }
-}
-
 function makeStreamId(): string {
   if (
     typeof crypto !== "undefined" &&
@@ -118,7 +74,7 @@ async function streamViaElectronIpc({
   let streamChunkError: string | null = null;
 
   const unsubscribe = byokApi.onChatChunk((chunk) => {
-    if (chunk.streamId !== streamId) return;
+    if (chunk.streamId !== streamId || signal?.aborted) return;
     if (typeof chunk.delta === "string" && chunk.delta.length > 0) {
       onDelta(chunk.delta);
     }
@@ -258,7 +214,10 @@ export async function streamChatCompletion({
           } catch {
             /* ignore */
           }
-          if (errText.toLowerCase().includes("max")) {
+          if (
+            errText.toLowerCase().includes("max_tokens") ||
+            errText.toLowerCase().includes("max_completion_tokens")
+          ) {
             res = await post(buildBody(null));
           } else {
             throw new Error(formatProviderHttpError(res.status, errText));
@@ -283,46 +242,68 @@ export async function streamChatCompletion({
     const decoder = new TextDecoder();
     let buffer = "";
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
-      if (buffer.length > SSE_BUFFER_MAX) {
-        throw new Error("SSE buffer overflow");
+    const processEvent = (eventStr: string): boolean => {
+      if (!eventStr.trim()) return false;
+      const lines = eventStr.split("\n");
+      const dataLines = lines
+        .filter((l) => l.startsWith("data:"))
+        .map((l) => l.slice(5).replace(/^ /, ""));
+      if (dataLines.length === 0) return false;
+      const data = dataLines.join("\n");
+      if (data === "[DONE]") return true;
+      try {
+        const parsed = JSON.parse(data);
+        const delta =
+          parsed?.choices?.[0]?.delta?.content ??
+          parsed?.choices?.[0]?.message?.content ??
+          "";
+        if (typeof delta === "string" && delta.length > 0) {
+          handleDelta(delta);
+        }
+      } catch {
+        // some servers emit non-JSON pings; ignore.
       }
+      return false;
+    };
 
-      let sepIdx: number;
-      while ((sepIdx = buffer.indexOf("\n\n")) !== -1) {
-        const eventStr = buffer.slice(0, sepIdx);
-        buffer = buffer.slice(sepIdx + 2);
-        if (!eventStr.trim()) continue;
-
-        const lines = eventStr.split("\n");
-        const dataLines = lines
-          .filter((l) => l.startsWith("data:"))
-          .map((l) => l.slice(5).replace(/^ /, ""));
-        if (dataLines.length === 0) continue;
-        const data = dataLines.join("\n");
-        if (data === "[DONE]") return;
-        try {
-          const parsed = JSON.parse(data);
-          const delta =
-            parsed?.choices?.[0]?.delta?.content ??
-            parsed?.choices?.[0]?.message?.content ??
-            "";
-          if (typeof delta === "string" && delta.length > 0) {
-            handleDelta(delta);
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          buffer = (buffer + decoder.decode()).replace(/\r\n/g, "\n");
+          if (buffer.trim()) {
+            processEvent(buffer);
           }
-        } catch {
-          // some servers emit non-JSON pings; ignore.
+          break;
+        }
+
+        buffer = (buffer + decoder.decode(value, { stream: true })).replace(
+          /\r\n/g,
+          "\n",
+        );
+        if (buffer.length > SSE_BUFFER_MAX) {
+          throw new Error("SSE buffer overflow");
+        }
+
+        let sepIdx: number;
+        while ((sepIdx = buffer.indexOf("\n\n")) !== -1) {
+          const eventStr = buffer.slice(0, sepIdx);
+          buffer = buffer.slice(sepIdx + 2);
+          if (processEvent(eventStr)) {
+            await reader.cancel().catch(() => {});
+            return;
+          }
         }
       }
+    } finally {
+      reader.releaseLock();
     }
   } catch (error) {
-    generationError = scrubSecrets(
-      error instanceof Error ? error.message : String(error),
-    );
+    if (!(error instanceof Error && error.name === "AbortError")) {
+      generationError = scrubSecrets(
+        error instanceof Error ? error.message : String(error),
+      );
+    }
     throw error;
   } finally {
     captureAiGeneration({
@@ -418,9 +399,7 @@ export function buildAskThreadOpenAiMessages(
     }
 
     const imgs =
-      m.images?.filter(
-        (u) => typeof u === "string" && u.startsWith("data:image"),
-      ) ?? [];
+      m.images?.filter((u) => isVisionScreenshotDataUrl(u)) ?? [];
 
     let raw = m.text.trim();
     if (!raw && imgs.length > 0) {

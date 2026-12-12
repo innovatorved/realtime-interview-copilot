@@ -5,13 +5,14 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import { useAppBackdrop } from "@/components/AppBackdropContext";
 import { useSharedAskChat } from "@/components/AskChatProvider";
+import { useAskAttachments } from "@/components/ask/useAskAttachments";
 import { useAskKeyboard } from "@/components/ask/useAskKeyboard";
-import { useAskScreenshotBridge } from "@/components/ask/useAskScreenshotBridge";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
 import { useTab } from "@/components/TabContext";
@@ -24,14 +25,12 @@ import {
 } from "@/hooks/useCompactWindowSize";
 import { useMicPushToTalk } from "@/hooks/useMicPushToTalk";
 import { authClient } from "@/lib/auth-client";
+import { isEditableTarget } from "@/lib/browser-utils";
 import { MAX_IMAGES } from "@/lib/constant";
 import { buildContextBlock, hasAttachedContext } from "@/lib/prompt-context";
 import { sessionDisplayName } from "@/lib/session-display";
 import { FLAGS, type HistoryData } from "@/lib/types";
-import {
-  isVisionScreenshotDataUrl,
-  VISION_FALLBACK_PROMPT,
-} from "@/lib/vision-screenshot";
+import { VISION_FALLBACK_PROMPT } from "@/lib/vision-screenshot";
 import { CompactAskComposer } from "./compact/CompactAskComposer";
 import { CompactContextDrawer } from "./compact/CompactContextDrawer";
 import { CompactLiveTranscript } from "./compact/CompactLiveTranscript";
@@ -39,7 +38,7 @@ import { CompactToolbar } from "./compact/CompactToolbar";
 import { OutputPanel } from "./compact/OutputPanel";
 
 interface CompactCopilotProps {
-  addInSavedData: (data: HistoryData) => void;
+  addInSavedData: (data: HistoryData) => Promise<boolean> | boolean | void;
   onExitCompact?: () => void;
   onCompactHeightChange?: (height: number) => void;
 }
@@ -82,17 +81,18 @@ export function CompactCopilot({
   const [captureError, setCaptureError] = useState<string | null>(null);
   const [showContext, setShowContext] = useState<boolean>(false);
   const [outputCollapsed, setOutputCollapsed] = useState<boolean>(false);
-  const [attachedImages, setAttachedImages] = useState<string[]>([]);
-  const [isCapturing, setIsCapturing] = useState(false);
   const { data: session } = authClient.useSession();
   const askInputRef = useRef<HTMLInputElement | null>(null);
-  const askFormRef = useRef<HTMLFormElement | null>(null);
 
-  const effectiveBg = buildContextBlock({
-    existingBg: interviewNotes,
-    resumeText,
-    jobDescription,
-  });
+  const effectiveBg = useMemo(
+    () =>
+      buildContextBlock({
+        existingBg: interviewNotes,
+        resumeText,
+        jobDescription,
+      }),
+    [interviewNotes, resumeText, jobDescription],
+  );
 
   const contextAttached = hasAttachedContext({
     resumeText,
@@ -102,28 +102,20 @@ export function CompactCopilot({
   // Captured prefix for mic dictation — see QuestionAssistant for rationale.
   const micPrefixRef = useRef<string>("");
 
-  const appendImage = useCallback((dataUrl: string) => {
-    setAttachedImages((prev) => {
-      if (prev.length >= MAX_IMAGES) return prev;
-      if (prev.includes(dataUrl)) return prev;
-      return [...prev, dataUrl];
-    });
-  }, []);
+  const openAskDrawer = useCallback(() => setAskMode(true), []);
 
-  const removeImageAt = useCallback((index: number) => {
-    setAttachedImages((prev) => prev.filter((_, i) => i !== index));
-  }, []);
-
-  const clearAttachedImages = useCallback(() => setAttachedImages([]), []);
-
-  // Match full Ask AI panel: ⌘⇧1 / Ctrl+Shift+1 dispatches globally; compact
-  // mode has no QuestionAssistant mounted, so we attach here. Each press
-  // appends another screenshot (up to MAX_IMAGES). The compact surface
-  // also opens the Ask drawer so the just-attached thumbnail is visible.
-  useAskScreenshotBridge({
-    appendImage,
+  const {
+    attachedImages,
+    isCapturing,
+    removeImageAt,
+    clearAttachedImages,
+    captureScreen: handleCaptureScreen,
+  } = useAskAttachments({
+    bridgeEnabled: compactMode,
     inputRef: askInputRef,
-    onAttach: () => setAskMode(true),
+    surface: "compact",
+    onAttach: openAskDrawer,
+    onError: setCaptureError,
   });
 
   // Multi-turn Ask AI chat. The hook persists messages to sessionStorage
@@ -189,45 +181,6 @@ export function CompactCopilot({
       void submitQuestion(question, FLAGS.COPILOT);
     },
   });
-
-  const handleCaptureScreen = useCallback(async () => {
-    if (!window.electronAPI?.screen) return;
-    if (attachedImages.length >= MAX_IMAGES) {
-      setError(
-        `You can attach at most ${MAX_IMAGES} screenshots per question.`,
-      );
-      return;
-    }
-    setIsCapturing(true);
-    setError(null);
-    try {
-      const result = await window.electronAPI.screen.capture();
-      if (result.success) {
-        const dataUrl = result.dataUrl.trim();
-        if (!isVisionScreenshotDataUrl(dataUrl)) {
-          setError(
-            "Screenshot could not be attached (invalid image data). Try again.",
-          );
-          return;
-        }
-        appendImage(dataUrl);
-        setAskMode(true);
-        trackAnalyticsEvent("screen_attached_to_question", {
-          surface: "compact",
-          attached_count: Math.min(attachedImages.length + 1, MAX_IMAGES),
-        });
-        setTimeout(() => askInputRef.current?.focus(), 50);
-      } else {
-        setError(`Could not capture screen: ${result.error}`);
-      }
-    } catch (err) {
-      setError(
-        `Could not capture screen: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    } finally {
-      setIsCapturing(false);
-    }
-  }, [appendImage, attachedImages.length, setError]);
 
   const submitAskInput = useCallback(
     async (textOverride?: string) => {
@@ -295,10 +248,12 @@ export function CompactCopilot({
   // auto-submits. Disabled mid-completion so a stray hold can't race a
   // duplicate request. The global hotkey is always on for this surface
   // so the user can dictate without first opening the Ask drawer.
+  const isAnyStreaming = isLoading || chatIsStreaming;
+
   const ptt = useMicPushToTalk(askMic, {
     onArm: onMicArm,
     enableHotkey: compactMode,
-    disabled: isLoading,
+    disabled: isAnyStreaming,
   });
 
   const toggleAskComposer = useCallback(() => {
@@ -329,11 +284,7 @@ export function CompactCopilot({
         abortGeneration();
         return true;
       }
-      const target = document.activeElement as HTMLElement | null;
-      const tag = target?.tagName ?? "";
-      const isTypingInInput =
-        tag === "INPUT" || tag === "TEXTAREA" || !!target?.isContentEditable;
-      if (askMode && !isTypingInInput) {
+      if (askMode && !isEditableTarget(document.activeElement)) {
         setAskMode(false);
         return true;
       }
@@ -347,15 +298,11 @@ export function CompactCopilot({
     if (!compactMode) return;
     const handler = (e: KeyboardEvent) => {
       const modKey = e.ctrlKey || e.metaKey;
-      const target = e.target as HTMLElement | null;
-      const tag = target?.tagName ?? "";
-      const isTypingInInput =
-        tag === "INPUT" || tag === "TEXTAREA" || !!target?.isContentEditable;
 
       if (modKey && (e.key === "Enter" || e.key === "Return")) {
         // Let the Ask drawer handle Enter / Mod+Enter for chat submit.
-        if (isTypingInInput) return;
-        if (!transcribedText.trim()) return;
+        if (isEditableTarget(e.target)) return;
+        if (!getTranscribedText().trim()) return;
         const wantSummarize = e.shiftKey;
         const wantFlag = wantSummarize ? FLAGS.SUMMARIZER : FLAGS.COPILOT;
         if (isLoading) {
@@ -381,26 +328,29 @@ export function CompactCopilot({
     abortGeneration,
     activeFlag,
     compactMode,
+    getTranscribedText,
     handleGenerate,
     isLoading,
     toggleAskComposer,
-    transcribedText,
   ]);
 
-  const handleSave = useCallback(() => {
-    if (!completion.trim()) return;
+  const handleSave = useCallback(async (): Promise<boolean> => {
+    if (!completion.trim()) return false;
     const modeFlag = activeFlag ?? sessionFlag;
     const tag = modeFlag === FLAGS.SUMMARIZER ? "Summarizer" : "Copilot";
-    addInSavedData({
-      createdAt: new Date().toISOString(),
+    const ok = await addInSavedData({
       data: completion,
       tag,
     });
-    trackAnalyticsEvent("completion_saved", {
-      mode: tag.toLowerCase(),
-      completion_length: completion.length,
-      surface: "compact",
-    });
+    if (ok !== false) {
+      trackAnalyticsEvent("completion_saved", {
+        mode: tag.toLowerCase(),
+        completion_length: completion.length,
+        surface: "compact",
+      });
+      return true;
+    }
+    return false;
   }, [activeFlag, addInSavedData, completion, sessionFlag]);
 
   const clearAll = useCallback(() => {
@@ -461,6 +411,7 @@ export function CompactCopilot({
         askMic={askMic}
         ptt={ptt}
         isLoading={isLoading}
+        isAskBusy={isAnyStreaming}
         activeFlag={activeFlag}
         transcribedText={transcribedText}
         attachedImages={attachedImages}
@@ -503,7 +454,6 @@ export function CompactCopilot({
           askInput={askInput}
           setAskInput={setAskInput}
           askInputRef={askInputRef}
-          askFormRef={askFormRef}
           attachedImages={attachedImages}
           removeImageAt={removeImageAt}
           clearAttachedImages={clearAttachedImages}

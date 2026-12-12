@@ -71,8 +71,12 @@ export function useClickThrough(
     let lastIgnore: boolean | null = null;
     let lastInteractive: boolean | null = null;
     let activePointers = 0;
+    let hasPointer = false;
     let lastX = 0;
     let lastY = 0;
+    let moveRafId: number | null = null;
+    let pendingMoveX = 0;
+    let pendingMoveY = 0;
 
     const setIgnore = (ignore: boolean) => {
       if (lastIgnore === ignore) return;
@@ -83,6 +87,7 @@ export function useClickThrough(
     };
 
     const syncFromPoint = (clientX: number, clientY: number) => {
+      hasPointer = true;
       lastX = clientX;
       lastY = clientY;
       const interactive = isInteractiveAt(clientX, clientY);
@@ -94,6 +99,7 @@ export function useClickThrough(
     };
 
     const resyncLastPoint = () => {
+      if (!hasPointer) return;
       syncFromPoint(lastX, lastY);
     };
 
@@ -102,20 +108,30 @@ export function useClickThrough(
     setIgnore(!isWin32);
 
     const onMove = (e: MouseEvent) => {
+      if (activePointers > 0 && e.buttons === 0) {
+        activePointers = 0;
+      }
       if (activePointers > 0) return;
-      syncFromPoint(e.clientX, e.clientY);
+      pendingMoveX = e.clientX;
+      pendingMoveY = e.clientY;
+      if (moveRafId === null) {
+        moveRafId = requestAnimationFrame(() => {
+          moveRafId = null;
+          if (activePointers === 0) {
+            syncFromPoint(pendingMoveX, pendingMoveY);
+          }
+        });
+      }
     };
 
     const onPointerDown = (e: PointerEvent) => {
       activePointers++;
-      lastX = e.clientX;
-      lastY = e.clientY;
-      setIgnore(false);
       syncFromPoint(e.clientX, e.clientY);
     };
 
     const onPointerUp = (e: PointerEvent) => {
       activePointers = Math.max(0, activePointers - 1);
+      hasPointer = true;
       lastX = e.clientX;
       lastY = e.clientY;
       if (activePointers === 0) {
@@ -130,11 +146,17 @@ export function useClickThrough(
       }
     };
 
+    const onWindowBlur = () => {
+      activePointers = 0;
+    };
+
     const onWindowFocus = () => {
+      activePointers = 0;
       resyncLastPoint();
     };
 
     const onPointerEnter = (e: PointerEvent) => {
+      if (e.buttons === 0) activePointers = 0;
       syncFromPoint(e.clientX, e.clientY);
     };
 
@@ -142,18 +164,22 @@ export function useClickThrough(
     window.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("pointerup", onPointerUp, true);
     window.addEventListener("pointercancel", onPointerCancel, true);
+    window.addEventListener("blur", onWindowBlur);
     window.addEventListener("focus", onWindowFocus);
     window.addEventListener("pointerenter", onPointerEnter);
 
     const unsubscribeOsFocus = api.onWindowFocus?.(() => {
+      activePointers = 0;
       resyncLastPoint();
     });
 
     return () => {
+      if (moveRafId !== null) cancelAnimationFrame(moveRafId);
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("pointerup", onPointerUp, true);
       window.removeEventListener("pointercancel", onPointerCancel, true);
+      window.removeEventListener("blur", onWindowBlur);
       window.removeEventListener("focus", onWindowFocus);
       window.removeEventListener("pointerenter", onPointerEnter);
       unsubscribeOsFocus?.();

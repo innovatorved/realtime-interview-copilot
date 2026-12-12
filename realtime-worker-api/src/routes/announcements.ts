@@ -8,26 +8,58 @@ import {
   getAuthenticatedUserAllowPending,
   isAuthed,
 } from "../middleware/auth";
+import { chunkArray } from "../lib/collections";
 import { jsonResponse } from "../lib/http";
 import { SAFE_RESOURCE_ID_RE } from "../lib/ids";
 import type { Env } from "../env";
 
 const ANNOUNCEMENT_KIND_VALUES = new Set(["banner", "popup", "toast"]);
 
-function parseSemver(raw: string): [number, number, number] | null {
-  const m = raw.trim().match(/^v?(\d+)\.(\d+)\.(\d+)/);
-  if (!m) return null;
-  return [Number(m[1]), Number(m[2]), Number(m[3])];
+interface ParsedSemver {
+  major: number;
+  minor: number;
+  patch: number;
+  prerelease: string[];
 }
 
-/** Returns true when `current` is strictly older than `target` (e.g. 0.24.0 < 0.24.1). */
+function parseSemver(raw: string): ParsedSemver | null {
+  const m = raw
+    .trim()
+    .match(/^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/);
+  if (!m) return null;
+  return {
+    major: Number(m[1]),
+    minor: Number(m[2]),
+    patch: Number(m[3]),
+    prerelease: m[4] ? m[4].split(".") : [],
+  };
+}
+
+/** Returns true when `current` is strictly older than `target` (e.g. 0.24.0 < 0.24.1, 0.25.0-beta.1 < 0.25.0). */
 export function isVersionBelow(current: string, target: string): boolean {
   const a = parseSemver(current);
   const b = parseSemver(target);
   if (!a || !b) return true;
-  if (a[0] !== b[0]) return a[0] < b[0];
-  if (a[1] !== b[1]) return a[1] < b[1];
-  return a[2] < b[2];
+  if (a.major !== b.major) return a.major < b.major;
+  if (a.minor !== b.minor) return a.minor < b.minor;
+  if (a.patch !== b.patch) return a.patch < b.patch;
+  if (a.prerelease.length === 0 && b.prerelease.length === 0) return false;
+  if (a.prerelease.length > 0 && b.prerelease.length === 0) return true;
+  if (a.prerelease.length === 0 && b.prerelease.length > 0) return false;
+  const len = Math.max(a.prerelease.length, b.prerelease.length);
+  for (let i = 0; i < len; i++) {
+    const ai = a.prerelease[i];
+    const bi = b.prerelease[i];
+    if (ai === undefined) return true;
+    if (bi === undefined) return false;
+    if (ai === bi) continue;
+    const aNum = /^\d+$/.test(ai);
+    const bNum = /^\d+$/.test(bi);
+    if (aNum && bNum) return Number(ai) < Number(bi);
+    if (aNum !== bNum) return aNum;
+    return ai < bi;
+  }
+  return false;
 }
 
 export function normalizePlatform(
@@ -129,18 +161,24 @@ export async function handleActiveAnnouncements(
   }
 
   const ids = targeted.map((a) => a.id);
-  const dismissals = await db
-    .select({
-      announcementId: appAnnouncementDismissal.announcementId,
-    })
-    .from(appAnnouncementDismissal)
-    .where(
-      and(
-        eq(appAnnouncementDismissal.userId, user.id),
-        inArray(appAnnouncementDismissal.announcementId, ids),
-      ),
-    );
-  const dismissedIds = new Set(dismissals.map((d) => d.announcementId));
+  const dismissalChunks = await Promise.all(
+    chunkArray(ids).map((chunk) =>
+      db
+        .select({
+          announcementId: appAnnouncementDismissal.announcementId,
+        })
+        .from(appAnnouncementDismissal)
+        .where(
+          and(
+            eq(appAnnouncementDismissal.userId, user.id),
+            inArray(appAnnouncementDismissal.announcementId, chunk),
+          ),
+        ),
+    ),
+  );
+  const dismissedIds = new Set<string>(
+    dismissalChunks.flat().map((d) => d.announcementId),
+  );
 
   const visible = targeted.filter((a) => !dismissedIds.has(a.id));
 
@@ -171,12 +209,26 @@ export async function handleDismissAnnouncement(
     .select({
       id: appAnnouncement.id,
       dismissable: appAnnouncement.dismissable,
+      audience: appAnnouncement.audience,
+      targetUserIds: appAnnouncement.targetUserIds,
     })
     .from(appAnnouncement)
     .where(eq(appAnnouncement.id, id))
     .limit(1);
 
   if (!row) return jsonResponse({ error: "Announcement not found" }, 404);
+  if (row.audience === "users") {
+    let allowed = false;
+    try {
+      const targetIds = JSON.parse(row.targetUserIds ?? "[]");
+      allowed = Array.isArray(targetIds) && targetIds.includes(user.id);
+    } catch {
+      allowed = false;
+    }
+    if (!allowed) {
+      return jsonResponse({ error: "Announcement not found" }, 404);
+    }
+  }
   if (!row.dismissable) {
     return jsonResponse(
       { error: "This announcement cannot be dismissed" },
@@ -199,16 +251,13 @@ export async function handleDismissAnnouncement(
 }
 
 export async function handleAckAnnouncement(
-  request: Request,
-  env: Env,
+  _request: Request,
+  _env: Env,
   _ctx: ExecutionContext,
   id: string,
 ): Promise<Response> {
-  // Kept as a lightweight no-op for older desktop clients; announcement
+  // Zero-D1 compatibility no-op for older desktop clients; announcement
   // analytics are now captured directly in PostHog.
-  const authResult = await getAuthenticatedUserAllowPending(request, env);
-  if (!isAuthed(authResult)) return authErrorResponse(authResult.error);
-
   if (!SAFE_RESOURCE_ID_RE.test(id)) {
     return jsonResponse({ error: "Invalid announcement id" }, 400);
   }

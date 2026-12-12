@@ -69,19 +69,49 @@ export function useCompactWindowSize(
   compactHeight: number,
 ) {
   const wasCompactRef = useRef(false);
+  const restoredBoundsRef = useRef<{ width: number; height: number }>({
+    width: FULL_WINDOW.width,
+    height: FULL_WINDOW.height,
+  });
 
   useEffect(() => {
     if (typeof window === "undefined") return;
     const api = window.electronAPI;
     if (!api?.windowSetSize) return;
     if (compactMode) {
-      wasCompactRef.current = true;
-      api.windowSetResizable?.(false);
-      void api.windowSetSize(COMPACT_WINDOW_WIDTH, compactHeight);
+      if (!wasCompactRef.current) {
+        wasCompactRef.current = true;
+        // Remember the user's pre-compact window size so exiting compact mode
+        // restores their chosen layout instead of resetting to a fixed default.
+        const w = window.outerWidth || window.innerWidth;
+        const h = window.outerHeight || window.innerHeight;
+        if (w >= 640 && h >= 420) {
+          restoredBoundsRef.current = {
+            width: Math.round(w),
+            height: Math.round(h),
+          };
+        }
+        void api.windowSetResizable?.(false)?.catch(() => {});
+      }
+      void api
+        .windowSetSize(COMPACT_WINDOW_WIDTH, compactHeight)
+        .catch(() => {});
     } else if (wasCompactRef.current) {
       wasCompactRef.current = false;
-      void api.windowSetSize(FULL_WINDOW.width, FULL_WINDOW.height);
-      api.windowSetResizable?.(true);
+      const { width, height } = restoredBoundsRef.current;
+      void api.windowSetSize(width, height).catch(() => {});
+      void api.windowSetResizable?.(true)?.catch(() => {});
     }
   }, [compactMode, compactHeight]);
+
+  useEffect(() => {
+    return () => {
+      if (!wasCompactRef.current || typeof window === "undefined") return;
+      const api = window.electronAPI;
+      wasCompactRef.current = false;
+      const { width, height } = restoredBoundsRef.current;
+      void api?.windowSetSize?.(width, height)?.catch(() => {});
+      void api?.windowSetResizable?.(true)?.catch(() => {});
+    };
+  }, []);
 }

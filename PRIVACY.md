@@ -14,14 +14,17 @@ providers, and what platform/telemetry data is collected by the backend.
 - **Bring Your Own Keys (BYOK):** You enter your own **OpenAI**,
   **OpenAI-compatible**, or **Deepgram** API keys in **Settings** (`⌥S` / `Alt+S`).
 - **Local Key Storage:** In the desktop app, keys are encrypted at rest on
-  your machine using **AES-256-GCM** (`byok.enc` + `byok.key` in Electron's
-  `userData` directory, protected by OS keychain encryption via Electron
-  `safeStorage` where supported). In browser mode, keys are stored in
+  your machine using **AES-256-GCM** + `scrypt` (`byok.enc` + `byok.key` in
+  Electron's `userData` directory with `0600` permissions — wrapped by Windows
+  DPAPI via Electron `safeStorage` on Windows, and stored as a `0600` local
+  master key on unsigned macOS builds to avoid repeated macOS Keychain
+  prompts). Plaintext keys stay strictly inside Electron's main process and
+  never enter the renderer. In browser mode, keys are stored in
   `localStorage`. Keys **never** go to Worker or Admin servers.
 - **Direct-to-Provider AI & Audio:** Audio streams, live transcripts,
   screenshots, prompts, and AI answers travel directly between your device
-  (via Electron's Node main process for HTTP calls and direct WebSockets for
-  streaming STT) and the **OpenAI**, **OpenAI-compatible**, or **Deepgram**
+  (via Electron's Node main process for both HTTP completions and streaming
+  STT WebSockets) and the **OpenAI**, **OpenAI-compatible**, or **Deepgram**
   endpoints you configure.
 - **Platform Access & Telemetry:** The platform backend
   (`realtime-worker-api`) handles only VedGupta SSO authentication, account

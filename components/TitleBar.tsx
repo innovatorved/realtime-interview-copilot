@@ -22,7 +22,11 @@ import { UserMenu } from "@/components/shell/UserMenu";
 import { WorkspaceTabs } from "@/components/shell/WorkspaceTabs";
 import { useTab } from "@/components/TabContext";
 import { Button } from "@/components/ui/button";
-import { authClient, signOutAndTrack } from "@/lib/auth-client";
+import {
+  authClient,
+  isApprovedSessionUser,
+  signOutAndTrack,
+} from "@/lib/auth-client";
 import { APP_DISPLAY_NAME } from "@/lib/constant";
 import { cn } from "@/lib/utils";
 
@@ -35,7 +39,8 @@ export default function TitleBar() {
   const { backdropOpacity, adjustBackdropOpacity, isElectron } =
     useAppBackdrop();
   const { data: session } = authClient.useSession();
-  const { activeTab, setActiveTab, compactMode, setCompactMode } = useTab();
+  const { activeTab, setActiveTab, toggleSettings, compactMode, setCompactMode } =
+    useTab();
   const { saveContext } = useInterviewContext();
 
   useEffect(() => {
@@ -104,8 +109,8 @@ export default function TitleBar() {
   const handleToggleStealth = async () => {
     if (!window.electronAPI?.windowSetFocusable) return;
     const nextStealth = !isStealth;
-    await window.electronAPI.windowSetFocusable(!nextStealth);
     setIsStealth(nextStealth);
+    await window.electronAPI.windowSetFocusable(!nextStealth);
   };
 
   // On Windows, Electron's `-webkit-app-region: drag` stops working when
@@ -177,14 +182,7 @@ export default function TitleBar() {
     return null;
   }
 
-  const extendedUser = session?.user as
-    | { id?: string; email?: string; isBanned?: boolean; isApproved?: boolean }
-    | undefined;
-  const isApprovedUser = Boolean(
-    extendedUser?.id &&
-      !extendedUser.isBanned &&
-      extendedUser.isApproved === true,
-  );
+  const isApprovedUser = isApprovedSessionUser(session?.user);
 
   const noDragStyle = { WebkitAppRegion: "no-drag" } as React.CSSProperties;
   const stealthShortcutLabel =
@@ -258,9 +256,7 @@ export default function TitleBar() {
                   setCompactMode(false);
                   setActiveTab("settings");
                 } else {
-                  setActiveTab(
-                    activeTab === "settings" ? "copilot" : "settings",
-                  );
+                  toggleSettings();
                 }
               }}
               title="Settings (⌥S / Alt+S)"
@@ -343,29 +339,31 @@ export default function TitleBar() {
             </Button>
           </div>
 
-          <Button
-            size="sm"
-            variant="ghost"
-            className={cn(
-              "h-6 gap-1 px-1.5",
-              compactMode && "text-accent-text",
-            )}
-            onClick={toggleCompactMode}
-            title={
-              compactMode
-                ? "Exit compact mode (full layout)"
-                : "Enter compact mode"
-            }
-          >
-            {compactMode ? (
-              <>
-                <Maximize2 className="h-3 w-3" />
-                <span className="text-[10px] font-medium">Full</span>
-              </>
-            ) : (
-              <Rows3 className="h-3 w-3" />
-            )}
-          </Button>
+          {isApprovedUser && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className={cn(
+                "h-6 gap-1 px-1.5",
+                compactMode && "text-accent-text",
+              )}
+              onClick={toggleCompactMode}
+              title={
+                compactMode
+                  ? "Exit compact mode (full layout)"
+                  : "Enter compact mode"
+              }
+            >
+              {compactMode ? (
+                <>
+                  <Maximize2 className="h-3 w-3" />
+                  <span className="text-[10px] font-medium">Full</span>
+                </>
+              ) : (
+                <Rows3 className="h-3 w-3" />
+              )}
+            </Button>
+          )}
 
           <div className="ml-0.5 flex items-center gap-0.5 border-l border-border-subtle pl-1">
             <Button

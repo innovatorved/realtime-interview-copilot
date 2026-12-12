@@ -11,7 +11,7 @@ import { safeIdSchema } from "./schemas";
 const paginationQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).optional(),
   offset: z.coerce.number().int().min(0).optional(),
-  q: z.string().max(200).optional(),
+  q: z.string().max(120).optional(),
 });
 
 export const usageWindowQuerySchema = z.enum(["1h", "24h", "7d", "30d", "90d"]).optional();
@@ -43,6 +43,10 @@ export const auditLogsQuerySchema = paginationQuerySchema.extend({
 
 export const activityQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).optional(),
+});
+
+export const posthogInsightsQuerySchema = z.object({
+  window: z.enum(["24h", "7d", "30d"]).optional(),
 });
 
 export const usageSummaryQuerySchema = z.object({

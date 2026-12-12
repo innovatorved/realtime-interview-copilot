@@ -7,6 +7,7 @@
  */
 
 import { del, get, set } from "idb-keyval";
+import { downloadTextFile } from "@/lib/browser-utils";
 import type { TranscriptionSegment } from "@/lib/types";
 
 const STORAGE_KEY = "ric.transcript.v1";
@@ -23,7 +24,9 @@ function filterValidSegments(parsed: unknown): TranscriptionSegment[] {
       !!s &&
       typeof s === "object" &&
       typeof (s as TranscriptionSegment).id === "string" &&
-      typeof (s as TranscriptionSegment).text === "string",
+      typeof (s as TranscriptionSegment).text === "string" &&
+      typeof (s as TranscriptionSegment).startTime === "number" &&
+      Number.isFinite((s as TranscriptionSegment).startTime),
   );
 }
 
@@ -57,7 +60,7 @@ export async function loadPersistedSegmentsAsync(): Promise<
 /** Persist the tail of the finalized segments to localStorage + IndexedDB backup. */
 export function persistSegments(segments: TranscriptionSegment[]): void {
   if (typeof window === "undefined") return;
-  const finals = segments.filter((s) => s.isFinal);
+  const finals = segments.filter((s) => s.isFinal !== false);
   try {
     let trimmed = finals.slice(-MAX_PERSISTED_SEGMENTS);
     let json = JSON.stringify(trimmed);
@@ -87,7 +90,8 @@ export function clearPersistedSegments(): void {
 }
 
 function formatClock(seconds: number): string {
-  const total = Math.max(0, Math.floor(seconds));
+  const safe = Number.isFinite(seconds) ? seconds : 0;
+  const total = Math.max(0, Math.floor(safe));
   const mins = Math.floor(total / 60);
   const secs = total % 60;
   return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
@@ -110,20 +114,13 @@ export function downloadTranscriptMarkdown(
   segments: TranscriptionSegment[],
 ): void {
   if (typeof window === "undefined" || segments.length === 0) return;
-  const blob = new Blob([formatTranscriptMarkdown(segments)], {
-    type: "text/markdown;charset=utf-8",
-  });
-  const url = URL.createObjectURL(blob);
   const stamp = new Date()
     .toISOString()
     .slice(0, 16)
     .replace("T", "-")
     .replace(":", "");
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = `transcript-${stamp}.md`;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
+  downloadTextFile(
+    formatTranscriptMarkdown(segments),
+    `transcript-${stamp}.md`,
+  );
 }

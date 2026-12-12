@@ -15,11 +15,7 @@ export function installPermissionRequestHandler(s: Session): void {
       callback(false);
       return;
     }
-    if (
-      permission === "media" ||
-      permission === "display-capture" ||
-      permission === "notifications"
-    ) {
+    if (permission === "media" || permission === "display-capture") {
       callback(true);
       return;
     }
@@ -36,9 +32,10 @@ export function installPermissionRequestHandler(s: Session): void {
    *  return false here, Chromium short-circuits the getUserMedia call
    *  BEFORE it reaches the OS — so the macOS mic-permission dialog never
    *  appears and the user can't grant access at all. */
-  s.setPermissionCheckHandler((_wc, permission, _requestingOrigin) => {
-    if (permission === "media") {
-      return true;
+  s.setPermissionCheckHandler((wc, permission) => {
+    if (permission === "media" || permission === "display-capture") {
+      const url = wc?.getURL() || "";
+      return !url || isTrustedOrigin(url);
     }
     return false;
   });
@@ -51,9 +48,17 @@ export function installPermissionRequestHandler(s: Session): void {
  *  the renderer immediately stops the video track. */
 export function installDisplayMediaHandler(s: Session): void {
   s.setDisplayMediaRequestHandler(
-    async (_request, callback) => {
+    async (request, callback) => {
+      const origin = request.frame?.url || request.securityOrigin || "";
+      if (origin && !isTrustedOrigin(origin)) {
+        callback({});
+        return;
+      }
       try {
-        const sources = await desktopCapturer.getSources({ types: ["screen"] });
+        const sources = await desktopCapturer.getSources({
+          types: ["screen"],
+          thumbnailSize: { width: 0, height: 0 },
+        });
         if (sources.length === 0) {
           callback({});
           return;

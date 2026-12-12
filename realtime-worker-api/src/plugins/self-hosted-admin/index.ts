@@ -7,6 +7,7 @@ import type { BetterAuthPlugin } from "better-auth";
 import {
   APIError,
   createAuthMiddleware,
+  getSessionFromCtx,
 } from "better-auth/api";
 import { eq } from "drizzle-orm";
 import { user } from "../../db/schema";
@@ -14,6 +15,7 @@ import { getClientIpFromHeaders } from "../../lib/ip";
 import { getUserAgentStr } from "./helpers";
 import { createRecordAudit } from "./internal/audit";
 import { createAdminSet } from "./internal/admin-set";
+import { createRequireAdminMiddleware } from "./middleware";
 import { announcementEndpoints } from "./endpoints/announcements";
 import { auditEndpoints } from "./endpoints/audit";
 import { cleanupEndpoints } from "./endpoints/cleanup";
@@ -31,11 +33,15 @@ export const selfHostedAdmin = (opts: SelfHostedAdminOptions) => {
 
   const recordAudit = createRecordAudit(opts.env);
   const { isAdmin } = createAdminSet(envAdmins);
+  const signOutUserByHeaders = new WeakMap<
+    Headers,
+    { userId: string; userEmail?: string | null }
+  >();
 
   const deps: AdminDeps = {
     opts,
-    envAdmins,
     isAdmin,
+    requireAdmin: createRequireAdminMiddleware(isAdmin),
     recordAudit,
   };
 
@@ -51,18 +57,29 @@ export const selfHostedAdmin = (opts: SelfHostedAdminOptions) => {
           lastActiveAt: { type: "date", required: false },
         },
       },
-      rateLimitEntry: {
-        modelName: "rate_limit",
-        fields: {
-          key: { type: "string" },
-          count: { type: "number" },
-          windowStart: { type: "date" },
-          expiresAt: { type: "date" },
-        },
-      },
     },
 
     hooks: {
+      before: [
+        {
+          matcher: (ctx) => ctx.path === "/sign-out",
+          handler: createAuthMiddleware(async (ctx) => {
+            if (!ctx.headers) return;
+            try {
+              const session =
+                ctx.context.session ?? (await getSessionFromCtx(ctx));
+              if (session?.user?.id) {
+                signOutUserByHeaders.set(ctx.headers, {
+                  userId: session.user.id,
+                  userEmail: session.user.email ?? null,
+                });
+              }
+            } catch {
+              /* best-effort attribution; never block sign-out */
+            }
+          }),
+        },
+      ],
       after: [
         {
           matcher: (ctx) =>
@@ -159,8 +176,15 @@ export const selfHostedAdmin = (opts: SelfHostedAdminOptions) => {
         {
           matcher: (ctx) => ctx.path === "/sign-out",
           handler: createAuthMiddleware(async (ctx) => {
+            const stashed = ctx.headers
+              ? signOutUserByHeaders.get(ctx.headers)
+              : undefined;
+            if (ctx.headers) signOutUserByHeaders.delete(ctx.headers);
+            const fallbackUser = ctx.context.session?.user;
             await recordAudit({
               eventType: "user_signed_out",
+              userId: stashed?.userId ?? fallbackUser?.id ?? null,
+              userEmail: stashed?.userEmail ?? fallbackUser?.email ?? null,
               ipAddress: getClientIpFromHeaders(ctx.headers),
               userAgent: getUserAgentStr(ctx.headers),
             });

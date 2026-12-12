@@ -17,15 +17,21 @@ export type CsrfFailureReason = "forbidden_origin" | "missing_client_header";
 export function csrfCheck(request: Request): CsrfFailureReason | null {
   if (!STATE_CHANGING_METHODS.has(request.method)) return null;
 
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/\/$/, "");
+  const isAuthPath = path === "/api/auth" || path.startsWith("/api/auth/");
+  const isAdminPath = path.startsWith("/api/auth/self-hosted-admin/");
+
   const origin = request.headers.get("Origin");
+  if (isAdminPath && origin === "null") {
+    return "forbidden_origin";
+  }
   if (origin !== null && origin !== "null" && !TRUSTED_ORIGINS.has(origin)) {
     return "forbidden_origin";
   }
 
-  const url = new URL(request.url);
-  const path = url.pathname.replace(/\/$/, "");
   const requiresClientHeader =
-    (path.startsWith("/api/") && !path.startsWith("/api/auth")) ||
+    (path.startsWith("/api/") && !isAuthPath) ||
     path === "/completion" ||
     path === "/deepgram" ||
     path === "/deepgram/ask";

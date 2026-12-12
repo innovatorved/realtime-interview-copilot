@@ -9,11 +9,23 @@
 
 const SESSION_EXPIRED_EVENT = "auth:session-expired";
 const ACCESS_CHANGED_EVENT = "auth:access-changed";
+const LOGOUT_EVENT = "auth:logout";
 const DEBOUNCE_MS = 5000;
 const ACCESS_DEBOUNCE_MS = 2000;
 
 let lastNotified = 0;
 let lastAccessNotified = 0;
+
+export function notifyLogout(): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new Event(LOGOUT_EVENT));
+}
+
+export function onLogout(handler: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener(LOGOUT_EVENT, handler);
+  return () => window.removeEventListener(LOGOUT_EVENT, handler);
+}
 
 export function notifySessionExpired(): void {
   if (typeof window === "undefined") return;

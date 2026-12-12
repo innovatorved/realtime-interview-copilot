@@ -11,6 +11,7 @@ export interface LevelMeterHandle {
 
 export function createLevelMeter(): LevelMeterHandle {
   let ctx: AudioContext | null = null;
+  let source: MediaStreamAudioSourceNode | null = null;
   let analyser: AnalyserNode | null = null;
   let rafId: number | null = null;
 
@@ -34,7 +35,7 @@ export function createLevelMeter(): LevelMeterHandle {
           /* best-effort; if it fails we just show no level */
         });
       }
-      const source = ctx.createMediaStreamSource(media);
+      source = ctx.createMediaStreamSource(media);
       analyser = ctx.createAnalyser();
       // Small FFT keeps the RAF cheap; we only need a rough RMS.
       analyser.fftSize = 512;
@@ -43,11 +44,12 @@ export function createLevelMeter(): LevelMeterHandle {
 
       const buffer = new Uint8Array(analyser.fftSize);
       let lastLevel = -1;
-      let lastEmitMs = 0;
+      let lastSampleMs = 0;
       const tick = (now: number) => {
         // Lost reference (stop() raced us) — bail.
         if (!analyser) return;
-        if (now - lastEmitMs >= 66) {
+        if (now - lastSampleMs >= 66) {
+          lastSampleMs = now;
           analyser.getByteTimeDomainData(buffer);
           // RMS of the centered waveform. byteTimeDomainData is unsigned
           // (128 = silence); centre it then normalise to [0, 1].
@@ -65,7 +67,6 @@ export function createLevelMeter(): LevelMeterHandle {
             (display === 0 && lastLevel !== 0)
           ) {
             lastLevel = display;
-            lastEmitMs = now;
             onLevel(display);
           }
         }
@@ -84,6 +85,14 @@ export function createLevelMeter(): LevelMeterHandle {
     if (rafId !== null) {
       cancelAnimationFrame(rafId);
       rafId = null;
+    }
+    if (source) {
+      try {
+        source.disconnect();
+      } catch {
+        /* already disconnected */
+      }
+      source = null;
     }
     if (analyser) {
       try {

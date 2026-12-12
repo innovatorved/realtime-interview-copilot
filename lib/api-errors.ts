@@ -3,21 +3,11 @@
  * scrub any sensitive credentials before errors hit UI, PostHog, or telemetry.
  */
 
-const DEFAULT_MESSAGE = "Something went wrong. Please try again.";
+import { scrubSecrets } from "@/lib/byok-shared";
 
-/**
- * Strip API keys, Bearer/Token headers, and OpenAI Realtime WS key subprotocols
- * from error messages before surfacing them to the UI or analytics.
- */
-export function scrubSecrets(msg: string): string {
-  if (!msg) return "";
-  return msg
-    .replace(/openai-insecure-api-key[^\s"',)}\]]*/gi, "[redacted-ws-key]")
-    .replace(/Bearer\s+\S+/gi, "[redacted-bearer]")
-    .replace(/Token\s+\S+/gi, "[redacted-token]")
-    .replace(/sk-[A-Za-z0-9._-]{8,}/g, "[redacted-key]")
-    .replace(/gsk_[A-Za-z0-9._-]{8,}/g, "[redacted-key]");
-}
+export { scrubSecrets };
+
+const DEFAULT_MESSAGE = "Something went wrong. Please try again.";
 
 /**
  * Map an arbitrary thrown error to a short, secret-free error code suitable
@@ -73,20 +63,9 @@ export function classifyErrorCode(err: unknown): string {
  */
 export function humanizeHttpStatus(
   status: number,
-  opts: { kind?: "no-input" | "generic" | "ask-ai" } = {},
+  opts: { kind?: "no-input" | "generic" } = {},
 ): string {
   const { kind = "generic" } = opts;
-  if (kind === "ask-ai") {
-    if (status === 0) {
-      return "Type a question or attach a screenshot to get started.";
-    }
-    if (status === 400 || status === 422) {
-      return "Couldn't send that — type a question or attach a screenshot.";
-    }
-    if (status === 413) {
-      return "Question or screenshots too large. Remove an image or shorten the prompt.";
-    }
-  }
   if (kind === "no-input") {
     return "No data to work on yet — start transcription or type a question first.";
   }
@@ -136,7 +115,9 @@ export function humanizeError(err: unknown): string {
     if (/SSE buffer overflow/i.test(msg)) {
       return "Response was too large to read. Please try a shorter prompt.";
     }
-    if (msg && msg.length < 160) return msg;
+    if (msg) {
+      return msg.length <= 300 ? msg : `${msg.slice(0, 297)}…`;
+    }
   }
   return DEFAULT_MESSAGE;
 }

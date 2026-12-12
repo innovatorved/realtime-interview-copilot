@@ -11,7 +11,8 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import type { UpdaterStatusPayload } from "@/electron/types";
+import type { UpdaterStatusPayload } from "@/electron";
+import { copyToClipboard, openExternalUrl } from "@/lib/browser-utils";
 import { cn } from "@/lib/utils";
 
 const LATEST_RELEASE_URL =
@@ -105,19 +106,15 @@ export function UpdatesSettingsSection({
   };
 
   const handleOpenReleases = () => {
-    if (window.electronAPI?.openExternal) {
-      void window.electronAPI.openExternal(LATEST_RELEASE_URL);
-    } else {
-      window.open(LATEST_RELEASE_URL, "_blank", "noopener,noreferrer");
-    }
+    void openExternalUrl(LATEST_RELEASE_URL);
   };
 
   const handleCopyBrew = async () => {
-    try {
-      await navigator.clipboard.writeText(BREW_UPGRADE_CMD);
+    const ok = await copyToClipboard(BREW_UPGRADE_CMD);
+    if (ok) {
       setCopiedBrew(true);
       window.setTimeout(() => setCopiedBrew(false), 2000);
-    } catch {
+    } else {
       onError("Could not copy command to clipboard.");
     }
   };
@@ -212,7 +209,9 @@ export function UpdatesSettingsSection({
             </p>
             <p className="mt-0.5 text-[11px] text-text-secondary">
               {updaterStatus.type === "idle" &&
-                "Automatic checks run on startup and every 8 hours."}
+                (isElectron
+                  ? "Automatic checks run on startup and every 8 hours."
+                  : "Automatic updates are available in the macOS and Windows desktop app.")}
               {updaterStatus.type === "checking" &&
                 "Checking GitHub Releases for a newer version…"}
               {updaterStatus.type === "not-available" &&
@@ -279,12 +278,7 @@ export function UpdatesSettingsSection({
           )}
 
           {updaterStatus.type === "downloaded" && (
-            <Button
-              type="button"
-              size="sm"
-              onClick={handleInstall}
-              className="bg-primary text-on-primary hover:bg-primary-pressed"
-            >
+            <Button type="button" size="sm" onClick={handleInstall}>
               <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
               Restart &amp; Install v{updaterStatus.version}
             </Button>
@@ -355,6 +349,7 @@ export function UpdatesSettingsSection({
           <button
             type="button"
             role="switch"
+            aria-label="Follow across macOS Desktops (Spaces)"
             aria-checked={followSpaces}
             disabled={savingSpaces}
             onClick={() => void handleToggleFollowSpaces()}

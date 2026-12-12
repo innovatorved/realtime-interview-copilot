@@ -249,7 +249,7 @@ export function ScreenRecordingOnboard() {
         aria-modal="true"
         aria-labelledby="sro-title"
       >
-        <div className="absolute inset-0 bg-[color:color-mix(in_oklch,var(--app-surface)_82%,transparent)] backdrop-blur-lg" />
+        <div className="absolute inset-0 bg-surface-base/80 backdrop-blur-lg" />
 
         <div
           ref={dialogRef}
@@ -259,33 +259,35 @@ export function ScreenRecordingOnboard() {
             type="button"
             onClick={dismiss}
             aria-label="Close"
-            className="absolute top-3 right-3 p-1.5 rounded-lg text-[color:var(--app-muted)] hover:text-[color:var(--app-text)] hover:bg-white/[0.05] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="absolute top-3 right-3 p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-surface-overlay transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <X className="w-4 h-4" />
           </button>
 
           <div className="px-7 pt-8 pb-6">
             <div className="flex items-center gap-3 mb-5">
-              <div className="w-11 h-11 rounded-2xl bg-emerald-500/10 flex items-center justify-center border border-emerald-500/20">
-                <ShieldCheck className="w-5 h-5 text-emerald-400" />
+              <div className="w-11 h-11 rounded-2xl bg-accent-muted flex items-center justify-center border border-accent/25">
+                <ShieldCheck className="w-5 h-5 text-accent-text" />
               </div>
               <div>
                 <h2
                   id="sro-title"
-                  className="text-base font-semibold text-white leading-tight"
+                  className="text-base font-semibold text-text-primary leading-tight"
                 >
                   Enable system audio capture
                 </h2>
-                <p className="text-[11px] text-[color:var(--app-muted)] mt-0.5">
+                <p className="text-[11px] text-text-secondary mt-0.5">
                   One-time setup • stays invisible on screen share
                 </p>
               </div>
             </div>
 
-            <p className="text-sm text-neutral-300 leading-relaxed mb-5">
+            <p className="text-sm text-text-secondary leading-relaxed mb-5">
               To hear the interviewer&apos;s voice from your speakers, macOS
               needs you to grant{" "}
-              <span className="text-white font-medium">Screen Recording</span>{" "}
+              <span className="text-text-primary font-medium">
+                Screen Recording
+              </span>{" "}
               permission. We only use it to tap system audio — we never upload
               or view your screen.
             </p>
@@ -312,17 +314,17 @@ export function ScreenRecordingOnboard() {
                 return (
                   <li
                     key={i}
-                    className="flex items-start gap-3 px-3 py-2.5 rounded-xl bg-[color:color-mix(in_oklch,var(--app-surface)_38%,transparent)] border border-[color:var(--app-border)]"
+                    className="flex items-start gap-3 px-3 py-2.5 rounded-xl bg-surface-inset/70 border border-border-subtle"
                   >
-                    <div className="shrink-0 w-7 h-7 rounded-lg bg-emerald-500/10 border border-emerald-500/15 flex items-center justify-center text-emerald-400 text-[11px] font-semibold">
+                    <div className="shrink-0 w-7 h-7 rounded-lg bg-accent-muted border border-accent/20 flex items-center justify-center text-accent-text text-[11px] font-semibold">
                       {i + 1}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 text-sm font-medium text-neutral-100">
-                        <Icon className="w-3.5 h-3.5 text-neutral-400" />
+                      <div className="flex items-center gap-1.5 text-sm font-medium text-text-primary">
+                        <Icon className="w-3.5 h-3.5 text-text-secondary" />
                         {step.title}
                       </div>
-                      <p className="text-xs text-[color:var(--app-muted)] mt-0.5 leading-snug">
+                      <p className="text-xs text-text-secondary mt-0.5 leading-snug">
                         {step.body}
                       </p>
                     </div>
@@ -365,13 +367,11 @@ export function ScreenRecordingOnboard() {
               </div>
             )}
 
-            <div className="mt-4 flex items-center gap-2 text-[10px] text-[color:var(--app-muted)]">
+            <div className="mt-4 flex items-center gap-2 text-[10px] text-text-secondary">
               <StatusDot status={status} />
               <span>
                 Current status:{" "}
-                <span className="text-[color:color-mix(in_oklch,var(--app-text)_75%,transparent)] font-mono">
-                  {status}
-                </span>
+                <span className="text-text-primary font-mono">{status}</span>
               </span>
             </div>
           </div>
@@ -428,7 +428,7 @@ function CompactScreenAccessChip({
 
   if (minimized) {
     return (
-      <div className="fixed top-9 right-2 z-[85] animate-fade-in-scale">
+      <div className="fixed bottom-2 right-2 z-[85] animate-fade-in-scale">
         <button
           type="button"
           data-clickable
@@ -443,7 +443,7 @@ function CompactScreenAccessChip({
           <ShieldCheck className="w-3.5 h-3.5" />
           <StatusDot
             status={status}
-            className="absolute -top-0.5 -right-0.5 ring-2 ring-[color:var(--app-surface)]"
+            className="absolute -top-0.5 -right-0.5 ring-2 ring-surface-raised"
           />
         </button>
       </div>
@@ -453,7 +453,7 @@ function CompactScreenAccessChip({
   return (
     <div
       data-clickable
-      className="fixed top-9 right-2 z-[85] flex max-w-[min(100vw-1rem,20rem)] items-center gap-0.5 animate-fade-in-scale"
+      className="fixed bottom-2 right-2 z-[85] flex max-w-[min(100vw-1rem,20rem)] items-center gap-0.5 animate-fade-in-scale"
     >
       <button
         type="button"
@@ -484,7 +484,7 @@ function CompactScreenAccessChip({
         onClick={onDismiss}
         aria-label="Hide screen access reminder"
         title="Hide reminder"
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border-default bg-surface-elevated/80 text-[color:var(--app-muted)] backdrop-blur-md shadow-lg transition-colors hover:text-[color:var(--app-text)] hover:bg-white/[0.05]"
+        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border-default bg-surface-elevated/80 text-text-secondary backdrop-blur-md shadow-lg transition-colors hover:text-text-primary hover:bg-surface-overlay"
       >
         <X className="w-3 h-3" />
       </button>

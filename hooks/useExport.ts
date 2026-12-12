@@ -1,15 +1,29 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { trackAnalyticsEvent } from "@/lib/analytics";
+import { humanizeError } from "@/lib/api-errors";
+import { downloadTextFile } from "@/lib/browser-utils";
 import { ricFetch } from "@/lib/ric-fetch";
 
 export function useExport() {
   const [isExporting, setIsExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const exportingRef = useRef(false);
+  const cleanupRef = useRef<Set<() => void>>(new Set());
+
+  useEffect(() => {
+    const cleanups = cleanupRef.current;
+    return () => {
+      for (const fn of cleanups) fn();
+      cleanups.clear();
+    };
+  }, []);
 
   const exportNotes = useCallback(
     async (format: "markdown" | "pdf", noteIds?: string[]) => {
+      if (exportingRef.current) return;
+      exportingRef.current = true;
       setIsExporting(true);
       setError(null);
 
@@ -19,24 +33,24 @@ export function useExport() {
           body: JSON.stringify({ format, noteIds }),
         });
 
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) {
+          let detail = `HTTP ${res.status}`;
+          try {
+            const data = (await res.json()) as { error?: string };
+            if (data?.error) detail = data.error;
+          } catch {
+            /* non-JSON */
+          }
+          throw new Error(detail);
+        }
 
         if (format === "markdown") {
           const text = await res.text();
-          const blob = new Blob([text], { type: "text/markdown" });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement("a");
-          a.href = url;
-          a.download = `interview-notes-${new Date().toISOString().split("T")[0]}.md`;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          URL.revokeObjectURL(url);
+          downloadTextFile(
+            text,
+            `interview-notes-${new Date().toISOString().split("T")[0]}.md`,
+          );
         } else {
-          // Render the server HTML in a sandboxed iframe served via a blob
-          // URL. This isolates the exported document from our origin and
-          // cookies; even if the HTML were ever to contain injected script,
-          // it cannot touch the app. We trigger print() after load.
           const html = await res.text();
           const blob = new Blob([html], { type: "text/html" });
           const url = URL.createObjectURL(blob);
@@ -49,17 +63,31 @@ export function useExport() {
           iframe.style.height = "0";
           iframe.style.border = "0";
           iframe.src = url;
+
+          let cleaned = false;
+          let timerId: ReturnType<typeof setTimeout> | null = null;
+          const cleanup = () => {
+            if (cleaned) return;
+            cleaned = true;
+            if (timerId !== null) clearTimeout(timerId);
+            cleanupRef.current.delete(cleanup);
+            URL.revokeObjectURL(url);
+            iframe.remove();
+          };
+          cleanupRef.current.add(cleanup);
+          // Fallback cleanup if afterprint or onload never fires.
+          timerId = setTimeout(cleanup, 60_000);
+
+          iframe.onerror = cleanup;
           iframe.onload = () => {
             try {
-              iframe.contentWindow?.focus();
-              iframe.contentWindow?.print();
+              const win = iframe.contentWindow;
+              win?.addEventListener("afterprint", cleanup, { once: true });
+              win?.focus();
+              win?.print();
             } catch {
               // Print may be blocked; the user can still save the .md export.
             }
-            setTimeout(() => {
-              URL.revokeObjectURL(url);
-              iframe.remove();
-            }, 60_000);
           };
           document.body.appendChild(iframe);
         }
@@ -69,14 +97,14 @@ export function useExport() {
           status: "ok",
         });
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
         trackAnalyticsEvent("notes_exported", {
           format,
           filtered: Boolean(noteIds && noteIds.length > 0),
           status: "error",
         });
-        setError(msg);
+        setError(humanizeError(err));
       } finally {
+        exportingRef.current = false;
         setIsExporting(false);
       }
     },

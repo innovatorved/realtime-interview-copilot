@@ -17,6 +17,7 @@ import SafeMarkdown from "@/components/SafeMarkdown";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
+import { copyToClipboard } from "@/lib/browser-utils";
 import type { PaginationInfo, SavedNote } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -97,15 +98,12 @@ export default function History({
   };
 
   const handleCopy = async (note: SavedNote) => {
-    try {
-      await navigator.clipboard.writeText(note.content);
+    if (await copyToClipboard(note.content)) {
       trackAnalyticsEvent("note_copied", { note_type: note.tag });
       setCopiedId(note.id);
       setTimeout(() => {
         setCopiedId((prev) => (prev === note.id ? null : prev));
       }, 1500);
-    } catch {
-      /* clipboard unavailable */
     }
   };
 
@@ -148,15 +146,19 @@ export default function History({
             </span>
           </div>
 
-          <div className="relative">
+          <search className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-tertiary" />
             <Input
+              id="notes-search"
+              name="notesSearch"
+              type="search"
+              aria-label="Search saved notes"
               value={searchQuery}
               onChange={(e) => handleSearchChange(e.target.value)}
               placeholder="Search notes…"
               className="h-8 pl-8 text-xs"
             />
-          </div>
+          </search>
 
           <div className="flex items-center gap-1">
             <button
@@ -213,14 +215,16 @@ export default function History({
               ))}
             </div>
           ) : notes.length === 0 ? (
-            <div className="px-4 py-10 text-center">
-              <p className="text-xs font-medium text-text-secondary">
-                No notes yet
-              </p>
-              <p className="mt-1 text-[11px] text-text-tertiary">
-                Save answers from Copilot or Ask AI to see them here.
-              </p>
-            </div>
+            searchQuery.trim() || activeTag ? (
+              <div className="px-4 py-8 text-center">
+                <p className="text-xs font-medium text-text-secondary">
+                  No matching notes
+                </p>
+                <p className="mt-1 text-[11px] text-text-tertiary">
+                  Try clearing your search or tag filter.
+                </p>
+              </div>
+            ) : null
           ) : (
             notes.map((note) => {
               const isActive = activeNote?.id === note.id;
@@ -315,53 +319,57 @@ export default function History({
             </div>
           )}
 
-          <div className="flex items-center gap-1.5">
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              className="h-7 flex-1 gap-1.5 text-[11px]"
-              onClick={() => handleExport("markdown")}
-              disabled={isExporting || notes.length === 0}
-              title={
-                selectedNotes.size > 0
-                  ? `Export ${selectedNotes.size} selected as Markdown`
-                  : "Export all as Markdown"
-              }
-            >
-              <FileDown className="h-3 w-3" />
-              <span>
-                {selectedNotes.size > 0
-                  ? `MD (${selectedNotes.size})`
-                  : "Markdown"}
-              </span>
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              className="h-7 flex-1 gap-1.5 text-[11px]"
-              onClick={() => handleExport("pdf")}
-              disabled={isExporting || notes.length === 0}
-              title={
-                selectedNotes.size > 0
-                  ? `Export ${selectedNotes.size} selected as PDF`
-                  : "Export all as PDF"
-              }
-            >
-              <Download className="h-3 w-3" />
-              <span>
-                {selectedNotes.size > 0 ? `PDF (${selectedNotes.size})` : "PDF"}
-              </span>
-            </Button>
-          </div>
+          {notes.length > 0 && (
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="h-7 flex-1 gap-1.5 text-[11px]"
+                onClick={() => handleExport("markdown")}
+                disabled={isExporting}
+                title={
+                  selectedNotes.size > 0
+                    ? `Export ${selectedNotes.size} selected as Markdown`
+                    : "Export all as Markdown"
+                }
+              >
+                <FileDown className="h-3 w-3" />
+                <span>
+                  {selectedNotes.size > 0
+                    ? `MD (${selectedNotes.size})`
+                    : "Markdown"}
+                </span>
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="h-7 flex-1 gap-1.5 text-[11px]"
+                onClick={() => handleExport("pdf")}
+                disabled={isExporting}
+                title={
+                  selectedNotes.size > 0
+                    ? `Export ${selectedNotes.size} selected as PDF`
+                    : "Export all as PDF"
+                }
+              >
+                <Download className="h-3 w-3" />
+                <span>
+                  {selectedNotes.size > 0
+                    ? `PDF (${selectedNotes.size})`
+                    : "PDF"}
+                </span>
+              </Button>
+            </div>
+          )}
         </div>
       </aside>
 
       {/* Full-Height Full-Width Borderless Reading Pane */}
       <div className="h-full min-h-0 min-w-0 flex-1 overflow-y-auto custom-scrollbar">
         {activeNote ? (
-          <div className="w-full space-y-6 px-7 py-6 sm:px-10 sm:py-7">
+          <div className="mx-auto w-full max-w-3xl space-y-6 px-7 py-6 sm:px-10 sm:py-7">
             <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-4">
               <div className="flex items-center gap-2.5">
                 <span
@@ -411,7 +419,7 @@ export default function History({
               </div>
             </header>
 
-            <article className="prose prose-invert prose-sm max-w-none leading-relaxed text-text-primary">
+            <article className="prose prose-invert prose-sm max-w-3xl leading-relaxed text-text-primary">
               <SafeMarkdown>{activeNote.content}</SafeMarkdown>
             </article>
           </div>
@@ -421,11 +429,12 @@ export default function History({
               <BookOpen className="h-4 w-4 text-text-tertiary" />
             </div>
             <p className="text-sm font-medium text-text-secondary">
-              No note selected
+              {notes.length === 0 ? "Your saved notes appear here" : "No note selected"}
             </p>
             <p className="mt-1 text-xs text-text-tertiary">
-              Save answers from Copilot or Ask AI and select them on the left to
-              read or export.
+              {notes.length === 0
+                ? "Click Save note on any Copilot answer to keep it for review or export."
+                : "Select a note on the left to read, copy, or export."}
             </p>
           </div>
         )}

@@ -1,39 +1,37 @@
 "use client";
 
-import { trackAnalyticsException } from "@/lib/analytics";
+import { AlertTriangle } from "lucide-react";
 import { ErrorBoundary, type FallbackProps } from "react-error-boundary";
+import { trackAnalyticsException } from "@/lib/analytics";
 import { scrubSecrets } from "@/lib/api-errors";
+import { Button } from "@/components/ui/button";
 
 function Fallback({ error, resetErrorBoundary }: FallbackProps) {
-  const msg = error instanceof Error ? error.message : String(error);
+  const rawMsg = error instanceof Error ? error.message : String(error);
+  const safeMsg = scrubSecrets(rawMsg) || "An unexpected error occurred.";
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-3 px-6 text-white app-page-bg">
-      <div className="flex h-12 w-12 items-center justify-center rounded-full bg-red-500/10 border border-red-500/20">
-        <span className="text-2xl" aria-hidden>
-          ⚠️
-        </span>
+    <div className="flex min-h-screen flex-col items-center justify-center gap-3 px-6 text-text-primary app-page-bg">
+      <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-destructive/30 bg-destructive-muted text-destructive">
+        <AlertTriangle className="h-5 w-5" aria-hidden />
       </div>
-      <h1 className="text-xl font-semibold tracking-tight">
+      <h1 className="text-lg font-semibold tracking-tight">
         Something went wrong
       </h1>
-      <p className="max-w-md text-center text-sm text-[color:var(--app-muted)]">
-        {msg}
+      <p className="max-w-md text-center text-xs leading-relaxed text-text-secondary">
+        {safeMsg}
       </p>
-      <div className="flex gap-3">
-        <button
-          type="button"
-          className="rounded-md bg-emerald-500/20 px-3 py-1.5 text-sm text-emerald-200 hover:bg-emerald-500/30 border border-emerald-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          onClick={resetErrorBoundary}
-        >
+      <div className="mt-1 flex gap-2">
+        <Button type="button" size="sm" onClick={resetErrorBoundary}>
           Try again
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
-          className="rounded-md bg-surface-elevated/85 border border-border-default px-3 py-1.5 text-sm text-text-primary hover:bg-surface-elevated/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          variant="secondary"
+          size="sm"
           onClick={() => window.location.reload()}
         >
           Reload app
-        </button>
+        </Button>
       </div>
     </div>
   );

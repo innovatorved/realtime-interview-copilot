@@ -1,12 +1,22 @@
 /** Parse resume files (txt, pdf, docx) into plain text for interview context. */
 
-const MAX_CHARS = 6000;
+export const RESUME_MAX_CHARS = 6000;
 
 const ALLOWED_EXTENSIONS = new Set(["txt", "pdf", "docx"]);
 
-function truncate(text: string): string {
-  if (text.length <= MAX_CHARS) return text;
-  return text.slice(0, MAX_CHARS);
+function truncateWithMeta(text: string, stoppedEarly = false): {
+  text: string;
+  truncated: boolean;
+  originalLength: number;
+} {
+  if (text.length <= RESUME_MAX_CHARS && !stoppedEarly) {
+    return { text, truncated: false, originalLength: text.length };
+  }
+  return {
+    text: text.slice(0, RESUME_MAX_CHARS),
+    truncated: true,
+    originalLength: text.length,
+  };
 }
 
 function extensionOf(file: File): string {
@@ -24,11 +34,11 @@ function extensionOf(file: File): string {
   return fromName;
 }
 
-async function parseTxt(file: File): Promise<string> {
-  return truncate(await file.text());
+async function parseTxt(file: File) {
+  return truncateWithMeta(await file.text());
 }
 
-async function parsePdf(file: File): Promise<string> {
+async function parsePdf(file: File) {
   const pdfjs = await import("pdfjs-dist");
   if (typeof window !== "undefined") {
     pdfjs.GlobalWorkerOptions.workerSrc = new URL(
@@ -37,30 +47,45 @@ async function parsePdf(file: File): Promise<string> {
     ).toString();
   }
   const buffer = await file.arrayBuffer();
-  const doc = await pdfjs.getDocument({ data: buffer }).promise;
-  const pages: string[] = [];
-  for (let i = 1; i <= doc.numPages; i++) {
-    const page = await doc.getPage(i);
-    const content = await page.getTextContent();
-    const text = content.items
-      .map((item) => ("str" in item ? item.str : ""))
-      .join(" ");
-    if (text.trim()) pages.push(text);
-    if (pages.join("\n").length >= MAX_CHARS) break;
+  const loadingTask = pdfjs.getDocument({ data: buffer });
+  try {
+    const doc = await loadingTask.promise;
+    const pages: string[] = [];
+    let totalChars = 0;
+    let stoppedEarly = false;
+    for (let i = 1; i <= doc.numPages; i++) {
+      const page = await doc.getPage(i);
+      const content = await page.getTextContent();
+      const text = content.items
+        .map((item) => ("str" in item ? item.str : ""))
+        .join(" ");
+      if (text.trim()) {
+        pages.push(text);
+        totalChars += text.length + 2;
+      }
+      if (totalChars >= RESUME_MAX_CHARS) {
+        if (i < doc.numPages) stoppedEarly = true;
+        break;
+      }
+    }
+    return truncateWithMeta(pages.join("\n\n"), stoppedEarly);
+  } finally {
+    void loadingTask.destroy().catch(() => {});
   }
-  return truncate(pages.join("\n\n"));
 }
 
-async function parseDocx(file: File): Promise<string> {
+async function parseDocx(file: File) {
   const mammoth = await import("mammoth");
   const buffer = await file.arrayBuffer();
   const result = await mammoth.extractRawText({ arrayBuffer: buffer });
-  return truncate(result.value);
+  return truncateWithMeta(result.value);
 }
 
 export interface ParseResumeResult {
   text: string;
   fileName: string;
+  truncated: boolean;
+  originalLength: number;
 }
 
 export async function parseResumeFile(file: File): Promise<ParseResumeResult> {
@@ -69,24 +94,29 @@ export async function parseResumeFile(file: File): Promise<ParseResumeResult> {
     throw new Error("Unsupported file type. Use .txt, .pdf, or .docx.");
   }
 
-  let text: string;
+  let parsed: { text: string; truncated: boolean; originalLength: number };
   switch (ext) {
     case "txt":
-      text = await parseTxt(file);
+      parsed = await parseTxt(file);
       break;
     case "pdf":
-      text = await parsePdf(file);
+      parsed = await parsePdf(file);
       break;
     case "docx":
-      text = await parseDocx(file);
+      parsed = await parseDocx(file);
       break;
     default:
       throw new Error("Unsupported file type. Use .txt, .pdf, or .docx.");
   }
 
-  if (!text.trim()) {
+  if (!parsed.text.trim()) {
     throw new Error("Could not extract text from that file.");
   }
 
-  return { text, fileName: file.name };
+  return {
+    text: parsed.text,
+    fileName: file.name,
+    truncated: parsed.truncated,
+    originalLength: parsed.originalLength,
+  };
 }

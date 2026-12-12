@@ -77,23 +77,28 @@ export function reportUsageTelemetry(payload: UsageTelemetryPayload): void {
       ? scrubSecrets(String(payload.errorCode)).trim().slice(0, 64) || null
       : null;
 
+    const clampInt = (val: number | undefined, max: number): number => {
+      if (typeof val !== "number" || !Number.isFinite(val)) return 0;
+      return Math.min(max, Math.max(0, Math.round(val)));
+    };
+
     const sanitized: UsageTelemetryPayload = {
       action: payload.action,
       flag: payload.flag ?? null,
       provider: payload.provider,
       model: cleanModel,
       host: cleanHost,
-      promptChars: Math.max(0, Math.round(payload.promptChars ?? 0)),
-      responseChars: Math.max(0, Math.round(payload.responseChars ?? 0)),
-      audioSeconds: Math.max(0, Math.round(payload.audioSeconds ?? 0)),
-      durationMs: Math.max(0, Math.round(payload.durationMs ?? 0)),
+      promptChars: clampInt(payload.promptChars, 10_000_000),
+      responseChars: clampInt(payload.responseChars, 10_000_000),
+      audioSeconds: clampInt(payload.audioSeconds, 86_400),
+      durationMs: clampInt(payload.durationMs, 86_400_000),
       status: payload.status ?? "ok",
       errorCode: cleanErrorCode,
       sessionId: payload.sessionId ?? null,
       hasImage: payload.hasImage,
       imageCount:
         payload.imageCount !== undefined
-          ? Math.max(0, Math.round(payload.imageCount))
+          ? clampInt(payload.imageCount, 20)
           : undefined,
       surface: payload.surface,
     };

@@ -1,37 +1,24 @@
 "use client";
 
 import { AlertTriangle, Ban, Loader2 } from "lucide-react";
-import { resetAnalyticsUser, trackAnalyticsEvent } from "@/lib/analytics";
 import { useEffect, useState } from "react";
 import { AppAnnouncements } from "@/components/announcements/AppAnnouncements";
-import { useTab } from "@/components/TabContext";
-import { authClient, signOutAndTrack } from "@/lib/auth-client";
-import { onAccessChanged, onSessionExpired } from "@/lib/auth-events";
-import { authTokens as TOKEN } from "@/lib/design-tokens";
+import { Button } from "@/components/ui/button";
+import { resetAnalyticsUser, trackAnalyticsEvent } from "@/lib/analytics";
+import {
+  asAppSessionUser,
+  authClient,
+  signOutAndTrack,
+} from "@/lib/auth-client";
+import { onAccessChanged, onLogout, onSessionExpired } from "@/lib/auth-events";
 import { AuthWizard } from "./auth-wizard";
 import { WaitingForApproval } from "./waiting-for-approval";
 
 function AuthLoadingShell() {
   return (
-    <div
-      className="flex items-center justify-center min-h-screen px-4"
-      style={{ backgroundColor: TOKEN.pageBg }}
-    >
-      <div
-        className="flex items-center gap-2.5 px-4 py-2.5 rounded-lg"
-        style={{
-          backgroundColor: TOKEN.cardBg,
-          border: `1px solid ${TOKEN.cardBorder}`,
-          color: TOKEN.charcoal,
-          fontSize: 13,
-          fontWeight: 500,
-          boxShadow: "0 4px 12px rgba(0,0,0,0.5)",
-        }}
-      >
-        <Loader2
-          className="h-4 w-4 animate-spin"
-          style={{ color: TOKEN.accent }}
-        />
+    <div className="flex min-h-screen items-center justify-center bg-surface-base/92 px-4">
+      <div className="flex items-center gap-2.5 rounded-lg border border-border-default bg-surface-raised px-4 py-2.5 text-[13px] font-medium text-text-primary shadow-[0_4px_12px_rgba(0,0,0,0.5)]">
+        <Loader2 className="h-4 w-4 animate-spin text-accent" />
         Loading workspace…
       </div>
     </div>
@@ -40,9 +27,8 @@ function AuthLoadingShell() {
 
 export function AuthGuard({ children }: { children: React.ReactNode }) {
   const { data: session, isPending, error, refetch } = authClient.useSession();
-  const { compactMode } = useTab();
   const [mounted, setMounted] = useState(false);
-  const [authenticated, setAuthenticated] = useState(false);
+  const [verifyingLogin, setVerifyingLogin] = useState(false);
   const [forcedSignedOut, setForcedSignedOut] = useState(false);
 
   useEffect(() => {
@@ -50,25 +36,14 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (isPending) return;
-    if (forcedSignedOut) return;
-    setAuthenticated(Boolean(session));
-  }, [session, isPending, forcedSignedOut]);
-
-  useEffect(() => {
-    const handleLogout = () => {
+    return onLogout(() => {
       // Capture logout event and reset PostHog before clearing authentication
       // Pass true to also reset device_id so the device is considered new
       trackAnalyticsEvent("user_logged_out");
       resetAnalyticsUser();
       setForcedSignedOut(true);
-      setAuthenticated(false);
-    };
-
-    window.addEventListener("auth:logout", handleLogout);
-    return () => {
-      window.removeEventListener("auth:logout", handleLogout);
-    };
+      setVerifyingLogin(false);
+    });
   }, []);
 
   // Mid-session expiry: the network layer (ricFetch) dispatches this when
@@ -78,7 +53,7 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
     return onSessionExpired(() => {
       resetAnalyticsUser();
       setForcedSignedOut(true);
-      setAuthenticated(false);
+      setVerifyingLogin(false);
     });
   }, []);
 
@@ -91,115 +66,45 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
     });
   }, [refetch]);
 
-  if (!mounted || isPending) {
+  if (!mounted || isPending || verifyingLogin) {
     return <AuthLoadingShell />;
   }
 
-  const loggedIn = !forcedSignedOut && (authenticated || Boolean(session));
+  const loggedIn = !forcedSignedOut && Boolean(session);
 
   if (error && !forcedSignedOut) {
     const msg = error instanceof Error ? error.message : String(error);
     return (
-      <div
-        className="flex items-center justify-center min-h-screen px-4 py-10"
-        style={{ backgroundColor: TOKEN.pageBg }}
-      >
-        <div
-          className="w-full max-w-md text-center"
-          style={{
-            backgroundColor: TOKEN.cardBg,
-            border: `1px solid ${TOKEN.cardBorder}`,
-            borderRadius: 12,
-            padding: 28,
-            boxShadow:
-              "0 4px 12px rgba(0,0,0,0.4), 0 24px 48px -16px rgba(0,0,0,0.5)",
-          }}
-        >
-          <div
-            className="mx-auto mb-4 flex h-11 w-11 items-center justify-center"
-            style={{
-              backgroundColor: TOKEN.errSoft,
-              color: TOKEN.err,
-              border: `1px solid ${TOKEN.errBorder}`,
-              borderRadius: 10,
-            }}
-          >
+      <div className="flex min-h-screen items-center justify-center bg-surface-base/92 px-4 py-10">
+        <div className="w-full max-w-md rounded-xl border border-border-default bg-surface-raised p-7 text-center shadow-[0_4px_12px_rgba(0,0,0,0.4),0_24px_48px_-16px_rgba(0,0,0,0.5)]">
+          <div className="mx-auto mb-4 flex h-11 w-11 items-center justify-center rounded-[10px] border border-destructive/30 bg-destructive-muted text-destructive">
             <AlertTriangle className="h-5 w-5" />
           </div>
-          <h1
-            style={{
-              color: TOKEN.ink,
-              fontSize: 20,
-              fontWeight: 600,
-              letterSpacing: "-0.3px",
-              margin: 0,
-              lineHeight: 1.25,
-            }}
-          >
+          <h1 className="m-0 text-[20px] font-semibold leading-tight tracking-[-0.3px] text-text-primary">
             Couldn&apos;t verify your session
           </h1>
-          <p
-            style={{
-              color: TOKEN.slate,
-              fontSize: 14,
-              lineHeight: 1.55,
-              margin: "8px 0 0",
-            }}
-          >
+          <p className="mt-2 text-[14px] leading-[1.55] text-text-secondary">
             {msg}
           </p>
-          <div className="flex justify-center gap-2 mt-5">
-            <button
+          <div className="mt-5 flex justify-center gap-2">
+            <Button
               type="button"
+              size="sm"
               onClick={() => window.location.reload()}
-              style={{
-                backgroundColor: TOKEN.primary,
-                color: TOKEN.onPrimary,
-                border: "none",
-                height: 36,
-                padding: "0 14px",
-                borderRadius: 8,
-                fontSize: 13,
-                fontWeight: 600,
-                cursor: "pointer",
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.backgroundColor = TOKEN.primaryHover;
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.backgroundColor = TOKEN.primary;
-              }}
             >
               Retry
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              variant="outline"
+              size="sm"
               onClick={() => {
                 setForcedSignedOut(true);
-                setAuthenticated(false);
-              }}
-              style={{
-                backgroundColor: "rgba(255,255,255,0.04)",
-                color: TOKEN.ink,
-                border: `1px solid ${TOKEN.hairlineStrong}`,
-                height: 36,
-                padding: "0 14px",
-                borderRadius: 8,
-                fontSize: 13,
-                fontWeight: 500,
-                cursor: "pointer",
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.backgroundColor =
-                  "rgba(255,255,255,0.08)";
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.backgroundColor =
-                  "rgba(255,255,255,0.04)";
+                setVerifyingLogin(false);
               }}
             >
               Sign in again
-            </button>
+            </Button>
           </div>
         </div>
       </div>
@@ -211,90 +116,37 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
       <AuthWizard
         onSuccess={() => {
           setForcedSignedOut(false);
-          void refetch();
-          setAuthenticated(true);
+          setVerifyingLogin(true);
+          void Promise.resolve(
+            refetch({ query: { disableCookieCache: true } }),
+          ).finally(() => {
+            setVerifyingLogin(false);
+          });
         }}
       />
     );
   }
 
-  // Better Auth's generated user type doesn't include our custom
-  // approval/ban columns. Narrow through a local interface rather than
-  // suppressing TS errors so TS still catches misspellings.
-  const extendedUser = session?.user as
-    | { email: string; isBanned?: boolean; isApproved?: boolean }
-    | undefined;
+  const extendedUser = asAppSessionUser(session?.user);
   if (extendedUser?.isBanned) {
     return (
-      <div
-        className="flex items-center justify-center min-h-screen px-4 py-10"
-        style={{ backgroundColor: TOKEN.pageBg }}
-      >
-        <div
-          className="w-full max-w-md text-center"
-          style={{
-            backgroundColor: TOKEN.cardBg,
-            border: `1px solid ${TOKEN.cardBorder}`,
-            borderRadius: 12,
-            padding: 28,
-            boxShadow:
-              "0 4px 12px rgba(0,0,0,0.4), 0 24px 48px -16px rgba(0,0,0,0.5)",
-          }}
-        >
-          <div
-            className="mx-auto mb-4 flex h-11 w-11 items-center justify-center"
-            style={{
-              backgroundColor: TOKEN.errSoft,
-              color: TOKEN.err,
-              border: `1px solid ${TOKEN.errBorder}`,
-              borderRadius: 10,
-            }}
-          >
+      <div className="flex min-h-screen items-center justify-center bg-surface-base/92 px-4 py-10">
+        <div className="w-full max-w-md rounded-xl border border-border-default bg-surface-raised p-7 text-center shadow-[0_4px_12px_rgba(0,0,0,0.4),0_24px_48px_-16px_rgba(0,0,0,0.5)]">
+          <div className="mx-auto mb-4 flex h-11 w-11 items-center justify-center rounded-[10px] border border-destructive/30 bg-destructive-muted text-destructive">
             <Ban className="h-5 w-5" />
           </div>
-          <h1
-            style={{
-              color: TOKEN.ink,
-              fontSize: 20,
-              fontWeight: 600,
-              letterSpacing: "-0.3px",
-              margin: 0,
-              lineHeight: 1.25,
-            }}
-          >
+          <h1 className="m-0 text-[20px] font-semibold leading-tight tracking-[-0.3px] text-text-primary">
             Account suspended
           </h1>
-          <p
-            style={{
-              color: TOKEN.slate,
-              fontSize: 14,
-              lineHeight: 1.55,
-              margin: "8px 0 0",
-            }}
-          >
+          <p className="mt-2 text-[14px] leading-[1.55] text-text-secondary">
             Your account has been suspended. Contact the administrator if you
             believe this is an error.
           </p>
           <button
             type="button"
-            className="mt-5"
+            className="mt-5 cursor-pointer border-0 bg-transparent text-[13px] font-medium text-text-tertiary underline underline-offset-2 transition-colors hover:text-text-primary"
             onClick={() => {
               void signOutAndTrack();
-            }}
-            style={{
-              backgroundColor: "transparent",
-              color: TOKEN.steel,
-              border: "none",
-              fontSize: 13,
-              fontWeight: 500,
-              cursor: "pointer",
-              textDecoration: "underline",
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.color = TOKEN.charcoal;
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.color = TOKEN.steel;
             }}
           >
             Sign out
@@ -304,35 +156,21 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
     );
   }
 
-  const announcementsOverlay = (
-    <div
-      className="fixed left-2 right-2 z-[80] pointer-events-none"
-      style={{ top: "calc(env(safe-area-inset-top, 0px) + 44px)" }}
-    >
-      <div className="pointer-events-auto max-w-3xl mx-auto">
-        <AppAnnouncements hideBanners={compactMode} />
-      </div>
-    </div>
-  );
-
   if (extendedUser && !extendedUser.isApproved) {
     return (
-      <>
-        {announcementsOverlay}
-        <WaitingForApproval
-          email={extendedUser.email}
-          onCheckStatus={async () => {
-            await refetch({ query: { disableCookieCache: true } });
-          }}
-        />
-      </>
+      <div className="flex min-h-screen flex-col">
+        <AppAnnouncements className="mx-auto w-full max-w-3xl space-y-1.5 px-3 pt-3" />
+        <div className="flex-1">
+          <WaitingForApproval
+            email={extendedUser.email ?? undefined}
+            onCheckStatus={async () => {
+              await refetch({ query: { disableCookieCache: true } });
+            }}
+          />
+        </div>
+      </div>
     );
   }
 
-  return (
-    <>
-      {announcementsOverlay}
-      {children}
-    </>
-  );
+  return <>{children}</>;
 }

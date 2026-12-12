@@ -1,11 +1,9 @@
 export enum FLAGS {
   COPILOT = "copilot",
   SUMMARIZER = "summarizer",
-  ASK_AI = "ask-ai",
 }
 
 export interface HistoryData {
-  createdAt: string;
   data: string;
   tag: string;
 }
@@ -59,7 +57,7 @@ export interface TranscriptionSegment {
   timestamp: string;
 }
 
-export type AnnouncementKind = "banner" | "popup" | "toast";
+type AnnouncementKind = "banner" | "popup" | "toast";
 export type AnnouncementSeverity =
   | "info"
   | "success"
@@ -78,6 +76,8 @@ export interface AppAnnouncement {
   audience: "all" | "users";
   status: "active" | "paused" | "archived";
   dismissable: boolean;
+  belowAppVersion?: string | null;
+  targetPlatform?: string | null;
   startsAt: string | null;
   expiresAt: string | null;
   createdAt: string;

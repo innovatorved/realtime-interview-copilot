@@ -375,6 +375,7 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     clearedOrStartedRef.current = true;
     persistDirtyRef.current = false;
     lastSignaledSigRef.current = "";
+    sessionHandleRef.current?.resetText();
     setTranscribedText("");
     setTranscriptionSegments([]);
     transcriptionSegmentsRef.current = [];

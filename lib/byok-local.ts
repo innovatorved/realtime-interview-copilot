@@ -38,12 +38,24 @@ export type ResolvedSttConfig =
       isOfficialOpenAi: boolean;
     };
 
+import {
+  buildMaskedByokStatus,
+  DEFAULT_OPENAI_BASE_URL,
+  DEFAULT_OPENAI_STT_MODEL,
+  joinOpenAiUrl,
+  mergeByokPartial,
+  resolveSttProvider,
+  safeHost,
+} from "@/lib/byok-shared";
+
+export { safeHost };
+
+export const ELECTRON_STORED_TOKEN = "__electron_stored__";
+
 let cached: ByokRuntime | null = null;
 let inflight: Promise<ByokRuntime> | null = null;
 
 const LS_KEY = "byok.runtime.v1";
-const DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1";
-const DEFAULT_OPENAI_STT_MODEL = "gpt-4o-mini-transcribe";
 
 function hasElectron(): boolean {
   return typeof window !== "undefined" && !!window.electronAPI?.byok;
@@ -56,39 +68,6 @@ function isBrowser(): boolean {
 function dispatchByokUpdated(): void {
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event("byok:updated"));
-  }
-}
-
-function resolveProvider(cfg: ByokRuntime): SttProvider {
-  if (cfg.sttProvider === "openai" || cfg.sttProvider === "deepgram") {
-    return cfg.sttProvider;
-  }
-  if (cfg.deepgram?.token && !cfg.openaiStt && !cfg.openai?.token) {
-    return "deepgram";
-  }
-  return "openai";
-}
-
-function mask(token?: string): string | undefined {
-  if (!token) return undefined;
-  if (token.length <= 4) return "••••";
-  return `••••${token.slice(-4)}`;
-}
-
-export function safeHost(url: string): string {
-  try {
-    return new URL(url).host.toLowerCase();
-  } catch {
-    return "";
-  }
-}
-
-function lsValidateUrl(u: string): string | null {
-  try {
-    new URL(u);
-    return null;
-  } catch {
-    return "Invalid URL";
   }
 }
 
@@ -166,53 +145,45 @@ function lsSave(cfg: ByokRuntime) {
 }
 
 function lsStatus(cfg: ByokRuntime): ByokStatus {
-  const sttProvider = resolveProvider(cfg);
-  const stt = cfg.openaiStt;
+  return buildMaskedByokStatus(cfg, false);
+}
 
-  let openaiSttStatus: ByokStatus["openaiStt"] = null;
-  if (stt || cfg.openai) {
-    const useLlmKey = stt ? stt.useLlmKey : true;
-    const effectiveToken = useLlmKey ? cfg.openai?.token : stt?.token;
-    const effectiveBaseUrl =
-      (useLlmKey ? cfg.openai?.baseUrl : stt?.baseUrl) ||
-      DEFAULT_OPENAI_BASE_URL;
-    openaiSttStatus = {
-      useLlmKey,
-      effectiveKeyConfigured: Boolean(effectiveToken && effectiveBaseUrl),
-      tokenMasked: mask(effectiveToken),
-      tokenLast4: effectiveToken ? effectiveToken.slice(-4) : undefined,
-      baseUrl: effectiveBaseUrl,
-      host: safeHost(effectiveBaseUrl),
-      model: stt?.model?.trim() || DEFAULT_OPENAI_STT_MODEL,
-      language: stt?.language?.trim() || undefined,
+let cacheEpoch = 0;
+
+function runtimeFromElectronStatus(status: ByokStatus | null): ByokRuntime {
+  if (!status) return {};
+  const out: ByokRuntime = {
+    sttProvider: status.sttProvider,
+  };
+  if (status.openai) {
+    out.openai = {
+      token: ELECTRON_STORED_TOKEN,
+      baseUrl: status.openai.baseUrl,
+      modelName: status.openai.modelName,
+      maxTokens: status.openai.maxTokens,
+      reasoningEffort: status.openai.reasoningEffort,
     };
   }
-
-  return {
-    sttProvider,
-    deepgram: cfg.deepgram
-      ? {
-          tokenMasked: mask(cfg.deepgram.token),
-          tokenLast4: cfg.deepgram.token.slice(-4),
-          baseUrl: cfg.deepgram.baseUrl,
-          host: safeHost(cfg.deepgram.baseUrl),
-          model: cfg.deepgram.model,
-        }
-      : null,
-    openai: cfg.openai
-      ? {
-          tokenMasked: mask(cfg.openai.token),
-          tokenLast4: cfg.openai.token.slice(-4),
-          baseUrl: cfg.openai.baseUrl,
-          host: safeHost(cfg.openai.baseUrl),
-          modelName: cfg.openai.modelName,
-          maxTokens: cfg.openai.maxTokens,
-          reasoningEffort: cfg.openai.reasoningEffort,
-        }
-      : null,
-    openaiStt: openaiSttStatus,
-    encryptionAvailable: false,
-  };
+  if (status.deepgram) {
+    out.deepgram = {
+      token: ELECTRON_STORED_TOKEN,
+      baseUrl: status.deepgram.baseUrl,
+      model: status.deepgram.model,
+    };
+  }
+  if (status.openaiStt) {
+    out.openaiStt = {
+      useLlmKey: status.openaiStt.useLlmKey,
+      token:
+        !status.openaiStt.useLlmKey && status.openaiStt.effectiveKeyConfigured
+          ? ELECTRON_STORED_TOKEN
+          : undefined,
+      baseUrl: status.openaiStt.baseUrl,
+      model: status.openaiStt.model,
+      language: status.openaiStt.language,
+    };
+  }
+  return out;
 }
 
 export async function getByok(): Promise<ByokRuntime> {
@@ -222,21 +193,27 @@ export async function getByok(): Promise<ByokRuntime> {
     cached = lsLoad();
     return cached;
   }
-  inflight = window
-    .electronAPI!.byok.getRuntime()
-    .then((cfg) => {
-      cached = cfg || {};
-      inflight = null;
-      return cached;
+  const epoch = cacheEpoch;
+  const pending = window
+    .electronAPI!.byok.getStatus()
+    .then((status) => {
+      const resolved = runtimeFromElectronStatus(status);
+      if (cacheEpoch === epoch) {
+        cached = resolved;
+        if (inflight === pending) inflight = null;
+      }
+      return resolved;
     })
     .catch((err) => {
-      inflight = null;
+      if (inflight === pending) inflight = null;
       throw err;
     });
-  return inflight;
+  inflight = pending;
+  return pending;
 }
 
 export function clearByokCache(): void {
+  cacheEpoch++;
   cached = null;
   inflight = null;
 }
@@ -271,110 +248,11 @@ export async function setByok(
     return { ok: false, error: "Settings only available in the browser or desktop app." };
   }
 
-  const next: ByokRuntime = { ...lsLoad() };
-
-  if (partial.sttProvider !== undefined) {
-    if (
-      partial.sttProvider !== "openai" &&
-      partial.sttProvider !== "deepgram"
-    ) {
-      return { ok: false, error: "sttProvider must be openai or deepgram" };
-    }
-    next.sttProvider = partial.sttProvider;
+  const merged = mergeByokPartial(lsLoad(), partial);
+  if (!merged.ok) {
+    return merged;
   }
-
-  if (partial.deepgram !== undefined) {
-    if (partial.deepgram === null) {
-      delete next.deepgram;
-    } else {
-      const incomingToken = String(partial.deepgram.token || "").trim();
-      const token = incomingToken || next.deepgram?.token || "";
-      const baseUrl = String(partial.deepgram.baseUrl || "").trim();
-      if (!token || !baseUrl) {
-        return { ok: false, error: "deepgram: token and baseUrl required" };
-      }
-      if (lsValidateUrl(baseUrl)) {
-        return { ok: false, error: "deepgram baseUrl is not a valid URL" };
-      }
-      const model = String(partial.deepgram.model || "").trim() || undefined;
-      next.deepgram = { token, baseUrl, model };
-    }
-  }
-
-  if (partial.openai !== undefined) {
-    if (partial.openai === null) {
-      delete next.openai;
-    } else {
-      const incomingToken = String(partial.openai.token || "").trim();
-      const token = incomingToken || next.openai?.token || "";
-      const baseUrl = String(partial.openai.baseUrl || "").trim();
-      const modelName = String(partial.openai.modelName || "").trim();
-      if (!token || !baseUrl || !modelName) {
-        return {
-          ok: false,
-          error: "openai: token, baseUrl and modelName required",
-        };
-      }
-      if (lsValidateUrl(baseUrl)) {
-        return { ok: false, error: "openai baseUrl is not a valid URL" };
-      }
-      let maxTokens: number | undefined;
-      if (
-        typeof partial.openai.maxTokens === "number" &&
-        Number.isFinite(partial.openai.maxTokens) &&
-        partial.openai.maxTokens > 0
-      ) {
-        maxTokens = Math.min(Math.floor(partial.openai.maxTokens), 200000);
-      }
-      next.openai = {
-        token,
-        baseUrl,
-        modelName,
-        maxTokens,
-        reasoningEffort: partial.openai.reasoningEffort,
-      };
-    }
-  }
-
-  if (partial.openaiStt !== undefined) {
-    if (partial.openaiStt === null) {
-      delete next.openaiStt;
-    } else {
-      const useLlmKey = Boolean(partial.openaiStt.useLlmKey);
-      const model =
-        String(partial.openaiStt.model || "").trim() ||
-        DEFAULT_OPENAI_STT_MODEL;
-      const language =
-        String(partial.openaiStt.language || "").trim() || undefined;
-
-      if (useLlmKey) {
-        next.openaiStt = { useLlmKey: true, model, language };
-      } else {
-        const incomingToken = String(partial.openaiStt.token || "").trim();
-        const token = incomingToken || next.openaiStt?.token || "";
-        const baseUrl =
-          String(partial.openaiStt.baseUrl || "").trim() ||
-          next.openaiStt?.baseUrl ||
-          DEFAULT_OPENAI_BASE_URL;
-        if (!token) {
-          return {
-            ok: false,
-            error: "openaiStt: API token is required when not reusing LLM key",
-          };
-        }
-        if (lsValidateUrl(baseUrl)) {
-          return { ok: false, error: "openaiStt baseUrl is not a valid URL" };
-        }
-        next.openaiStt = {
-          useLlmKey: false,
-          token,
-          baseUrl,
-          model,
-          language,
-        };
-      }
-    }
-  }
+  const { next } = merged;
 
   lsSave(next);
   clearByokCache();
@@ -411,7 +289,7 @@ export function isByokReady(status: ByokStatus | null): boolean {
 }
 
 export function resolveSttConfig(cfg: ByokRuntime): ResolvedSttConfig {
-  const provider = resolveProvider(cfg);
+  const provider = resolveSttProvider(cfg);
   if (provider === "deepgram") {
     const d = cfg.deepgram;
     if (!d?.token || !d?.baseUrl) {
@@ -455,27 +333,23 @@ export function resolveSttConfig(cfg: ByokRuntime): ResolvedSttConfig {
 }
 
 export function joinUrl(base: string, suffix: string): string {
-  const trimmed = base
-    .trim()
-    .replace(/\/+$/, "")
-    .replace(
-      /\/(?:chat\/completions|completions|responses|models|audio\/transcriptions)$/i,
-      "",
-    )
-    .replace(/\/+$/, "");
-  return trimmed.endsWith("/v1") ||
-    trimmed.endsWith("/openai/v1") ||
-    trimmed.endsWith("/openai")
-    ? `${trimmed}${suffix}`
-    : `${trimmed}/v1${suffix}`;
+  return joinOpenAiUrl(base, suffix);
 }
 
 export function deepgramWssUrl(deepgramBaseUrl: string, qs: string): string {
   // Convert https://api.deepgram.com → wss://api.deepgram.com
-  // and http://localhost:7860 → ws://localhost:7860 for local servers.
+  // and http://localhost:7860 → ws://localhost:7860 for local servers,
+  // preserving explicit ws:// and any reverse-proxy path prefix.
   const u = new URL(deepgramBaseUrl);
-  u.protocol = u.protocol === "http:" ? "ws:" : "wss:";
-  u.pathname = "/v1/listen";
+  if (u.protocol === "http:" || u.protocol === "ws:") {
+    u.protocol = "ws:";
+  } else {
+    u.protocol = "wss:";
+  }
+  const basePath = u.pathname.replace(/\/+$/, "");
+  u.pathname = basePath.endsWith("/v1/listen")
+    ? basePath
+    : `${basePath}/v1/listen`;
   u.search = qs.startsWith("?") ? qs : `?${qs}`;
   return u.toString();
 }

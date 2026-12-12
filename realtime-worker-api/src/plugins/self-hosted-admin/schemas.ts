@@ -89,6 +89,13 @@ export const announcementCreateSchema = z
     (v) =>
       v.audience !== "users" || (v.targetUserIds && v.targetUserIds.length > 0),
     { message: "audience='users' requires non-empty targetUserIds" },
+  )
+  .refine(
+    (v) =>
+      !v.startsAt ||
+      !v.expiresAt ||
+      Date.parse(v.startsAt) <= Date.parse(v.expiresAt),
+    { message: "startsAt must be on or before expiresAt" },
   );
 
 export const announcementUpdateSchema = z.object({

@@ -1,7 +1,8 @@
 "use client";
 
 import { Minimize2, Settings } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { AppAnnouncements } from "@/components/announcements/AppAnnouncements";
 import { AppBackdrop, useAppBackdrop } from "@/components/AppBackdropContext";
 import { LogoMark } from "@/components/brand/v-logo";
 import { CompactCopilot } from "@/components/CompactCopilot";
@@ -22,6 +23,7 @@ import { SignalStrip } from "@/components/shell/SignalStrip";
 import { UserMenu } from "@/components/shell/UserMenu";
 import { WorkspaceTabs } from "@/components/shell/WorkspaceTabs";
 import { useTab } from "@/components/TabContext";
+import { useTranscription } from "@/components/TranscriptionContext";
 import { Button } from "@/components/ui/button";
 import { useCaptureAndAsk } from "@/hooks/useCaptureAndAsk";
 import { useClickThrough } from "@/hooks/useClickThrough";
@@ -34,20 +36,23 @@ import { useNotes } from "@/hooks/useNotes";
 import { authClient, signOutAndTrack } from "@/lib/auth-client";
 import { getByokStatus, isByokReady } from "@/lib/byok-local";
 import { APP_DISPLAY_NAME } from "@/lib/constant";
-import { sessionDisplayName } from "@/lib/session-display";
 import { trackEvent } from "@/lib/session-tracking";
 import { cn } from "@/lib/utils";
 
 export default function MainPage() {
-  const { activeTab, setActiveTab, compactMode, setCompactMode } = useTab();
-  const lastWorkspaceTabRef = useRef<"copilot" | "ask-ai" | "notes">("copilot");
-  useEffect(() => {
-    if (activeTab !== "settings") {
-      lastWorkspaceTabRef.current = activeTab;
-    }
-  }, [activeTab]);
+  const {
+    activeTab,
+    setActiveTab,
+    toggleSettings,
+    exitSettings,
+    compactMode,
+    setCompactMode,
+  } = useTab();
+  const [byokReady, setByokReady] = useState(true);
   const { isElectron } = useAppBackdrop();
   const { saveContext } = useInterviewContext();
+  const { errorMessage: sttError, dismissError: dismissSttError } =
+    useTranscription();
   const { data: session } = authClient.useSession();
   const [compactHeight, setCompactHeight] = useState(COMPACT_HEIGHT_IDLE);
 
@@ -68,14 +73,15 @@ export default function MainPage() {
     null,
   );
   const topError =
-    saveNoteError ?? captureError ?? notesError ?? exportError ?? null;
+    sttError ?? saveNoteError ?? captureError ?? notesError ?? exportError ?? null;
   const visibleTopError =
     topError && topError !== dismissedErrorText ? topError : null;
   const handleDismissTopError = useCallback(() => {
+    if (sttError) dismissSttError();
     setSaveNoteError(null);
     setCaptureError(null);
     setDismissedErrorText(topError);
-  }, [topError]);
+  }, [dismissSttError, sttError, topError]);
 
   useCaptureAndAsk({
     compactMode,
@@ -89,12 +95,6 @@ export default function MainPage() {
   }, [compactMode]);
 
   useClickThrough(compactMode, isElectron);
-
-  useEffect(() => {
-    if (isElectron && !compactMode) {
-      window.electronAPI?.windowSetIgnoreMouseEvents?.(false)?.catch(() => {});
-    }
-  }, [isElectron, compactMode]);
 
   const setCompactModePersisted = useCallback(
     (next: boolean) => {
@@ -126,7 +126,9 @@ export default function MainPage() {
       void getByokStatus()
         .then((status) => {
           if (cancelled) return;
-          if (!isByokReady(status)) {
+          const ready = isByokReady(status);
+          setByokReady(ready);
+          if (!ready) {
             setCompactMode(false);
             setActiveTab("settings");
           }
@@ -152,12 +154,14 @@ export default function MainPage() {
   }, [setActiveTab, setCompactMode]);
 
   const handleSaveNote = useCallback(
-    async (content: string, tag: string) => {
+    async (content: string, tag: string): Promise<boolean> => {
       setSaveNoteError(null);
       const saved = await createNote(content, tag);
       if (!saved) {
         setSaveNoteError("Failed to save note. Please try again.");
+        return false;
       }
+      return true;
     },
     [createNote],
   );
@@ -180,18 +184,11 @@ export default function MainPage() {
             className="mx-auto flex h-12 max-w-6xl items-center gap-3 px-4 sm:gap-4 sm:px-6"
             aria-label="Primary navigation"
           >
-            <div className="flex min-w-0 shrink-0 items-center gap-2.5">
+            <div className="flex min-w-0 shrink-0 items-center gap-2">
               <LogoMark size="sm" />
-              <div className="min-w-0 hidden sm:block">
-                <p className="truncate text-sm font-semibold tracking-tight text-text-primary">
-                  {APP_DISPLAY_NAME}
-                </p>
-                <p className="truncate font-mono text-[10px] uppercase tracking-[0.04em] text-text-tertiary">
-                  {session?.user
-                    ? `Signed in as ${sessionDisplayName(session.user)}`
-                    : "Transcribe · Capture · Answer"}
-                </p>
-              </div>
+              <p className="hidden truncate text-sm font-semibold tracking-tight text-text-primary sm:block">
+                {APP_DISPLAY_NAME}
+              </p>
             </div>
 
             <WorkspaceTabs
@@ -214,19 +211,23 @@ export default function MainPage() {
                 type="button"
                 variant={activeTab === "settings" ? "secondary" : "ghost"}
                 size="sm"
-                onClick={() =>
-                  setActiveTab(
-                    activeTab === "settings"
-                      ? lastWorkspaceTabRef.current
-                      : "settings",
-                  )
+                onClick={toggleSettings}
+                title={
+                  byokReady
+                    ? "Settings (⌥S / Alt+S)"
+                    : "Configure API keys in Settings (⌥S / Alt+S)"
                 }
-                title="Settings (⌥S / Alt+S)"
                 aria-label="Open Settings"
-                className="gap-1.5"
+                className="relative gap-1.5"
               >
                 <Settings className="h-3.5 w-3.5 shrink-0" aria-hidden />
                 <span className="hidden md:inline">Settings</span>
+                {!byokReady && activeTab !== "settings" && (
+                  <span
+                    aria-hidden
+                    className="h-1.5 w-1.5 rounded-full bg-warning"
+                  />
+                )}
               </Button>
               <Button
                 type="button"
@@ -245,16 +246,24 @@ export default function MainPage() {
         </header>
       )}
 
-      {!compactMode && visibleTopError && (
-        <AlertBanner
-          message={visibleTopError}
-          onDismiss={handleDismissTopError}
-          className={cn("mx-3 mt-2 rounded-md", isElectron && "mt-10")}
-        />
-      )}
+      <div
+        className={cn(
+          "flex min-h-0 flex-1 flex-col overflow-hidden",
+          isElectron && "pt-8",
+        )}
+      >
+        <AppAnnouncements hideBanners={compactMode} />
 
-      <main className="min-h-0 flex-1 overflow-hidden">
-        <div className={cn("h-full min-h-0", isElectron ? "pt-8" : "")}>
+        {!compactMode && visibleTopError && (
+          <AlertBanner
+            message={visibleTopError}
+            onDismiss={handleDismissTopError}
+            className="mx-3 mt-2 shrink-0 rounded-md"
+          />
+        )}
+
+        <main className="min-h-0 flex-1 overflow-hidden">
+          <div className="h-full min-h-0">
           <div
             className={cn(
               "flex h-full min-h-0 flex-col",
@@ -323,7 +332,7 @@ export default function MainPage() {
             <div
               id="panel-settings"
               role="tabpanel"
-              aria-labelledby="tab-settings"
+              aria-label="Settings"
               className={cn(
                 "h-full min-h-0 overflow-hidden transition-opacity duration-150",
                 activeTab === "settings"
@@ -332,9 +341,7 @@ export default function MainPage() {
               )}
             >
               <div className="h-full min-h-0 flex-1 overflow-hidden">
-                <SettingsPanel
-                  onBack={() => setActiveTab(lastWorkspaceTabRef.current)}
-                />
+                <SettingsPanel onBack={exitSettings} />
               </div>
             </div>
           </div>
@@ -348,8 +355,9 @@ export default function MainPage() {
               />
             </div>
           )}
-        </div>
-      </main>
+          </div>
+        </main>
+      </div>
 
       <ScreenRecordingOnboard />
     </div>

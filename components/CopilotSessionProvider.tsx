@@ -39,7 +39,6 @@ import { useTranscription } from "@/components/TranscriptionContext";
 export type AutoAnswerStatus = "off" | "listening" | "speaking" | "thinking";
 
 const TURN_SESSION_ID = "active";
-const AUTO_ANSWER_SESSION_KEY = "app-copilot-auto-answer";
 const MAX_TURNS_IN_MEMORY = 200;
 
 type CopilotSessionValue = {
@@ -80,7 +79,7 @@ function readOutputMode(): CompactOutputMode {
 }
 
 function readAutoAnswer(): boolean {
-  return readAppSession(AUTO_ANSWER_SESSION_KEY) === "1";
+  return readAppSession(APP_SESSION_KEYS.autoAnswer) === "1";
 }
 
 export function CopilotSessionProvider({ children }: { children: ReactNode }) {
@@ -167,7 +166,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!ready) return;
-    writeAppSession(AUTO_ANSWER_SESSION_KEY, autoAnswer ? "1" : "");
+    writeAppSession(APP_SESSION_KEYS.autoAnswer, autoAnswer ? "1" : "");
   }, [autoAnswer, ready]);
 
   const setAutoAnswer = useCallback((v: boolean) => {

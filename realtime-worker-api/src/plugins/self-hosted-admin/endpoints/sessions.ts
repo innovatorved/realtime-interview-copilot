@@ -1,9 +1,10 @@
 /** Better Auth session listing + revocation. */
 
 import { and, count, desc, eq, or } from "drizzle-orm";
-import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
+import { createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import { session, user } from "../../../db/schema";
-import { likeEscaped, parseLimit, parseOffset, parseAdminQuery, sanitizeSearch } from "../helpers";
+import { DEFAULT_LIMIT } from "../constants";
+import { likeEscaped, parseAdminQuery, sanitizeSearch } from "../helpers";
 import {
   revokeAllSessionsSchema,
   revokeSessionSchema,
@@ -12,19 +13,17 @@ import { listSessionsQuerySchema } from "../query-schemas";
 import type { AdminDeps } from "../types";
 
 export function sessionEndpoints(deps: AdminDeps) {
-  const { isAdmin, opts, recordAudit } = deps;
+  const { requireAdmin, opts, recordAudit } = deps;
   return {
     adminListSessions: createAuthEndpoint(
       "/self-hosted-admin/list-sessions",
-      { method: "GET", use: [sessionMiddleware] },
+      { method: "GET", use: [sessionMiddleware, requireAdmin] },
       async (ctx) => {
-        if (!(await isAdmin(ctx.context.session.user.email)))
-          throw new APIError("FORBIDDEN");
         const db = opts.getDb();
         const url = new URL(ctx.request?.url ?? "http://localhost");
         const query = parseAdminQuery(url, listSessionsQuerySchema, ["limit", "offset", "q"]);
-        const limit = query.limit ?? parseLimit(null);
-        const offset = query.offset ?? parseOffset(null);
+        const limit = query.limit ?? DEFAULT_LIMIT;
+        const offset = query.offset ?? 0;
         const q = sanitizeSearch(query.q ?? null);
 
         const baseSelect = {
@@ -45,13 +44,18 @@ export function sessionEndpoints(deps: AdminDeps) {
         const where = conditions.length > 0 ? and(...conditions) : undefined;
 
         const baseQuery = db.select(baseSelect).from(session).innerJoin(user, eq(session.userId, user.id));
-        const countQuery = db.select({ total: count() }).from(session).innerJoin(user, eq(session.userId, user.id));
 
         const [rows, [{ total }]] = await Promise.all([
           where
             ? baseQuery.where(where).orderBy(desc(session.updatedAt)).limit(limit).offset(offset)
             : baseQuery.orderBy(desc(session.updatedAt)).limit(limit).offset(offset),
-          where ? countQuery.where(where) : countQuery,
+          where
+            ? db
+                .select({ total: count() })
+                .from(session)
+                .innerJoin(user, eq(session.userId, user.id))
+                .where(where)
+            : db.select({ total: count() }).from(session),
         ]);
         return ctx.json({ sessions: rows, total });
       },
@@ -59,35 +63,33 @@ export function sessionEndpoints(deps: AdminDeps) {
 
     adminRevokeSession: createAuthEndpoint(
       "/self-hosted-admin/revoke-session",
-      { method: "POST", use: [sessionMiddleware], body: revokeSessionSchema },
+      { method: "POST", use: [sessionMiddleware, requireAdmin], body: revokeSessionSchema },
       async (ctx) => {
         const adminEmail = ctx.context.session.user.email;
-        if (!(await isAdmin(adminEmail))) throw new APIError("FORBIDDEN");
         const db = opts.getDb();
         const { sessionId } = ctx.body;
+        await db.delete(session).where(eq(session.id, sessionId));
         await recordAudit({
           eventType: "session_revoked",
           metadata: { sessionId, adminEmail },
         });
-        await db.delete(session).where(eq(session.id, sessionId));
         return ctx.json({ ok: true });
       },
     ),
 
     adminRevokeAllSessions: createAuthEndpoint(
       "/self-hosted-admin/revoke-all-sessions",
-      { method: "POST", use: [sessionMiddleware], body: revokeAllSessionsSchema },
+      { method: "POST", use: [sessionMiddleware, requireAdmin], body: revokeAllSessionsSchema },
       async (ctx) => {
         const adminEmail = ctx.context.session.user.email;
-        if (!(await isAdmin(adminEmail))) throw new APIError("FORBIDDEN");
         const db = opts.getDb();
         const { userId } = ctx.body;
+        await db.delete(session).where(eq(session.userId, userId));
         await recordAudit({
           eventType: "sessions_revoked_all",
           userId,
           metadata: { adminEmail },
         });
-        await db.delete(session).where(eq(session.userId, userId));
         return ctx.json({ ok: true });
       },
     ),

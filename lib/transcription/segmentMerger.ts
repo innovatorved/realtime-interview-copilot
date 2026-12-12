@@ -13,11 +13,12 @@ export function mergeSegments(
   prev: readonly TranscriptionSegment[],
   incoming: TranscriptionSegment,
 ): TranscriptionSegment[] {
-  const existingIndex = prev.findIndex((s) => s.id === incoming.id);
-  if (existingIndex !== -1) {
-    const updated = prev.slice();
-    updated[existingIndex] = incoming;
-    return updated;
+  for (let i = prev.length - 1; i >= 0; i--) {
+    if (prev[i].id === incoming.id) {
+      const updated = prev.slice();
+      updated[i] = incoming;
+      return updated;
+    }
   }
   return [...prev, incoming];
 }

@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { scrubSecrets } from "@/lib/api-errors";
 import { type ByokStatus, type SttProvider, setByok } from "@/lib/byok-local";
+import { sanitizeApiKey } from "@/lib/byok-shared";
 import { cn } from "@/lib/utils";
 import {
   DG_DEFAULT_BASE,
@@ -91,6 +92,10 @@ export function SttSettingsSection({
           setDgModelCustom(status.deepgram.model);
         }
       }
+    } else {
+      setDgBase(DG_DEFAULT_BASE);
+      setDgModelSelect(DG_DEFAULT_MODEL);
+      setDgModelCustom("");
     }
   }, [status]);
 
@@ -118,7 +123,8 @@ export function SttSettingsSection({
       onError("Enter a custom OpenAI STT model name (or choose a preset).");
       return;
     }
-    if (!useLlmKey && !hasSavedSeparateSttKey && !oaiSttToken.trim()) {
+    const cleanedSttToken = sanitizeApiKey(oaiSttToken);
+    if (!useLlmKey && !hasSavedSeparateSttKey && !cleanedSttToken) {
       onError(
         "Enter an OpenAI Speech-to-Text API key or enable reusing your LLM key.",
       );
@@ -135,7 +141,7 @@ export function SttSettingsSection({
         sttProvider: "openai",
         openaiStt: {
           useLlmKey,
-          token: useLlmKey ? undefined : oaiSttToken.trim(),
+          token: useLlmKey ? undefined : cleanedSttToken,
           baseUrl: useLlmKey
             ? undefined
             : oaiSttBase.trim() || OAI_DEFAULT_BASE,
@@ -184,7 +190,8 @@ export function SttSettingsSection({
     onError(null);
     onInfo(null);
 
-    if (!status?.deepgram && !dgToken.trim()) {
+    const cleanedDgToken = sanitizeApiKey(dgToken);
+    if (!status?.deepgram && !cleanedDgToken) {
       onError("Enter your Deepgram API key.");
       return;
     }
@@ -202,7 +209,7 @@ export function SttSettingsSection({
       const res = await setByok({
         sttProvider: "deepgram",
         deepgram: {
-          token: dgToken.trim(),
+          token: cleanedDgToken,
           baseUrl: dgBase.trim(),
           model: resolvedDgModel(),
         },
@@ -309,13 +316,24 @@ export function SttSettingsSection({
         </div>
 
         {providerTab === "openai" ? (
-          <div className="space-y-4">
-            <label className="flex items-start gap-2.5 rounded-md border border-border-default bg-surface-elevated px-3 py-2.5 text-xs cursor-pointer">
+          <form
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSaveOpenAiStt();
+            }}
+          >
+            <label
+              htmlFor="oai-stt-reuse-llm"
+              className="flex items-start gap-2.5 rounded-md border border-border-default bg-surface-elevated px-3 py-2.5 text-xs cursor-pointer"
+            >
               <input
+                id="oai-stt-reuse-llm"
+                name="useLlmKey"
                 type="checkbox"
                 checked={useLlmKey}
                 onChange={(e) => setUseLlmKey(e.target.checked)}
-                className="mt-0.5 h-3.5 w-3.5 rounded border-border-strong accent-primary cursor-pointer"
+                className="mt-0.5 h-3.5 w-3.5 rounded border-border-strong accent-accent cursor-pointer"
               />
               <span className="space-y-0.5">
                 <span className="block font-medium text-text-primary">
@@ -376,6 +394,9 @@ export function SttSettingsSection({
                 </select>
                 {oaiModelSelect === "__custom__" && (
                   <Input
+                    id="oai-stt-model-custom"
+                    name="oaiModelCustom"
+                    aria-label="Custom OpenAI STT model name"
                     value={oaiModelCustom}
                     onChange={(e) => setOaiModelCustom(e.target.value)}
                     placeholder="e.g. whisper-large-v3-turbo"
@@ -396,13 +417,7 @@ export function SttSettingsSection({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-4">
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => void handleSaveOpenAiStt()}
-                disabled={saving}
-                className="bg-primary text-on-primary hover:bg-primary-pressed"
-              >
+              <Button type="submit" size="sm" disabled={saving}>
                 {saving ? (
                   <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
                 ) : (
@@ -422,13 +437,20 @@ export function SttSettingsSection({
                 </Button>
               )}
             </div>
-          </div>
+          </form>
         ) : (
-          <div className="space-y-4">
+          <form
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSaveDeepgram();
+            }}
+          >
             <div className="space-y-1.5">
               <Label htmlFor="dg-base">Base URL</Label>
               <Input
                 id="dg-base"
+                name="dgBase"
                 value={dgBase}
                 onChange={(e) => setDgBase(e.target.value)}
                 placeholder={DG_DEFAULT_BASE}
@@ -439,6 +461,7 @@ export function SttSettingsSection({
               <Label htmlFor="dg-model">Model</Label>
               <select
                 id="dg-model"
+                name="dgModel"
                 value={dgModelSelect}
                 onChange={(e) => setDgModelSelect(e.target.value)}
                 className="flex h-9 w-full rounded-md border border-border-default bg-surface-elevated px-3 text-[13px] text-text-primary focus-visible:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -451,6 +474,9 @@ export function SttSettingsSection({
               </select>
               {dgModelSelect === "__custom__" && (
                 <Input
+                  id="dg-model-custom"
+                  name="dgModelCustom"
+                  aria-label="Custom Deepgram model name"
                   value={dgModelCustom}
                   onChange={(e) => setDgModelCustom(e.target.value)}
                   placeholder="e.g. nova-3-medical"
@@ -463,6 +489,7 @@ export function SttSettingsSection({
               <Label htmlFor="dg-key">Deepgram API Key</Label>
               <Input
                 id="dg-key"
+                name="dgKey"
                 type="password"
                 value={dgToken}
                 onChange={(e) => setDgToken(e.target.value)}
@@ -474,25 +501,10 @@ export function SttSettingsSection({
                 autoComplete="off"
                 spellCheck={false}
               />
-              {status?.deepgram && (
-                <p className="text-[11px] text-text-tertiary">
-                  Saved key:{" "}
-                  <code className="font-mono">
-                    ••••{status.deepgram.tokenLast4}
-                  </code>
-                  . Leave blank to keep it while updating model or URL.
-                </p>
-              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-4">
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => void handleSaveDeepgram()}
-                disabled={saving}
-                className="bg-primary text-on-primary hover:bg-primary-pressed"
-              >
+              <Button type="submit" size="sm" disabled={saving}>
                 {saving ? (
                   <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
                 ) : (
@@ -512,7 +524,7 @@ export function SttSettingsSection({
                 </Button>
               )}
             </div>
-          </div>
+          </form>
         )}
       </div>
     </section>

@@ -14,10 +14,11 @@
  *    4. Optional `onAttach` hook lets the compact surface flip its
  *       ask drawer open. */
 
-import { useEffect, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import { isVisionScreenshotDataUrl } from "@/lib/vision-screenshot";
 
 interface UseAskScreenshotBridgeArgs {
+  enabled?: boolean;
   appendImage: (dataUrl: string) => void;
   inputRef: RefObject<HTMLInputElement | null>;
   /** Fired AFTER the image has been appended. Used by the compact
@@ -27,22 +28,27 @@ interface UseAskScreenshotBridgeArgs {
 }
 
 export function useAskScreenshotBridge({
+  enabled = true,
   appendImage,
   inputRef,
   onAttach,
 }: UseAskScreenshotBridgeArgs) {
+  const callbacksRef = useRef({ appendImage, onAttach });
+  callbacksRef.current = { appendImage, onAttach };
+
   useEffect(() => {
+    if (!enabled) return;
     const handler = (e: Event) => {
       const detail = (e as CustomEvent<string>).detail;
       if (!isVisionScreenshotDataUrl(detail)) {
         return;
       }
-      appendImage(detail.trim());
-      onAttach?.();
+      callbacksRef.current.appendImage(detail.trim());
+      callbacksRef.current.onAttach?.();
       setTimeout(() => inputRef.current?.focus(), 50);
     };
     window.addEventListener("ask-ai:attach-screenshot", handler);
     return () =>
       window.removeEventListener("ask-ai:attach-screenshot", handler);
-  }, [appendImage, inputRef, onAttach]);
+  }, [enabled, inputRef]);
 }

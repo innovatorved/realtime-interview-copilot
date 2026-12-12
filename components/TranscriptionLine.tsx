@@ -10,7 +10,6 @@ import { cn } from "@/lib/utils";
 
 interface TranscriptionLineProps {
   segment: TranscriptionSegment;
-  isFinal?: boolean;
   isFocused?: boolean;
   onAnswerLine?: (text: string) => void;
   className?: string;
@@ -25,12 +24,11 @@ const formatTime = (seconds: number): string => {
 
 export function TranscriptionLine({
   segment,
-  isFinal = false,
   isFocused = false,
   onAnswerLine,
   className,
 }: TranscriptionLineProps) {
-  const finalized = isFinal || segment.isFinal !== false;
+  const finalized = segment.isFinal !== false;
   const speakerIdx =
     typeof segment.speaker === "number" ? segment.speaker : null;
   const cleanText = segment.text.trim();
@@ -53,7 +51,7 @@ export function TranscriptionLine({
         {speakerIdx !== null && (
           <span
             className={cn(
-              "mr-1.5 inline-flex items-center rounded px-1 py-0.2 font-mono text-[9px] font-semibold uppercase tracking-wide",
+              "mr-1.5 inline-flex items-center rounded px-1 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wide",
               speakerIdx % 2 === 0
                 ? "border border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
                 : "border border-sky-500/25 bg-sky-500/10 text-sky-300",

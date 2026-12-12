@@ -16,7 +16,7 @@ import { recordUsage } from "../usage";
 import type { Env } from "../env";
 
 const SECRET_PATTERN_RE =
-  /sk-[A-Za-z0-9_-]{10,}|gsk_[A-Za-z0-9_-]{10,}|Bearer\s+|Token\s+|openai-insecure-api-key/i;
+  /sk-[A-Za-z0-9_-]{10,}|gsk_[A-Za-z0-9_-]{10,}|AIza[0-9A-Za-z_-]{20,}|:\/\/[^/\s@]+:[^/\s@]+@|Bearer\s+|Token\s+|openai-insecure-api-key/i;
 
 const usageReportSchema = z.object({
   action: z.enum(["completion", "stt_session", "ask_mic"]),

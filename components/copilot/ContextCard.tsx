@@ -7,6 +7,7 @@ import {
   FileText,
   Loader2,
   RotateCcw,
+  Square,
   Upload,
   X,
   Zap,
@@ -23,7 +24,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { hasAttachedContext } from "@/lib/prompt-context";
-import { parseResumeFile } from "@/lib/resume-parser";
+import { parseResumeFile, RESUME_MAX_CHARS } from "@/lib/resume-parser";
 import { FLAGS } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -83,6 +84,7 @@ export const ContextCard = memo(function ContextCard({
 }: ContextCardProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [parseError, setParseError] = useState<string | null>(null);
+  const [parseNotice, setParseNotice] = useState<string | null>(null);
   const [isParsing, setIsParsing] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
 
@@ -93,10 +95,16 @@ export const ContextCard = memo(function ContextCard({
     e.target.value = "";
     if (!file) return;
     setParseError(null);
+    setParseNotice(null);
     setIsParsing(true);
     try {
-      const { text, fileName } = await parseResumeFile(file);
+      const { text, fileName, truncated } = await parseResumeFile(file);
       onResumeParsed(text, fileName);
+      if (truncated) {
+        setParseNotice(
+          `Resume trimmed to the first ${RESUME_MAX_CHARS.toLocaleString()} characters to keep prompts fast.`,
+        );
+      }
     } catch (err: unknown) {
       setParseError(
         err instanceof Error ? err.message : "Failed to parse file",
@@ -253,12 +261,17 @@ export const ContextCard = memo(function ContextCard({
             )}
             <Button
               type={isLoadingGenerate ? "button" : "submit"}
+              variant={isLoadingGenerate ? "destructive" : "default"}
               size="sm"
               onClick={isLoadingGenerate ? onStop : undefined}
               title={isLoadingGenerate ? "Stop generating" : "Generate (Enter)"}
               className="gap-1.5"
             >
-              <Zap className="h-3.5 w-3.5" />
+              {isLoadingGenerate ? (
+                <Square className="h-3 w-3" />
+              ) : (
+                <Zap className="h-3.5 w-3.5" />
+              )}
               {isLoadingGenerate ? "Stop" : "Generate"}
             </Button>
           </div>
@@ -316,7 +329,10 @@ export const ContextCard = memo(function ContextCard({
                     type="button"
                     className="shrink-0 text-text-tertiary hover:text-text-primary"
                     aria-label="Clear resume"
-                    onClick={onClearResume}
+                    onClick={() => {
+                      setParseNotice(null);
+                      onClearResume();
+                    }}
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -325,6 +341,9 @@ export const ContextCard = memo(function ContextCard({
             </div>
             {parseError && (
               <p className="text-[10px] text-destructive">{parseError}</p>
+            )}
+            {parseNotice && !parseError && (
+              <p className="text-[10px] text-warning">{parseNotice}</p>
             )}
             <div>
               <Label

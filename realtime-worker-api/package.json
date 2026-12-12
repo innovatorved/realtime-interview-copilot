@@ -6,18 +6,18 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "test": "node --import tsx --test src/**/*.test.ts"
+    "test": "node --import tsx --test 'src/**/*.test.ts'"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^4.20260702.1",
-    "@types/node": "^26.6.11",
+    "@cloudflare/workers-types": "^5.20261210.1",
+    "@types/node": "^26.6.12",
     "drizzle-kit": "^0.31.11",
     "tsx": "^4.23.15",
-    "typescript": "^6.0.3",
-    "wrangler": "^4.169.0"
+    "typescript": "^7.0.2",
+    "wrangler": "^4.173.1"
   },
   "dependencies": {
-    "better-auth": "^1.7.28",
+    "better-auth": "^1.7.30",
     "drizzle-orm": "^0.45.4",
     "zod": "^4.6.7"
   }

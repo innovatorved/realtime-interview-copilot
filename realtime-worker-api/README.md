@@ -14,7 +14,7 @@ The `realtime-worker-api` is a Cloudflare Worker (D1 + KV + Better Auth) that ha
 - **BYOK Telemetry**: Metadata-only usage reporting (`/api/usage/report`, `/api/usage/me`) and compliance events (`/api/events/track`) — AI completions and STT run client-side with user-supplied keys
 - **Announcements**: Version- and platform-targeted banners/popups (`/api/announcements/*`)
 - **Admin Control Plane**: Self-hosted Better Auth plugin at `/api/auth/self-hosted-admin/*`
-- **Scheduled Maintenance**: Daily cron (`0 0 * * *`) cleaning expired sessions, verification tickets, and rate-limit entries
+- **Scheduled Maintenance**: Daily cron (`0 0 * * *`) cleaning expired sessions and verification tickets
 
 ---
 
@@ -56,6 +56,10 @@ bun run deploy
 | `CONFIG_KV` | No | Cloudflare KV binding (activity throttle) |
 | `SSO_SERVICE` | No | Cloudflare Service Binding to `vedgupta-sso` |
 | `COMPLETION_LIMITER` | No | Cloudflare Rate Limiter binding for `/api/events/track` & `/api/usage/report` |
+| `POSTHOG_API_KEY` | No | PostHog project API key for server-side audit event capture |
+| `POSTHOG_PERSONAL_API_KEY` | No | PostHog personal API key for admin HogQL audit & insights queries |
+| `POSTHOG_PROJECT_ID` | No | PostHog project ID for admin HogQL queries |
+| `POSTHOG_HOST` / `POSTHOG_QUERY_HOST` | No | Optional PostHog ingest / query host overrides (default EU) |
 
 ---
 

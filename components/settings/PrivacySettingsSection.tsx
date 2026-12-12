@@ -62,7 +62,9 @@ export function PrivacySettingsSection({
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-text-primary">
               {isElectron
-                ? "AES-256-GCM + OS Keychain Storage"
+                ? status?.encryptionAvailable
+                  ? "AES-256-GCM + OS Keychain Storage"
+                  : "AES-256-GCM Local Encrypted Storage"
                 : "Browser Local Storage Mode"}
             </span>
             <span className="eco-pill">

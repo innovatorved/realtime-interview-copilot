@@ -14,7 +14,7 @@
 import { escapeHtml } from "./html";
 
 export function renderMarkdownToHtml(md: string): string {
-  const escaped = escapeHtml(md);
+  const escaped = escapeHtml(md.replace(/\u0000/g, ""));
   const lines = escaped.split(/\r?\n/);
   const out: string[] = [];
 
@@ -29,18 +29,28 @@ export function renderMarkdownToHtml(md: string): string {
   };
 
   const renderInline = (s: string): string => {
-    // Order matters: code spans first (so we don't process markdown
-    // inside them), then links, then bold, then italic.
-    return s
-      .replace(/`([^`]+)`/g, "<code>$1</code>")
+    // Extract inline code spans & links into placeholders first so bold/italic
+    // regexes never corrupt code contents or URLs containing underscores/asterisks.
+    const tokens: string[] = [];
+    const stash = (html: string) => {
+      const idx = tokens.length;
+      tokens.push(html);
+      return `\u0000${idx}\u0000`;
+    };
+    const processed = s
+      .replace(/`([^`]+)`/g, (_m, code: string) => stash(`<code>${code}</code>`))
       .replace(
         /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
-        '<a href="$2" rel="noopener noreferrer nofollow">$1</a>',
+        (_m, label: string, href: string) =>
+          stash(`<a href="${href}" rel="noopener noreferrer nofollow">${label}</a>`),
       )
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
       .replace(/__([^_]+)__/g, "<strong>$1</strong>")
       .replace(/(^|[\s(])\*([^*\n]+)\*/g, "$1<em>$2</em>")
       .replace(/(^|[\s(])_([^_\n]+)_/g, "$1<em>$2</em>");
+    return processed.replace(/\u0000(\d+)\u0000/g, (_m, idx: string) => {
+      return tokens[Number(idx)] ?? "";
+    });
   };
 
   for (const raw of lines) {

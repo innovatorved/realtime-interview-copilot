@@ -1,10 +1,11 @@
 import posthog from "posthog-js";
+import { scrubSecrets } from "@/lib/api-errors";
 
 /**
  * Manual AI Observability intentionally captures prompt and completion content
  * by default. Set this to true before shipping sensitive AI content.
  */
-export const AI_OBSERVABILITY_PRIVACY_MODE = false;
+const AI_OBSERVABILITY_PRIVACY_MODE = false;
 
 interface AiGenerationCapture {
   sessionId: string;
@@ -70,7 +71,7 @@ function providerForBaseUrl(baseUrl: string): string {
     if (host.includes("cerebras.ai")) return "cerebras";
     if (host.includes("deepseek.com")) return "deepseek";
     if (host.includes("mistral.ai")) return "mistral";
-    if (host.includes("x.ai")) return "xai";
+    if (host === "x.ai" || host.endsWith(".x.ai")) return "xai";
     if (host.includes("ollama")) return "ollama";
     return host || "openai_compatible";
   } catch {
@@ -83,10 +84,44 @@ function safeBaseUrl(baseUrl: string): string {
     const url = new URL(baseUrl);
     url.username = "";
     url.password = "";
+    url.search = "";
+    url.hash = "";
     return url.toString();
   } catch {
-    return baseUrl;
+    return scrubSecrets(baseUrl);
   }
+}
+
+function sanitizeMessagesForPostHog(messages: unknown[]): {
+  sanitized: unknown[];
+  imageCount: number;
+} {
+  let imageCount = 0;
+  const sanitized = messages.map((msg) => {
+    if (!msg || typeof msg !== "object") return msg;
+    const record = msg as Record<string, unknown>;
+    if (!Array.isArray(record.content)) return msg;
+    const nextContent = record.content.map((part) => {
+      if (!part || typeof part !== "object") return part;
+      const p = part as Record<string, unknown>;
+      if (p.type === "image_url" && p.image_url && typeof p.image_url === "object") {
+        const url = (p.image_url as { url?: unknown }).url;
+        if (typeof url === "string" && url.startsWith("data:image/")) {
+          imageCount++;
+          const semi = url.indexOf(";");
+          const mime = semi > 5 ? url.slice(5, semi) : "image";
+          const approxKb = Math.max(1, Math.round((url.length * 0.75) / 1024));
+          return {
+            type: "image_url",
+            image_url: { url: `[inline ${mime} omitted: ~${approxKb}KB]` },
+          };
+        }
+      }
+      return part;
+    });
+    return { ...record, content: nextContent };
+  });
+  return { sanitized, imageCount };
 }
 
 export function captureAiGeneration({
@@ -105,6 +140,7 @@ export function captureAiGeneration({
   if (typeof window === "undefined") return;
 
   try {
+    const { sanitized, imageCount } = sanitizeMessagesForPostHog(messages);
     const properties: Record<string, unknown> = {
       "$ai_trace_id": traceId,
       "$ai_session_id": sessionId,
@@ -114,6 +150,7 @@ export function captureAiGeneration({
       "$ai_base_url": safeBaseUrl(baseUrl),
       "$ai_latency": latencySeconds,
       "$ai_stream": true,
+      ...(imageCount > 0 ? { "$ai_image_count": imageCount } : {}),
       ...(maxTokens ? { "$ai_max_tokens": maxTokens } : {}),
       ...(timeToFirstTokenSeconds !== undefined
         ? { "$ai_time_to_first_token": timeToFirstTokenSeconds }
@@ -127,7 +164,7 @@ export function captureAiGeneration({
       ...(AI_OBSERVABILITY_PRIVACY_MODE
         ? {}
         : {
-            "$ai_input": messages,
+            "$ai_input": sanitized,
             "$ai_output_choices": [
               { role: "assistant", content: output },
             ],

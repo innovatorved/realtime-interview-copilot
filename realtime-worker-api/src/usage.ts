@@ -11,16 +11,15 @@
  *
  * Usage example:
  *
- *   const tracker = startUsage(env, ctx, request, userCtx, "completion", {
- *     flag: "copilot", model: "gemini-2.5-flash",
- *     promptChars: prompt.length,
+ *   recordUsage(env, ctx, request, userCtx, "completion", {
+ *     flag: "copilot", model: "gemini-3.8-flash",
+ *     promptChars: prompt.length, responseChars: outBytes, status: "ok",
  *   });
- *   // ... later ...
- *   tracker.finish({ responseChars: outBytes, status: "ok" });
  */
 
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { and, count, desc, eq, gte, inArray, isNotNull, ne, sql } from "drizzle-orm";
+import type { Env } from "./env";
 import { getDb } from "./db";
 import { usageEvent, user as userTable } from "./db/schema";
 import type * as schemaTypes from "./db/schema";
@@ -31,28 +30,18 @@ export interface TrackedUser {
   email?: string | null;
 }
 
-export interface StartUsageInit {
+export interface UsageEventExtra {
   flag?: string | null;
   model?: string | null;
   promptChars?: number;
+  responseChars?: number;
   durationMsOverride?: number;
+  status?: "ok" | "error" | "rate_limited";
+  errorCode?: string | null;
   metadata?: Record<string, unknown>;
 }
 
-export interface FinishUsageInit {
-  status?: "ok" | "error" | "rate_limited";
-  errorCode?: string | null;
-  responseChars?: number;
-  model?: string | null;
-  durationMsOverride?: number;
-  metadataPatch?: Record<string, unknown>;
-}
-
-interface UsageTracker {
-  finish(init?: FinishUsageInit): void;
-}
-
-type MinimalEnv = { DB: D1Database };
+type MinimalEnv = Pick<Env, "DB">;
 
 function uaOf(request: Request): string | null {
   const ua = request.headers.get("user-agent");
@@ -61,70 +50,8 @@ function uaOf(request: Request): string | null {
 }
 
 /**
- * Start a usage measurement. Returns an object with `.finish()` the caller
- * invokes once the response is ready. Safe to ignore the return value (drop
- * it on the floor) — the DB write still fires, but duration/status will be
- * "ok"/0 by default.
- */
-function startUsage(
-  env: MinimalEnv,
-  ctx: ExecutionContext,
-  request: Request,
-  user: TrackedUser | null,
-  action: string,
-  init: StartUsageInit = {},
-): UsageTracker {
-  const startedAt = Date.now();
-  let finished = false;
-
-  const baseMeta: Record<string, unknown> = { ...(init.metadata ?? {}) };
-
-  const doWrite = async (final: FinishUsageInit) => {
-    try {
-      const now = new Date();
-      const rawDuration = final.durationMsOverride ?? init.durationMsOverride;
-      const durationMs =
-        rawDuration !== undefined
-          ? clampInt(rawDuration)
-          : Math.max(0, Date.now() - startedAt);
-      const mergedMeta = { ...baseMeta, ...(final.metadataPatch ?? {}) };
-      const hasMeta = Object.keys(mergedMeta).length > 0;
-
-      await getDb(env as unknown as Parameters<typeof getDb>[0]).insert(usageEvent).values({
-        id: crypto.randomUUID(),
-        userId: user?.id ?? null,
-        userEmail: user?.email ?? null,
-        action,
-        flag: init.flag ?? null,
-        model: final.model ?? init.model ?? null,
-        promptChars: clampInt(init.promptChars ?? 0),
-        responseChars: clampInt(final.responseChars ?? 0),
-        durationMs,
-        status: final.status ?? "ok",
-        errorCode: final.errorCode ?? null,
-        ipAddress: getClientIpFromHeaders(request.headers),
-        userAgent: uaOf(request),
-        metadata: hasMeta ? JSON.stringify(mergedMeta) : null,
-        createdAt: now,
-      });
-    } catch (e) {
-      // Never let analytics failures affect the request. Log only.
-      console.warn("[usage] insert failed:", e);
-    }
-  };
-
-  return {
-    finish(final: FinishUsageInit = {}) {
-      if (finished) return;
-      finished = true;
-      ctx.waitUntil(doWrite(final));
-    },
-  };
-}
-
-/**
- * Convenience wrapper to record a single, already-completed event (no
- * duration tracking). Useful for fire-and-forget endpoints like note delete.
+ * Record a single completed usage event in `usage_event` via `ctx.waitUntil`.
+ * Failures are logged but swallowed so analytics never break a user request.
  */
 export function recordUsage(
   env: MinimalEnv,
@@ -132,23 +59,45 @@ export function recordUsage(
   request: Request,
   user: TrackedUser | null,
   action: string,
-  extra: FinishUsageInit & StartUsageInit = {},
+  extra: UsageEventExtra = {},
 ): void {
-  const t = startUsage(env, ctx, request, user, action, {
-    flag: extra.flag,
-    model: extra.model,
-    promptChars: extra.promptChars,
-    durationMsOverride: extra.durationMsOverride,
-    metadata: extra.metadata,
-  });
-  t.finish({
-    status: extra.status,
-    errorCode: extra.errorCode,
-    responseChars: extra.responseChars,
-    model: extra.model,
-    durationMsOverride: extra.durationMsOverride,
-    metadataPatch: extra.metadataPatch,
-  });
+  const ipAddress = getClientIpFromHeaders(request.headers);
+  const userAgent = uaOf(request);
+  const meta = extra.metadata;
+  const hasMeta = Boolean(meta && Object.keys(meta).length > 0);
+  const durationMs =
+    extra.durationMsOverride !== undefined
+      ? clampInt(extra.durationMsOverride)
+      : 0;
+
+  ctx.waitUntil(
+    (async () => {
+      try {
+        await getDb(env as Env)
+          .insert(usageEvent)
+          .values({
+            id: crypto.randomUUID(),
+            userId: user?.id ?? null,
+            userEmail: user?.email ?? null,
+            action,
+            flag: extra.flag ?? null,
+            model: extra.model ?? null,
+            promptChars: clampInt(extra.promptChars ?? 0),
+            responseChars: clampInt(extra.responseChars ?? 0),
+            durationMs,
+            status: extra.status ?? "ok",
+            errorCode: extra.errorCode ?? null,
+            ipAddress,
+            userAgent,
+            metadata: hasMeta ? JSON.stringify(meta) : null,
+            createdAt: new Date(),
+          });
+      } catch (e) {
+        // Never let analytics failures affect the request. Log only.
+        console.warn("[usage] insert failed:", e);
+      }
+    })(),
+  );
 }
 
 function clampInt(n: number): number {
@@ -159,6 +108,28 @@ function clampInt(n: number): number {
 // Query helpers used by both user-facing and admin endpoints.
 
 type Db = DrizzleD1Database<typeof schemaTypes>;
+
+type PerActionRow = {
+  action: string;
+  events: number;
+  promptChars: number;
+  responseChars: number;
+  durationMs: number;
+  errors: number;
+};
+
+function sumPerAction(perAction: readonly PerActionRow[]) {
+  return perAction.reduce(
+    (acc, row) => ({
+      events: acc.events + Number(row.events ?? 0),
+      promptChars: acc.promptChars + Number(row.promptChars ?? 0),
+      responseChars: acc.responseChars + Number(row.responseChars ?? 0),
+      durationMs: acc.durationMs + Number(row.durationMs ?? 0),
+      errors: acc.errors + Number(row.errors ?? 0),
+    }),
+    { events: 0, promptChars: 0, responseChars: 0, durationMs: 0, errors: 0 },
+  );
+}
 
 /**
  * Aggregate counts + totals for a single user over a window. Returns overall
@@ -178,19 +149,8 @@ export async function getUserUsageSummary(db: Db, userId: string, since: Date) {
     .where(and(eq(usageEvent.userId, userId), gte(usageEvent.createdAt, since)))
     .groupBy(usageEvent.action);
 
-  const totals = perAction.reduce(
-    (acc, row) => ({
-      events: acc.events + Number(row.events ?? 0),
-      promptChars: acc.promptChars + Number(row.promptChars ?? 0),
-      responseChars: acc.responseChars + Number(row.responseChars ?? 0),
-      durationMs: acc.durationMs + Number(row.durationMs ?? 0),
-      errors: acc.errors + Number(row.errors ?? 0),
-    }),
-    { events: 0, promptChars: 0, responseChars: 0, durationMs: 0, errors: 0 },
-  );
-
   return {
-    totals,
+    totals: sumPerAction(perAction),
     perAction,
   };
 }
@@ -245,20 +205,9 @@ export async function getSystemUsageSummary(db: Db, since: Date) {
       .groupBy(usageEvent.action),
   ]);
 
-  const summed = perAction.reduce(
-    (acc, row) => ({
-      events: acc.events + Number(row.events ?? 0),
-      promptChars: acc.promptChars + Number(row.promptChars ?? 0),
-      responseChars: acc.responseChars + Number(row.responseChars ?? 0),
-      durationMs: acc.durationMs + Number(row.durationMs ?? 0),
-      errors: acc.errors + Number(row.errors ?? 0),
-    }),
-    { events: 0, promptChars: 0, responseChars: 0, durationMs: 0, errors: 0 },
-  );
-
   return {
     totals: {
-      ...summed,
+      ...sumPerAction(perAction),
       uniqueUsers: Number(userRow?.uniqueUsers ?? 0),
     },
     perAction,
@@ -447,7 +396,7 @@ export async function getByokUsage30d(
     db
       .select({
         completions30d: sql<number>`COALESCE(SUM(CASE WHEN ${usageEvent.action} = 'completion' THEN 1 ELSE 0 END), 0)`,
-        sttSessions30d: sql<number>`COALESCE(SUM(CASE WHEN ${usageEvent.action} IN ('stt_session', 'ask_mic') THEN 1 ELSE 0 END), 0)`,
+        sttSessions30d: sql<number>`COALESCE(SUM(CASE WHEN ${usageEvent.action} IN ('stt_session', 'ask_mic', 'deepgram_key') THEN 1 ELSE 0 END), 0)`,
         audioSeconds30d: sql<number>`COALESCE(SUM(CASE WHEN ${usageEvent.action} IN ('stt_session', 'ask_mic', 'deepgram_key') THEN ${audioExpr} ELSE 0 END), 0)`,
         errorEvents30d: sql<number>`COALESCE(SUM(CASE WHEN ${ne(usageEvent.status, "ok")} THEN 1 ELSE 0 END), 0)`,
       })
@@ -460,7 +409,13 @@ export async function getByokUsage30d(
         events: count(),
       })
       .from(usageEvent)
-      .where(and(gte(usageEvent.createdAt, since), isNotNull(usageEvent.model)))
+      .where(
+        and(
+          gte(usageEvent.createdAt, since),
+          isNotNull(usageEvent.model),
+          ne(usageEvent.model, ""),
+        ),
+      )
       .groupBy(usageEvent.model, usageEvent.action)
       .orderBy(desc(count()))
       .limit(15),

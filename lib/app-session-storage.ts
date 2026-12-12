@@ -7,6 +7,7 @@ export const APP_SESSION_KEYS = {
   askChat: "app-ask-chat-messages",
   copilotAiSession: "app-copilot-ai-session",
   interviewDraft: "app-interview-context-draft",
+  autoAnswer: "app-copilot-auto-answer",
 } as const;
 
 export function readAppSession(key: string): string {

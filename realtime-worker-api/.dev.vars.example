@@ -9,3 +9,10 @@ ADMIN_EMAILS=admin@vedgupta.in
 SSO_BASE_URL=https://sso.vedgupta.in
 SSO_CLIENT_ID=realtime-interview-copilot-app
 SSO_CLIENT_SECRET=
+
+# PostHog Audit & Insights (optional)
+POSTHOG_API_KEY=
+POSTHOG_HOST=https://eu.i.posthog.com
+POSTHOG_PERSONAL_API_KEY=
+POSTHOG_PROJECT_ID=
+POSTHOG_QUERY_HOST=https://eu.posthog.com

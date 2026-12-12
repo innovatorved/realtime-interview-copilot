@@ -1,6 +1,6 @@
 /** /api/notes — list, create, delete. Notes are private to the user. */
 
-import { and, count, desc, eq, like } from "drizzle-orm";
+import { and, count, desc, eq, sql } from "drizzle-orm";
 import { getDb } from "../db";
 import { savedNote } from "../db/schema";
 import {
@@ -8,6 +8,7 @@ import {
   getAuthenticatedUser,
   isAuthed,
 } from "../middleware/auth";
+import { escapeLikePattern } from "../lib/collections";
 import { jsonResponse } from "../lib/http";
 import { SAFE_RESOURCE_ID_RE } from "../lib/ids";
 import type { Env } from "../env";
@@ -28,15 +29,17 @@ export async function handleGetNotes(
   const db = getDb(env);
   const rawPage = Number.parseInt(url.searchParams.get("page") ?? "1", 10);
   const rawLimit = Number.parseInt(url.searchParams.get("limit") ?? "20", 10);
-  const page = Number.isFinite(rawPage) && rawPage >= 1 ? rawPage : 1;
+  const page =
+    Number.isFinite(rawPage) && rawPage >= 1 ? Math.min(10_000, rawPage) : 1;
   const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(50, rawLimit) : 20;
-  const search = (url.searchParams.get("q") ?? "").trim();
-  const tag = (url.searchParams.get("tag") ?? "").trim();
+  const search = (url.searchParams.get("q") ?? "").trim().slice(0, 120);
+  const tag = (url.searchParams.get("tag") ?? "").trim().slice(0, 64);
   const offset = (page - 1) * limit;
 
   const conditions = [eq(savedNote.userId, user.id)];
   if (search) {
-    conditions.push(like(savedNote.content, `%${search}%`));
+    const escaped = escapeLikePattern(search);
+    conditions.push(sql`${savedNote.content} LIKE ${`%${escaped}%`} ESCAPE '\\'`);
   }
   if (tag) {
     conditions.push(eq(savedNote.tag, tag));

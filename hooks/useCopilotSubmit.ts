@@ -6,7 +6,7 @@
 
 import { createAiObservabilityId } from "@/lib/ai-observability";
 import { trackAnalyticsEvent, trackAnalyticsException } from "@/lib/analytics";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
 import { useTranscription } from "@/components/TranscriptionContext";
 import {
@@ -110,19 +110,23 @@ export function useCopilotSubmit({
   const onStartRef = useRef(onStart);
   onStartRef.current = onStart;
 
-  const stop = useCallback((e?: React.MouseEvent<HTMLButtonElement>) => {
-    if (e) {
-      e.preventDefault();
-      e.stopPropagation();
-      e.currentTarget.blur();
-    }
-    if (controller.current) {
-      controller.current.abort();
-      controller.current = null;
-      setIsLoading(false);
-      setActiveFlag(null);
-    }
-  }, []);
+  const stop = useCallback(
+    (e?: React.MouseEvent<HTMLButtonElement>) => {
+      if (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.currentTarget.blur();
+      }
+      if (controller.current) {
+        controller.current.abort();
+        controller.current = null;
+        setIsLoading(false);
+        setActiveFlag(null);
+        setAutoAnswerStatus(autoAnswerRef.current ? "listening" : "off");
+      }
+    },
+    [setAutoAnswerStatus],
+  );
 
   useEffect(() => {
     return () => {
@@ -148,13 +152,14 @@ export function useCopilotSubmit({
       const hasTranscriptSegments = segmentsSnapshot.some((s) =>
         s.text?.trim(),
       );
+      const latestFocusFromTranscript = isSummarizer
+        ? ""
+        : extractFocusQuestion(segmentsSnapshot, cursorSnapshot);
       const focusQuestion = isSummarizer
         ? ""
-        : extractFocusQuestion(
-            segmentsSnapshot,
-            cursorSnapshot,
-            explicitQuestion,
-          ) || fallbackPrompt.trim();
+        : (explicitQuestion?.trim() ||
+            latestFocusFromTranscript ||
+            fallbackPrompt.trim());
 
       if (isSummarizer) {
         if (!hasTranscriptSegments && !fallbackPrompt.trim()) {
@@ -175,7 +180,8 @@ export function useCopilotSubmit({
       if (autoAnswerRef.current && !isSummarizer) {
         setAutoAnswerStatus("thinking");
       }
-      controller.current = new AbortController();
+      const reqController = new AbortController();
+      controller.current = reqController;
 
       const t0 = performance.now();
       const telemetryFlag = isSummarizer ? "SUMMARIZER" : "COPILOT";
@@ -243,7 +249,7 @@ export function useCopilotSubmit({
             aiSpanName: isSummarizer
               ? "interview_summary_completion"
               : "copilot_completion",
-            signal: controller.current?.signal,
+            signal: reqController.signal,
             maxTokens: o.maxTokens,
             reasoningEffort: o.reasoningEffort,
             onDelta: (delta) => {
@@ -262,8 +268,8 @@ export function useCopilotSubmit({
               throw streamErr;
             }
           }
-          flusher.flush();
         } finally {
+          flusher.flush();
           flusher.dispose();
         }
 
@@ -277,11 +283,7 @@ export function useCopilotSubmit({
               kind: "summarizer",
             });
           } else {
-            const latestFocus = extractFocusQuestion(
-              segmentsSnapshot,
-              cursorSnapshot,
-            );
-            if (!explicitQuestion || focusQuestion === latestFocus) {
+            if (!explicitQuestion || focusQuestion === latestFocusFromTranscript) {
               markAnsweredUpTo(countFinalizedPrefix(segmentsSnapshot));
             }
             pushCompletedTurn({
@@ -359,10 +361,12 @@ export function useCopilotSubmit({
         };
         setCanRegenerate(true);
       } finally {
-        setIsLoading(false);
-        setActiveFlag(null);
-        controller.current = null;
-        setAutoAnswerStatus(autoAnswerRef.current ? "listening" : "off");
+        if (controller.current === reqController) {
+          setIsLoading(false);
+          setActiveFlag(null);
+          controller.current = null;
+          setAutoAnswerStatus(autoAnswerRef.current ? "listening" : "off");
+        }
       }
     },
     [
@@ -412,20 +416,35 @@ export function useCopilotSubmit({
     await runCompletion(last.flag, last.bg, last.prompt, last.explicitQuestion);
   }, [runCompletion]);
 
-  return {
-    completion,
-    setCompletion,
-    isLoading,
-    activeFlag,
-    error,
-    setError,
-    generate,
-    submit,
-    submitQuestion,
-    stop,
-    regenerate,
-    canRegenerate,
-  };
+  return useMemo(
+    () => ({
+      completion,
+      setCompletion,
+      isLoading,
+      activeFlag,
+      error,
+      setError,
+      generate,
+      submit,
+      submitQuestion,
+      stop,
+      regenerate,
+      canRegenerate,
+    }),
+    [
+      completion,
+      setCompletion,
+      isLoading,
+      activeFlag,
+      error,
+      generate,
+      submit,
+      submitQuestion,
+      stop,
+      regenerate,
+      canRegenerate,
+    ],
+  );
 }
 
 /**
@@ -463,9 +482,13 @@ export function useAutoAnswer({
       answerCursorIndex,
     );
     if (!question || !detectInterviewQuestion(question)) return;
-    const lastQaTurn = [...turns]
-      .reverse()
-      .find((t) => t.kind !== "summarizer");
+    let lastQaTurn = null;
+    for (let i = turns.length - 1; i >= 0; i--) {
+      if (turns[i].kind !== "summarizer") {
+        lastQaTurn = turns[i];
+        break;
+      }
+    }
     if (
       lastQaTurn &&
       Date.now() - lastQaTurn.createdAt < 15_000 &&

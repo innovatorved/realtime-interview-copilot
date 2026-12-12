@@ -10,6 +10,7 @@ function dispatchDeepLinkToWindow(
   parsed: URL,
   w: BrowserWindow,
 ): void {
+  if (w.isMinimized()) w.restore();
   if (!w.isVisible()) w.show();
   w.focus();
   if (parsed.hostname.toLowerCase() === "auth-callback") {
@@ -18,7 +19,8 @@ function dispatchDeepLinkToWindow(
     w.webContents.send("auth:deep-link-callback", {
       ticket:
         ticket && /^[A-Za-z0-9_-]{16,128}$/.test(ticket) ? ticket : null,
-      error: error ? error.slice(0, 120) : null,
+      error:
+        error && /^[A-Za-z0-9_-]{1,64}$/.test(error) ? error : null,
     });
   }
 }
@@ -80,7 +82,7 @@ export function flushPendingDeepLink(w: BrowserWindow): void {
 export function installSingleInstanceAndDeepLinks(
   getWindow: WindowAccessor,
 ): boolean {
-  const isDev = !!process.env.DEV_PORT;
+  const isDev = !app.isPackaged && Boolean(process.env.DEV_PORT);
   const gotSingleInstanceLock = isDev ? true : app.requestSingleInstanceLock();
   if (!gotSingleInstanceLock) {
     app.quit();
@@ -89,10 +91,11 @@ export function installSingleInstanceAndDeepLinks(
 
   app.on("second-instance", (_event, argv) => {
     // On Windows/Linux the URL arrives as the last argv entry.
-    const maybeUrl = argv.find((a) => a.startsWith(`${DEEP_LINK_SCHEME}://`));
+    const prefix = `${DEEP_LINK_SCHEME}://`;
+    const maybeUrl = argv.find((a) => a.toLowerCase().startsWith(prefix));
     handleDeepLink(maybeUrl, getWindow);
     const w = getWindow();
-    if (w) {
+    if (w && !w.isDestroyed()) {
       if (w.isMinimized()) w.restore();
       w.focus();
     }
@@ -101,12 +104,15 @@ export function installSingleInstanceAndDeepLinks(
     event.preventDefault();
     handleDeepLink(url, getWindow);
   });
-  app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME);
+  if (app.isPackaged) {
+    app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME);
+  }
 
   // On Windows/Linux, a cold-start deep link arrives in process.argv.
   if (process.platform !== "darwin") {
+    const prefix = `${DEEP_LINK_SCHEME}://`;
     const initialUrl = process.argv.find((a) =>
-      a.startsWith(`${DEEP_LINK_SCHEME}://`),
+      a.toLowerCase().startsWith(prefix),
     );
     if (initialUrl) {
       handleDeepLink(initialUrl, getWindow);

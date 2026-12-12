@@ -3,12 +3,14 @@ import { contextBridge, ipcRenderer } from "electron";
 import type {
   ByokChatChunk,
   ByokChatStreamArgs,
-  ByokRuntime,
   ByokSetPayload,
   ByokStatus,
   ByokTestLlmArgs,
   ByokTestLlmResult,
   ByokTranscribeAudioArgs,
+  ByokWsEvent,
+  ByokWsOpenArgs,
+  ByokWsSendArgs,
   ScreenAccessStatus,
   ScreenCaptureResult,
   UpdaterStatusPayload,
@@ -102,8 +104,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
   },
   byok: {
     getStatus: (): Promise<ByokStatus> => ipcRenderer.invoke("byok:get-status"),
-    getRuntime: (): Promise<ByokRuntime> =>
-      ipcRenderer.invoke("byok:get-runtime"),
     set: (
       partial: ByokSetPayload,
     ): Promise<
@@ -130,5 +130,23 @@ contextBridge.exposeInMainWorld("electronAPI", {
       args: ByokTranscribeAudioArgs,
     ): Promise<{ text: string }> =>
       ipcRenderer.invoke("byok:transcribe-audio", args),
+    wsOpen: (
+      args: ByokWsOpenArgs,
+    ): Promise<{ ok: true } | { ok: false; error: string }> =>
+      ipcRenderer.invoke("byok:ws-open", args),
+    wsSend: (args: ByokWsSendArgs): Promise<{ ok: boolean }> =>
+      ipcRenderer.invoke("byok:ws-send", args),
+    wsClose: (
+      wsId: string,
+      code?: number,
+      reason?: string,
+    ): Promise<{ ok: true }> =>
+      ipcRenderer.invoke("byok:ws-close", wsId, code, reason),
+    onWsEvent: (callback: (ev: ByokWsEvent) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, ev: ByokWsEvent) =>
+        callback(ev);
+      ipcRenderer.on("byok:ws-event", handler);
+      return () => ipcRenderer.removeListener("byok:ws-event", handler);
+    },
   },
 });

@@ -4,6 +4,7 @@ import { bearer, genericOAuth } from "better-auth/plugins";
 import { eq } from "drizzle-orm";
 import { getDb, Env } from "./db";
 import * as schema from "./db/schema";
+import { parseAdminEmails } from "./lib/admin-emails";
 import { selfHostedAdmin } from "./plugins/self-hosted-admin";
 
 /**
@@ -51,15 +52,7 @@ function decodeJwtClaims(jwt: string): Record<string, unknown> | null {
 
 export const auth = (env: Env) => {
   const db = getDb(env);
-
-  const rawAdmins = (env.ADMIN_EMAILS?.trim() ?? "")
-    .split(",")
-    .map((e) => e.trim().toLowerCase())
-    .filter((e) => e.length > 0);
-  if (!rawAdmins.includes("admin@vedgupta.in")) {
-    rawAdmins.push("admin@vedgupta.in");
-  }
-  const adminEmails = rawAdmins;
+  const adminEmails = parseAdminEmails(env.ADMIN_EMAILS);
 
   const ssoBase = (env.SSO_BASE_URL || "https://sso.vedgupta.in").replace(/\/$/, "");
   const ssoClientId = env.SSO_CLIENT_ID || "realtime-interview-copilot-app";
@@ -100,7 +93,12 @@ export const auth = (env: Env) => {
     databaseHooks: {
       verification: {
         delete: {
-          before: async () => false,
+          // Keep unexpired OAuth state rows alive briefly so duplicate browser
+          // callbacks don't fail with state_mismatch; let expired rows delete immediately.
+          before: async (record) => {
+            const exp = record?.expiresAt ? new Date(record.expiresAt).getTime() : 0;
+            return exp > 0 && exp <= Date.now();
+          },
         },
       },
     },
@@ -218,13 +216,31 @@ export const auth = (env: Env) => {
                 image?: string;
                 email_verified?: boolean;
                 emailVerified?: boolean;
-                role?: string;
-                approved?: boolean | number;
+                iss?: string;
+                aud?: string | string[];
+                exp?: number;
               }
               let profile: SsoUserInfoProfile | null = null;
 
               if (tokens.idToken) {
-                profile = decodeJwtClaims(tokens.idToken) as SsoUserInfoProfile | null;
+                const claims = decodeJwtClaims(
+                  tokens.idToken,
+                ) as SsoUserInfoProfile | null;
+                if (claims) {
+                  const issOk =
+                    typeof claims.iss === "string" &&
+                    claims.iss.replace(/\/+$/, "") === ssoBase;
+                  const audOk = Array.isArray(claims.aud)
+                    ? claims.aud.includes(ssoClientId)
+                    : claims.aud === ssoClientId;
+                  const expOk =
+                    typeof claims.exp === "number" &&
+                    Number.isFinite(claims.exp) &&
+                    claims.exp * 1000 > Date.now() - 30_000;
+                  if (issOk && audOk && expOk) {
+                    profile = claims;
+                  }
+                }
               }
 
               if (!profile || (!profile.sub && !profile.id) || !profile.email) {
@@ -243,11 +259,9 @@ export const auth = (env: Env) => {
               if (!id || !email) return null;
 
               const isPrimaryAdmin = adminEmails.includes(email);
-              const resolvedRole =
-                isPrimaryAdmin || profile?.role === "admin" ? "admin" : "user";
 
               let resolvedApproved = isPrimaryAdmin;
-              let effectiveRole = resolvedRole;
+              let effectiveRole = isPrimaryAdmin ? "admin" : "user";
               let existingUser:
                 | {
                     isApproved: boolean | null;

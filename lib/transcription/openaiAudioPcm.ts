@@ -16,6 +16,14 @@ class Pcm16WorkletProcessor extends AudioWorkletProcessor {
     this.chunkSamples = opts.chunkSamples || ${CHUNK_SAMPLES};
     this.buffer = new Int16Array(this.chunkSamples);
     this.offset = 0;
+    this.phase = 0;
+    this.port.onmessage = (ev) => {
+      if (ev.data === "flush" && this.offset > 0) {
+        const out = this.buffer.slice(0, this.offset);
+        this.offset = 0;
+        this.port.postMessage(out.buffer, [out.buffer]);
+      }
+    };
   }
 
   pushSample(sample) {
@@ -41,15 +49,16 @@ class Pcm16WorkletProcessor extends AudioWorkletProcessor {
       }
     } else {
       const ratio = sampleRate / this.targetRate;
-      const outLen = Math.max(1, Math.floor(channel.length / ratio));
-      for (let i = 0; i < outLen; i++) {
-        const srcPos = i * ratio;
-        const idx = Math.floor(srcPos);
-        const frac = srcPos - idx;
+      let pos = this.phase;
+      while (pos < channel.length) {
+        const idx = Math.floor(pos);
+        const frac = pos - idx;
         const s0 = channel[idx] ?? 0;
         const s1 = channel[Math.min(idx + 1, channel.length - 1)] ?? s0;
         this.pushSample(s0 + (s1 - s0) * frac);
+        pos += ratio;
       }
+      this.phase = pos - channel.length;
     }
     return true;
   }
@@ -75,7 +84,7 @@ export interface OpenAiAudioPcmHandle {
 
 export async function startOpenAiAudioPcm(
   stream: MediaStream,
-  onPcmBase64: (base64Chunk: string) => void,
+  onPcmBase64: (base64Chunk: string, rms: number) => void,
 ): Promise<OpenAiAudioPcmHandle> {
   const AudioCtxCtor =
     window.AudioContext ??
@@ -94,6 +103,11 @@ export async function startOpenAiAudioPcm(
 
   const cleanup = () => {
     if (stopped) return;
+    try {
+      workletNode?.port.postMessage("flush");
+    } catch {
+      /* ignore */
+    }
     stopped = true;
     try {
       sourceNode?.disconnect();
@@ -128,11 +142,11 @@ export async function startOpenAiAudioPcm(
       type: "application/javascript",
     });
     blobUrl = URL.createObjectURL(blob);
-    await ctx.audioWorklet.addModule(blobUrl);
-
-    if (stopped) {
-      cleanup();
-      return { stop: cleanup };
+    try {
+      await ctx.audioWorklet.addModule(blobUrl);
+    } finally {
+      URL.revokeObjectURL(blobUrl);
+      blobUrl = null;
     }
 
     sourceNode = ctx.createMediaStreamSource(stream);
@@ -152,7 +166,14 @@ export async function startOpenAiAudioPcm(
       if (stopped || !(ev.data instanceof ArrayBuffer) || ev.data.byteLength === 0) {
         return;
       }
-      onPcmBase64(arrayBufferToBase64(ev.data));
+      const samples = new Int16Array(ev.data);
+      let sumSq = 0;
+      for (let i = 0; i < samples.length; i++) {
+        const v = samples[i] / 32768;
+        sumSq += v * v;
+      }
+      const rms = samples.length > 0 ? Math.sqrt(sumSq / samples.length) : 0;
+      onPcmBase64(arrayBufferToBase64(ev.data), rms);
     };
 
     sourceNode.connect(workletNode);

@@ -19,15 +19,18 @@ export function createStreamFlusher(
   intervalMs = 30,
 ): StreamFlusher {
   let lastApplied = 0;
+  let dirty = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   const applyNow = () => {
+    dirty = false;
     lastApplied = Date.now();
     apply();
   };
 
   return {
     schedule() {
+      dirty = true;
       const elapsed = Date.now() - lastApplied;
       if (elapsed >= intervalMs) {
         applyNow();
@@ -36,7 +39,7 @@ export function createStreamFlusher(
       if (timer === null) {
         timer = setTimeout(() => {
           timer = null;
-          applyNow();
+          if (dirty) applyNow();
         }, intervalMs - elapsed);
       }
     },
@@ -45,9 +48,10 @@ export function createStreamFlusher(
         clearTimeout(timer);
         timer = null;
       }
-      applyNow();
+      if (dirty) applyNow();
     },
     dispose() {
+      dirty = false;
       if (timer !== null) {
         clearTimeout(timer);
         timer = null;

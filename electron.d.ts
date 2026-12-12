@@ -9,6 +9,9 @@ import type {
   ByokTestLlmArgs,
   ByokTestLlmResult,
   ByokTranscribeAudioArgs,
+  ByokWsEvent,
+  ByokWsOpenArgs,
+  ByokWsSendArgs,
   DeepgramKeys,
   OpenAIKeys,
   OpenAISttKeys,
@@ -20,19 +23,16 @@ import type {
 } from "./electron/types";
 
 export type {
-  ByokChatChunk,
-  ByokChatStreamArgs,
   ByokRuntime,
-  ByokSetPayload,
   ByokStatus,
-  ByokTestLlmArgs,
-  ByokTestLlmResult,
-  ByokTranscribeAudioArgs,
   DeepgramKeys,
   OpenAIKeys,
   OpenAISttKeys,
   ReasoningEffort,
+  ScreenAccessStatus,
+  ScreenCaptureResult,
   SttProvider,
+  UpdaterStatusPayload,
 };
 
 export interface ElectronAPI {
@@ -73,7 +73,7 @@ export interface ElectronAPI {
   ) => () => void;
   updaterGetVersion?: () => Promise<string>;
   updaterGetStatus?: () => Promise<UpdaterStatusPayload>;
-  updaterCheck?: () => Promise<UpdaterStatusPayload | void>;
+  updaterCheck?: () => Promise<UpdaterStatusPayload>;
   updaterInstall?: () => Promise<void>;
   onUpdaterStatus?: (
     callback: (status: UpdaterStatusPayload) => void,
@@ -88,7 +88,6 @@ export interface ElectronAPI {
   };
   byok: {
     getStatus: () => Promise<ByokStatus>;
-    getRuntime: () => Promise<ByokRuntime>;
     set: (
       partial: ByokSetPayload,
     ) => Promise<
@@ -106,6 +105,16 @@ export interface ElectronAPI {
     transcribeAudio: (
       args: ByokTranscribeAudioArgs,
     ) => Promise<{ text: string }>;
+    wsOpen: (
+      args: ByokWsOpenArgs,
+    ) => Promise<{ ok: true } | { ok: false; error: string }>;
+    wsSend: (args: ByokWsSendArgs) => Promise<{ ok: boolean }>;
+    wsClose: (
+      wsId: string,
+      code?: number,
+      reason?: string,
+    ) => Promise<{ ok: true }>;
+    onWsEvent: (cb: (ev: ByokWsEvent) => void) => () => void;
   };
 }
 
@@ -114,5 +123,3 @@ declare global {
     electronAPI?: ElectronAPI;
   }
 }
-
-export {};

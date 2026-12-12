@@ -1,4 +1,5 @@
 import { createAuthClient } from "better-auth/react";
+import { notifyLogout } from "./auth-events";
 import { BACKEND_API_URL } from "./constant";
 
 const SESSION_TOKEN_STORAGE_KEY = "ric_bearer_token";
@@ -30,6 +31,24 @@ export function clearStoredSessionToken(): void {
   }
 }
 
+export interface AppSessionUser {
+  id?: string;
+  email?: string | null;
+  name?: string | null;
+  isBanned?: boolean;
+  isApproved?: boolean;
+}
+
+export function asAppSessionUser(user: unknown): AppSessionUser | undefined {
+  if (!user || typeof user !== "object") return undefined;
+  return user as AppSessionUser;
+}
+
+export function isApprovedSessionUser(user: unknown): boolean {
+  const u = asAppSessionUser(user);
+  return Boolean(u?.id && !u.isBanned && u.isApproved === true);
+}
+
 export const authClient = createAuthClient({
   baseURL: `${BACKEND_API_URL}/api/auth`,
   sessionOptions: {
@@ -41,13 +60,6 @@ export const authClient = createAuthClient({
       token: () => getStoredSessionToken() ?? "",
     },
   },
-  trustedOrigins: [
-    "null",
-    "file://",
-    "http://localhost:3000",
-    "https://sso.vedgupta.in",
-    "https://realtime-worker-api-prod.vedgupta.in",
-  ],
 });
 
 export async function signOutAndTrack(): Promise<void> {
@@ -57,6 +69,6 @@ export async function signOutAndTrack(): Promise<void> {
     /* ignore sign-out network errors */
   } finally {
     clearStoredSessionToken();
-    window.dispatchEvent(new Event("auth:logout"));
+    notifyLogout();
   }
 }

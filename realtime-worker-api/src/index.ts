@@ -9,9 +9,7 @@ import { auth } from "./auth";
 import { handleOptions, withCors } from "./middleware/cors";
 import { csrfCheck } from "./middleware/csrf";
 import { jsonResponse } from "./lib/http";
-import { getDb } from "./db";
 import { handleHealth } from "./routes/health";
-import { handleDeepgram, handleDeepgramAsk } from "./routes/deepgram";
 import { handleCompletion } from "./routes/completion";
 import {
   handleCreateNote,
@@ -100,10 +98,14 @@ export default {
       path === "/api/sso/desktop/complete" ||
       path === "/api/sso/desktop/exchange";
 
+    const isAuthRoute = path === "/api/auth" || path.startsWith("/api/auth/");
+    const isSupportRoute =
+      path === "/api/support/messages" ||
+      path.startsWith("/api/support/messages/");
     const isKnownRoute =
       isExactKnownRoute ||
-      path.startsWith("/api/auth") ||
-      path.startsWith("/api/support/messages") ||
+      isAuthRoute ||
+      isSupportRoute ||
       /^\/api\/notes\/[^/]+$/.test(path) ||
       /^\/api\/announcements\/[^/]+\/(dismiss|ack)$/.test(path);
 
@@ -118,30 +120,18 @@ export default {
     // Short-circuit retired/legacy routes BEFORE CSRF/D1/auth so old clients or
     // scanners hitting discontinued endpoints never incur D1 writes or CPU.
     if (
-      (request.method === "POST" || request.method === "GET") &&
-      (path === "/api/deepgram" || path === "/deepgram")
-    ) {
-      const response = await handleDeepgram(request, env, ctx);
-      return withCors(response, request);
-    }
-
-    if (
-      request.method === "GET" &&
-      (path === "/api/deepgram/ask" || path === "/deepgram/ask")
-    ) {
-      const response = await handleDeepgramAsk(request, env, ctx);
-      return withCors(response, request);
-    }
-
-    if (
-      request.method === "POST" &&
-      (path === "/api/completion" || path === "/completion")
+      path === "/api/deepgram" ||
+      path === "/deepgram" ||
+      path === "/api/deepgram/ask" ||
+      path === "/deepgram/ask" ||
+      path === "/api/completion" ||
+      path === "/completion"
     ) {
       const response = await handleCompletion(request, env, ctx);
       return withCors(response, request);
     }
 
-    if (path.startsWith("/api/support/messages")) {
+    if (isSupportRoute) {
       return withCors(
         jsonResponse(
           {
@@ -191,129 +181,116 @@ export default {
       );
     }
 
-    if (path === "/api/health" && request.method === "GET") {
-      const response = await handleHealth(request, env);
-      return withCors(response, request);
-    }
-
-    if (path === "/api/notes" && request.method === "GET") {
-      const response = await handleGetNotes(request, env, ctx, url);
-      return withCors(response, request);
-    }
-    if (path === "/api/notes" && request.method === "POST") {
-      const response = await handleCreateNote(request, env, ctx);
-      return withCors(response, request);
-    }
-    if (path.match(/^\/api\/notes\/[^/]+$/) && request.method === "DELETE") {
-      const noteId = path.split("/").pop()!;
-      const response = await handleDeleteNote(request, env, ctx, noteId);
-      return withCors(response, request);
-    }
-
-    if (path === "/api/interview-context" && request.method === "GET") {
-      const response = await handleGetInterviewContext(request, env, ctx);
-      return withCors(response, request);
-    }
-    if (path === "/api/interview-context" && request.method === "PATCH") {
-      const response = await handlePatchInterviewContext(request, env, ctx);
-      return withCors(response, request);
-    }
-
-    if (path === "/api/export" && request.method === "POST") {
-      const response = await handleExport(request, env, ctx);
-      return withCors(response, request);
-    }
-
-    if (path === "/api/usage/me" && request.method === "GET") {
-      const response = await handleUsageMe(request, env, ctx, url);
-      return withCors(response, request);
-    }
-    if (path === "/api/usage/report" && request.method === "POST") {
-      const response = await handleUsageReport(request, env, ctx);
-      return withCors(response, request);
-    }
-
-    if (path === "/api/sessions/start" && request.method === "POST") {
-      const response = await handleSessionStart(request, env, ctx);
-      return withCors(response, request);
-    }
-    if (path === "/api/sessions/end" && request.method === "POST") {
-      const response = await handleSessionEnd(request, env, ctx);
-      return withCors(response, request);
-    }
-    // Bulk-end: client uses this to recover from a "you already have N
-    // active sessions" 409 caused by an earlier hard-killed process whose
-    // end ping never fired. Always idempotent.
-    if (path === "/api/sessions/end-all" && request.method === "POST") {
-      const response = await handleSessionEndAll(request, env, ctx);
-      return withCors(response, request);
-    }
-    if (path === "/api/sessions/heartbeat" && request.method === "POST") {
-      const response = await handleSessionHeartbeat(request, env, ctx);
-      return withCors(response, request);
-    }
-    if (path === "/api/events/track" && request.method === "POST") {
-      const response = await handleEventTrack(request, env, ctx);
-      return withCors(response, request);
-    }
-
-    // Announcements (banners / popups).
-    if (path === "/api/announcements/active" && request.method === "GET") {
-      const response = await handleActiveAnnouncements(request, env, ctx);
-      return withCors(response, request);
-    }
-    {
-      const m = path.match(/^\/api\/announcements\/([^/]+)\/dismiss$/);
-      if (m && request.method === "POST") {
-        const response = await handleDismissAnnouncement(
-          request,
-          env,
-          ctx,
-          m[1],
-        );
-        return withCors(response, request);
+    const dispatch = async (): Promise<Response> => {
+      if (path === "/api/health" && request.method === "GET") {
+        return handleHealth(request, env);
       }
-    }
-    {
-      const m = path.match(/^\/api\/announcements\/([^/]+)\/ack$/);
-      if (m && request.method === "POST") {
-        const response = await handleAckAnnouncement(request, env, ctx, m[1]);
-        return withCors(response, request);
+
+      if (path === "/api/notes" && request.method === "GET") {
+        return handleGetNotes(request, env, ctx, url);
       }
-    }
-
-    if (path === "/api/sso/desktop/start" && request.method === "GET") {
-      const response = await handleDesktopSsoStart(request, env);
-      return withCors(response, request);
-    }
-    if (path === "/api/sso/desktop/complete" && request.method === "GET") {
-      const response = await handleDesktopSsoComplete(request, env);
-      return withCors(response, request);
-    }
-    if (
-      path === "/api/sso/desktop/exchange" &&
-      (request.method === "POST" || request.method === "GET")
-    ) {
-      const response = await handleDesktopSsoExchange(request, env);
-      return withCors(response, request);
-    }
-
-    if (path.startsWith("/api/auth")) {
-      try {
-        const response = await auth(env).handler(request);
-        return withCors(response, request);
-      } catch (e) {
-        console.error(
-          "[Worker] Auth error:",
-          e instanceof Error ? e.message : "unknown",
-        );
-        return withCors(
-          jsonResponse({ error: "Authentication error" }, 500),
-          request,
-        );
+      if (path === "/api/notes" && request.method === "POST") {
+        return handleCreateNote(request, env, ctx);
       }
-    }
+      if (path.match(/^\/api\/notes\/[^/]+$/) && request.method === "DELETE") {
+        const noteId = path.split("/").pop()!;
+        return handleDeleteNote(request, env, ctx, noteId);
+      }
 
-    return withCors(jsonResponse({ error: "Not found" }, 404), request);
+      if (path === "/api/interview-context" && request.method === "GET") {
+        return handleGetInterviewContext(request, env, ctx);
+      }
+      if (path === "/api/interview-context" && request.method === "PATCH") {
+        return handlePatchInterviewContext(request, env, ctx);
+      }
+
+      if (path === "/api/export" && request.method === "POST") {
+        return handleExport(request, env, ctx);
+      }
+
+      if (path === "/api/usage/me" && request.method === "GET") {
+        return handleUsageMe(request, env, ctx, url);
+      }
+      if (path === "/api/usage/report" && request.method === "POST") {
+        return handleUsageReport(request, env, ctx);
+      }
+
+      if (path === "/api/sessions/start" && request.method === "POST") {
+        return handleSessionStart(request, env, ctx);
+      }
+      if (path === "/api/sessions/end" && request.method === "POST") {
+        return handleSessionEnd(request, env, ctx);
+      }
+      // Bulk-end: client uses this to recover from a "you already have N
+      // active sessions" 409 caused by an earlier hard-killed process whose
+      // end ping never fired. Always idempotent.
+      if (path === "/api/sessions/end-all" && request.method === "POST") {
+        return handleSessionEndAll(request, env, ctx);
+      }
+      if (path === "/api/sessions/heartbeat" && request.method === "POST") {
+        return handleSessionHeartbeat(request, env, ctx);
+      }
+      if (path === "/api/events/track" && request.method === "POST") {
+        return handleEventTrack(request, env, ctx);
+      }
+
+      // Announcements (banners / popups).
+      if (path === "/api/announcements/active" && request.method === "GET") {
+        return handleActiveAnnouncements(request, env, ctx);
+      }
+      {
+        const m = path.match(/^\/api\/announcements\/([^/]+)\/dismiss$/);
+        if (m && request.method === "POST") {
+          return handleDismissAnnouncement(request, env, ctx, m[1]);
+        }
+      }
+      {
+        const m = path.match(/^\/api\/announcements\/([^/]+)\/ack$/);
+        if (m && request.method === "POST") {
+          return handleAckAnnouncement(request, env, ctx, m[1]);
+        }
+      }
+
+      if (path === "/api/sso/desktop/start" && request.method === "GET") {
+        return handleDesktopSsoStart(request, env);
+      }
+      if (path === "/api/sso/desktop/complete" && request.method === "GET") {
+        return handleDesktopSsoComplete(request, env);
+      }
+      if (
+        path === "/api/sso/desktop/exchange" &&
+        (request.method === "POST" || request.method === "GET")
+      ) {
+        return handleDesktopSsoExchange(request, env);
+      }
+
+      if (isAuthRoute) {
+        try {
+          return await auth(env).handler(request);
+        } catch (e) {
+          console.error(
+            "[Worker] Auth error:",
+            e instanceof Error ? e.message : "unknown",
+          );
+          return jsonResponse({ error: "Authentication error" }, 500);
+        }
+      }
+
+      return jsonResponse({ error: "Not found" }, 404);
+    };
+
+    try {
+      const response = await dispatch();
+      return withCors(response, request);
+    } catch (e) {
+      console.error(
+        "[Worker] Route error:",
+        e instanceof Error ? e.message : "unknown",
+      );
+      return withCors(
+        jsonResponse({ error: "Internal server error" }, 500),
+        request,
+      );
+    }
   },
 };

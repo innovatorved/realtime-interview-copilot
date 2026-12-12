@@ -2,37 +2,14 @@
 
 import { sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { APIError } from "better-auth/api";
-import {
-  DEFAULT_LIMIT,
-  MAX_LIMIT,
-  MAX_QUERY_LEN,
-  USAGE_WINDOW_MS,
-} from "./constants";
-import { usageWindowQuerySchema } from "./query-schemas";
+import { chunkArray, escapeLikePattern } from "../../lib/collections";
+import { MAX_QUERY_LEN, USAGE_WINDOW_MS } from "./constants";
+
+export { chunkArray };
 
 export function getUserAgentStr(headers: Headers | undefined): string | null {
-  return headers?.get("user-agent") ?? null;
-}
-
-/** Split an array into batches small enough to stay under D1's 100-bind-parameter limit. */
-export function chunkArray<T>(items: readonly T[], size = 80): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < items.length; i += size) {
-    out.push(items.slice(i, i + size));
-  }
-  return out;
-}
-
-export function parseLimit(raw: string | null): number {
-  const n = raw ? Number.parseInt(raw, 10) : DEFAULT_LIMIT;
-  if (!Number.isFinite(n) || n < 1) return DEFAULT_LIMIT;
-  return Math.min(n, MAX_LIMIT);
-}
-
-export function parseOffset(raw: string | null): number {
-  const n = raw ? Number.parseInt(raw, 10) : 0;
-  if (!Number.isFinite(n) || n < 0) return 0;
-  return n;
+  const ua = headers?.get("user-agent");
+  return ua ? ua.slice(0, 500) : null;
 }
 
 /** Parse the `?window=` query param, defaulting to 30d. Throws a BAD_REQUEST
@@ -42,8 +19,7 @@ export function resolveUsageWindow(raw: string | null): {
   window: string;
   since: Date;
 } {
-  const windowParsed = usageWindowQuerySchema.safeParse(raw ?? undefined);
-  const key = windowParsed.success && windowParsed.data ? windowParsed.data : (raw ?? "30d").trim();
+  const key = (raw ?? "30d").trim() || "30d";
   const ms = USAGE_WINDOW_MS[key];
   if (!ms) {
     throw new APIError("BAD_REQUEST", {
@@ -62,10 +38,7 @@ export function sanitizeSearch(q: string | null): string | null {
 
 /** SQLite LIKE with explicit ESCAPE '\\' so literal `%` and `_` in search queries do not act as wildcards or fail to match. */
 export function likeEscaped(column: AnyColumn, rawTerm: string): SQL {
-  const safe = rawTerm
-    .replace(/\\/g, "\\\\")
-    .replace(/%/g, "\\%")
-    .replace(/_/g, "\\_");
+  const safe = escapeLikePattern(rawTerm);
   return sql`${column} LIKE ${`%${safe}%`} ESCAPE '\\'`;
 }
 

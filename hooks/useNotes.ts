@@ -28,6 +28,8 @@ export function useNotes({ initialLimit = 10 }: UseNotesOptions = {}) {
       abortRef.current?.abort();
     };
   }, []);
+  const paginationRef = useRef(pagination);
+  paginationRef.current = pagination;
   const listFiltersRef = useRef<{ search: string; tag: string }>({
     search: "",
     tag: "",
@@ -80,17 +82,37 @@ export function useNotes({ initialLimit = 10 }: UseNotesOptions = {}) {
   );
 
   const createNote = useCallback(
-    async (content: string, tag: string, title?: string) => {
+    async (content: string, tag: string) => {
       setError(null);
       try {
         const res = await ricFetch("/api/notes", {
           method: "POST",
-          body: JSON.stringify({ content, tag, title }),
+          body: JSON.stringify({ content, tag }),
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as { note: SavedNote };
-        setNotes((prev) => [data.note, ...prev]);
-        setPagination((p) => ({ ...p, total: p.total + 1 }));
+        const { search: q, tag: activeTag } = listFiltersRef.current;
+        const matchesFilter =
+          (!activeTag || activeTag === data.note.tag) &&
+          (!q || data.note.content.toLowerCase().includes(q.toLowerCase()));
+        if (matchesFilter && paginationRef.current.page === 1) {
+          setNotes((prev) =>
+            [data.note, ...prev].slice(0, Math.max(1, initialLimit)),
+          );
+          setPagination((p) => {
+            const nextTotal = p.total + 1;
+            return {
+              ...p,
+              total: nextTotal,
+              totalPages: Math.max(
+                1,
+                Math.ceil(nextTotal / Math.max(1, p.limit)),
+              ),
+            };
+          });
+        } else if (matchesFilter) {
+          void fetchNotes(1);
+        }
         trackAnalyticsEvent("note_created", {
           tag,
           content_length: content.length,
@@ -101,23 +123,45 @@ export function useNotes({ initialLimit = 10 }: UseNotesOptions = {}) {
         return null;
       }
     },
-    [],
+    [fetchNotes, initialLimit],
   );
 
-  const deleteNote = useCallback(async (noteId: string) => {
-    setError(null);
-    try {
-      const res = await ricFetch(`/api/notes/${encodeURIComponent(noteId)}`, {
-        method: "DELETE",
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      setNotes((prev) => prev.filter((n) => n.id !== noteId));
-      setPagination((p) => ({ ...p, total: Math.max(0, p.total - 1) }));
-      trackAnalyticsEvent("note_deleted");
-    } catch (err: unknown) {
-      setError(humanizeError(err));
-    }
-  }, []);
+  const deleteNote = useCallback(
+    async (noteId: string) => {
+      setError(null);
+      try {
+        const res = await ricFetch(`/api/notes/${encodeURIComponent(noteId)}`, {
+          method: "DELETE",
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const curPage = paginationRef.current.page;
+        let remainingOnPage = 0;
+        setNotes((prev) => {
+          const next = prev.filter((n) => n.id !== noteId);
+          remainingOnPage = next.length;
+          return next;
+        });
+        setPagination((p) => {
+          const nextTotal = Math.max(0, p.total - 1);
+          return {
+            ...p,
+            total: nextTotal,
+            totalPages:
+              nextTotal === 0
+                ? 0
+                : Math.max(1, Math.ceil(nextTotal / Math.max(1, p.limit))),
+          };
+        });
+        if (remainingOnPage === 0 && curPage > 1) {
+          void fetchNotes(curPage - 1);
+        }
+        trackAnalyticsEvent("note_deleted");
+      } catch (err: unknown) {
+        setError(humanizeError(err));
+      }
+    },
+    [fetchNotes],
+  );
 
   return {
     notes,

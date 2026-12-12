@@ -22,15 +22,15 @@ export function buildContextBlock({
 
   const resume = resumeText?.trim();
   if (resume) {
-    parts.push(`\n\n${RESUME_MARKER}\n${resume}`);
+    parts.push(`${RESUME_MARKER}\n${resume}`);
   }
 
   const jd = jobDescription?.trim();
   if (jd) {
-    parts.push(`\n\n${JD_MARKER}\n${jd}`);
+    parts.push(`${JD_MARKER}\n${jd}`);
   }
 
-  return parts.join("");
+  return parts.join("\n\n");
 }
 
 export function hasAttachedContext(fields: {
@@ -50,7 +50,13 @@ function countTokensSafe(text: string): number {
 }
 
 const TRUNCATION_SUFFIX = "\n[…truncated to fit token budget]";
-const TRUNCATION_SUFFIX_TOKENS = countTokensSafe(TRUNCATION_SUFFIX);
+let cachedTruncationSuffixTokens: number | null = null;
+function getTruncationSuffixTokens(): number {
+  if (cachedTruncationSuffixTokens === null) {
+    cachedTruncationSuffixTokens = countTokensSafe(TRUNCATION_SUFFIX);
+  }
+  return cachedTruncationSuffixTokens;
+}
 
 function clipSingleBlock(text: string, maxTokens: number): string {
   const clean = text.trim();
@@ -58,9 +64,10 @@ function clipSingleBlock(text: string, maxTokens: number): string {
   try {
     const tokens = encode(clean);
     if (tokens.length <= maxTokens) return clean;
-    const includeSuffix = maxTokens > TRUNCATION_SUFFIX_TOKENS + 4;
+    const suffixTokens = getTruncationSuffixTokens();
+    const includeSuffix = maxTokens > suffixTokens + 4;
     const contentBudget = includeSuffix
-      ? maxTokens - TRUNCATION_SUFFIX_TOKENS
+      ? maxTokens - suffixTokens
       : maxTokens;
     const ratio = contentBudget / tokens.length;
     let charCap = Math.max(1, Math.floor(clean.length * ratio * 0.92));
@@ -91,9 +98,26 @@ interface ContextSection {
   weight: number;
 }
 
+function findAnchoredMarker(text: string, marker: string): number {
+  let pos = 0;
+  while (pos < text.length) {
+    const idx = text.indexOf(marker, pos);
+    if (idx === -1) return -1;
+    const atLineStart = idx === 0 || text[idx - 1] === "\n";
+    const afterIdx = idx + marker.length;
+    const atLineEnd =
+      afterIdx === text.length ||
+      text[afterIdx] === "\n" ||
+      text[afterIdx] === "\r";
+    if (atLineStart && atLineEnd) return idx;
+    pos = idx + marker.length;
+  }
+  return -1;
+}
+
 function splitContextSections(clean: string): ContextSection[] | null {
-  const resumeIdx = clean.indexOf(RESUME_MARKER);
-  const jdIdx = clean.indexOf(JD_MARKER);
+  const resumeIdx = findAnchoredMarker(clean, RESUME_MARKER);
+  const jdIdx = findAnchoredMarker(clean, JD_MARKER);
   if (resumeIdx === -1 && jdIdx === -1) return null;
 
   const markers: Array<{ idx: number; marker: string; weight: number }> = [];

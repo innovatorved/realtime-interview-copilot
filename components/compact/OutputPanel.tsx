@@ -10,12 +10,13 @@
  *    - a "generating…" indicator with the appropriate copy
  */
 
-import { ChevronLeft, ChevronRight, CornerDownRight, X } from "lucide-react";
+import { CornerDownRight, X } from "lucide-react";
 import {
   compactTextSurface,
   overlayErrorBlock,
   overlayTextShadow,
 } from "@/components/compact/compactTextStyles";
+import { TurnStepper } from "@/components/copilot/TurnStepper";
 import SafeMarkdown from "@/components/SafeMarkdown";
 import { ChatThread } from "@/components/ui/ChatThread";
 import type { ChatMessage } from "@/hooks/useAskChat";
@@ -42,6 +43,35 @@ interface OutputPanelProps {
   chatUserLabel?: string;
 }
 
+function InlineError({
+  message,
+  onDismiss,
+}: {
+  message: string;
+  onDismiss?: () => void;
+}) {
+  return (
+    <div
+      data-clickable
+      role="alert"
+      className={`flex items-start justify-between gap-2 px-2 py-1.5 text-[11px] text-destructive ${overlayErrorBlock}`}
+    >
+      <span className="min-w-0 flex-1 break-words">{message}</span>
+      {onDismiss && (
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label="Dismiss error"
+          title="Dismiss error"
+          className="-mr-0.5 shrink-0 rounded p-0.5 text-destructive/80 transition-colors hover:bg-destructive-muted hover:text-destructive cursor-pointer"
+        >
+          <X className="h-3 w-3" />
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function OutputPanel({
   outputMode,
   chatMessages,
@@ -60,9 +90,6 @@ export function OutputPanel({
   onDismissError,
   chatUserLabel,
 }: OutputPanelProps) {
-  const displayTurnNum =
-    turnsCount > 0 ? Math.min(Math.max(activeTurnIndex + 1, 1), turnsCount) : 0;
-
   return (
     <div
       data-clickable
@@ -71,25 +98,10 @@ export function OutputPanel({
       {outputMode === "chat" ? (
         <div data-clickable className="flex flex-col gap-2">
           {(chatError || error) && (
-            <div
-              role="alert"
-              className={`flex items-start justify-between gap-2 px-2 py-1.5 text-[11px] text-red-300 ${overlayErrorBlock}`}
-            >
-              <span className="flex-1 min-w-0 break-words">
-                {chatError ?? error}
-              </span>
-              {onDismissError && (
-                <button
-                  type="button"
-                  onClick={onDismissError}
-                  aria-label="Dismiss error"
-                  title="Dismiss error"
-                  className="shrink-0 -mr-0.5 p-0.5 rounded text-red-300/80 hover:text-red-100 hover:bg-red-500/15 transition-colors"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              )}
-            </div>
+            <InlineError
+              message={(chatError ?? error)!}
+              onDismiss={onDismissError}
+            />
           )}
           {chatMessages.length > 0 ? (
             <ChatThread
@@ -109,24 +121,7 @@ export function OutputPanel({
           ) : null}
         </div>
       ) : error ? (
-        <div
-          data-clickable
-          role="alert"
-          className={`flex items-start justify-between gap-2 px-2 py-1.5 text-[11px] text-red-300 ${overlayErrorBlock}`}
-        >
-          <span className="flex-1 min-w-0 break-words">{error}</span>
-          {onDismissError && (
-            <button
-              type="button"
-              onClick={onDismissError}
-              aria-label="Dismiss error"
-              title="Dismiss error"
-              className="shrink-0 -mr-0.5 p-0.5 rounded text-red-300/80 hover:text-red-100 hover:bg-red-500/15 transition-colors"
-            >
-              <X className="w-3 h-3" />
-            </button>
-          )}
-        </div>
+        <InlineError message={error} onDismiss={onDismissError} />
       ) : completion ? (
         <div
           data-clickable
@@ -148,29 +143,15 @@ export function OutputPanel({
                 )}
               </div>
               {turnsCount > 0 && onPrevTurn && onNextTurn && (
-                <div className="inline-flex shrink-0 items-center gap-0.5 rounded border border-border-subtle/60 bg-surface-inset/70 px-1 py-0.5">
-                  <button
-                    type="button"
-                    onClick={onPrevTurn}
-                    disabled={!canGoPrevTurn}
-                    aria-label="Previous answer"
-                    className="rounded p-0.5 text-text-secondary hover:text-text-primary disabled:opacity-35 cursor-pointer"
-                  >
-                    <ChevronLeft className="h-2.5 w-2.5" />
-                  </button>
-                  <span className="px-1 font-mono text-[9px] tabular-nums text-text-tertiary">
-                    {displayTurnNum}/{turnsCount}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={onNextTurn}
-                    disabled={!canGoNextTurn}
-                    aria-label="Next answer"
-                    className="rounded p-0.5 text-text-secondary hover:text-text-primary disabled:opacity-35 cursor-pointer"
-                  >
-                    <ChevronRight className="h-2.5 w-2.5" />
-                  </button>
-                </div>
+                <TurnStepper
+                  compact
+                  turnsCount={turnsCount}
+                  activeTurnIndex={activeTurnIndex}
+                  canGoPrev={canGoPrevTurn}
+                  canGoNext={canGoNextTurn}
+                  onPrev={onPrevTurn}
+                  onNext={onNextTurn}
+                />
               )}
             </div>
           )}

@@ -3,6 +3,7 @@
 import { and, count, desc, eq, gte } from "drizzle-orm";
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import { usageEvent, user } from "../../../db/schema";
+import { escapeCsvCell } from "../../../lib/collections";
 import {
   getSystemUsageSummary,
   getTopUsersByUsage,
@@ -10,7 +11,8 @@ import {
   getUsageTimeseries,
   getUserUsageSummary,
 } from "../../../usage";
-import { parseLimit, parseOffset, parseAdminQuery, resolveUsageWindow } from "../helpers";
+import { DEFAULT_LIMIT } from "../constants";
+import { parseAdminQuery, resolveUsageWindow } from "../helpers";
 import {
   usageByUserQuerySchema,
   usageEventsQuerySchema,
@@ -21,14 +23,12 @@ import {
 import type { AdminDeps } from "../types";
 
 export function usageEndpoints(deps: AdminDeps) {
-  const { isAdmin, opts } = deps;
+  const { requireAdmin, opts } = deps;
   return {
     adminUsageSummary: createAuthEndpoint(
       "/self-hosted-admin/usage/summary",
-      { method: "GET", use: [sessionMiddleware] },
+      { method: "GET", use: [sessionMiddleware, requireAdmin] },
       async (ctx) => {
-        if (!(await isAdmin(ctx.context.session.user.email)))
-          throw new APIError("FORBIDDEN");
         const db = opts.getDb();
         const url = new URL(ctx.request?.url ?? "http://localhost");
         const query = parseAdminQuery(url, usageSummaryQuerySchema, ["window"]);
@@ -50,16 +50,14 @@ export function usageEndpoints(deps: AdminDeps) {
 
     adminUsageByUser: createAuthEndpoint(
       "/self-hosted-admin/usage/by-user",
-      { method: "GET", use: [sessionMiddleware] },
+      { method: "GET", use: [sessionMiddleware, requireAdmin] },
       async (ctx) => {
-        if (!(await isAdmin(ctx.context.session.user.email)))
-          throw new APIError("FORBIDDEN");
         const db = opts.getDb();
         const url = new URL(ctx.request?.url ?? "http://localhost");
         const query = parseAdminQuery(url, usageByUserQuerySchema, ["window", "limit", "offset"]);
         const { since, window: w } = resolveUsageWindow(query.window ?? null);
-        const limit = query.limit ?? parseLimit(null);
-        const offset = query.offset ?? parseOffset(null);
+        const limit = query.limit ?? DEFAULT_LIMIT;
+        const offset = query.offset ?? 0;
 
         const rows = await getTopUsersByUsage(db, since, limit, offset);
         return ctx.json({ window: w, since: since.toISOString(), users: rows });
@@ -68,10 +66,8 @@ export function usageEndpoints(deps: AdminDeps) {
 
     adminUsageUserDetail: createAuthEndpoint(
       "/self-hosted-admin/usage/user",
-      { method: "GET", use: [sessionMiddleware] },
+      { method: "GET", use: [sessionMiddleware, requireAdmin] },
       async (ctx) => {
-        if (!(await isAdmin(ctx.context.session.user.email)))
-          throw new APIError("FORBIDDEN");
         const db = opts.getDb();
         const url = new URL(ctx.request?.url ?? "http://localhost");
         const query = parseAdminQuery(url, usageUserDetailQuerySchema, ["userId", "window"]);
@@ -113,10 +109,8 @@ export function usageEndpoints(deps: AdminDeps) {
 
     adminUsageEvents: createAuthEndpoint(
       "/self-hosted-admin/usage/events",
-      { method: "GET", use: [sessionMiddleware] },
+      { method: "GET", use: [sessionMiddleware, requireAdmin] },
       async (ctx) => {
-        if (!(await isAdmin(ctx.context.session.user.email)))
-          throw new APIError("FORBIDDEN");
         const db = opts.getDb();
         const url = new URL(ctx.request?.url ?? "http://localhost");
         const query = parseAdminQuery(url, usageEventsQuerySchema, [
@@ -126,8 +120,8 @@ export function usageEndpoints(deps: AdminDeps) {
           "action",
           "status",
         ]);
-        const limit = query.limit ?? parseLimit(null);
-        const offset = query.offset ?? parseOffset(null);
+        const limit = query.limit ?? DEFAULT_LIMIT;
+        const offset = query.offset ?? 0;
         const userId = query.userId;
         const action = query.action;
         const status = query.status;
@@ -169,10 +163,8 @@ export function usageEndpoints(deps: AdminDeps) {
 
     adminUsageTimeseries: createAuthEndpoint(
       "/self-hosted-admin/usage/timeseries",
-      { method: "GET", use: [sessionMiddleware] },
+      { method: "GET", use: [sessionMiddleware, requireAdmin] },
       async (ctx) => {
-        if (!(await isAdmin(ctx.context.session.user.email)))
-          throw new APIError("FORBIDDEN");
         const url = new URL(ctx.request?.url ?? "http://localhost");
         const query = parseAdminQuery(url, usageTimeseriesQuerySchema, ["window", "userId"]);
         const { since, window: w } = resolveUsageWindow(query.window ?? null);
@@ -192,10 +184,8 @@ export function usageEndpoints(deps: AdminDeps) {
 
     adminUsageExportCsv: createAuthEndpoint(
       "/self-hosted-admin/usage/export.csv",
-      { method: "GET", use: [sessionMiddleware] },
+      { method: "GET", use: [sessionMiddleware, requireAdmin] },
       async (ctx) => {
-        if (!(await isAdmin(ctx.context.session.user.email)))
-          throw new APIError("FORBIDDEN");
         const db = opts.getDb();
         const url = new URL(ctx.request?.url ?? "http://localhost");
         const query = parseAdminQuery(url, usageSummaryQuerySchema, ["window"]);
@@ -220,25 +210,20 @@ export function usageEndpoints(deps: AdminDeps) {
           .orderBy(desc(usageEvent.createdAt))
           .limit(10_000);
 
-        const esc = (v: unknown) => {
-          if (v === null || v === undefined) return "";
-          const s = String(v).replace(/"/g, '""');
-          return /[",\n]/.test(s) ? `"${s}"` : s;
-        };
         const header =
           "userId,userEmail,action,flag,model,promptChars,responseChars,durationMs,status,errorCode,createdAt";
         const lines = rows.map((r) =>
           [
-            esc(r.userId),
-            esc(r.userEmail),
-            esc(r.action),
-            esc(r.flag),
-            esc(r.model),
+            escapeCsvCell(r.userId),
+            escapeCsvCell(r.userEmail),
+            escapeCsvCell(r.action),
+            escapeCsvCell(r.flag),
+            escapeCsvCell(r.model),
             r.promptChars ?? 0,
             r.responseChars ?? 0,
             r.durationMs ?? 0,
-            esc(r.status),
-            esc(r.errorCode),
+            escapeCsvCell(r.status),
+            escapeCsvCell(r.errorCode),
             r.createdAt ? new Date(r.createdAt).toISOString() : "",
           ].join(","),
         );

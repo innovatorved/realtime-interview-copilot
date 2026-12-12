@@ -1,0 +1,302 @@
+import * as crypto from "crypto";
+import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
+import { app, safeStorage } from "electron";
+
+import type { ByokRuntime, ByokSetPayload, ByokStatus } from "../types";
+
+const { buildMaskedByokStatus, mergeByokPartial } =
+  require("../../lib/byok-shared.mjs") as {
+    buildMaskedByokStatus: (
+      cfg: ByokRuntime,
+      encryptionAvailable: boolean,
+    ) => ByokStatus;
+    mergeByokPartial: (
+      current: ByokRuntime,
+      partial: unknown,
+    ) => { ok: true; next: ByokRuntime } | { ok: false; error: string };
+  };
+
+export const ELECTRON_STORED_TOKEN_SENTINEL = "__electron_stored__";
+
+const SAFE_KEY_PREFIX = "SAFE1:";
+// macOS Keychain binds ACL trust to an Apple Developer ID code signature;
+// unsigned / ad-hoc macOS builds prompt for the user's login password on
+// launch or after every rebuild. Keep AES-256-GCM + scrypt with a 0o600
+// user-only key file on macOS while keeping OS Keychain (DPAPI) on Windows.
+const USE_OS_KEYCHAIN = process.platform !== "darwin";
+const BYOK_FILE = () => path.join(app.getPath("userData"), "byok.enc");
+const KEY_FILE = () => path.join(app.getPath("userData"), "byok.key");
+
+let cachedConfig: ByokRuntime = {};
+let cachedDerivedKey: Buffer | null = null;
+let inflightDeriveKey: Promise<Buffer> | null = null;
+let configWriteQueue: Promise<unknown> = Promise.resolve();
+
+function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
+  const next = configWriteQueue.then(fn, fn);
+  configWriteQueue = next.catch(() => undefined);
+  return next;
+}
+
+/** Stable machine salt independent of DHCP/VPN hostname changes. */
+function stableMachineSalt(): Buffer {
+  const parts = [os.platform(), os.arch(), os.userInfo().username];
+  return crypto.createHash("sha256").update(parts.join("|")).digest();
+}
+
+/** Legacy salt (included `os.hostname()`) kept solely to migrate existing `byok.enc` files. */
+function legacyMachineSalt(): Buffer {
+  const parts = [
+    os.hostname(),
+    os.platform(),
+    os.arch(),
+    os.userInfo().username,
+  ];
+  return crypto.createHash("sha256").update(parts.join("|")).digest();
+}
+
+async function writeMasterSecret(file: string, secret: Buffer): Promise<void> {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  if (USE_OS_KEYCHAIN && (await safeStorage.isAsyncEncryptionAvailable())) {
+    const encrypted = await safeStorage.encryptStringAsync(
+      secret.toString("base64"),
+    );
+    const payload = `${SAFE_KEY_PREFIX}${encrypted.toString("base64")}`;
+    fs.writeFileSync(tmp, payload, { encoding: "utf8", mode: 0o600 });
+  } else {
+    fs.writeFileSync(tmp, secret, { mode: 0o600 });
+  }
+  fs.renameSync(tmp, file);
+}
+
+async function loadOrCreateSecret(): Promise<Buffer> {
+  const file = KEY_FILE();
+  if (fs.existsSync(file)) {
+    const raw = fs.readFileSync(file);
+    const asUtf8 = raw.toString("utf8");
+    if (asUtf8.startsWith(SAFE_KEY_PREFIX)) {
+      if (!(await safeStorage.isAsyncEncryptionAvailable())) {
+        throw new Error(
+          "OS keychain unavailable to decrypt SAFE1 key file; refusing to overwrite",
+        );
+      }
+      const payloadB64 = asUtf8.slice(SAFE_KEY_PREFIX.length);
+      const { result: decryptedB64, shouldReEncrypt } =
+        await safeStorage.decryptStringAsync(Buffer.from(payloadB64, "base64"));
+      const secret = Buffer.from(decryptedB64, "base64");
+      if (secret.length >= 32) {
+        // On macOS, migrate legacy SAFE1 key to a 0o600 local key file once so
+        // unsigned builds never trigger the Keychain password prompt again.
+        if (!USE_OS_KEYCHAIN || shouldReEncrypt) {
+          try {
+            await writeMasterSecret(file, secret);
+          } catch (reEncryptErr) {
+            console.error(
+              "[byok] key migration failed:",
+              reEncryptErr instanceof Error
+                ? reEncryptErr.message
+                : reEncryptErr,
+            );
+          }
+        }
+        return secret;
+      }
+      throw new Error("Decrypted SAFE1 key is invalid; refusing to overwrite");
+    }
+    if (raw.length >= 32) {
+      if (USE_OS_KEYCHAIN && (await safeStorage.isAsyncEncryptionAvailable())) {
+        try {
+          await writeMasterSecret(file, raw);
+        } catch (upgradeErr) {
+          console.error(
+            "[byok] key upgrade failed:",
+            upgradeErr instanceof Error ? upgradeErr.message : upgradeErr,
+          );
+        }
+      }
+      return raw;
+    }
+  }
+  const secret = crypto.randomBytes(32);
+  await writeMasterSecret(file, secret);
+  return secret;
+}
+
+function scryptAsync(
+  secret: Buffer,
+  salt: Buffer,
+  keylen: number,
+  options: crypto.ScryptOptions,
+): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(secret, salt, keylen, options, (err, derivedKey) => {
+      if (err) reject(err);
+      else resolve(derivedKey);
+    });
+  });
+}
+
+async function deriveKeyWithSalt(salt: Buffer): Promise<Buffer> {
+  const secret = await loadOrCreateSecret();
+  return scryptAsync(secret, salt, 32, { N: 1 << 14, r: 8, p: 1 });
+}
+
+async function deriveKey(): Promise<Buffer> {
+  if (cachedDerivedKey) return cachedDerivedKey;
+  if (inflightDeriveKey) return inflightDeriveKey;
+  inflightDeriveKey = (async () => {
+    const derived = await deriveKeyWithSalt(stableMachineSalt());
+    cachedDerivedKey = derived;
+    return derived;
+  })().finally(() => {
+    inflightDeriveKey = null;
+  });
+  return inflightDeriveKey;
+}
+
+async function encryptJson(obj: unknown): Promise<Buffer> {
+  const key = await deriveKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const plaintext = Buffer.from(JSON.stringify(obj), "utf-8");
+  const enc = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return Buffer.concat([Buffer.from("BYK1"), Buffer.from([1]), iv, tag, enc]);
+}
+
+function decryptWithKey(buf: Buffer, key: Buffer): unknown {
+  const iv = buf.subarray(5, 17);
+  const tag = buf.subarray(17, 33);
+  const ct = buf.subarray(33);
+  const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+  decipher.setAuthTag(tag);
+  const dec = Buffer.concat([decipher.update(ct), decipher.final()]);
+  return JSON.parse(dec.toString("utf-8"));
+}
+
+async function decryptJson(
+  buf: Buffer,
+): Promise<{ data: unknown; migratedFromLegacy: boolean }> {
+  if (buf.length < 4 + 1 + 12 + 16) throw new Error("ciphertext too short");
+  const magic = buf.subarray(0, 4).toString("ascii");
+  if (magic !== "BYK1") throw new Error("bad magic");
+  if (buf[4] !== 1) throw new Error("unsupported cipher version");
+
+  const stableKey = await deriveKey();
+  try {
+    return { data: decryptWithKey(buf, stableKey), migratedFromLegacy: false };
+  } catch {
+    // Fallback for existing `byok.enc` files encrypted with the legacy hostname salt.
+    const legacyKey = await deriveKeyWithSalt(legacyMachineSalt());
+    return { data: decryptWithKey(buf, legacyKey), migratedFromLegacy: true };
+  }
+}
+
+async function saveConfig(cfg: ByokRuntime): Promise<void> {
+  const file = BYOK_FILE();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const buf = await encryptJson(cfg);
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, buf, { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
+async function loadConfig(): Promise<ByokRuntime> {
+  try {
+    const file = BYOK_FILE();
+    if (!fs.existsSync(file)) return {};
+    const raw = fs.readFileSync(file);
+    const { data, migratedFromLegacy } = await decryptJson(raw);
+    const cfg = (data && typeof data === "object" ? data : {}) as ByokRuntime;
+    if (migratedFromLegacy) {
+      // Transparently re-encrypt with the hostname-independent stable salt.
+      void saveConfig(cfg).catch((err) =>
+        console.error(
+          "[byok] legacy salt migration re-encrypt failed:",
+          err instanceof Error ? err.message : err,
+        ),
+      );
+    }
+    return cfg;
+  } catch (err) {
+    console.error(
+      "[byok] load failed:",
+      err instanceof Error ? err.message : err,
+    );
+    return {};
+  }
+}
+
+export async function initByokConfig(): Promise<void> {
+  cachedConfig = await loadConfig();
+}
+
+export function getCachedByokConfig(): ByokRuntime {
+  return cachedConfig;
+}
+
+export async function getMaskedByokStatus(): Promise<ByokStatus> {
+  const keychainActive =
+    USE_OS_KEYCHAIN && (await safeStorage.isAsyncEncryptionAvailable());
+  return buildMaskedByokStatus(cachedConfig, keychainActive);
+}
+
+export function resolveStoredLlmToken(): string {
+  return cachedConfig.openai?.token?.trim() || "";
+}
+
+export function resolveStoredDeepgramToken(): string {
+  return cachedConfig.deepgram?.token?.trim() || "";
+}
+
+export function resolveStoredOpenAiSttToken(): string {
+  const stt = cachedConfig.openaiStt;
+  const useLlmKey = stt ? stt.useLlmKey : true;
+  return (useLlmKey ? cachedConfig.openai?.token : stt?.token)?.trim() || "";
+}
+
+export function setByokConfig(
+  partial: ByokSetPayload,
+): Promise<{ ok: true; status: ByokStatus } | { ok: false; error: string }> {
+  return runSerialized(async () => {
+    const merged = mergeByokPartial(cachedConfig, partial);
+    if (!merged.ok) {
+      return { ok: false as const, error: merged.error };
+    }
+    const { next } = merged;
+    try {
+      await saveConfig(next);
+    } catch (err) {
+      return {
+        ok: false as const,
+        error: `failed to persist: ${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
+    cachedConfig = next;
+    return { ok: true as const, status: await getMaskedByokStatus() };
+  });
+}
+
+export function clearByokConfig(): Promise<{ ok: true }> {
+  return runSerialized(async () => {
+    cachedConfig = {};
+    cachedDerivedKey = null;
+    inflightDeriveKey = null;
+    try {
+      const file = BYOK_FILE();
+      if (fs.existsSync(file)) fs.unlinkSync(file);
+    } catch {
+      /* ignore */
+    }
+    try {
+      const keyFile = KEY_FILE();
+      if (fs.existsSync(keyFile)) fs.unlinkSync(keyFile);
+    } catch {
+      /* ignore */
+    }
+    return { ok: true as const };
+  });
+}

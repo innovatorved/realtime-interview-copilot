@@ -4,13 +4,13 @@ export type SettingsSection = "llm" | "stt" | "prompts" | "privacy" | "updates";
 export type LlmPreset = "openai" | "compatible";
 
 export const OAI_DEFAULT_BASE = "https://api.openai.com/v1";
-export const OAI_DEFAULT_MODEL = "gpt-4o-mini";
+export const OAI_DEFAULT_MODEL = "gpt-6-luna";
 export const OAI_DEFAULT_MAX_TOKENS = 2048;
 export const OAI_MODEL_CHIPS = [
-  "gpt-4o-mini",
-  "gpt-4o",
-  "gpt-4.1-mini",
-  "o4-mini",
+  "gpt-6-luna",
+  "gpt-6.1-terra",
+  "gpt-6.2-sol",
+  "gpt-6.2-astra",
 ];
 
 export interface CompatibleProviderPreset {
@@ -18,6 +18,7 @@ export interface CompatibleProviderPreset {
   label: string;
   baseUrl: string;
   model: string;
+  modelChips?: string[];
 }
 
 export const COMPATIBLE_PROVIDER_PRESETS: CompatibleProviderPreset[] = [
@@ -25,19 +26,26 @@ export const COMPATIBLE_PROVIDER_PRESETS: CompatibleProviderPreset[] = [
     id: "groq",
     label: "Groq (Free)",
     baseUrl: "https://api.groq.com/openai/v1",
-    model: "llama-3.3-70b-versatile",
+    model: "openai/gpt-oss-120b",
+    modelChips: ["openai/gpt-oss-120b", "openai/gpt-oss-20b"],
   },
   {
     id: "openrouter",
     label: "OpenRouter",
     baseUrl: "https://openrouter.ai/api/v1",
-    model: "openai/gpt-4o-mini",
+    model: "openai/gpt-6-luna",
+    modelChips: ["openai/gpt-6-luna", "google/gemini-3.8-flash"],
   },
   {
     id: "gemini",
     label: "Gemini",
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
-    model: "gemini-2.5-flash",
+    model: "gemini-3.8-flash",
+    modelChips: [
+      "gemini-3.8-flash",
+      "gemini-3.5-flash-lite",
+      "gemini-4-hydrogen",
+    ],
   },
   {
     id: "ollama",
@@ -57,17 +65,17 @@ export const REASONING_OPTIONS: { value: ReasoningEffort; label: string }[] = [
   { value: "high", label: "High" },
 ];
 
-export const OAI_STT_DEFAULT_MODEL = "gpt-4o-mini-transcribe";
+export const OAI_STT_DEFAULT_MODEL = "gpt-live-transcribe";
 export const OAI_STT_MODEL_OPTIONS = [
   {
-    value: "gpt-4o-mini-transcribe",
-    label: "gpt-4o-mini-transcribe (fast, default)",
+    value: "gpt-live-transcribe",
+    label: "gpt-live-transcribe (live streaming, default)",
   },
   {
-    value: "gpt-4o-transcribe",
-    label: "gpt-4o-transcribe (highest accuracy)",
+    value: "gpt-transcribe",
+    label: "gpt-transcribe (file / batch)",
   },
-  { value: "whisper-1", label: "whisper-1 (legacy / compatible)" },
+  { value: "whisper-1", label: "whisper-1 (compatible / legacy)" },
   { value: "__custom__", label: "Custom…" },
 ];
 

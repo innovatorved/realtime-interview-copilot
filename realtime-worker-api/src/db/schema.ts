@@ -2,7 +2,6 @@ import {
   sqliteTable,
   text,
   integer,
-  real,
   index,
   primaryKey,
 } from "drizzle-orm/sqlite-core";
@@ -61,22 +60,6 @@ export const userInterviewContext = sqliteTable("user_interview_context", {
   updatedAt: integer("updatedAt", { mode: "timestamp" }).notNull(),
 });
 
-/** @deprecated Legacy D1 table retained for schema compatibility only; unused in BYOK runtime. */
-export const quotaBalance = sqliteTable("quota_balance", {
-  userId: text("userId")
-    .primaryKey()
-    .references(() => user.id, { onDelete: "cascade" }),
-  planTier: text("planTier").notNull().default("legacy_unlimited"),
-  monthlyAllowanceSeconds: integer("monthlyAllowanceSeconds"),
-  monthlyAllowanceCompletions: integer("monthlyAllowanceCompletions"),
-  consumedSeconds: integer("consumedSeconds").notNull().default(0),
-  consumedCompletions: integer("consumedCompletions").notNull().default(0),
-  cycleResetAt: integer("cycleResetAt", { mode: "timestamp" }).notNull(),
-  overageAllowed: integer("overageAllowed", { mode: "boolean" }).notNull().default(true),
-  createdAt: integer("createdAt", { mode: "timestamp" }).notNull(),
-  updatedAt: integer("updatedAt", { mode: "timestamp" }).notNull(),
-});
-
 export const session = sqliteTable(
   "session",
   {
@@ -94,68 +77,53 @@ export const session = sqliteTable(
   (table) => [
     index("session_user_idx").on(table.userId),
     index("session_expires_idx").on(table.expiresAt),
+    index("session_updated_idx").on(table.updatedAt),
   ],
 );
 
-export const account = sqliteTable("account", {
-  id: text("id").primaryKey(),
-  accountId: text("accountId").notNull(),
-  providerId: text("providerId").notNull(),
-  userId: text("userId")
-    .notNull()
-    .references(() => user.id),
-  accessToken: text("accessToken"),
-  refreshToken: text("refreshToken"),
-  idToken: text("idToken"),
-  accessTokenExpiresAt: integer("accessTokenExpiresAt", { mode: "timestamp" }),
-  refreshTokenExpiresAt: integer("refreshTokenExpiresAt", {
-    mode: "timestamp",
-  }),
-  scope: text("scope"),
-  password: text("password"),
-  createdAt: integer("createdAt", { mode: "timestamp" }).notNull(),
-  updatedAt: integer("updatedAt", { mode: "timestamp" }).notNull(),
-});
-
-export const verification = sqliteTable("verification", {
-  id: text("id").primaryKey(),
-  identifier: text("identifier").notNull(),
-  value: text("value").notNull(),
-  expiresAt: integer("expiresAt", { mode: "timestamp" }).notNull(),
-  createdAt: integer("createdAt", { mode: "timestamp" }),
-  updatedAt: integer("updatedAt", { mode: "timestamp" }),
-});
-
-export const rateLimitEntry = sqliteTable(
-  "rate_limit",
+export const account = sqliteTable(
+  "account",
   {
     id: text("id").primaryKey(),
-    key: text("key").notNull(),
-    count: integer("count").notNull().default(0),
-    windowStart: integer("windowStart", { mode: "timestamp" }).notNull(),
-    expiresAt: integer("expiresAt", { mode: "timestamp" }).notNull(),
+    accountId: text("accountId").notNull(),
+    providerId: text("providerId").notNull(),
+    userId: text("userId")
+      .notNull()
+      .references(() => user.id),
+    accessToken: text("accessToken"),
+    refreshToken: text("refreshToken"),
+    idToken: text("idToken"),
+    accessTokenExpiresAt: integer("accessTokenExpiresAt", { mode: "timestamp" }),
+    refreshTokenExpiresAt: integer("refreshTokenExpiresAt", {
+      mode: "timestamp",
+    }),
+    scope: text("scope"),
+    password: text("password"),
+    createdAt: integer("createdAt", { mode: "timestamp" }).notNull(),
+    updatedAt: integer("updatedAt", { mode: "timestamp" }).notNull(),
   },
-  (table) => [index("rate_limit_key_idx").on(table.key)],
+  (table) => [index("account_user_id_idx").on(table.userId)],
 );
-export const rate_limit = rateLimitEntry;
+
+export const verification = sqliteTable(
+  "verification",
+  {
+    id: text("id").primaryKey(),
+    identifier: text("identifier").notNull(),
+    value: text("value").notNull(),
+    expiresAt: integer("expiresAt", { mode: "timestamp" }).notNull(),
+    createdAt: integer("createdAt", { mode: "timestamp" }),
+    updatedAt: integer("updatedAt", { mode: "timestamp" }),
+  },
+  (table) => [
+    index("verification_identifier_idx").on(table.identifier),
+    index("verification_expires_at_idx").on(table.expiresAt),
+  ],
+);
 
 export const adminConfig = sqliteTable("admin_config", {
   key: text("key").primaryKey(),
   value: text("value").notNull(),
-  updatedAt: integer("updatedAt", { mode: "timestamp" }).notNull(),
-});
-
-/**
- * @deprecated Legacy D1 table retained for schema compatibility only; unused in BYOK runtime.
- */
-export const userModelParams = sqliteTable("user_model_params", {
-  userId: text("userId")
-    .primaryKey()
-    .references(() => user.id, { onDelete: "cascade" }),
-  maxOutputTokens: integer("maxOutputTokens"),
-  temperature: real("temperature"),
-  topP: real("topP"),
-  thinkingBudget: text("thinkingBudget"),
   updatedAt: integer("updatedAt", { mode: "timestamp" }).notNull(),
 });
 
@@ -273,33 +241,5 @@ export const appAnnouncementDismissal = sqliteTable(
       columns: [table.announcementId, table.userId],
     }),
     index("app_announcement_dismissal_user_idx").on(table.userId),
-  ],
-);
-
-export const liveSession = sqliteTable(
-  "live_session",
-  {
-    id: text("id").primaryKey(),
-    userId: text("userId")
-      .notNull()
-      .references(() => user.id, { onDelete: "cascade" }),
-    userEmail: text("userEmail"),
-    surface: text("surface"),
-    ipAddress: text("ipAddress"),
-    userAgent: text("userAgent"),
-    startedAt: integer("startedAt", { mode: "timestamp" }).notNull(),
-    lastSeenAt: integer("lastSeenAt", { mode: "timestamp" }).notNull(),
-    endedAt: integer("endedAt", { mode: "timestamp" }),
-    endedBy: text("endedBy"),
-    endReason: text("endReason"),
-    deepgramKeyId: text("deepgramKeyId"),
-    deepgramProjectId: text("deepgramProjectId"),
-    eventCount: integer("eventCount").notNull().default(0),
-    metadata: text("metadata"),
-  },
-  (table) => [
-    index("live_session_user_idx").on(table.userId),
-    index("live_session_started_idx").on(table.startedAt),
-    index("live_session_active_idx").on(table.endedAt, table.lastSeenAt),
   ],
 );

@@ -11,10 +11,10 @@ Meeting Copilot connects directly from your computer to OpenAI, any OpenAI-compa
 2. In Meeting Copilot → **Settings → AI Provider**:
    - **Provider Mode:** `OpenAI`
    - **Base URL:** `https://api.openai.com/v1`
-   - **Model:** `gpt-4o-mini` (or `gpt-4o`, `gpt-4.1-mini`)
+   - **Model:** `gpt-6-luna` (or `gpt-6.1-terra`, `gpt-6.2-sol`, `gpt-6.2-astra`)
    - **API Key:** paste your `sk-...` key
 3. Click **Test Connection**, then **Save**.
-4. For **Speech-to-Text**: select **OpenAI / Compatible** and keep **"Use same OpenAI API key & Base URL as LLM"** enabled (`gpt-4o-mini-transcribe`).
+4. For **Speech-to-Text**: select **OpenAI / Compatible** and keep **"Use same OpenAI API key & Base URL as LLM"** enabled (`gpt-live-transcribe`, or `gpt-transcribe` for file-based endpoints).
 
 ---
 
@@ -26,7 +26,7 @@ You can run Meeting Copilot for free using Groq (LLM) + Deepgram (Speech-to-Text
 2. In **Settings → AI Provider**:
    - Select **OpenAI-Compatible**, then click the **Groq (Free)** quick-fill button — or enter manually:
      - **Base URL:** `https://api.groq.com/openai/v1`
-     - **Model:** `llama-3.3-70b-versatile` (or `meta-llama/llama-4-scout-17b-16e-instruct` for screenshot capture)
+     - **Model:** `openai/gpt-oss-120b` (or `openai/gpt-oss-20b`)
    - Paste your `gsk_...` key, click **Test Connection**, then **Save**.
 3. For **Speech-to-Text**:
    - Claim Deepgram's free credit at [console.deepgram.com](https://console.deepgram.com) and choose **Deepgram (Nova-3)** for real-time streaming, **or**
@@ -36,8 +36,8 @@ You can run Meeting Copilot for free using Groq (LLM) + Deepgram (Speech-to-Text
 
 ## Other OpenAI-Compatible Endpoints
 
-- **OpenRouter:** Base URL `https://openrouter.ai/api/v1` · Model e.g. `openai/gpt-4o-mini`
-- **Google Gemini (OpenAI-compatible):** Base URL `https://generativelanguage.googleapis.com/v1beta/openai` · Model `gemini-2.5-flash`
+- **OpenRouter:** Base URL `https://openrouter.ai/api/v1` · Model e.g. `openai/gpt-6-luna`
+- **Google Gemini (OpenAI-compatible):** Base URL `https://generativelanguage.googleapis.com/v1beta/openai` · Model `gemini-3.8-flash` (or `gemini-3.5-flash-lite`, `gemini-4-hydrogen`)
 - **Together:** Base URL `https://api.together.xyz/v1`
 - **Local Ollama:** Base URL `http://localhost:11434/v1` · Model e.g. `qwen2.5-coder`
 - **LM Studio:** Base URL `http://localhost:1234/v1`
@@ -49,7 +49,7 @@ You can run Meeting Copilot for free using Groq (LLM) + Deepgram (Speech-to-Text
 | Error | Most Common Cause | Fix |
 | --- | --- | --- |
 | **HTTP 401** | Wrong key, restricted OpenAI project key missing `model.request`, or using a Groq/OpenRouter key with OpenAI's Base URL | Verify the key matches the selected Base URL, or recreate with **All** permissions. |
-| **HTTP 404** | Model name doesn't exist on that Base URL (e.g. `gpt-4o-mini` sent to Groq), or Base URL typo | Use a **Quick fill** preset so Base URL and Model match. |
+| **HTTP 404** | Model name doesn't exist on that Base URL (e.g. `gpt-6-luna` sent to Groq), or Base URL typo | Use a **Quick fill** preset so Base URL and Model match. |
 | **HTTP 429** | Rate limit hit or OpenAI account has `$0` API billing balance | Add API billing credits on OpenAI, or switch to **Groq (Free)**. |
 
 ---

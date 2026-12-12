@@ -24,13 +24,14 @@ import { TabProvider } from "@/components/TabContext";
 import TitleBar from "@/components/TitleBar";
 import { TranscriptionProvider } from "@/components/TranscriptionContext";
 import { APP_DISPLAY_NAME } from "@/lib/constant";
-import { PROD_CSP } from "@/lib/csp";
+import { PROD_META_CSP } from "@/lib/csp";
 
 export const metadata: Metadata = {
   title: APP_DISPLAY_NAME,
   description: "Get Interview Answers Realtime",
   icons: {
     icon: [
+      { url: "./icons/favicon.ico" },
       { url: "./icons/favicon-16x16.png", sizes: "16x16", type: "image/png" },
       { url: "./icons/favicon-32x32.png", sizes: "32x32", type: "image/png" },
     ],
@@ -51,7 +52,6 @@ export default function RootLayout({
   return (
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable}`}>
       <head>
-        <link rel="icon" href="./icons/favicon.ico" />
         {/*
           Static export ships no HTTP headers, so we set CSP via meta —
           but ONLY in production builds. React's dev runtime needs
@@ -77,9 +77,8 @@ export default function RootLayout({
           `connect-src`. They also load assets via `img-src`.
         */}
         {process.env.NODE_ENV === "production" && (
-          <meta httpEquiv="Content-Security-Policy" content={PROD_CSP} />
+          <meta httpEquiv="Content-Security-Policy" content={PROD_META_CSP} />
         )}
-        <meta httpEquiv="X-Content-Type-Options" content="nosniff" />
         <meta name="referrer" content="strict-origin-when-cross-origin" />
       </head>
       <body className="font-sans bg-transparent text-text-primary antialiased">

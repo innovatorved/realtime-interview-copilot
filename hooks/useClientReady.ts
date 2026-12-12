@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 
-export function useClientReady() {
-  const [isReady, setIsReady] = useState(false);
+const noopSubscribe = () => () => {};
 
-  useEffect(() => {
-    setIsReady(true);
-  }, []);
-
-  return isReady;
+export function useClientReady(): boolean {
+  return useSyncExternalStore(
+    noopSubscribe,
+    () => true,
+    () => false,
+  );
 }

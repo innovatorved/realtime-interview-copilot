@@ -1,26 +1,26 @@
 /** Audit event listings + activity feed — queried directly from PostHog via HogQL. */
 
-import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
+import { createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import {
   queryPostHogAuditEvents,
   queryPostHogInsights,
 } from "../../../lib/posthog-audit";
-import { parseLimit, parseAdminQuery, sanitizeSearch } from "../helpers";
+import { DEFAULT_LIMIT } from "../constants";
+import { parseAdminQuery, sanitizeSearch } from "../helpers";
 import {
   activityQuerySchema,
   auditLogsQuerySchema,
+  posthogInsightsQuerySchema,
 } from "../query-schemas";
 import type { AdminDeps } from "../types";
 
 export function auditEndpoints(deps: AdminDeps) {
-  const { isAdmin, opts } = deps;
+  const { requireAdmin, opts } = deps;
   return {
     adminAuditLogs: createAuthEndpoint(
       "/self-hosted-admin/audit-logs",
-      { method: "GET", use: [sessionMiddleware] },
+      { method: "GET", use: [sessionMiddleware, requireAdmin] },
       async (ctx) => {
-        if (!(await isAdmin(ctx.context.session.user.email)))
-          throw new APIError("FORBIDDEN");
         const url = new URL(ctx.request?.url ?? "http://localhost");
         const query = parseAdminQuery(url, auditLogsQuerySchema, [
           "limit",
@@ -30,7 +30,7 @@ export function auditEndpoints(deps: AdminDeps) {
           "q",
           "window",
         ]);
-        const limit = query.limit ?? parseLimit(null);
+        const limit = query.limit ?? DEFAULT_LIMIT;
         const cursor = query.cursor;
         const eventType = query.eventType;
         const userId = query.userId;
@@ -60,16 +60,15 @@ export function auditEndpoints(deps: AdminDeps) {
 
     adminActivity: createAuthEndpoint(
       "/self-hosted-admin/activity",
-      { method: "GET", use: [sessionMiddleware] },
+      { method: "GET", use: [sessionMiddleware, requireAdmin] },
       async (ctx) => {
-        if (!(await isAdmin(ctx.context.session.user.email)))
-          throw new APIError("FORBIDDEN");
         const url = new URL(ctx.request?.url ?? "http://localhost");
         const query = parseAdminQuery(url, activityQuerySchema, ["limit"]);
-        const limit = query.limit ?? parseLimit(null);
+        const limit = query.limit ?? DEFAULT_LIMIT;
         const result = await queryPostHogAuditEvents(opts.env, {
           limit,
           window: "7d",
+          includeTotal: false,
         });
         return ctx.json({
           events: result.events,
@@ -81,15 +80,16 @@ export function auditEndpoints(deps: AdminDeps) {
 
     adminPostHogInsights: createAuthEndpoint(
       "/self-hosted-admin/posthog/insights",
-      { method: "GET", use: [sessionMiddleware] },
+      { method: "GET", use: [sessionMiddleware, requireAdmin] },
       async (ctx) => {
-        if (!(await isAdmin(ctx.context.session.user.email)))
-          throw new APIError("FORBIDDEN");
         const url = new URL(ctx.request?.url ?? "http://localhost");
-        const rawWindow = url.searchParams.get("window");
-        const window: "24h" | "7d" | "30d" =
-          rawWindow === "24h" || rawWindow === "30d" ? rawWindow : "7d";
-        const insights = await queryPostHogInsights(opts.env, window);
+        const query = parseAdminQuery(url, posthogInsightsQuerySchema, [
+          "window",
+        ]);
+        const insights = await queryPostHogInsights(
+          opts.env,
+          query.window ?? "7d",
+        );
         return ctx.json(insights);
       },
     ),

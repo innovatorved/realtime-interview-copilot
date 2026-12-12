@@ -20,6 +20,7 @@ const pkg = JSON.parse(
   fs.readFileSync(path.join(root, "package.json"), "utf8"),
 );
 const pkgVersion = pkg.version;
+const appId = pkg.build?.appId || "com.realtime.interview.copilot.beta";
 
 let displayName = "Meeting Copilot";
 try {
@@ -32,11 +33,8 @@ try {
   /* use default */
 }
 
-// Bundled .app name follows electron-builder productName until apply-app-constants runs.
-const appBundleName =
-  typeof pkg.build?.productName === "string" && pkg.build.productName.length > 0
-    ? `${pkg.build.productName}.app`
-    : `${displayName}.app`;
+// Bundled .app name is set from APP_DISPLAY_NAME by apply-app-constants.js during build.
+const appBundleName = `${displayName}.app`;
 
 const refName = (
   process.env.RELEASE_TAG?.trim() ||
@@ -72,22 +70,25 @@ if (refName) {
 }
 
 function sha256File(filePath) {
-  return crypto
-    .createHash("sha256")
-    .update(fs.readFileSync(filePath))
-    .digest("hex");
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash("sha256");
+    const stream = fs.createReadStream(filePath);
+    stream.on("data", (chunk) => hash.update(chunk));
+    stream.on("end", () => resolve(hash.digest("hex")));
+    stream.on("error", reject);
+  });
 }
 
 function versionFromDmgFilename(name) {
   const m = name.match(
-    /^Realtime[ .]Interview[ .]Copilot[ .]Beta-(\d+\.\d+\.\d+(?:-[a-zA-Z0-9.]+)?)-mac-arm64\.dmg$/i,
+    /^Realtime[ .]Interview[ .]Copilot[ .]Beta-(\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?)-mac-arm64\.dmg$/i,
   );
   return m ? m[1] : null;
 }
 
 function versionFromExeFilename(name) {
   const m = name.match(
-    /^Realtime[ .]Interview[ .]Copilot[ .]Beta-(\d+\.\d+\.\d+(?:-[a-zA-Z0-9.]+)?)-win-x64\.exe$/i,
+    /^Realtime[ .]Interview[ .]Copilot[ .]Beta-(\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?)-win-x64\.exe$/i,
   );
   return m ? m[1] : null;
 }
@@ -167,14 +168,14 @@ cask "${HOMEBREW.cask}" do
         args: ["-dr", "com.apple.quarantine", "{{appdir}}/${appBundleName}"]
   end
 
-  uninstall quit: "com.realtime.interview.copilot.beta"
+  uninstall quit: "${appId}"
 
   zap trash: [
-    "~/Library/Application Support/${pkg.build?.productName || displayName}",
-    "~/Library/Caches/com.realtime.interview.copilot.beta",
-    "~/Library/Logs/${pkg.build?.productName || displayName}",
-    "~/Library/Preferences/com.realtime.interview.copilot.beta.plist",
-    "~/Library/Saved Application State/com.realtime.interview.copilot.beta.savedState",
+    "~/Library/Application Support/${displayName}",
+    "~/Library/Caches/${appId}",
+    "~/Library/Logs/${displayName}",
+    "~/Library/Preferences/${appId}.plist",
+    "~/Library/Saved Application State/${appId}.savedState",
   ]
 
   caveats <<~EOS
@@ -288,28 +289,38 @@ const exeFiles = fs
   .readdirSync(assetsDir)
   .filter((n) => n.endsWith("-win-x64.exe") && !n.endsWith(".blockmap"));
 
-if (tapDir) {
-  const dmg = pickAsset(dmgFiles, refVersion, versionFromDmgFilename, "DMG");
-  const expectedCi = `Realtime Interview Copilot Beta-${dmg.version}-mac-arm64.dmg`;
-  const expectedRelease = `Realtime.Interview.Copilot.Beta-${dmg.version}-mac-arm64.dmg`;
-  if (dmg.name !== expectedCi && dmg.name !== expectedRelease) {
-    console.error(
-      `Unexpected DMG name ${dmg.name} (expected ${expectedCi} or ${expectedRelease})`,
-    );
-    process.exit(1);
+async function main() {
+  if (tapDir) {
+    const dmg = pickAsset(dmgFiles, refVersion, versionFromDmgFilename, "DMG");
+    const expectedCi = `Realtime Interview Copilot Beta-${dmg.version}-mac-arm64.dmg`;
+    const expectedRelease = `Realtime.Interview.Copilot.Beta-${dmg.version}-mac-arm64.dmg`;
+    if (dmg.name !== expectedCi && dmg.name !== expectedRelease) {
+      console.error(
+        `Unexpected DMG name ${dmg.name} (expected ${expectedCi} or ${expectedRelease})`,
+      );
+      process.exit(1);
+    }
+    writeCask(dmg.version, await sha256File(path.join(assetsDir, dmg.name)));
   }
-  writeCask(dmg.version, sha256File(path.join(assetsDir, dmg.name)));
+
+  if (wingetDir) {
+    const exe = pickAsset(exeFiles, refVersion, versionFromExeFilename, "EXE");
+    const expectedCi = `Realtime Interview Copilot Beta-${exe.version}-win-x64.exe`;
+    const expectedRelease = `Realtime.Interview.Copilot.Beta-${exe.version}-win-x64.exe`;
+    if (exe.name !== expectedCi && exe.name !== expectedRelease) {
+      console.error(
+        `Unexpected EXE name ${exe.name} (expected ${expectedCi} or ${expectedRelease})`,
+      );
+      process.exit(1);
+    }
+    writeWingetManifests(
+      exe.version,
+      await sha256File(path.join(assetsDir, exe.name)),
+    );
+  }
 }
 
-if (wingetDir) {
-  const exe = pickAsset(exeFiles, refVersion, versionFromExeFilename, "EXE");
-  const expectedCi = `Realtime Interview Copilot Beta-${exe.version}-win-x64.exe`;
-  const expectedRelease = `Realtime.Interview.Copilot.Beta-${exe.version}-win-x64.exe`;
-  if (exe.name !== expectedCi && exe.name !== expectedRelease) {
-    console.error(
-      `Unexpected EXE name ${exe.name} (expected ${expectedCi} or ${expectedRelease})`,
-    );
-    process.exit(1);
-  }
-  writeWingetManifests(exe.version, sha256File(path.join(assetsDir, exe.name)));
-}
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

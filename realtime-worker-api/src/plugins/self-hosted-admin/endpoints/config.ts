@@ -1,20 +1,18 @@
 /** Runtime system config endpoints (/self-hosted-admin/signup-settings). */
 
 import { eq } from "drizzle-orm";
-import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
+import { createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import { adminConfig } from "../../../db/schema";
 import { adminSignupSettingsSchema } from "../schemas";
 import type { AdminDeps } from "../types";
 
 export function configEndpoints(deps: AdminDeps) {
-  const { isAdmin, opts, recordAudit } = deps;
+  const { requireAdmin, opts, recordAudit } = deps;
   return {
     adminGetSignupSettings: createAuthEndpoint(
       "/self-hosted-admin/signup-settings",
-      { method: "GET", use: [sessionMiddleware] },
+      { method: "GET", use: [sessionMiddleware, requireAdmin] },
       async (ctx) => {
-        if (!(await isAdmin(ctx.context.session.user.email)))
-          throw new APIError("FORBIDDEN");
         const db = opts.getDb();
         const [row] = await db
           .select({ value: adminConfig.value })
@@ -31,12 +29,11 @@ export function configEndpoints(deps: AdminDeps) {
       "/self-hosted-admin/signup-settings",
       {
         method: "POST",
-        use: [sessionMiddleware],
+        use: [sessionMiddleware, requireAdmin],
         body: adminSignupSettingsSchema,
       },
       async (ctx) => {
         const adminEmail = ctx.context.session.user.email;
-        if (!(await isAdmin(adminEmail))) throw new APIError("FORBIDDEN");
         const db = opts.getDb();
         const { autoApproveSignups } = ctx.body;
         const value = autoApproveSignups ? "true" : "false";

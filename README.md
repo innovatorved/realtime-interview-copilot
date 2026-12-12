@@ -4,7 +4,7 @@ Desktop app for live interview assistance. Captures system audio, transcribes sp
 
 ## Privacy & Local Keys
 
-All AI and speech-to-text requests run directly from your computer to your chosen provider. Your API keys are encrypted locally on disk and never leave your machine to our servers.
+All AI and speech-to-text requests run directly from your computer to your chosen provider. In the desktop app, API keys are encrypted locally on disk (AES-256-GCM), stay strictly inside Electron's main process (never exposed to the renderer or our servers), and require no macOS Keychain password prompts.
 
 The backend handles only sign-in, account approval, optional cloud notes/context, and anonymized usage counts.
 
@@ -55,6 +55,7 @@ See the [Provider Setup Guide](./docs/providers.md) for OpenAI-compatible exampl
 | Generate answer | ⌘Enter | Ctrl+Enter |
 | Summarize | ⌘⇧Enter | Ctrl+Shift+Enter |
 | Attach screenshot | ⌘⇧1 (global) | Ctrl+Shift+1 (global) |
+| Toggle Stealth Mode | ⌘⇧E (global) | Ctrl+Shift+E (global) |
 | Push-to-talk mic | Space (hold) | Space (hold) |
 | Toggle Ask drawer (compact) | ⌥A | Alt+A |
 | Cancel / close | Esc | Esc |

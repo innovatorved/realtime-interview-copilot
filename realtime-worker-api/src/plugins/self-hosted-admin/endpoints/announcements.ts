@@ -3,7 +3,8 @@
 import { and, count, desc, eq, inArray } from "drizzle-orm";
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import { appAnnouncement, appAnnouncementDismissal, user } from "../../../db/schema";
-import { chunkArray, parseLimit, parseOffset, parseAdminQuery } from "../helpers";
+import { DEFAULT_LIMIT } from "../constants";
+import { chunkArray, parseAdminQuery } from "../helpers";
 import {
   announcementCreateSchema,
   announcementIdSchema,
@@ -13,14 +14,12 @@ import { announcementsListQuerySchema, requiredIdQuerySchema } from "../query-sc
 import type { AdminDeps } from "../types";
 
 export function announcementEndpoints(deps: AdminDeps) {
-  const { isAdmin, opts, recordAudit } = deps;
+  const { requireAdmin, opts, recordAudit } = deps;
   return {
     adminAnnouncementsList: createAuthEndpoint(
       "/self-hosted-admin/announcements",
-      { method: "GET", use: [sessionMiddleware] },
+      { method: "GET", use: [sessionMiddleware, requireAdmin] },
       async (ctx) => {
-        if (!(await isAdmin(ctx.context.session.user.email)))
-          throw new APIError("FORBIDDEN");
         const db = opts.getDb();
         const url = new URL(ctx.request?.url ?? "http://localhost");
         const query = parseAdminQuery(url, announcementsListQuerySchema, [
@@ -29,8 +28,8 @@ export function announcementEndpoints(deps: AdminDeps) {
           "status",
           "kind",
         ]);
-        const limit = query.limit ?? parseLimit(null);
-        const offset = query.offset ?? parseOffset(null);
+        const limit = query.limit ?? DEFAULT_LIMIT;
+        const offset = query.offset ?? 0;
         const statusRaw = query.status;
         const kindRaw = query.kind;
 
@@ -62,18 +61,18 @@ export function announcementEndpoints(deps: AdminDeps) {
 
     adminAnnouncementsCreate: createAuthEndpoint(
       "/self-hosted-admin/announcements/create",
-      { method: "POST", use: [sessionMiddleware], body: announcementCreateSchema },
+      { method: "POST", use: [sessionMiddleware, requireAdmin], body: announcementCreateSchema },
       async (ctx) => {
         const adminEmail = ctx.context.session.user.email;
-        if (!(await isAdmin(adminEmail))) throw new APIError("FORBIDDEN");
         const db = opts.getDb();
         const v = ctx.body;
 
         let targetUserIdsJson: string | null = null;
         if (v.audience === "users" && v.targetUserIds && v.targetUserIds.length > 0) {
+          const uniqueTargetIds = Array.from(new Set(v.targetUserIds));
           const existing = (
             await Promise.all(
-              chunkArray(v.targetUserIds).map((chunk) =>
+              chunkArray(uniqueTargetIds).map((chunk) =>
                 db
                   .select({ id: user.id })
                   .from(user)
@@ -82,7 +81,7 @@ export function announcementEndpoints(deps: AdminDeps) {
             )
           ).flat();
           const found = new Set(existing.map((r) => r.id));
-          const valid = v.targetUserIds.filter((id) => found.has(id));
+          const valid = uniqueTargetIds.filter((id) => found.has(id));
           if (valid.length === 0) {
             throw new APIError("BAD_REQUEST", { message: "None of targetUserIds exist" });
           }
@@ -129,10 +128,9 @@ export function announcementEndpoints(deps: AdminDeps) {
 
     adminAnnouncementsUpdate: createAuthEndpoint(
       "/self-hosted-admin/announcements/update",
-      { method: "POST", use: [sessionMiddleware], body: announcementUpdateSchema },
+      { method: "POST", use: [sessionMiddleware, requireAdmin], body: announcementUpdateSchema },
       async (ctx) => {
         const adminEmail = ctx.context.session.user.email;
-        if (!(await isAdmin(adminEmail))) throw new APIError("FORBIDDEN");
         const db = opts.getDb();
         const { id, ...fields } = ctx.body;
 
@@ -142,6 +140,28 @@ export function announcementEndpoints(deps: AdminDeps) {
           .where(eq(appAnnouncement.id, id))
           .limit(1);
         if (!existing) throw new APIError("NOT_FOUND", { message: "Announcement not found" });
+
+        const effectiveStartsAt =
+          fields.startsAt !== undefined
+            ? fields.startsAt
+              ? new Date(fields.startsAt)
+              : null
+            : existing.startsAt;
+        const effectiveExpiresAt =
+          fields.expiresAt !== undefined
+            ? fields.expiresAt
+              ? new Date(fields.expiresAt)
+              : null
+            : existing.expiresAt;
+        if (
+          effectiveStartsAt &&
+          effectiveExpiresAt &&
+          effectiveStartsAt.getTime() > effectiveExpiresAt.getTime()
+        ) {
+          throw new APIError("BAD_REQUEST", {
+            message: "startsAt must be on or before expiresAt",
+          });
+        }
 
         const updates: Record<string, unknown> = { updatedAt: new Date() };
         if (fields.kind !== undefined) updates.kind = fields.kind;
@@ -176,10 +196,21 @@ export function announcementEndpoints(deps: AdminDeps) {
         if (fields.audience !== undefined || fields.targetUserIds !== undefined) {
           const newAudience = fields.audience ?? existing.audience;
           if (newAudience === "users") {
-            const ids =
-              fields.targetUserIds ??
-              (existing.targetUserIds ? (JSON.parse(existing.targetUserIds) as string[]) : []);
-            if (!Array.isArray(ids) || ids.length === 0) {
+            let existingIds: string[] = [];
+            if (!fields.targetUserIds && existing.targetUserIds) {
+              try {
+                const parsedIds = JSON.parse(existing.targetUserIds);
+                if (Array.isArray(parsedIds)) {
+                  existingIds = parsedIds.filter(
+                    (x): x is string => typeof x === "string",
+                  );
+                }
+              } catch {
+                existingIds = [];
+              }
+            }
+            const ids = Array.from(new Set(fields.targetUserIds ?? existingIds));
+            if (ids.length === 0) {
               throw new APIError("BAD_REQUEST", {
                 message: "audience='users' requires non-empty targetUserIds",
               });
@@ -229,13 +260,15 @@ export function announcementEndpoints(deps: AdminDeps) {
         let finalId = id;
         if (shouldRotateId) {
           finalId = crypto.randomUUID();
-          await db.insert(appAnnouncement).values({
-            ...existing,
-            ...updates,
-            id: finalId,
-          });
-          // Cascades old dismissal rows via FK ON DELETE CASCADE.
-          await db.delete(appAnnouncement).where(eq(appAnnouncement.id, id));
+          // Atomic insert + delete (cascades old dismissal rows via FK ON DELETE CASCADE).
+          await db.batch([
+            db.insert(appAnnouncement).values({
+              ...existing,
+              ...updates,
+              id: finalId,
+            }),
+            db.delete(appAnnouncement).where(eq(appAnnouncement.id, id)),
+          ]);
         } else {
           await db.update(appAnnouncement).set(updates).where(eq(appAnnouncement.id, id));
         }
@@ -257,10 +290,9 @@ export function announcementEndpoints(deps: AdminDeps) {
 
     adminAnnouncementsDelete: createAuthEndpoint(
       "/self-hosted-admin/announcements/delete",
-      { method: "POST", use: [sessionMiddleware], body: announcementIdSchema },
+      { method: "POST", use: [sessionMiddleware, requireAdmin], body: announcementIdSchema },
       async (ctx) => {
         const adminEmail = ctx.context.session.user.email;
-        if (!(await isAdmin(adminEmail))) throw new APIError("FORBIDDEN");
         const db = opts.getDb();
         const { id } = ctx.body;
         // Dismissals cascade via FK ON DELETE CASCADE.
@@ -276,10 +308,8 @@ export function announcementEndpoints(deps: AdminDeps) {
 
     adminAnnouncementsStats: createAuthEndpoint(
       "/self-hosted-admin/announcements/stats",
-      { method: "GET", use: [sessionMiddleware] },
+      { method: "GET", use: [sessionMiddleware, requireAdmin] },
       async (ctx) => {
-        if (!(await isAdmin(ctx.context.session.user.email)))
-          throw new APIError("FORBIDDEN");
         const db = opts.getDb();
         const url = new URL(ctx.request?.url ?? "http://localhost");
         const { id } = parseAdminQuery(url, requiredIdQuerySchema, ["id"]);

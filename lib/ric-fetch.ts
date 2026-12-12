@@ -34,7 +34,7 @@ export function ricFetch(
   ) {
     headers.set("X-Requested-With", RIC_CLIENT_HEADER);
   }
-  if (!headers.has("Content-Type") && init.body !== undefined) {
+  if (!headers.has("Content-Type") && typeof init.body === "string") {
     headers.set("Content-Type", "application/json");
   }
   return fetch(`${BACKEND_API_URL}${path}`, {
@@ -45,8 +45,10 @@ export function ricFetch(
     // A 401 outside the auth endpoints means the session expired
     // mid-use — tell the AuthGuard so the user lands on sign-in.
     if (res.status === 401 && !path.startsWith("/api/auth")) {
-      clearStoredSessionToken();
-      notifySessionExpired();
+      if (!bearerToken || getStoredSessionToken() === bearerToken) {
+        clearStoredSessionToken();
+        notifySessionExpired();
+      }
     } else if (res.status === 403 && !path.startsWith("/api/auth")) {
       void res
         .clone()

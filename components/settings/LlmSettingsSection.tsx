@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { scrubSecrets } from "@/lib/api-errors";
+import { openExternalUrl } from "@/lib/browser-utils";
 import {
   type ByokStatus,
   getByok,
@@ -15,6 +16,7 @@ import {
   safeHost,
   setByok,
 } from "@/lib/byok-local";
+import { sanitizeApiKey } from "@/lib/byok-shared";
 import { cn } from "@/lib/utils";
 import {
   COMPATIBLE_PROVIDER_PRESETS,
@@ -27,14 +29,6 @@ import {
   PROVIDER_DOCS_URL,
   REASONING_OPTIONS,
 } from "./constants";
-
-function cleanPastedKey(raw: string): string {
-  return raw
-    .trim()
-    .replace(/^["']+|["']+$/g, "")
-    .replace(/^bearer\s+/i, "")
-    .trim();
-}
 
 interface LlmSettingsSectionProps {
   status: ByokStatus | null;
@@ -65,7 +59,14 @@ export function LlmSettingsSection({
   } | null>(null);
 
   useEffect(() => {
-    if (!status?.openai) return;
+    if (!status?.openai) {
+      setOaiBase(OAI_DEFAULT_BASE);
+      setOaiModel(OAI_DEFAULT_MODEL);
+      setOaiMaxTokens(String(OAI_DEFAULT_MAX_TOKENS));
+      setOaiReasoning("off");
+      setCustomPresetSelected(false);
+      return;
+    }
     if (status.openai.baseUrl) setOaiBase(status.openai.baseUrl);
     if (status.openai.modelName) setOaiModel(status.openai.modelName);
     if (typeof status.openai.maxTokens === "number") {
@@ -81,6 +82,16 @@ export function LlmSettingsSection({
     customPresetSelected || normalizedBase !== OAI_DEFAULT_BASE
       ? "compatible"
       : "openai";
+  const activeCompatiblePreset =
+    activePreset === "compatible"
+      ? (COMPATIBLE_PROVIDER_PRESETS.find(
+          (p) => normalizedBase === p.baseUrl.replace(/\/+$/, ""),
+        ) ?? null)
+      : null;
+  const visibleModelChips =
+    activePreset === "openai"
+      ? OAI_MODEL_CHIPS
+      : (activeCompatiblePreset?.modelChips ?? []);
 
   const applyPreset = (preset: LlmPreset) => {
     setTestResult(null);
@@ -105,7 +116,7 @@ export function LlmSettingsSection({
     setOaiModel(preset.model);
   };
 
-  const cleanedToken = cleanPastedKey(oaiToken);
+  const cleanedToken = sanitizeApiKey(oaiToken);
   const mismatchedPreset: CompatibleProviderPreset | null =
     normalizedBase === OAI_DEFAULT_BASE && cleanedToken
       ? cleanedToken.startsWith("gsk_")
@@ -124,7 +135,7 @@ export function LlmSettingsSection({
     onInfo(null);
     setTestResult(null);
 
-    const tokenToSave = cleanPastedKey(oaiToken);
+    const tokenToSave = sanitizeApiKey(oaiToken);
     if (!status?.openai && !tokenToSave) {
       onError("Enter your OpenAI-compatible API key.");
       return;
@@ -189,7 +200,7 @@ export function LlmSettingsSection({
     setTestResult(null);
 
     const baseUrl = oaiBase.trim() || OAI_DEFAULT_BASE;
-    const model = oaiModel.trim() || OAI_DEFAULT_MODEL;
+    const model = oaiModel.trim();
     if (!model) {
       setTestResult({ ok: false, message: "Enter a model name first." });
       return;
@@ -200,7 +211,7 @@ export function LlmSettingsSection({
     const timeout = window.setTimeout(() => controller.abort(), 15_000);
     try {
       const runtime = await getByok();
-      const token = cleanPastedKey(oaiToken) || runtime.openai?.token || "";
+      const token = sanitizeApiKey(oaiToken) || runtime.openai?.token || "";
       if (!token) {
         setTestResult({
           ok: false,
@@ -311,7 +322,7 @@ export function LlmSettingsSection({
 
   return (
     <section className="w-full">
-      <header className="mb-5 flex flex-wrap items-start justify-between gap-2 border-b border-border-subtle pb-4">
+      <header className="mb-4 flex flex-wrap items-start justify-between gap-2 border-b border-border-subtle pb-3">
         <div>
           <h2 className="text-[15px] font-semibold text-text-primary">
             AI Provider
@@ -324,13 +335,7 @@ export function LlmSettingsSection({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => {
-              if (window.electronAPI?.openExternal) {
-                void window.electronAPI.openExternal(PROVIDER_DOCS_URL);
-              } else {
-                window.open(PROVIDER_DOCS_URL, "_blank", "noopener,noreferrer");
-              }
-            }}
+            onClick={() => void openExternalUrl(PROVIDER_DOCS_URL)}
             className="inline-flex items-center gap-1 rounded-md border border-border-default bg-surface-elevated px-2 py-1 text-[11px] font-medium text-text-secondary transition-colors hover:text-text-primary cursor-pointer"
           >
             Setup Guide
@@ -345,12 +350,23 @@ export function LlmSettingsSection({
         </div>
       </header>
 
-      <div className="space-y-5">
+      <form
+        className="space-y-3.5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void handleSave();
+        }}
+      >
         <div className="space-y-1.5">
-          <Label>Provider Mode</Label>
+          <span
+            id="llm-provider-mode-label"
+            className="block text-xs font-medium text-text-secondary"
+          >
+            Provider Mode
+          </span>
           <div
             role="tablist"
-            aria-label="LLM provider mode"
+            aria-labelledby="llm-provider-mode-label"
             className="grid grid-cols-2 gap-1 rounded-lg border border-border-default bg-surface-inset p-1"
           >
             {(
@@ -408,6 +424,7 @@ export function LlmSettingsSection({
           <Label htmlFor="oai-base">Base URL</Label>
           <Input
             id="oai-base"
+            name="oaiBase"
             value={oaiBase}
             onChange={(e) => {
               setCustomPresetSelected(false);
@@ -419,36 +436,30 @@ export function LlmSettingsSection({
                 : OAI_DEFAULT_BASE
             }
           />
-          <p className="text-[11px] text-text-tertiary">
-            {activePreset === "compatible" ? (
-              <>
-                Any OpenAI-format root URL or local runtime (e.g.{" "}
-                <code className="font-mono">http://localhost:11434/v1</code>).
-              </>
-            ) : (
-              <>
-                OpenAI API root (
-                <code className="font-mono">https://api.openai.com/v1</code>).
-              </>
-            )}
-          </p>
+          {activePreset === "compatible" && (
+            <p className="text-[11px] text-text-tertiary">
+              Any OpenAI-format root URL or local runtime (e.g.{" "}
+              <code className="font-mono">http://localhost:11434/v1</code>).
+            </p>
+          )}
         </div>
 
         <div className="space-y-1.5">
           <Label htmlFor="oai-model">Model</Label>
           <Input
             id="oai-model"
+            name="oaiModel"
             value={oaiModel}
             onChange={(e) => setOaiModel(e.target.value)}
             placeholder={
               activePreset === "compatible"
-                ? "gpt-4o-mini, llama-3.3-70b-versatile, qwen2.5-coder"
+                ? "gpt-6-luna, gemini-3.8-flash, openai/gpt-oss-120b"
                 : OAI_DEFAULT_MODEL
             }
           />
-          {activePreset === "openai" && (
+          {visibleModelChips.length > 0 && (
             <div className="flex flex-wrap gap-1.5 pt-0.5">
-              {OAI_MODEL_CHIPS.map((chip) => {
+              {visibleModelChips.map((chip) => {
                 const selected = oaiModel.trim() === chip;
                 return (
                   <button
@@ -472,9 +483,15 @@ export function LlmSettingsSection({
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">
-            <Label htmlFor="oai-max">Max Tokens</Label>
+            <Label htmlFor="oai-max">
+              Max Tokens{" "}
+              <span className="font-normal text-text-tertiary">
+                (blank = default)
+              </span>
+            </Label>
             <Input
               id="oai-max"
+              name="oaiMaxTokens"
               type="number"
               inputMode="numeric"
               min={1}
@@ -482,16 +499,13 @@ export function LlmSettingsSection({
               onChange={(e) => setOaiMaxTokens(e.target.value)}
               placeholder={String(OAI_DEFAULT_MAX_TOKENS)}
             />
-            <p className="text-[11px] text-text-tertiary">
-              Default 2048 tokens for full coding &amp; system design answers.
-              Blank uses provider default.
-            </p>
           </div>
 
           <div className="space-y-1.5">
             <Label htmlFor="oai-reasoning">Reasoning Effort</Label>
             <select
               id="oai-reasoning"
+              name="oaiReasoning"
               value={oaiReasoning}
               onChange={(e) =>
                 setOaiReasoning(e.target.value as ReasoningEffort)
@@ -511,6 +525,7 @@ export function LlmSettingsSection({
           <Label htmlFor="oai-key">API Key</Label>
           <Input
             id="oai-key"
+            name="oaiKey"
             type="password"
             value={oaiToken}
             onChange={(e) => setOaiToken(e.target.value)}
@@ -537,23 +552,10 @@ export function LlmSettingsSection({
               </button>
             </div>
           )}
-          {status?.openai && (
-            <p className="text-[11px] text-text-tertiary">
-              Saved key:{" "}
-              <code className="font-mono">••••{status.openai.tokenLast4}</code>.
-              Leave blank to keep it while updating model or URL.
-            </p>
-          )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-4">
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => void handleSave()}
-            disabled={saving}
-            className="bg-primary text-on-primary hover:bg-primary-pressed"
-          >
+        <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-3.5">
+          <Button type="submit" size="sm" disabled={saving}>
             {saving ? (
               <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
             ) : (
@@ -608,7 +610,7 @@ export function LlmSettingsSection({
             </span>
           )}
         </div>
-      </div>
+      </form>
     </section>
   );
 }

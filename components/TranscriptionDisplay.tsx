@@ -43,7 +43,6 @@ export function TranscriptionDisplay({
         <MemoizedTranscriptionLine
           key={segment.id}
           segment={segment}
-          isFinal={segment.isFinal}
           isFocused={
             normalizedFocus.length > 0 &&
             segment.text.trim() === normalizedFocus

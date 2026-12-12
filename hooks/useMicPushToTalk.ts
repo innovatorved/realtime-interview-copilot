@@ -177,7 +177,7 @@ export function useMicPushToTalk(
       if (e.button !== 0) return; // left button only
       e.preventDefault();
       try {
-        (e.target as Element).setPointerCapture?.(e.pointerId);
+        e.currentTarget.setPointerCapture?.(e.pointerId);
       } catch {
         /* setPointerCapture is best-effort */
       }
@@ -189,7 +189,7 @@ export function useMicPushToTalk(
   const onPointerUp = useCallback(
     (e: React.PointerEvent<HTMLElement>) => {
       try {
-        (e.target as Element).releasePointerCapture?.(e.pointerId);
+        e.currentTarget.releasePointerCapture?.(e.pointerId);
       } catch {
         /* releasePointerCapture is best-effort */
       }
@@ -210,6 +210,7 @@ export function useMicPushToTalk(
       if (e.repeat) return;
       if (e.key === " " || e.key === "Enter") {
         e.preventDefault();
+        e.stopPropagation();
         onPressDown();
       }
     },
@@ -220,11 +221,25 @@ export function useMicPushToTalk(
     (e: React.KeyboardEvent<HTMLElement>) => {
       if (e.key === " " || e.key === "Enter") {
         e.preventDefault();
+        e.stopPropagation();
         onPressUp();
       }
     },
     [onPressUp],
   );
+
+  // Always cancel an in-progress pointer/key hold if the window loses focus,
+  // even when the global hotkey is disabled.
+  useEffect(() => {
+    const onWindowBlur = () => {
+      if (pressStartedAtRef.current !== null) {
+        pressStartedAtRef.current = null;
+        cancelRecording();
+      }
+    };
+    window.addEventListener("blur", onWindowBlur);
+    return () => window.removeEventListener("blur", onWindowBlur);
+  }, [cancelRecording]);
 
   // Global Space / Ctrl+Space hotkey, works from anywhere when enabled.
   useEffect(() => {
@@ -244,6 +259,7 @@ export function useMicPushToTalk(
     };
 
     const onWindowKeyDown = (e: KeyboardEvent) => {
+      if (disabledRef.current) return;
       if (e.metaKey || e.altKey || e.shiftKey) return;
       if (e.code !== "Space") return;
       if (e.repeat) {
@@ -258,32 +274,21 @@ export function useMicPushToTalk(
     };
 
     const onWindowKeyUp = (e: KeyboardEvent) => {
-      if (
-        e.code !== "Space" &&
-        e.code !== "ControlLeft" &&
-        e.code !== "ControlRight"
-      )
-        return;
+      const isCtrl = e.code === "ControlLeft" || e.code === "ControlRight";
+      if (e.code !== "Space" && !isCtrl) return;
+      if (isCtrl && isTapLockedRef.current) return;
       if (pressStartedAtRef.current === null && !isTapLockedRef.current) return;
       e.preventDefault();
       onPressUp();
     };
 
-    const onWindowBlur = () => {
-      if (pressStartedAtRef.current !== null) {
-        pressStartedAtRef.current = null;
-        cancelRecording();
-      }
-    };
     window.addEventListener("keydown", onWindowKeyDown);
     window.addEventListener("keyup", onWindowKeyUp);
-    window.addEventListener("blur", onWindowBlur);
     return () => {
       window.removeEventListener("keydown", onWindowKeyDown);
       window.removeEventListener("keyup", onWindowKeyUp);
-      window.removeEventListener("blur", onWindowBlur);
     };
-  }, [enableHotkey, onPressDown, onPressUp, cancelRecording]);
+  }, [enableHotkey, onPressDown, onPressUp]);
 
   // Sync: if the askMic state goes back to idle externally (e.g. an
   // error tore down the WS, or the consumer called askMic.cancel()

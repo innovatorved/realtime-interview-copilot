@@ -41,6 +41,7 @@ export interface AuditQueryParams {
   userId?: string;
   q?: string;
   window?: AuditWindow;
+  includeTotal?: boolean;
 }
 
 export interface AuditQueryResult {
@@ -55,6 +56,30 @@ export interface AuditQueryResult {
 
 const DEFAULT_INGEST_HOST = "https://eu.i.posthog.com";
 const DEFAULT_QUERY_HOST = "https://eu.posthog.com";
+const POSTHOG_FETCH_TIMEOUT_MS = 8000;
+const ISO_TIMESTAMP_RE =
+  /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:?\d{2})?$/;
+
+function resolvePostHogQueryConfig(env: Env | undefined): {
+  personalApiKey: string | null;
+  projectId: string | null;
+  queryHost: string;
+  missingError: string | null;
+} {
+  const personalApiKey = env?.POSTHOG_PERSONAL_API_KEY?.trim() || null;
+  const projectId = env?.POSTHOG_PROJECT_ID?.trim() || null;
+  const queryHost = (
+    env?.POSTHOG_QUERY_HOST?.trim() || DEFAULT_QUERY_HOST
+  ).replace(/\/+$/, "");
+  const missing: string[] = [];
+  if (!personalApiKey) missing.push("POSTHOG_PERSONAL_API_KEY");
+  if (!projectId) missing.push("POSTHOG_PROJECT_ID");
+  const missingError =
+    missing.length > 0
+      ? `${missing.join(" and ")} not configured on realtime-worker-api.`
+      : null;
+  return { personalApiKey, projectId, queryHost, missingError };
+}
 
 /** Escape a string literal for safe interpolation inside single-quoted HogQL strings. */
 export function escapeHogQLString(value: string): string {
@@ -113,6 +138,7 @@ export async function capturePostHogAuditEvent(
     const res = await fetchImpl(`${host}/capture/`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(POSTHOG_FETCH_TIMEOUT_MS),
       body: JSON.stringify({
         api_key: apiKey,
         event: POSTHOG_AUDIT_EVENT_NAME,
@@ -161,6 +187,7 @@ async function runHogQLQuery(
           "Content-Type": "application/json",
           Authorization: `Bearer ${personalApiKey}`,
         },
+        signal: AbortSignal.timeout(POSTHOG_FETCH_TIMEOUT_MS),
         body: JSON.stringify({
           refresh,
           query: {
@@ -202,8 +229,8 @@ export async function queryPostHogAuditEvents(
   params: AuditQueryParams = {},
   fetchImpl: typeof fetch = fetch,
 ): Promise<AuditQueryResult> {
-  const personalApiKey = env?.POSTHOG_PERSONAL_API_KEY?.trim();
-  const projectId = env?.POSTHOG_PROJECT_ID?.trim();
+  const { personalApiKey, projectId, queryHost, missingError } =
+    resolvePostHogQueryConfig(env);
   if (!personalApiKey || !projectId) {
     return {
       events: [],
@@ -212,14 +239,9 @@ export async function queryPostHogAuditEvents(
       nextCursor: null,
       source: "posthog",
       configured: false,
-      error:
-        "POSTHOG_PERSONAL_API_KEY secret is not configured on realtime-worker-api.",
+      error: missingError ?? undefined,
     };
   }
-
-  const queryHost = (
-    env?.POSTHOG_QUERY_HOST?.trim() || DEFAULT_QUERY_HOST
-  ).replace(/\/+$/, "");
 
   const limit = Math.min(Math.max(Math.trunc(params.limit ?? 50), 1), 100);
 
@@ -249,16 +271,15 @@ export async function queryPostHogAuditEvents(
   // since OFFSET is unsupported on Personal API Key HogQL queries).
   if (params.cursor && params.cursor.trim().length > 0) {
     const [rawTs, rawUuid] = params.cursor.trim().split("|");
-    const parsedMs = rawTs ? Date.parse(rawTs) : Number.NaN;
-    if (rawTs && Number.isFinite(parsedMs)) {
-      const utcIso = escapeHogQLString(new Date(parsedMs).toISOString());
+    if (rawTs && ISO_TIMESTAMP_RE.test(rawTs)) {
+      const safeTs = escapeHogQLString(rawTs);
       if (rawUuid && rawUuid.length > 0) {
         const safeUuid = escapeHogQLString(rawUuid);
         listClauses.push(
-          `(timestamp < parseDateTimeBestEffort('${utcIso}') OR (timestamp = parseDateTimeBestEffort('${utcIso}') AND toString(uuid) < '${safeUuid}'))`,
+          `(timestamp < parseDateTimeBestEffort('${safeTs}') OR (timestamp = parseDateTimeBestEffort('${safeTs}') AND toString(uuid) < '${safeUuid}'))`,
         );
       } else {
-        listClauses.push(`timestamp < parseDateTimeBestEffort('${utcIso}')`);
+        listClauses.push(`timestamp < parseDateTimeBestEffort('${safeTs}')`);
       }
     }
   }
@@ -283,6 +304,7 @@ export async function queryPostHogAuditEvents(
     `LIMIT ${limit + 1}`,
   ].join("\n");
 
+  const wantTotal = params.includeTotal !== false;
   const countQuery = `SELECT count() FROM events WHERE ${countWhereSql}`;
 
   const [listRes, countRes] = await Promise.all([
@@ -294,14 +316,16 @@ export async function queryPostHogAuditEvents(
       fetchImpl,
       "force_blocking",
     ),
-    runHogQLQuery(
-      queryHost,
-      projectId,
-      personalApiKey,
-      countQuery,
-      fetchImpl,
-      "force_blocking",
-    ),
+    wantTotal
+      ? runHogQLQuery(
+          queryHost,
+          projectId,
+          personalApiKey,
+          countQuery,
+          fetchImpl,
+          "force_blocking",
+        )
+      : Promise.resolve({ ok: false as const, error: "skipped" }),
   ]);
 
   if (!listRes.ok) {
@@ -363,13 +387,9 @@ export async function countPostHogAuditEvents(
   windowDays = 30,
   fetchImpl: typeof fetch = fetch,
 ): Promise<number> {
-  const personalApiKey = env?.POSTHOG_PERSONAL_API_KEY?.trim();
-  const projectId = env?.POSTHOG_PROJECT_ID?.trim();
+  const { personalApiKey, projectId, queryHost } =
+    resolvePostHogQueryConfig(env);
   if (!personalApiKey || !projectId) return 0;
-
-  const queryHost = (
-    env?.POSTHOG_QUERY_HOST?.trim() || DEFAULT_QUERY_HOST
-  ).replace(/\/+$/, "");
   const days = Math.min(Math.max(Math.trunc(windowDays), 1), 365);
   const countQuery = `SELECT count() FROM events WHERE event = '${POSTHOG_AUDIT_EVENT_NAME}' AND timestamp >= now() - INTERVAL ${days} DAY`;
   const res = await runHogQLQuery(
@@ -378,7 +398,7 @@ export async function countPostHogAuditEvents(
     personalApiKey,
     countQuery,
     fetchImpl,
-    "force_blocking",
+    "blocking",
   );
   if (!res.ok || res.results.length === 0) return 0;
   const n = Number(res.results[0]?.[0] ?? 0);
@@ -452,11 +472,8 @@ export async function queryPostHogInsights(
   window: "24h" | "7d" | "30d" = "7d",
   fetchImpl: typeof fetch = fetch,
 ): Promise<PostHogInsightsResult> {
-  const personalApiKey = env?.POSTHOG_PERSONAL_API_KEY?.trim();
-  const projectId = env?.POSTHOG_PROJECT_ID?.trim() || null;
-  const queryHost = (
-    env?.POSTHOG_QUERY_HOST?.trim() || DEFAULT_QUERY_HOST
-  ).replace(/\/+$/, "");
+  const { personalApiKey, projectId, queryHost, missingError } =
+    resolvePostHogQueryConfig(env);
   const projectUrl = projectId ? `${queryHost}/project/${projectId}` : null;
 
   const empty: PostHogInsightsResult = {
@@ -492,8 +509,7 @@ export async function queryPostHogInsights(
   if (!personalApiKey || !projectId) {
     return {
       ...empty,
-      error:
-        "POSTHOG_PERSONAL_API_KEY secret is not configured on realtime-worker-api.",
+      error: missingError ?? undefined,
     };
   }
 
@@ -734,11 +750,8 @@ export async function queryPostHogUserProfile(
   userEmail?: string | null,
   fetchImpl: typeof fetch = fetch,
 ): Promise<PostHogUserProfile> {
-  const personalApiKey = env?.POSTHOG_PERSONAL_API_KEY?.trim();
-  const projectId = env?.POSTHOG_PROJECT_ID?.trim() || null;
-  const queryHost = (
-    env?.POSTHOG_QUERY_HOST?.trim() || DEFAULT_QUERY_HOST
-  ).replace(/\/+$/, "");
+  const { personalApiKey, projectId, queryHost } =
+    resolvePostHogQueryConfig(env);
   const personUrl = projectId
     ? `${queryHost}/project/${projectId}/person/${encodeURIComponent(userId)}`
     : null;
@@ -787,9 +800,11 @@ export async function queryPostHogUserProfile(
     `toString(properties.user_id) = '${safeUid}'`,
   ];
   if (userEmail && userEmail.trim().length > 0) {
-    const safeEmail = escapeHogQLString(userEmail.trim());
-    identityPredicates.push(`distinct_id = '${safeEmail}'`);
-    identityPredicates.push(`toString(properties.user_email) = '${safeEmail}'`);
+    const safeEmail = escapeHogQLString(userEmail.trim().toLowerCase());
+    identityPredicates.push(`lower(toString(distinct_id)) = '${safeEmail}'`);
+    identityPredicates.push(
+      `lower(toString(properties.user_email)) = '${safeEmail}'`,
+    );
   }
   const userWhere = `(${identityPredicates.join(" OR ")})`;
 

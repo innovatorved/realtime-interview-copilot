@@ -17,7 +17,12 @@ import {
   type ReactNode,
 } from "react";
 import { trackAnalyticsEvent } from "@/lib/analytics";
-import { authClient } from "@/lib/auth-client";
+import {
+  asAppSessionUser,
+  authClient,
+  isApprovedSessionUser,
+} from "@/lib/auth-client";
+import { onLogout } from "@/lib/auth-events";
 import { humanizeError } from "@/lib/api-errors";
 import {
   APP_SESSION_KEYS,
@@ -98,14 +103,8 @@ export function InterviewContextProvider({
   const abortRef = useRef<AbortController | null>(null);
   const lastSavedSnapshotRef = useRef<string | null>(null);
 
-  const extendedUser = session?.user as
-    | { id?: string; isBanned?: boolean; isApproved?: boolean }
-    | undefined;
-  const isApprovedUser = Boolean(
-    extendedUser?.id &&
-      !extendedUser.isBanned &&
-      extendedUser.isApproved === true,
-  );
+  const extendedUser = asAppSessionUser(session?.user);
+  const isApprovedUser = isApprovedSessionUser(session?.user);
 
   const resetLocalState = useCallback(() => {
     abortRef.current?.abort();
@@ -121,9 +120,7 @@ export function InterviewContextProvider({
   }, []);
 
   useEffect(() => {
-    const onLogout = () => resetLocalState();
-    window.addEventListener("auth:logout", onLogout);
-    return () => window.removeEventListener("auth:logout", onLogout);
+    return onLogout(() => resetLocalState());
   }, [resetLocalState]);
 
   const fieldsSnapshot = useCallback(
@@ -136,10 +133,6 @@ export function InterviewContextProvider({
       }),
     [interviewNotes, resumeText, resumeFileName, jobDescription],
   );
-
-  const markFieldsSaved = useCallback(() => {
-    lastSavedSnapshotRef.current = fieldsSnapshot();
-  }, [fieldsSnapshot]);
 
   useEffect(() => {
     return () => {
@@ -252,12 +245,12 @@ export function InterviewContextProvider({
         }
         const data = (await res.json()) as { context: UserInterviewContext };
         if (data.context) {
-          syncDraftFromServer(data.context);
+          setContext(data.context);
           lastSavedSnapshotRef.current = JSON.stringify({
-            interviewNotes: (data.context.interviewNotes ?? "").trim(),
-            resumeText: data.context.resumeText,
-            resumeFileName: data.context.resumeFileName,
-            jobDescription: (data.context.jobDescription ?? "").trim(),
+            interviewNotes: (fields.interviewNotes ?? "").trim(),
+            resumeText: fields.resumeText,
+            resumeFileName: fields.resumeFileName,
+            jobDescription: (fields.jobDescription ?? "").trim(),
           });
         } else {
           await fetchContext();
@@ -276,7 +269,7 @@ export function InterviewContextProvider({
         setIsSaving(false);
       }
     },
-    [fetchContext, syncDraftFromServer],
+    [fetchContext],
   );
 
   const saveContext = useCallback(async () => {
@@ -307,9 +300,7 @@ export function InterviewContextProvider({
     if (snapshot === lastSavedSnapshotRef.current) return;
 
     const timer = window.setTimeout(() => {
-      void saveContext().then((ok) => {
-        if (ok) markFieldsSaved();
-      });
+      void saveContext();
     }, 900);
 
     return () => window.clearTimeout(timer);
@@ -317,7 +308,6 @@ export function InterviewContextProvider({
     fieldsSnapshot,
     isHydrated,
     isLoading,
-    markFieldsSaved,
     saveContext,
     isApprovedUser,
   ]);

@@ -1,10 +1,10 @@
 /** Filtered admin query over usage_event for the "important events" UI. */
 
-import { and, asc, count, desc, eq, gte, inArray, like, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, lte, or, sql } from "drizzle-orm";
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import { usageEvent } from "../../../db/schema";
-import { IMPORTANT_EVENT_ACTIONS } from "../constants";
-import { likeEscaped, parseLimit, parseOffset, parseAdminQuery, sanitizeSearch } from "../helpers";
+import { DEFAULT_LIMIT, IMPORTANT_EVENT_ACTIONS } from "../constants";
+import { likeEscaped, parseAdminQuery, sanitizeSearch } from "../helpers";
 import {
   importantEventsQuerySchema,
   resolveImportantEventActions,
@@ -12,14 +12,12 @@ import {
 import type { AdminDeps } from "../types";
 
 export function importantEventsEndpoints(deps: AdminDeps) {
-  const { isAdmin, opts } = deps;
+  const { requireAdmin, opts } = deps;
   return {
     adminImportantEvents: createAuthEndpoint(
       "/self-hosted-admin/important-events",
-      { method: "GET", use: [sessionMiddleware] },
+      { method: "GET", use: [sessionMiddleware, requireAdmin] },
       async (ctx) => {
-        if (!(await isAdmin(ctx.context.session.user.email)))
-          throw new APIError("FORBIDDEN");
         const db = opts.getDb();
         const url = new URL(ctx.request?.url ?? "http://localhost");
         const query = parseAdminQuery(url, importantEventsQuerySchema, [
@@ -34,8 +32,8 @@ export function importantEventsEndpoints(deps: AdminDeps) {
           "sort",
           "actions",
         ]);
-        const limit = query.limit ?? parseLimit(null);
-        const offset = query.offset ?? parseOffset(null);
+        const limit = query.limit ?? DEFAULT_LIMIT;
+        const offset = query.offset ?? 0;
         const userId = query.userId;
         const status = query.status;
         const sessionId = query.sessionId;
@@ -54,7 +52,9 @@ export function importantEventsEndpoints(deps: AdminDeps) {
         if (userId) conditions.push(eq(usageEvent.userId, userId));
         if (status) conditions.push(eq(usageEvent.status, status));
         if (sessionId) {
-          conditions.push(like(usageEvent.metadata, `%"sessionId":"${sessionId}"%`));
+          conditions.push(
+            likeEscaped(usageEvent.metadata, `"sessionId":"${sessionId}"`),
+          );
         }
         if (q) {
           conditions.push(

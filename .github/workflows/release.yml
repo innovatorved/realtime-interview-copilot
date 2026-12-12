@@ -82,7 +82,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          app_path="$(find dist -name '*.app' -type d | head -n 1)"
+          app_path="$(find dist -name '*.app' -type d -print -quit)"
           if [ -z "$app_path" ]; then
             echo "No .app bundle found under dist/"
             exit 1
@@ -90,7 +90,7 @@ jobs:
           echo "Inspecting $app_path"
           # Unsigned beta builds (CSC_IDENTITY_AUTO_DISCOVERY=false) do not embed
           # entitlements via codesign. Mic access is declared in Info.plist and
-          # configured in build/entitlements.mac*.plist for when signing is enabled.
+          # configured in build/entitlements.mac.plist for when signing is enabled.
           plutil -p "$app_path/Contents/Info.plist" | grep -q "NSMicrophoneUsageDescription"
           grep -q "com.apple.security.device.audio-input" build/entitlements.mac.plist
           echo "Microphone Info.plist + entitlements config verified."
@@ -125,12 +125,20 @@ jobs:
       - name: Resolve tag name
         id: tag
         shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "name=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG_VALUE="$INPUT_TAG"
           else
-            echo "name=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+            TAG_VALUE="$GITHUB_REF_NAME"
           fi
+          if [[ ! "$TAG_VALUE" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?$ ]]; then
+            echo "Invalid release tag: $TAG_VALUE" >&2
+            exit 1
+          fi
+          echo "name=$TAG_VALUE" >> "$GITHUB_OUTPUT"
 
       - name: Download all artifacts
         uses: actions/download-artifact@v5
@@ -165,7 +173,7 @@ jobs:
     name: Sync Homebrew + WinGet hubs
     needs: release
     runs-on: ubuntu-latest
-    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    if: ${{ !(contains(needs.release.outputs.tag, 'alpha') || contains(needs.release.outputs.tag, 'rc')) }}
     steps:
       - name: Checkout source repo
         uses: actions/checkout@v5
@@ -209,30 +217,32 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          TAG="${{ needs.release.outputs.tag || github.ref_name }}"
+          TAG="${RELEASE_TAG:-$GITHUB_REF_NAME}"
 
           push_with_retry() {
             local dir="$1"
             local msg="$2"
             local add_paths="$3"
-            cd "$dir"
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            # shellcheck disable=SC2086
-            git add $add_paths
-            if git diff --cached --quiet; then
-              echo "No changes to commit in $(basename "$dir")."
-              return 0
-            fi
-            git commit -m "$msg"
-            for i in 1 2 3 4 5; do
-              if git pull --rebase origin main && git push origin main; then
-                return 0
+            (
+              cd "$dir"
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              # shellcheck disable=SC2086
+              git add $add_paths
+              if git diff --cached --quiet; then
+                echo "No changes to commit in $(basename "$dir")."
+                exit 0
               fi
-              sleep $((i * 3))
-            done
-            echo "git push failed after retries in $(basename "$dir")"
-            return 1
+              git commit -m "$msg"
+              for i in 1 2 3 4 5; do
+                if git pull --rebase origin main && git push origin main; then
+                  exit 0
+                fi
+                sleep $((i * 3))
+              done
+              echo "git push failed after retries in $(basename "$dir")"
+              exit 1
+            )
           }
 
           TAP_DIR=""

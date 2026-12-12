@@ -24,11 +24,6 @@ export interface KbdProps extends React.HTMLAttributes<HTMLSpanElement> {
    * `sm` is for the suggestion bar / empty-state hints.
    */
   size?: "xs" | "sm";
-  /**
-   * Separator string drawn between keys (no pill). Default is no separator
-   * (the gap between pills is enough), use "+" for `Alt + A` style.
-   */
-  separator?: string;
 }
 
 const sizeClasses: Record<NonNullable<KbdProps["size"]>, string> = {
@@ -56,12 +51,19 @@ function detectMac(): boolean {
   return ua.includes("mac") && !ua.includes("windows");
 }
 
+const noopSubscribe = () => () => {};
+let cachedIsMac: boolean | null = null;
+function getClientIsMac(): boolean {
+  if (cachedIsMac === null) cachedIsMac = detectMac();
+  return cachedIsMac;
+}
+
 function useIsMac(): boolean {
-  const [isMac, setIsMac] = React.useState<boolean>(false);
-  React.useEffect(() => {
-    setIsMac(detectMac());
-  }, []);
-  return isMac;
+  return React.useSyncExternalStore(
+    noopSubscribe,
+    getClientIsMac,
+    () => false,
+  );
 }
 
 function translateKey(key: string, isMac: boolean): string {
@@ -116,7 +118,6 @@ export function formatShortcut(
 export function Kbd({
   keys,
   size = "xs",
-  separator,
   className,
   ...rest
 }: KbdProps) {
@@ -133,27 +134,19 @@ export function Kbd({
     >
       {arr.map((key, i) => {
         const label = translateKey(key, isMac);
-        // On Windows we widen the pill a touch so multi-letter labels
-        // like "Ctrl"/"Shift" don't get squashed by the xs min-width.
         const widePad = label.length > 1;
         return (
-          <React.Fragment
-            // biome-ignore lint/suspicious/noArrayIndexKey: keys are a small fixed tuple from props; the array never reorders or grows in place, so the positional index IS the stable identity
+          <kbd
+            // biome-ignore lint/suspicious/noArrayIndexKey: keys are a small fixed tuple from props
             key={i}
+            className={cn(
+              "inline-flex items-center justify-center rounded border border-border-subtle bg-surface-overlay text-current font-mono leading-none",
+              sizeClasses[size],
+              widePad && "px-1.5",
+            )}
           >
-            {separator && i > 0 ? (
-              <span className="text-[9px] opacity-60">{separator}</span>
-            ) : null}
-            <kbd
-              className={cn(
-                "inline-flex items-center justify-center rounded border border-border-subtle bg-surface-overlay text-current font-mono leading-none",
-                sizeClasses[size],
-                widePad && "px-1.5",
-              )}
-            >
-              {label}
-            </kbd>
-          </React.Fragment>
+            {label}
+          </kbd>
         );
       })}
     </span>

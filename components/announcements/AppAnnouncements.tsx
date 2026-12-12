@@ -12,6 +12,7 @@ import {
   Megaphone,
   X,
 } from "lucide-react";
+import { openExternalUrl } from "@/lib/browser-utils";
 import { cn } from "@/lib/utils";
 
 const POPUP_SEEN_PREFIX = "interview-copilot-popup-seen:";
@@ -21,29 +22,29 @@ const SEVERITY_STYLES: Record<
   { wrap: string; icon: string; ring: string }
 > = {
   info: {
-    wrap: "border-sky-500/30 bg-sky-500/10 text-sky-100",
-    icon: "text-sky-300",
-    ring: "ring-1 ring-sky-500/30",
+    wrap: "border-info/35 bg-surface-elevated text-text-primary",
+    icon: "text-info",
+    ring: "ring-1 ring-info/30",
   },
   success: {
-    wrap: "border-emerald-500/30 bg-emerald-500/10 text-emerald-100",
-    icon: "text-emerald-300",
-    ring: "ring-1 ring-emerald-500/30",
+    wrap: "border-accent/35 bg-surface-elevated text-text-primary",
+    icon: "text-accent-text",
+    ring: "ring-1 ring-accent/30",
   },
   warning: {
-    wrap: "border-amber-500/30 bg-amber-500/10 text-amber-100",
-    icon: "text-amber-300",
-    ring: "ring-1 ring-amber-500/30",
+    wrap: "border-warning/35 bg-surface-elevated text-text-primary",
+    icon: "text-warning",
+    ring: "ring-1 ring-warning/30",
   },
   error: {
-    wrap: "border-red-500/30 bg-red-500/10 text-red-100",
-    icon: "text-red-300",
-    ring: "ring-1 ring-red-500/30",
+    wrap: "border-destructive/35 bg-surface-elevated text-text-primary",
+    icon: "text-destructive",
+    ring: "ring-1 ring-destructive/30",
   },
   announcement: {
-    wrap: "border-emerald-500/25 bg-emerald-500/[0.08] text-emerald-50",
-    icon: "text-emerald-300",
-    ring: "ring-1 ring-emerald-500/25",
+    wrap: "border-accent/30 bg-surface-elevated text-text-primary",
+    icon: "text-accent-text",
+    ring: "ring-1 ring-accent/30",
   },
 };
 
@@ -63,15 +64,6 @@ function isSafeUrl(href: string | null | undefined): href is string {
   } catch {
     return false;
   }
-}
-
-function openExternal(href: string) {
-  if (typeof window === "undefined") return;
-  if (window.electronAPI?.openExternal) {
-    void window.electronAPI.openExternal(href);
-    return;
-  }
-  window.open(href, "_blank", "noopener,noreferrer");
 }
 
 interface AppAnnouncementsProps {
@@ -95,25 +87,37 @@ export function AppAnnouncements({
   const { banners, popups, dismiss, dismissBannerLocal, ack } =
     useAnnouncements({ enabled: true, pollMs: 300_000 });
 
+  const showBanners = !hideBanners && banners.length > 0;
+  const showPopups = !hidePopups && popups.length > 0;
+  if (!showBanners && !showPopups) return null;
+
   return (
-    <div className={className}>
-      {!hideBanners &&
-        banners.map((b) => (
-          <BannerItem
-            key={b.id}
-            announcement={b}
-            onDismiss={() => dismissBannerLocal(b.id)}
-            onAck={() => void ack(b.id)}
-          />
-        ))}
-      {!hidePopups && (
+    <>
+      {showBanners && (
+        <div
+          className={cn(
+            "pointer-events-none fixed bottom-4 right-4 z-[70] flex w-[min(calc(100vw-2rem),24rem)] flex-col gap-2",
+            className,
+          )}
+        >
+          {banners.map((b) => (
+            <BannerItem
+              key={b.id}
+              announcement={b}
+              onDismiss={() => dismissBannerLocal(b.id)}
+              onAck={() => ack(b.id)}
+            />
+          ))}
+        </div>
+      )}
+      {showPopups && (
         <PopupQueue
           popups={popups}
           onDismiss={(id) => void dismiss(id)}
-          onAck={(id) => void ack(id)}
+          onAck={(id) => ack(id)}
         />
       )}
-    </div>
+    </>
   );
 }
 
@@ -131,8 +135,7 @@ function BannerItem({
 
   useEffect(() => {
     onAck();
-    // Run only once per announcement id; the parent reuses keys so this
-    // mounts once per announcement.
+    // Run only once per announcement id; ack is also deduplicated in useAnnouncements.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [announcement.id]);
 
@@ -140,32 +143,35 @@ function BannerItem({
     <div
       role="status"
       className={cn(
-        "flex items-start gap-3 rounded-lg border px-3 py-2 text-xs mb-2",
+        "pointer-events-auto flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-xs shadow-[0_8px_24px_rgba(0,0,0,0.45)] animate-fade-in-scale",
         styles.wrap,
       )}
       data-clickable
     >
-      <Icon className={cn("mt-0.5 h-4 w-4 shrink-0", styles.icon)} />
-      <div className="flex-1 min-w-0">
+      <Icon
+        className={cn("mt-0.5 h-3.5 w-3.5 shrink-0", styles.icon)}
+        aria-hidden
+      />
+      <div className="min-w-0 flex-1 space-y-1">
         {announcement.title && (
-          <p className="font-semibold leading-tight mb-0.5 truncate">
+          <p className="font-semibold leading-snug text-text-primary">
             {announcement.title}
           </p>
         )}
-        <p className="leading-snug whitespace-pre-wrap break-words">
+        <p className="text-[11px] leading-relaxed text-text-secondary">
           {announcement.body}
         </p>
         {announcement.ctaLabel && isSafeUrl(announcement.ctaUrl) && (
           <button
             type="button"
-            className="inline-flex items-center mt-1.5 text-[11px] font-medium underline-offset-2 hover:underline"
+            className="inline-flex items-center text-[11px] font-medium text-accent-text underline-offset-2 hover:underline cursor-pointer"
             onClick={() => {
               trackAnalyticsEvent("announcement_cta_clicked", {
                 id: announcement.id,
                 kind: announcement.kind,
                 cta_label: announcement.ctaLabel,
               });
-              openExternal(announcement.ctaUrl!);
+              void openExternalUrl(announcement.ctaUrl!);
             }}
           >
             {announcement.ctaLabel} →
@@ -177,7 +183,7 @@ function BannerItem({
           type="button"
           aria-label="Dismiss"
           onClick={onDismiss}
-          className="opacity-70 hover:opacity-100 -mr-1 -mt-1 p-1 rounded"
+          className="-mr-1 -mt-1 shrink-0 rounded p-1 text-text-tertiary transition-colors hover:bg-surface-overlay hover:text-text-primary cursor-pointer"
           data-clickable
         >
           <X className="h-3.5 w-3.5" />
@@ -254,7 +260,7 @@ function PopupQueue({
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-[120] flex items-center justify-center bg-[color:color-mix(in_oklch,var(--app-surface)_70%,transparent)] backdrop-blur-sm p-4"
+      className="fixed inset-0 z-[120] flex items-center justify-center bg-surface-base/75 backdrop-blur-sm p-4"
       data-clickable
     >
       <div
@@ -291,7 +297,7 @@ function PopupQueue({
                     kind: visible.kind,
                     cta_label: visible.ctaLabel,
                   });
-                  openExternal(visible.ctaUrl!);
+                  void openExternalUrl(visible.ctaUrl!);
                   markSeen(visible.id);
                   onAck(visible.id);
                 }}

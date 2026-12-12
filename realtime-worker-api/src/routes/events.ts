@@ -35,20 +35,6 @@ export async function handleEventTrack(
   const authResult = await getAuthenticatedUser(request, env, ctx);
   if (!isAuthed(authResult)) return authErrorResponse(authResult.error);
 
-  // Per-user limit so a noisy client can't fill usage_event.
-  if (env.COMPLETION_LIMITER) {
-    try {
-      const { success } = await env.COMPLETION_LIMITER.limit({
-        key: `event_track:${authResult.id}`,
-      });
-      if (!success)
-        return jsonResponse({ error: "Tracking rate limit exceeded" }, 429);
-    } catch (err) {
-      console.warn("[Worker] event_track limiter threw, failing closed:", err);
-      return jsonResponse({ error: "Rate limiter unavailable" }, 503);
-    }
-  }
-
   let body: EventTrackBody;
   try {
     body = (await request.json()) as EventTrackBody;
@@ -61,11 +47,25 @@ export async function handleEventTrack(
 
   const action = typeof body.action === "string" ? body.action : "";
   if (LEGACY_DROPPED_ACTIONS.has(action)) {
-    // Product/UI events moved to PostHog — drop without writing to D1.
+    // Product/UI events moved to PostHog — drop without burning rate-limit quota or writing to D1.
     return jsonResponse({ ok: true, dropped: true });
   }
   if (!ALLOWED_TRACKED_ACTIONS.has(action)) {
     return jsonResponse({ error: "action not allowed" }, 400);
+  }
+
+  // Per-user limit so a noisy client can't fill usage_event.
+  if (env.COMPLETION_LIMITER) {
+    try {
+      const { success } = await env.COMPLETION_LIMITER.limit({
+        key: `event_track:${authResult.id}`,
+      });
+      if (!success)
+        return jsonResponse({ error: "Tracking rate limit exceeded" }, 429);
+    } catch (err) {
+      console.warn("[Worker] event_track limiter threw, failing closed:", err);
+      return jsonResponse({ error: "Rate limiter unavailable" }, 503);
+    }
   }
   const sessionId =
     typeof body.sessionId === "string" &&

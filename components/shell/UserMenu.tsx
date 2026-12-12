@@ -1,10 +1,7 @@
 "use client";
 
-import { KeyRound, LogOut } from "lucide-react";
-import { useEffect, useState } from "react";
-import { useTab } from "@/components/TabContext";
+import { LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { getByokStatus, isByokReady } from "@/lib/byok-local";
 import { sessionDisplayName, sessionUserTitle } from "@/lib/session-display";
 import { cn } from "@/lib/utils";
 
@@ -22,60 +19,20 @@ export function UserMenu({
   className,
 }: UserMenuProps) {
   const isTitlebar = variant === "titlebar";
-  const { setActiveTab, compactMode, setCompactMode } = useTab();
-  const [byokReady, setByokReady] = useState<boolean>(true);
-
-  useEffect(() => {
-    let cancelled = false;
-    const refreshByok = () => {
-      void getByokStatus()
-        .then((s) => {
-          if (!cancelled) setByokReady(isByokReady(s));
-        })
-        .catch(() => {
-          /* ignore */
-        });
-    };
-    refreshByok();
-    window.addEventListener("byok:updated", refreshByok);
-    return () => {
-      cancelled = true;
-      window.removeEventListener("byok:updated", refreshByok);
-    };
-  }, []);
-
-  const openSettings = () => {
-    if (compactMode) setCompactMode(false);
-    setActiveTab("settings");
-  };
 
   return (
     <div
       className={cn(
         "flex min-w-0 items-center gap-1.5",
         !isTitlebar &&
-          "max-w-[18rem] rounded-md border border-border-default bg-surface-overlay px-2 py-1",
+          "max-w-[14rem] rounded-md border border-border-subtle bg-surface-overlay/70 pl-2.5 pr-1 py-0.5",
         className,
       )}
     >
-      {!byokReady && (
-        <button
-          type="button"
-          onClick={openSettings}
-          title="Configure your OpenAI / OpenAI-compatible / Deepgram API keys in Settings"
-          className={cn(
-            "inline-flex shrink-0 items-center gap-1 rounded border border-warning/35 bg-warning/10 px-1.5 py-0.5 font-mono text-warning transition-colors hover:bg-warning/20 cursor-pointer",
-            isTitlebar ? "text-[9px]" : "text-[10px]",
-          )}
-        >
-          <KeyRound className="h-2.5 w-2.5" />
-          <span>Setup keys</span>
-        </button>
-      )}
       <span
         className={cn(
-          "min-w-0 truncate font-medium text-text-primary",
-          isTitlebar ? "text-[10px] mr-1" : "text-[11px] hidden sm:inline",
+          "min-w-0 truncate font-medium text-text-secondary",
+          isTitlebar ? "text-[10px] mr-0.5" : "text-xs hidden sm:inline",
         )}
         title={sessionUserTitle(user)}
       >

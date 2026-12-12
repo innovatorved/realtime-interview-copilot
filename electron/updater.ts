@@ -11,6 +11,12 @@ let status: UpdaterStatus = { type: "idle" };
 let latestKnownVersion: string | undefined;
 let getMainWindow: () => BrowserWindow | null = () => null;
 let errorEmittedForCurrentCheck = false;
+let inflightCheck: Promise<UpdaterStatus> | null = null;
+let installingUpdate = false;
+
+export function isInstallingUpdate(): boolean {
+  return installingUpdate;
+}
 
 // Unsigned macOS beta builds cannot apply Squirrel.Mac updates in-app (macOS
 // rejects unsigned code signatures after downloading the full ZIP). On macOS we
@@ -38,7 +44,7 @@ export function getUpdaterStatus(): UpdaterStatus {
 export function initAutoUpdater(
   mainWindowGetter: () => BrowserWindow | null,
 ): void {
-  if (!app.isPackaged || process.env.DEV_PORT) return;
+  if (!app.isPackaged) return;
 
   getMainWindow = mainWindowGetter;
   autoUpdater.autoDownload = !isManualMacUpdates;
@@ -86,11 +92,13 @@ export function initAutoUpdater(
       defaultId: 0,
       cancelId: 1,
     };
-    const dialogPromise = win
-      ? dialog.showMessageBox(win, dialogOptions)
-      : dialog.showMessageBox(dialogOptions);
+    const dialogPromise =
+      win && !win.isDestroyed()
+        ? dialog.showMessageBox(win, dialogOptions)
+        : dialog.showMessageBox(dialogOptions);
     void dialogPromise.then(({ response }) => {
       if (response === 0) {
+        installingUpdate = true;
         autoUpdater.quitAndInstall(false, true);
       }
     });
@@ -118,7 +126,7 @@ export function initAutoUpdater(
 }
 
 export async function checkForUpdates(): Promise<UpdaterStatus> {
-  if (!app.isPackaged || process.env.DEV_PORT) {
+  if (!app.isPackaged) {
     const devStatus: UpdaterStatus = {
       type: "not-available",
       version: app.getVersion(),
@@ -126,24 +134,37 @@ export async function checkForUpdates(): Promise<UpdaterStatus> {
     broadcastStatus(devStatus);
     return devStatus;
   }
-  errorEmittedForCurrentCheck = false;
-  try {
-    await autoUpdater.checkForUpdates();
-  } catch (err) {
-    if (!errorEmittedForCurrentCheck) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error("[updater] check failed:", msg);
-      broadcastStatus({ type: "error", message: msg });
-    }
+  if (status.type === "downloading" || status.type === "downloaded") {
+    return status;
   }
-  return status;
+  if (inflightCheck) return inflightCheck;
+  inflightCheck = (async () => {
+    errorEmittedForCurrentCheck = false;
+    try {
+      await autoUpdater.checkForUpdates();
+    } catch (err) {
+      if (!errorEmittedForCurrentCheck) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error("[updater] check failed:", msg);
+        broadcastStatus({ type: "error", message: msg });
+      }
+    }
+    return status;
+  })().finally(() => {
+    inflightCheck = null;
+  });
+  return inflightCheck;
 }
 
 export function installDownloadedUpdate(): void {
-  if (!app.isPackaged || process.env.DEV_PORT) {
+  if (!app.isPackaged) {
     app.relaunch();
     app.exit(0);
     return;
   }
+  if (isManualMacUpdates || status.type !== "downloaded") {
+    return;
+  }
+  installingUpdate = true;
   autoUpdater.quitAndInstall(false, true);
 }

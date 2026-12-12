@@ -5,12 +5,40 @@
  */
 
 import { scrubSecrets } from "@/lib/api-errors";
-import { joinUrl } from "@/lib/byok-local";
+import { joinUrl, safeHost } from "@/lib/byok-local";
+import { openSttSocket } from "./sttSocket";
+
+export function isLiveTranscribeModel(model: string): boolean {
+  const m = model.trim().toLowerCase();
+  return m === "gpt-live-transcribe" || m.startsWith("gpt-live-transcribe-");
+}
+
+export function isBatchOnlyOpenAiSttModel(model: string): boolean {
+  const m = model.trim().toLowerCase();
+  return m === "gpt-transcribe" || m.startsWith("gpt-transcribe-");
+}
+
+export function shouldUseOpenAiRealtimeStt(stt: {
+  provider: string;
+  isOfficialOpenAi?: boolean;
+  model: string;
+}): boolean {
+  return (
+    stt.provider === "openai" &&
+    Boolean(stt.isOfficialOpenAi) &&
+    !isBatchOnlyOpenAiSttModel(stt.model)
+  );
+}
 
 export interface OpenAiRealtimeSttOptions {
   token: string;
   model: string;
   language?: string;
+  /**
+   * When true and using `gpt-live-transcribe` (which requires `turn_detection: null`),
+   * run lightweight client-side RMS VAD and auto-commit on silence pauses.
+   */
+  autoCommitOnSilence?: boolean;
   onOpen?: () => void;
   onInterim: (text: string) => void;
   onFinal: (text: string) => void;
@@ -21,7 +49,7 @@ export interface OpenAiRealtimeSttOptions {
 }
 
 export interface OpenAiRealtimeSttHandle {
-  appendAudio: (base64Pcm: string) => void;
+  appendAudio: (base64Pcm: string, rms?: number) => void;
   commitBuffer: () => void;
   close: () => void;
 }
@@ -36,6 +64,7 @@ export function startOpenAiRealtimeStt(
     token,
     model,
     language,
+    autoCommitOnSilence = false,
     onOpen,
     onInterim,
     onFinal,
@@ -45,154 +74,216 @@ export function startOpenAiRealtimeStt(
     onClose,
   } = options;
 
-  const ws = new WebSocket(OPENAI_REALTIME_STT_URL, [
-    "realtime",
-    `openai-insecure-api-key.${token}`,
-  ]);
-
+  const isLiveTranscribe = isLiveTranscribeModel(model);
   const interimByItem = new Map<string, string>();
   let closed = false;
 
-  ws.addEventListener("open", () => {
-    if (closed) return;
-    try {
-      ws.send(
-        JSON.stringify({
-          type: "session.update",
-          session: {
-            type: "transcription",
-            audio: {
-              input: {
-                format: {
-                  type: "audio/pcm",
-                  rate: 24000,
-                },
-                transcription: {
-                  model,
-                  ...(language ? { language } : {}),
-                },
-                turn_detection: {
-                  type: "server_vad",
-                  threshold: 0.5,
-                  prefix_padding_ms: 300,
-                  silence_duration_ms: 400,
-                },
+  // Client-side RMS VAD state for `gpt-live-transcribe`, which does not support
+  // `server_vad` / `semantic_vad` and requires explicit `input_audio_buffer.commit`.
+  const SPEECH_RMS = 0.012;
+  const SILENCE_CHUNKS_TO_COMMIT = 4; // ~600 ms at 150 ms/chunk
+  const MAX_SPEECH_CHUNKS = 80; // ~12 s max utterance before forced commit
+  let speechActive = false;
+  let speechChunks = 0;
+  let silenceChunks = 0;
+
+  const socket = openSttSocket({
+    provider: "openai-realtime",
+    url: OPENAI_REALTIME_STT_URL,
+    browserProtocols: ["realtime", `openai-insecure-api-key.${token}`],
+    onOpen() {
+      if (closed) return;
+      try {
+        const languages = language
+          ? language
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : [];
+        const inputConfig = isLiveTranscribe
+          ? {
+              format: {
+                type: "audio/pcm",
+                rate: 24000,
+              },
+              transcription: {
+                model,
+                delay: "low",
+                ...(languages.length > 0 ? { languages } : {}),
+              },
+              turn_detection: null,
+            }
+          : {
+              format: {
+                type: "audio/pcm",
+                rate: 24000,
+              },
+              transcription: {
+                model,
+                ...(language ? { language } : {}),
+              },
+              turn_detection: {
+                type: "server_vad",
+                threshold: 0.5,
+                prefix_padding_ms: 300,
+                silence_duration_ms: 400,
+              },
+            };
+        socket.sendText(
+          JSON.stringify({
+            type: "session.update",
+            session: {
+              type: "transcription",
+              audio: {
+                input: inputConfig,
               },
             },
-          },
-        }),
-      );
-      onOpen?.();
-    } catch (err) {
-      onError(
-        new Error(
-          scrubSecrets(
-            err instanceof Error ? err.message : "Failed to initialize STT session",
-          ),
-        ),
-      );
-    }
-  });
-
-  ws.addEventListener("message", (ev) => {
-    if (closed || typeof ev.data !== "string") return;
-    let msg: Record<string, unknown>;
-    try {
-      msg = JSON.parse(ev.data) as Record<string, unknown>;
-    } catch {
-      return;
-    }
-
-    const type = typeof msg.type === "string" ? msg.type : "";
-    if (type === "input_audio_buffer.speech_started") {
-      onSpeechStarted?.();
-      return;
-    }
-
-    if (type === "input_audio_buffer.speech_stopped") {
-      onSpeechStopped?.();
-      return;
-    }
-
-    if (type === "conversation.item.input_audio_transcription.delta") {
-      const itemId =
-        typeof msg.item_id === "string" ? msg.item_id : "__default__";
-      const delta = typeof msg.delta === "string" ? msg.delta : "";
-      if (!delta) return;
-      const next = (interimByItem.get(itemId) ?? "") + delta;
-      interimByItem.set(itemId, next);
-      const combined = Array.from(interimByItem.values())
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .join(" ")
-        .trim();
-      if (combined) {
-        onInterim(combined);
-      }
-      return;
-    }
-
-    if (type === "conversation.item.input_audio_transcription.completed") {
-      const itemId =
-        typeof msg.item_id === "string" ? msg.item_id : "__default__";
-      interimByItem.delete(itemId);
-      const transcript =
-        typeof msg.transcript === "string" ? msg.transcript.trim() : "";
-      if (transcript) {
-        onFinal(transcript);
-      }
-      return;
-    }
-
-    if (
-      type === "conversation.item.input_audio_transcription.failed" ||
-      type === "error"
-    ) {
-      const errObj =
-        msg.error && typeof msg.error === "object"
-          ? (msg.error as { message?: string; code?: string })
-          : null;
-      const raw =
-        errObj?.message || `OpenAI Realtime STT error (${type || "unknown"})`;
-      onError(new Error(scrubSecrets(raw)));
-    }
-  });
-
-  ws.addEventListener("error", () => {
-    if (closed) return;
-    onError(new Error("OpenAI Realtime WebSocket connection failed."));
-  });
-
-  ws.addEventListener("close", () => {
-    if (closed) return;
-    closed = true;
-    onClose();
-  });
-
-  return {
-    appendAudio(base64Pcm: string) {
-      if (!closed && ws.readyState === WebSocket.OPEN && base64Pcm) {
-        ws.send(
-          JSON.stringify({
-            type: "input_audio_buffer.append",
-            audio: base64Pcm,
           }),
+        );
+        onOpen?.();
+      } catch (err) {
+        onError(
+          new Error(
+            scrubSecrets(
+              err instanceof Error
+                ? err.message
+                : "Failed to initialize STT session",
+            ),
+          ),
         );
       }
     },
-    commitBuffer() {
-      if (!closed && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: "input_audio_buffer.commit" }));
+    onMessage(rawData) {
+      if (closed) return;
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(rawData) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+
+      const type = typeof msg.type === "string" ? msg.type : "";
+      if (type === "input_audio_buffer.speech_started") {
+        onSpeechStarted?.();
+        return;
+      }
+
+      if (type === "input_audio_buffer.speech_stopped") {
+        onSpeechStopped?.();
+        return;
+      }
+
+      if (type === "conversation.item.input_audio_transcription.delta") {
+        const itemId =
+          typeof msg.item_id === "string" ? msg.item_id : "__default__";
+        const delta = typeof msg.delta === "string" ? msg.delta : "";
+        if (!delta) return;
+        const next = (interimByItem.get(itemId) ?? "") + delta;
+        interimByItem.set(itemId, next);
+        // Cap stale items in case the server drops a completed/failed event.
+        if (interimByItem.size > 16) {
+          const oldestKey = interimByItem.keys().next().value;
+          if (oldestKey !== undefined) interimByItem.delete(oldestKey);
+        }
+        const combined = Array.from(interimByItem.values())
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .join(" ")
+          .trim();
+        if (combined) {
+          onInterim(combined);
+        }
+        return;
+      }
+
+      if (type === "conversation.item.input_audio_transcription.completed") {
+        const itemId =
+          typeof msg.item_id === "string" ? msg.item_id : "__default__";
+        interimByItem.delete(itemId);
+        const transcript =
+          typeof msg.transcript === "string" ? msg.transcript.trim() : "";
+        if (transcript) {
+          onFinal(transcript);
+        }
+        return;
+      }
+
+      if (
+        type === "conversation.item.input_audio_transcription.failed" ||
+        type === "error"
+      ) {
+        if (type === "conversation.item.input_audio_transcription.failed") {
+          const itemId =
+            typeof msg.item_id === "string" ? msg.item_id : "__default__";
+          interimByItem.delete(itemId);
+        }
+        const errObj =
+          msg.error && typeof msg.error === "object"
+            ? (msg.error as { message?: string; code?: string })
+            : null;
+        if (errObj?.code === "input_audio_buffer_commit_empty") {
+          return;
+        }
+        const raw =
+          errObj?.message || `OpenAI Realtime STT error (${type || "unknown"})`;
+        onError(new Error(scrubSecrets(raw)));
       }
     },
+    onError(err) {
+      if (closed) return;
+      onError(err);
+    },
+    onClose() {
+      if (closed) return;
+      closed = true;
+      onClose();
+    },
+  });
+
+  const commitBuffer = () => {
+    speechActive = false;
+    speechChunks = 0;
+    silenceChunks = 0;
+    if (!closed && socket.isOpen()) {
+      socket.sendText(JSON.stringify({ type: "input_audio_buffer.commit" }));
+    }
+  };
+
+  return {
+    appendAudio(base64Pcm: string, rms?: number) {
+      if (closed || !socket.isOpen() || !base64Pcm) return;
+      socket.sendText(
+        JSON.stringify({
+          type: "input_audio_buffer.append",
+          audio: base64Pcm,
+        }),
+      );
+      if (isLiveTranscribe && autoCommitOnSilence && typeof rms === "number") {
+        if (rms >= SPEECH_RMS) {
+          if (!speechActive) {
+            speechActive = true;
+            onSpeechStarted?.();
+          }
+          silenceChunks = 0;
+          speechChunks++;
+          if (speechChunks >= MAX_SPEECH_CHUNKS) {
+            commitBuffer();
+            onSpeechStopped?.();
+          }
+        } else if (speechActive) {
+          silenceChunks++;
+          if (silenceChunks >= SILENCE_CHUNKS_TO_COMMIT) {
+            commitBuffer();
+            onSpeechStopped?.();
+          }
+        }
+      }
+    },
+    commitBuffer,
     close() {
       if (closed) return;
       closed = true;
-      try {
-        ws.close();
-      } catch {
-        /* already closed */
-      }
+      socket.close();
     },
   };
 }
@@ -216,6 +307,13 @@ export async function transcribeAudioBlob({
   filename = "audio.webm",
   signal,
 }: TranscribeAudioBlobArgs): Promise<string> {
+  // Defensive fallback: `gpt-live-transcribe` is Realtime WS-only; if it ever hits
+  // OpenAI's REST `/audio/transcriptions` endpoint, map to the batch sibling `gpt-transcribe`.
+  const effectiveModel =
+    safeHost(baseUrl) === "api.openai.com" && isLiveTranscribeModel(model)
+      ? "gpt-transcribe"
+      : model;
+
   if (
     typeof window !== "undefined" &&
     typeof window.electronAPI?.byok?.transcribeAudio === "function"
@@ -230,7 +328,7 @@ export async function transcribeAudioBlob({
     const res = await window.electronAPI.byok.transcribeAudio({
       baseUrl,
       apiKey,
-      model,
+      model: effectiveModel,
       language,
       audioBytes: new Uint8Array(buf),
       mimeType: blob.type || "audio/webm",
@@ -245,7 +343,7 @@ export async function transcribeAudioBlob({
   const url = joinUrl(baseUrl, "/audio/transcriptions");
   const form = new FormData();
   form.append("file", blob, filename);
-  form.append("model", model);
+  form.append("model", effectiveModel);
   if (language?.trim()) {
     form.append("language", language.trim());
   }
@@ -382,8 +480,14 @@ export function startSlicedAudioTranscription(
       ? "audio/webm;codecs=opus"
       : "audio/webm";
 
+  const MAX_PENDING_UPLOADS = 3;
+  let pendingUploads = 0;
+
   const queueUpload = (blob: Blob) => {
-    if (stopped || blob.size === 0) return;
+    if (stopped || blob.size === 0 || pendingUploads >= MAX_PENDING_UPLOADS) {
+      return;
+    }
+    pendingUploads++;
     uploadChain = uploadChain
       .then(async () => {
         if (stopped) return;
@@ -407,7 +511,49 @@ export function startSlicedAudioTranscription(
             ? new Error(scrubSecrets(err.message))
             : new Error("Audio transcription failed."),
         );
+      })
+      .finally(() => {
+        pendingUploads = Math.max(0, pendingUploads - 1);
       });
+  };
+
+  const stopAll = () => {
+    if (stopped) return;
+    stopped = true;
+    if (sliceTimer !== null) {
+      clearTimeout(sliceTimer);
+      sliceTimer = null;
+    }
+    if (rmsTimer !== null) {
+      clearInterval(rmsTimer);
+      rmsTimer = null;
+    }
+    try {
+      audioSource?.disconnect();
+    } catch {
+      /* ignore */
+    }
+    try {
+      analyser?.disconnect();
+    } catch {
+      /* ignore */
+    }
+    analyser = null;
+    if (audioCtx) {
+      audioCtx.close().catch(() => {
+        /* ignore */
+      });
+      audioCtx = null;
+    }
+    abortController.abort();
+    if (activeRecorder && activeRecorder.state !== "inactive") {
+      try {
+        activeRecorder.stop();
+      } catch {
+        /* ignore */
+      }
+    }
+    activeRecorder = null;
   };
 
   const startNextSlice = () => {
@@ -419,6 +565,7 @@ export function startSlicedAudioTranscription(
         ? new MediaRecorder(stream, { mimeType })
         : new MediaRecorder(stream);
     } catch (err) {
+      stopAll();
       onError(
         new Error(
           scrubSecrets(
@@ -459,7 +606,21 @@ export function startSlicedAudioTranscription(
         queueUpload(blob);
       }
     };
-    recorder.start();
+    try {
+      recorder.start();
+    } catch (err) {
+      stopAll();
+      onError(
+        new Error(
+          scrubSecrets(
+            err instanceof Error
+              ? err.message
+              : "Could not start MediaRecorder for audio slices.",
+          ),
+        ),
+      );
+      return;
+    }
     sliceTimer = setTimeout(() => {
       sliceTimer = null;
       if (recorder.state !== "inactive") {
@@ -475,43 +636,6 @@ export function startSlicedAudioTranscription(
   startNextSlice();
 
   return {
-    stop() {
-      if (stopped) return;
-      stopped = true;
-      if (sliceTimer !== null) {
-        clearTimeout(sliceTimer);
-        sliceTimer = null;
-      }
-      if (rmsTimer !== null) {
-        clearInterval(rmsTimer);
-        rmsTimer = null;
-      }
-      try {
-        audioSource?.disconnect();
-      } catch {
-        /* ignore */
-      }
-      try {
-        analyser?.disconnect();
-      } catch {
-        /* ignore */
-      }
-      analyser = null;
-      if (audioCtx) {
-        audioCtx.close().catch(() => {
-          /* ignore */
-        });
-        audioCtx = null;
-      }
-      abortController.abort();
-      if (activeRecorder && activeRecorder.state !== "inactive") {
-        try {
-          activeRecorder.stop();
-        } catch {
-          /* ignore */
-        }
-      }
-      activeRecorder = null;
-    },
+    stop: stopAll,
   };
 }

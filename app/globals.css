@@ -25,37 +25,7 @@
   --warning: oklch(0.75 0.14 85);
   --info: oklch(0.65 0.12 240);
 
-  /* Shared aliases mapped to the original green + warm-dark palette */
-  --canvas: var(--surface-base);
-  --surface: var(--surface-raised);
-  --surface-card: var(--surface-overlay);
-  --hairline: var(--border-default);
-  --hairline-soft: var(--border-subtle);
-  --hairline-strong: var(--border-strong);
-  --ink: var(--text-primary);
-  --body: oklch(0.85 0.005 75);
-  --mute: var(--text-secondary);
-  --ash: var(--text-tertiary);
-  --stone: oklch(0.42 0.006 75);
-  --accent-green: var(--accent-text);
-  --accent-green-soft: var(--accent-muted);
-  --accent-green-border: oklch(0.62 0.12 155 / 0.3);
-  --accent-blue: var(--info);
-  --accent-blue-soft: oklch(0.65 0.12 240 / 0.12);
-  --accent-blue-border: oklch(0.65 0.12 240 / 0.3);
-  --accent-yellow: var(--warning);
-  --accent-yellow-soft: oklch(0.75 0.14 85 / 0.12);
-  --accent-yellow-border: oklch(0.75 0.14 85 / 0.3);
-  --accent-red: var(--destructive);
-  --accent-red-soft: var(--destructive-muted);
-  --accent-red-border: oklch(0.65 0.18 25 / 0.3);
-
   --app-backdrop-opacity: 1;
-
-  --app-surface: var(--surface-raised);
-  --app-border: var(--border-default);
-  --app-muted: var(--text-secondary);
-  --app-text: var(--text-primary);
 }
 
 @theme {
@@ -93,42 +63,9 @@
 
   --color-destructive: oklch(0.65 0.18 25);
   --color-destructive-muted: oklch(0.65 0.18 25 / 0.12);
-  --color-success: oklch(0.68 0.14 155);
   --color-warning: oklch(0.75 0.14 85);
   --color-info: oklch(0.65 0.12 240);
-
-  --color-primary: oklch(0.62 0.12 155);
-  --color-primary-pressed: oklch(0.58 0.12 155);
-  --color-on-primary: oklch(0.98 0.005 75);
-  --color-primary-foreground: oklch(0.98 0.005 75);
-  --color-secondary: oklch(0.22 0.008 75);
-  --color-secondary-foreground: oklch(0.93 0.005 75);
-  --color-muted: oklch(0.22 0.008 75);
-  --color-muted-foreground: oklch(0.65 0.006 75);
-  --color-background: oklch(0.14 0.008 75);
-  --color-foreground: oklch(0.93 0.005 75);
-  --color-input: oklch(0.35 0.006 75 / 0.35);
   --color-ring: oklch(0.62 0.12 155 / 0.35);
-
-  --color-canvas: var(--canvas);
-  --color-surface: var(--surface);
-  --color-surface-card: var(--surface-card);
-  --color-hairline: var(--hairline);
-  --color-hairline-soft: var(--hairline-soft);
-  --color-hairline-strong: var(--hairline-strong);
-  --color-ink: var(--ink);
-  --color-body: var(--body);
-  --color-mute: var(--mute);
-  --color-ash: var(--ash);
-  --color-stone: var(--stone);
-  --color-accent-green: var(--accent-green);
-  --color-accent-green-soft: var(--accent-green-soft);
-  --color-accent-blue: var(--accent-blue);
-  --color-accent-blue-soft: var(--accent-blue-soft);
-  --color-accent-yellow: var(--accent-yellow);
-  --color-accent-yellow-soft: var(--accent-yellow-soft);
-  --color-accent-red: var(--accent-red);
-  --color-accent-red-soft: var(--accent-red-soft);
 
   --radius-sm: 6px;
   --radius-md: 8px;
@@ -139,6 +76,13 @@
 
 html {
   background-color: transparent;
+  color-scheme: dark;
+  accent-color: var(--accent);
+}
+
+::selection {
+  background-color: oklch(0.62 0.12 155 / 0.28);
+  color: var(--text-primary);
 }
 
 .app-page-bg {
@@ -168,20 +112,20 @@ html {
 
 .eco-pill--green {
   color: var(--accent-text);
-  border-color: var(--accent-green-border);
+  border-color: oklch(0.62 0.12 155 / 0.3);
   background: var(--accent-muted);
 }
 
 .eco-pill--amber {
   color: var(--warning);
-  border-color: var(--accent-yellow-border);
-  background: var(--accent-yellow-soft);
+  border-color: oklch(0.75 0.14 85 / 0.3);
+  background: oklch(0.75 0.14 85 / 0.12);
 }
 
 .eco-pill--blue {
   color: var(--info);
-  border-color: var(--accent-blue-border);
-  background: var(--accent-blue-soft);
+  border-color: oklch(0.65 0.12 240 / 0.3);
+  background: oklch(0.65 0.12 240 / 0.12);
 }
 
 .app-toolbar {

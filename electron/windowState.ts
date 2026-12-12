@@ -22,6 +22,7 @@ interface PersistedWindowState {
   bounds?: WindowBounds;
   alwaysOnTop?: boolean;
   visibleOnAllWorkspaces?: boolean;
+  micSettingsNudgeAt?: string;
 }
 
 /** Generic small-persist helper reused for other launch-once flags
@@ -46,33 +47,43 @@ function getCachedState(): Record<string, unknown> {
   return cachedState;
 }
 
+let writeGeneration = 0;
+
 function writeStateFileSync(state: Record<string, unknown>): void {
   try {
+    writeGeneration++;
     const merged = { ...getCachedState(), ...state };
     cachedState = merged;
     fs.mkdirSync(app.getPath("userData"), { recursive: true });
-    fs.writeFileSync(STATE_FILE(), JSON.stringify(merged, null, 2), "utf8");
+    const tmp = `${STATE_FILE()}.sync.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(merged, null, 2), "utf8");
+    fs.renameSync(tmp, STATE_FILE());
   } catch {
     /* best-effort persistence */
   }
 }
 
-async function writeStateFileAsync(
-  state: Record<string, unknown>,
-): Promise<void> {
-  try {
-    const merged = { ...getCachedState(), ...state };
-    cachedState = merged;
-    const dir = app.getPath("userData");
-    await fs.promises.mkdir(dir, { recursive: true });
-    await fs.promises.writeFile(
-      STATE_FILE(),
-      JSON.stringify(merged, null, 2),
-      "utf8",
-    );
-  } catch {
-    /* best-effort persistence */
-  }
+let writeQueue: Promise<void> = Promise.resolve();
+
+function writeStateFileAsync(state: Record<string, unknown>): Promise<void> {
+  const gen = ++writeGeneration;
+  const merged = { ...getCachedState(), ...state };
+  cachedState = merged;
+  const payload = JSON.stringify(merged, null, 2);
+  writeQueue = writeQueue
+    .then(async () => {
+      if (gen !== writeGeneration) return;
+      const dir = app.getPath("userData");
+      await fs.promises.mkdir(dir, { recursive: true });
+      const tmp = `${STATE_FILE()}.tmp`;
+      await fs.promises.writeFile(tmp, payload, "utf8");
+      if (gen !== writeGeneration) return;
+      await fs.promises.rename(tmp, STATE_FILE());
+    })
+    .catch(() => {
+      /* best-effort persistence */
+    });
+  return writeQueue;
 }
 
 export function loadWindowState(): PersistedWindowState {
@@ -89,17 +100,20 @@ export function writeStateValue(key: string, value: unknown): void {
   void writeStateFileAsync({ [key]: value });
 }
 
-/** Saved bounds are only usable when they intersect a current display. */
+/** Saved bounds are only usable when they have sane dimensions and meaningful
+ *  overlap (>= 100px horizontally and >= 40px vertically) with a current display. */
 function boundsAreVisible(bounds: WindowBounds): boolean {
+  if (bounds.width < 320 || bounds.height < 240) return false;
   try {
     return screen.getAllDisplays().some((display) => {
       const wa = display.workArea;
-      return (
-        bounds.x + bounds.width > wa.x &&
-        bounds.y + bounds.height / 2 > wa.y &&
-        bounds.x < wa.x + wa.width &&
-        bounds.y < wa.y + wa.height
-      );
+      const overlapX =
+        Math.min(bounds.x + bounds.width, wa.x + wa.width) -
+        Math.max(bounds.x, wa.x);
+      const overlapY =
+        Math.min(bounds.y + bounds.height, wa.y + wa.height) -
+        Math.max(bounds.y, wa.y);
+      return overlapX >= 100 && overlapY >= 40;
     });
   } catch {
     return false;
@@ -130,13 +144,25 @@ function scheduleSave(window: BrowserWindow): void {
   }, 500);
 }
 
+function capturePersistablePatch(
+  window: BrowserWindow,
+): Record<string, unknown> {
+  const patch: Record<string, unknown> = {
+    alwaysOnTop: window.isAlwaysOnTop(),
+  };
+  // Never persist compact-mode non-resizable strip bounds (e.g. 980x76), or
+  // next launch (e.g. signed-out AuthWizard) would open trapped as a sliver.
+  const bounds = window.getNormalBounds();
+  if (window.isResizable() && bounds.width >= 320 && bounds.height >= 240) {
+    patch.bounds = bounds;
+  }
+  return patch;
+}
+
 function persistNowAsync(window: BrowserWindow): void {
   if (window.isDestroyed()) return;
   try {
-    void writeStateFileAsync({
-      bounds: window.getNormalBounds(),
-      alwaysOnTop: window.isAlwaysOnTop(),
-    });
+    void writeStateFileAsync(capturePersistablePatch(window));
   } catch {
     /* best-effort persistence */
   }
@@ -145,10 +171,7 @@ function persistNowAsync(window: BrowserWindow): void {
 function persistNowSync(window: BrowserWindow): void {
   if (window.isDestroyed()) return;
   try {
-    writeStateFileSync({
-      bounds: window.getNormalBounds(),
-      alwaysOnTop: window.isAlwaysOnTop(),
-    });
+    writeStateFileSync(capturePersistablePatch(window));
   } catch {
     /* best-effort persistence */
   }
@@ -160,7 +183,10 @@ export function trackWindowState(window: BrowserWindow): void {
   window.on("resize", onChange);
   window.on("move", onChange);
   window.on("close", () => {
-    if (saveTimer) clearTimeout(saveTimer);
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
     persistNowSync(window);
   });
 }

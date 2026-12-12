@@ -12,6 +12,7 @@ import { auth } from "../auth";
 import { getDb } from "../db";
 import { user as userTable } from "../db/schema";
 import { KV, KV_TTL_SECONDS } from "../kv-keys";
+import { isEnvAdminEmail } from "../lib/admin-emails";
 import { jsonResponse } from "../lib/http";
 import type { Env } from "../env";
 
@@ -54,11 +55,13 @@ export async function getAuthenticatedUser(
   const hasBannedFlag =
     sessionUser.isBanned !== undefined || sessionUser.banned !== undefined;
 
+  const isEnvAdmin = isEnvAdminEmail(sessionUser.email, env.ADMIN_EMAILS);
+
   let isApproved =
     Boolean(sessionUser.isApproved) ||
     Boolean(sessionUser.approved) ||
     sessionUser.role === "admin" ||
-    sessionUser.email?.toLowerCase() === "admin@vedgupta.in";
+    isEnvAdmin;
   let isBanned =
     Boolean(sessionUser.isBanned) || Boolean(sessionUser.banned);
 
@@ -79,9 +82,7 @@ export async function getAuthenticatedUser(
       }
       if (!hasApprovedFlag) {
         isApproved =
-          Boolean(flags?.isApproved) ||
-          flags?.role === "admin" ||
-          sessionUser.email?.toLowerCase() === "admin@vedgupta.in";
+          Boolean(flags?.isApproved) || flags?.role === "admin" || isEnvAdmin;
       }
     } catch (e) {
       console.warn("[Worker] flag lookup failed:", e);
@@ -93,28 +94,28 @@ export async function getAuthenticatedUser(
   if (!isApproved) return { error: "pending_approval" };
 
   // KV-backed throttle so lastActiveAt writes happen at most every 5 minutes
-  // per user, consistent across isolates.
+  // per user, consistent across isolates — run entirely off the hot path.
   if (env.CONFIG_KV) {
+    const kv = env.CONFIG_KV;
     const key = KV.userActivity(userId);
-    const seen = await env.CONFIG_KV.get(key).catch(() => null);
-    if (!seen) {
-      ctx.waitUntil(
-        (async () => {
-          try {
-            await env.CONFIG_KV!.put(key, "1", {
-              expirationTtl: KV_TTL_SECONDS.userActivity,
-            });
-            await getDb(env)
-              .update(userTable)
-              .set({ lastActiveAt: new Date() })
-              .where(eq(userTable.id, userId))
-              .execute();
-          } catch (e) {
-            console.warn("[Worker] activity update failed:", e);
-          }
-        })(),
-      );
-    }
+    ctx.waitUntil(
+      (async () => {
+        try {
+          const seen = await kv.get(key).catch(() => null);
+          if (seen) return;
+          await kv.put(key, "1", {
+            expirationTtl: KV_TTL_SECONDS.userActivity,
+          });
+          await getDb(env)
+            .update(userTable)
+            .set({ lastActiveAt: new Date() })
+            .where(eq(userTable.id, userId))
+            .execute();
+        } catch (e) {
+          console.warn("[Worker] activity update failed:", e);
+        }
+      })(),
+    );
   }
 
   return {
@@ -156,7 +157,7 @@ export function isAuthed(
 export async function getAuthenticatedUserAllowPending(
   request: Request,
   env: Env,
-): Promise<AuthedUser | { error: AuthFailureReason; isPending?: boolean }> {
+): Promise<AuthedUser | { error: AuthFailureReason }> {
   let session;
   try {
     session = await auth(env).api.getSession({ headers: request.headers });

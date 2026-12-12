@@ -1,7 +1,7 @@
 /** System-level stats export (CSV + JSON). */
 
-import { and, count, eq, gte, sql } from "drizzle-orm";
-import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
+import { count, eq, gte, sql } from "drizzle-orm";
+import { createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import {
   savedNote,
   session,
@@ -12,14 +12,12 @@ import { countPostHogAuditEvents } from "../../../lib/posthog-audit";
 import type { AdminDeps } from "../types";
 
 export function exportsEndpoints(deps: AdminDeps) {
-  const { isAdmin, opts } = deps;
+  const { requireAdmin, opts } = deps;
   return {
     adminExportStats: createAuthEndpoint(
       "/self-hosted-admin/export-stats",
-      { method: "GET", use: [sessionMiddleware] },
+      { method: "GET", use: [sessionMiddleware, requireAdmin] },
       async (ctx) => {
-        if (!(await isAdmin(ctx.context.session.user.email)))
-          throw new APIError("FORBIDDEN");
         const db = opts.getDb();
         const now = new Date();
         const dayAgo = new Date(now.getTime() - 86_400_000);
@@ -39,7 +37,7 @@ export function exportsEndpoints(deps: AdminDeps) {
               newUsers24h: sql<number>`COALESCE(SUM(CASE WHEN ${gte(user.createdAt, dayAgo)} THEN 1 ELSE 0 END), 0)`,
               newUsersWeek: sql<number>`COALESCE(SUM(CASE WHEN ${gte(user.createdAt, weekAgo)} THEN 1 ELSE 0 END), 0)`,
               newUsersMonth: sql<number>`COALESCE(SUM(CASE WHEN ${gte(user.createdAt, monthAgo)} THEN 1 ELSE 0 END), 0)`,
-              pendingApproval: sql<number>`COALESCE(SUM(CASE WHEN ${and(eq(user.isApproved, false), eq(user.isBanned, false))} THEN 1 ELSE 0 END), 0)`,
+              pendingApproval: sql<number>`COALESCE(SUM(CASE WHEN COALESCE(${user.isApproved}, 0) = 0 AND COALESCE(${user.isBanned}, 0) = 0 THEN 1 ELSE 0 END), 0)`,
               bannedUsers: sql<number>`COALESCE(SUM(CASE WHEN ${eq(user.isBanned, true)} THEN 1 ELSE 0 END), 0)`,
             })
             .from(user),

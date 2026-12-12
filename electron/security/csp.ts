@@ -1,7 +1,7 @@
 import { app, type Session } from "electron";
-const { DEV_CSP, PROD_CSP } = require("../../lib/csp.mjs") as {
+const { DEV_CSP, PROD_ELECTRON_CSP } = require("../../lib/csp.mjs") as {
   DEV_CSP: string;
-  PROD_CSP: string;
+  PROD_ELECTRON_CSP: string;
 };
 
 /** Content-Security-Policy strings + wiring.
@@ -22,7 +22,7 @@ const { DEV_CSP, PROD_CSP } = require("../../lib/csp.mjs") as {
  *     This matches PostHog's own published CSP guidance. */
 
 export function pickCsp(isPackaged: boolean): string {
-  return isPackaged ? PROD_CSP : DEV_CSP;
+  return isPackaged ? PROD_ELECTRON_CSP : DEV_CSP;
 }
 
 /** Install the CSP injector on a session. Strips any upstream
@@ -37,35 +37,42 @@ export function pickCsp(isPackaged: boolean): string {
  *  warning. Stripping first guarantees Electron's CSP is the SOLE policy
  *  on the response. */
 export function installCsp(s: Session, csp: string): void {
-  s.webRequest.onHeadersReceived((details, callback) => {
-    const sourceHeaders = details.responseHeaders ?? {};
-    const filteredHeaders: Record<string, string[] | string> = {};
-    for (const [name, value] of Object.entries(sourceHeaders)) {
-      if (/^content-security-policy(-report-only)?$/i.test(name)) continue;
-      filteredHeaders[name] = value as string[] | string;
-    }
-    filteredHeaders["Content-Security-Policy"] = [csp];
-    callback({ responseHeaders: filteredHeaders });
-  });
+  s.webRequest.onHeadersReceived(
+    {
+      urls: ["file://*/*", "http://localhost:*/*", "http://127.0.0.1:*/*"],
+    },
+    (details, callback) => {
+      const sourceHeaders = details.responseHeaders ?? {};
+      const filteredHeaders: Record<string, string[] | string> = {};
+      for (const [name, value] of Object.entries(sourceHeaders)) {
+        if (/^content-security-policy(-report-only)?$/i.test(name)) continue;
+        filteredHeaders[name] = value as string[] | string;
+      }
+      filteredHeaders["Content-Security-Policy"] = [csp];
+      callback({ responseHeaders: filteredHeaders });
+    },
+  );
 }
 
 /** Inject Origin header for API requests to fix "Missing or null Origin"
  *  errors. This is required because Electron sends "file://" or "null"
  *  as origin for local files. */
 export function installOriginHeaderInjection(s: Session): void {
+  const isDev = !app.isPackaged && Boolean(process.env.DEV_PORT);
   const devPort = process.env.DEV_PORT || "3000";
-  const origin = app.isPackaged
-    ? "https://copilot.vedgupta.in"
-    : `http://localhost:${devPort}`;
+  const origin = isDev
+    ? `http://localhost:${devPort}`
+    : "https://copilot.vedgupta.in";
   s.webRequest.onBeforeSendHeaders(
     {
-      urls: [
-        "https://realtime-worker-api-prod.vedgupta.in/*",
-        "https://*.deepgram.com/*",
-        "https://api.openai.com/*",
-      ],
+      urls: ["https://realtime-worker-api-prod.vedgupta.in/*"],
     },
     (details, callback) => {
+      for (const key of Object.keys(details.requestHeaders)) {
+        if (key.toLowerCase() === "origin") {
+          delete details.requestHeaders[key];
+        }
+      }
       details.requestHeaders["Origin"] = origin;
       callback({ requestHeaders: details.requestHeaders });
     },

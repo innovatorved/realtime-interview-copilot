@@ -3,7 +3,6 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 import worker from "./index";
 import { handleCompletion } from "./routes/completion";
-import { handleDeepgram, handleDeepgramAsk } from "./routes/deepgram";
 import {
   CLIENT_TRACKED_ACTIONS,
   IMPORTANT_EVENT_ACTIONS,
@@ -232,7 +231,7 @@ function createTestEnv(
 }
 
 describe("retired server-paid AI endpoints (410 BYOK_REQUIRED)", () => {
-  it("returns 410 BYOK_REQUIRED from handleCompletion, handleDeepgram, handleDeepgramAsk without calling upstream fetch", async () => {
+  it("returns 410 BYOK_REQUIRED from retired completion & deepgram endpoints without calling upstream fetch", async () => {
     const origFetch = globalThis.fetch;
     let fetchCalls = 0;
     globalThis.fetch = (async () => {
@@ -262,7 +261,7 @@ describe("retired server-paid AI endpoints (410 BYOK_REQUIRED)", () => {
       assert.equal(compRes.status, 410);
       assert.deepEqual(await compRes.json(), expected);
 
-      const dgRes = await handleDeepgram(
+      const dgRes = await worker.fetch(
         new Request("https://realtime-worker-api-prod.vedgupta.in/api/deepgram", {
           method: "POST",
         }),
@@ -272,7 +271,7 @@ describe("retired server-paid AI endpoints (410 BYOK_REQUIRED)", () => {
       assert.equal(dgRes.status, 410);
       assert.deepEqual(await dgRes.json(), expected);
 
-      const dgAskRes = await handleDeepgramAsk(
+      const dgAskRes = await worker.fetch(
         new Request("https://realtime-worker-api-prod.vedgupta.in/api/deepgram/ask", {
           method: "GET",
         }),
@@ -966,6 +965,9 @@ describe("SSO auto_approve_signups end-to-end", () => {
                   email: opts.email,
                   name: opts.name,
                   email_verified: true,
+                  iss: "https://sso.vedgupta.in",
+                  aud: "realtime-interview-copilot-app",
+                  exp: Math.floor(Date.now() / 1000) + 3600,
                 }),
                 expires_in: 3600,
               }),

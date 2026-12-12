@@ -14,11 +14,12 @@ import { useTranscription } from "@/components/TranscriptionContext";
 import { useClientReady } from "@/hooks/useClientReady";
 import { useAutoAnswer, useCopilotSubmit } from "@/hooks/useCopilotSubmit";
 import { useStickToBottom } from "@/hooks/useStickToBottom";
+import { isEditableTarget } from "@/lib/browser-utils";
 import { buildContextBlock } from "@/lib/prompt-context";
 import { FLAGS, type HistoryData } from "@/lib/types";
 
 interface CopilotProps {
-  addInSavedData: (data: HistoryData) => void;
+  addInSavedData: (data: HistoryData) => Promise<boolean> | boolean | void;
   isActive?: boolean;
 }
 
@@ -41,6 +42,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
 
   const {
     transcriptionSegments,
+    sessionState,
     clearTranscription,
     getTranscribedText,
     hasRestoredTranscript,
@@ -136,16 +138,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
   const handleKeyDown = useCallback(
     (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      const target = event.target as HTMLElement | null;
-      const isInteractive =
-        !!target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
-          target.tagName === "BUTTON" ||
-          target.tagName === "A" ||
-          target.isContentEditable);
-      if (isInteractive) return;
+      if (isEditableTarget(event.target, { includeButtons: true })) return;
 
       switch (event.key.toLowerCase()) {
         case "enter":
@@ -173,16 +166,19 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [handleKeyDown, isActive]);
 
-  const handleSave = () => {
-    addInSavedData({
-      createdAt: new Date().toISOString(),
+  const handleSave = async (): Promise<boolean> => {
+    const ok = await addInSavedData({
       data: completion,
       tag: flag === FLAGS.COPILOT ? "Copilot" : "Summarizer",
     });
-    trackAnalyticsEvent("completion_saved", {
-      mode: flag === FLAGS.COPILOT ? "copilot" : "summarizer",
-      completion_length: completion.length,
-    });
+    if (ok !== false) {
+      trackAnalyticsEvent("completion_saved", {
+        mode: flag === FLAGS.COPILOT ? "copilot" : "summarizer",
+        completion_length: completion.length,
+      });
+      return true;
+    }
+    return false;
   };
 
   const handleNewSession = useCallback(() => {
@@ -264,6 +260,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
           <TranscriptionCard
             transcriptionBoxRef={transcriptionBoxRef}
             segments={transcriptionSegments}
+            isRecording={sessionState === "live"}
             onClear={clearTranscription}
             onScroll={handleTranscriptScroll}
             showLatest={showLatest}

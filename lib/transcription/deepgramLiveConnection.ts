@@ -1,28 +1,21 @@
-/** Deepgram SDK v5 live WebSocket helpers for browser + Electron renderers.
+/** Native WebSocket Deepgram live listen client for browser + Electron renderers.
  *
- *  Supports BYOK: when a custom `baseUrl` is supplied, opens a raw WebSocket
- *  (needed for self-hosted / proxy Deepgram endpoints). Otherwise uses the
- *  official SDK client against api.deepgram.com. */
+ *  Works uniformly against api.deepgram.com, EU Deepgram, self-hosted Deepgram,
+ *  and reverse proxies via Deepgram's browser subprotocol auth (`["token", key]`). */
 
-import { DeepgramClient } from "@deepgram/sdk";
 import { deepgramWssUrl } from "@/lib/byok-local";
+import { openSttSocket, type SttSocketHandle } from "./sttSocket";
 
-/** Minimal surface we use from `listen.v1.connect()` or the BYOK WebSocket shim. */
+/** Minimal surface we use from the live WebSocket connection. */
 export interface DeepgramLiveConnection {
   on: (event: string, callback: (...args: unknown[]) => void) => void;
   connect: () => DeepgramLiveConnection;
-  waitForOpen: () => Promise<unknown>;
   sendMedia: (message: Blob) => void;
-  sendCloseStream: (message: { type: string }) => void;
+  sendCloseStream: () => void;
   close: () => void;
 }
 
-export interface DeepgramLiveOptions {
-  model?: string;
-  pipeline?: "system" | "mic";
-}
-
-export interface ByokListenOptions {
+interface ByokListenOptions {
   baseUrl: string;
   token: string;
   model?: string;
@@ -30,28 +23,18 @@ export interface ByokListenOptions {
   pipeline?: "system" | "mic";
 }
 
-function wrapWebSocket(ws: WebSocket): DeepgramLiveConnection {
+function createDeferredWebSocketConnection(
+  url: string,
+  token: string,
+): DeepgramLiveConnection {
   const handlers: Record<string, Array<(...args: unknown[]) => void>> = {};
-  let openPromise: Promise<void> | null = null;
+  let socket: SttSocketHandle | null = null;
 
   const emit = (event: string, ...args: unknown[]) => {
     for (const fn of handlers[event] ?? []) {
       fn(...args);
     }
   };
-
-  ws.addEventListener("open", () => emit("open"));
-  ws.addEventListener("close", (ev) => emit("close", ev));
-  ws.addEventListener("error", (ev) => emit("error", ev));
-  ws.addEventListener("message", (ev) => {
-    try {
-      const data =
-        typeof ev.data === "string" ? JSON.parse(ev.data) : ev.data;
-      emit("message", data);
-    } catch {
-      /* ignore malformed frames */
-    }
-  });
 
   return {
     on(event, callback) {
@@ -60,44 +43,34 @@ function wrapWebSocket(ws: WebSocket): DeepgramLiveConnection {
       return this;
     },
     connect() {
+      if (socket) return this;
+      socket = openSttSocket({
+        provider: "deepgram",
+        url,
+        browserProtocols: ["token", token],
+        onOpen: () => emit("open"),
+        onClose: (ev) => emit("close", ev),
+        onError: (err) => emit("error", err),
+        onMessage: (raw) => {
+          try {
+            emit("message", JSON.parse(raw));
+          } catch {
+            /* ignore malformed frames */
+          }
+        },
+      });
       return this;
     },
-    waitForOpen() {
-      if (ws.readyState === WebSocket.OPEN) return Promise.resolve();
-      if (!openPromise) {
-        openPromise = new Promise((resolve, reject) => {
-          if (ws.readyState === WebSocket.CLOSED) {
-            reject(new Error("WebSocket closed before open"));
-            return;
-          }
-          const onOpen = () => {
-            ws.removeEventListener("error", onErr);
-            resolve();
-          };
-          const onErr = () => {
-            ws.removeEventListener("open", onOpen);
-            reject(new Error("WebSocket failed to open"));
-          };
-          ws.addEventListener("open", onOpen, { once: true });
-          ws.addEventListener("error", onErr, { once: true });
-        });
-      }
-      return openPromise;
-    },
     sendMedia(message: Blob) {
-      if (ws.readyState === WebSocket.OPEN) ws.send(message);
+      if (socket?.isOpen()) socket.sendBlob(message);
     },
     sendCloseStream() {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: "CloseStream" }));
+      if (socket?.isOpen()) {
+        socket.sendText(JSON.stringify({ type: "CloseStream" }));
       }
     },
     close() {
-      try {
-        ws.close();
-      } catch {
-        /* already closed */
-      }
+      socket?.close();
     },
   };
 }
@@ -123,58 +96,13 @@ function buildByokQueryString(options: ByokListenOptions): string {
   }).toString();
 }
 
-/** Open a live listen connection using BYOK credentials (supports custom base URL). */
-export function connectDeepgramLiveByok(
-  options: ByokListenOptions,
-): DeepgramLiveConnection {
-  const qs = buildByokQueryString(options);
-  const url = deepgramWssUrl(options.baseUrl, qs);
-  const ws = new WebSocket(url, ["token", options.token]);
-  return wrapWebSocket(ws);
-}
-
-export async function connectDeepgramLive(
-  apiKey: string,
-  options: DeepgramLiveOptions = {},
-): Promise<DeepgramLiveConnection> {
-  const deepgram = new DeepgramClient({ apiKey });
-  const pipeline = options.pipeline ?? "system";
-  const conn = await deepgram.listen.v1.connect({
-    Authorization: apiKey,
-    model: options.model ?? "nova-3",
-    interim_results: "true",
-    smart_format: "true",
-    ...(pipeline === "system"
-      ? {
-          diarize: "true",
-          language: "multi",
-          endpointing: "450",
-          vad_events: "true",
-          utterance_end_ms: "1000",
-        }
-      : {}),
-  });
-  return conn as DeepgramLiveConnection;
-}
-
-/** Prefer SDK for standard US Deepgram host; raw WebSocket for EU & custom proxies. */
+/** Open a live listen connection using BYOK credentials (US, EU, or custom host). */
 export async function connectDeepgramLiveFromByok(
   cfg: ByokListenOptions,
 ): Promise<DeepgramLiveConnection> {
-  const host = (() => {
-    try {
-      return new URL(cfg.baseUrl).host.toLowerCase();
-    } catch {
-      return "";
-    }
-  })();
-  if (host === "api.deepgram.com") {
-    return connectDeepgramLive(cfg.token, {
-      model: cfg.model ?? "nova-3",
-      pipeline: cfg.pipeline,
-    });
-  }
-  return Promise.resolve(connectDeepgramLiveByok(cfg));
+  const qs = buildByokQueryString(cfg);
+  const url = deepgramWssUrl(cfg.baseUrl, qs);
+  return createDeferredWebSocketConnection(url, cfg.token);
 }
 
 export function startDeepgramLiveConnection(
@@ -185,7 +113,7 @@ export function startDeepgramLiveConnection(
 
 export function closeDeepgramLive(conn: DeepgramLiveConnection): void {
   try {
-    conn.sendCloseStream({ type: "CloseStream" });
+    conn.sendCloseStream();
   } catch {
     /* already closed */
   }
