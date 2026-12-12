@@ -1121,3 +1121,164 @@ describe("SSO auto_approve_signups end-to-end", () => {
     }
   });
 });
+
+describe("POST /api/auth/self-hosted-admin/announcements/reset", () => {
+  it("rotates announcement ID, clears dismissals, and re-surfaces announcement to users who already dismissed it", async () => {
+    const { sqlite, d1 } = createSqliteD1();
+    sqlite.exec(`
+      CREATE TABLE app_announcement (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL DEFAULT 'banner',
+        severity TEXT NOT NULL DEFAULT 'info',
+        title TEXT,
+        body TEXT NOT NULL,
+        ctaLabel TEXT,
+        ctaUrl TEXT,
+        audience TEXT NOT NULL DEFAULT 'all',
+        targetUserIds TEXT,
+        status TEXT NOT NULL DEFAULT 'active',
+        dismissable INTEGER NOT NULL DEFAULT 1,
+        belowAppVersion TEXT,
+        targetPlatform TEXT,
+        startsAt INTEGER,
+        expiresAt INTEGER,
+        createdBy TEXT,
+        createdAt INTEGER NOT NULL,
+        updatedAt INTEGER NOT NULL
+      );
+      CREATE TABLE app_announcement_dismissal (
+        announcementId TEXT NOT NULL REFERENCES app_announcement(id) ON DELETE CASCADE,
+        userId TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+        dismissedAt INTEGER NOT NULL,
+        PRIMARY KEY (announcementId, userId)
+      );
+    `);
+
+    const adminToken = "tok_admin_reset_1";
+    seedUserAndSession(sqlite, {
+      userId: "admin_reset_1",
+      email: "admin@vedgupta.in",
+      name: "Admin",
+      role: "admin",
+      isApproved: true,
+      token: adminToken,
+      sessionId: "sess_admin_reset_1",
+    });
+    const userToken = "tok_user_reset_1";
+    seedUserAndSession(sqlite, {
+      userId: "user_reset_1",
+      email: "candidate@example.com",
+      name: "Candidate",
+      role: "user",
+      isApproved: true,
+      token: userToken,
+      sessionId: "sess_user_reset_1",
+    });
+
+    const env = createTestEnv(d1);
+    const adminHeaders = {
+      Origin: "https://admin.copilot.vedgupta.in",
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${adminToken}`,
+    };
+    const userHeaders = {
+      Origin: "https://copilot.vedgupta.in",
+      "X-Requested-With": "RIC-Desktop",
+      Authorization: `Bearer ${userToken}`,
+    };
+
+    // 1. Create announcement
+    const { ctx: c1, flush: f1 } = createExecCtx();
+    const createRes = await worker.fetch(
+      new Request(
+        "https://realtime-worker-api-prod.vedgupta.in/api/auth/self-hosted-admin/announcements/create",
+        {
+          method: "POST",
+          headers: adminHeaders,
+          body: JSON.stringify({
+            kind: "banner",
+            severity: "info",
+            title: "Star us",
+            body: "Go star the repo.",
+            audience: "all",
+            dismissable: true,
+          }),
+        },
+      ),
+      env,
+      c1,
+    );
+    await f1();
+    assert.equal(createRes.status, 200);
+    const { id: originalId } = (await createRes.json()) as { id: string };
+
+    // 2. User dismisses it -> no longer appears in /api/announcements/active
+    const { ctx: c2, flush: f2 } = createExecCtx();
+    const dismissRes = await worker.fetch(
+      new Request(
+        `https://realtime-worker-api-prod.vedgupta.in/api/announcements/${originalId}/dismiss`,
+        { method: "POST", headers: userHeaders },
+      ),
+      env,
+      c2,
+    );
+    await f2();
+    assert.equal(dismissRes.status, 200);
+
+    const { ctx: c3 } = createExecCtx();
+    const activeBeforeReset = (await (
+      await worker.fetch(
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/announcements/active",
+          { headers: userHeaders },
+        ),
+        env,
+        c3,
+      )
+    ).json()) as { announcements: Array<{ id: string }> };
+    assert.equal(activeBeforeReset.announcements.length, 0);
+
+    // 3. Admin resets the announcement -> ID rotates and dismissals clear
+    const { ctx: c4, flush: f4 } = createExecCtx();
+    const resetRes = await worker.fetch(
+      new Request(
+        "https://realtime-worker-api-prod.vedgupta.in/api/auth/self-hosted-admin/announcements/reset",
+        {
+          method: "POST",
+          headers: adminHeaders,
+          body: JSON.stringify({ id: originalId }),
+        },
+      ),
+      env,
+      c4,
+    );
+    await f4();
+    assert.equal(resetRes.status, 200);
+    const resetBody = (await resetRes.json()) as {
+      ok: boolean;
+      id: string;
+      previousId: string;
+      clearedDismissals: number;
+    };
+    assert.equal(resetBody.ok, true);
+    assert.equal(resetBody.previousId, originalId);
+    assert.notEqual(resetBody.id, originalId);
+    assert.equal(resetBody.clearedDismissals, 1);
+
+    // 4. User immediately sees the announcement again with the new ID
+    const { ctx: c5 } = createExecCtx();
+    const activeAfterReset = (await (
+      await worker.fetch(
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/announcements/active",
+          { headers: userHeaders },
+        ),
+        env,
+        c5,
+      )
+    ).json()) as { announcements: Array<{ id: string; title: string }> };
+    assert.equal(activeAfterReset.announcements.length, 1);
+    assert.equal(activeAfterReset.announcements[0].id, resetBody.id);
+    assert.equal(activeAfterReset.announcements[0].title, "Star us");
+  });
+});

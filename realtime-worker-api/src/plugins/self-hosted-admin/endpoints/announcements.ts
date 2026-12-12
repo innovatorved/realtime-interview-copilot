@@ -306,6 +306,66 @@ export function announcementEndpoints(deps: AdminDeps) {
       },
     ),
 
+    adminAnnouncementsReset: createAuthEndpoint(
+      "/self-hosted-admin/announcements/reset",
+      { method: "POST", use: [sessionMiddleware, requireAdmin], body: announcementIdSchema },
+      async (ctx) => {
+        const adminEmail = ctx.context.session.user.email;
+        const db = opts.getDb();
+        const { id } = ctx.body;
+
+        const [existing] = await db
+          .select()
+          .from(appAnnouncement)
+          .where(eq(appAnnouncement.id, id))
+          .limit(1);
+        if (!existing) {
+          throw new APIError("NOT_FOUND", { message: "Announcement not found" });
+        }
+
+        const [{ dismissed }] = await db
+          .select({ dismissed: count() })
+          .from(appAnnouncementDismissal)
+          .where(eq(appAnnouncementDismissal.announcementId, id));
+
+        // Rotate the announcement ID atomically so:
+        // 1) All server-side dismissal rows cascade-delete via FK ON DELETE CASCADE.
+        // 2) All desktop/web clients (including older installed versions) that cache
+        //    dismissed banner IDs in localStorage immediately show it again.
+        const newId = crypto.randomUUID();
+        const now = new Date();
+        await db.batch([
+          db.insert(appAnnouncement).values({
+            ...existing,
+            id: newId,
+            updatedAt: now,
+          }),
+          db
+            .delete(appAnnouncementDismissal)
+            .where(eq(appAnnouncementDismissal.announcementId, id)),
+          db.delete(appAnnouncement).where(eq(appAnnouncement.id, id)),
+        ]);
+
+        await recordAudit({
+          eventType: "admin_action",
+          userEmail: adminEmail,
+          metadata: {
+            action: "announcement_reset",
+            id: newId,
+            previousId: id,
+            clearedDismissals: dismissed,
+          },
+        });
+
+        return ctx.json({
+          ok: true,
+          id: newId,
+          previousId: id,
+          clearedDismissals: dismissed,
+        });
+      },
+    ),
+
     adminAnnouncementsStats: createAuthEndpoint(
       "/self-hosted-admin/announcements/stats",
       { method: "GET", use: [sessionMiddleware, requireAdmin] },
