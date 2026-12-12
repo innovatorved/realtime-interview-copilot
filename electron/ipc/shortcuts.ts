@@ -9,7 +9,6 @@ import { loadWindowState, writeStateValue } from "../windowState";
 import { triggerCaptureAndAsk } from "./screen";
 import {
   revealWindowInactive,
-  toggleClickThroughMode,
   toggleStealthMode,
   toggleWindowVisibility,
 } from "./window";
@@ -66,7 +65,7 @@ const SHORTCUT_SPECS: ShortcutSpec[] = [
     accelerator: "CommandOrControl+Shift+1",
     label: "Screenshot & Ask AI",
     description:
-      "Capture your screen and attach it to Ask AI (keeps browser focus in stealth/click-through mode).",
+      "Capture your screen and attach it to Ask AI (keeps browser focus in no-focus mode).",
     run: (getWindow) => triggerCaptureAndAsk(getWindow),
   },
   {
@@ -101,24 +100,11 @@ const SHORTCUT_SPECS: ShortcutSpec[] = [
     },
   },
   {
-    action: "toggle-click-through",
-    accelerator: "CommandOrControl+Shift+K",
-    label: "Click-Through (Ghost Mode)",
-    description:
-      "Pass all mouse clicks straight through the copilot to the webpage underneath.",
-    run: (getWindow) => {
-      const w = getWindow();
-      if (w && !w.isDestroyed()) {
-        toggleClickThroughMode(w);
-      }
-    },
-  },
-  {
     action: "toggle-stealth",
     accelerator: "CommandOrControl+Shift+E",
-    label: "Stealth Mode (No Focus)",
+    label: "No-Focus Mode (Stealth)",
     description:
-      "Prevent clicking or scrolling the copilot from taking keyboard focus away from your browser.",
+      "Click and scroll the copilot without taking keyboard focus away from your browser.",
     run: (getWindow) => {
       const w = getWindow();
       if (w && !w.isDestroyed()) {

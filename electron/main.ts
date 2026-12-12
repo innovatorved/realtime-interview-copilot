@@ -2,10 +2,13 @@ import {
   app,
   BrowserWindow,
   globalShortcut,
+  Menu,
+  nativeImage,
   screen,
   session,
   shell,
   systemPreferences,
+  Tray,
 } from "electron";
 import * as fs from "fs";
 import * as path from "path";
@@ -24,8 +27,11 @@ import {
 import {
   applyOverlayPinBehavior,
   attachWindowFocusNotifier,
+  isStealthActive,
   registerWindowIpc,
   revealWindowInactive,
+  toggleStealthMode,
+  toggleWindowVisibility,
 } from "./ipc/window";
 import {
   installCsp,
@@ -48,9 +54,91 @@ import {
 } from "./windowState";
 
 let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
 
 function getMainWindow(): BrowserWindow | null {
   return mainWindow;
+}
+
+function resolveTrayIconPath(): string {
+  const candidates = [
+    path.join(__dirname, "../public/icons/favicon-32x32.png"),
+    path.join(__dirname, "../out/icons/favicon-32x32.png"),
+    path.join(__dirname, "../public/icons/android-chrome-512x512.png"),
+    path.join(__dirname, "../out/icons/android-chrome-512x512.png"),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return candidates[0];
+}
+
+/** macOS menu bar icon for the LSUIElement/accessory overlay app so users can
+ *  always show/hide, pin, toggle no-focus mode, or quit even without a Dock icon. */
+function initMacTray(): void {
+  if (process.platform !== "darwin" || tray) return;
+  try {
+    const iconPath = resolveTrayIconPath();
+    const img = nativeImage
+      .createFromPath(iconPath)
+      .resize({ width: 18, height: 18 });
+    tray = new Tray(img);
+    tray.setToolTip(loadDisplayName());
+
+    const openMenu = () => {
+      const w = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+      const visible = w ? w.isVisible() : false;
+      const pinned = w ? w.isAlwaysOnTop() : loadWindowState().alwaysOnTop !== false;
+      const stealth = isStealthActive();
+
+      const menu = Menu.buildFromTemplate([
+        {
+          label: visible ? "Hide Overlay (⌘⇧H)" : "Show Overlay (⌘⇧H)",
+          click: () => {
+            if (w) {
+              toggleWindowVisibility(w);
+            } else {
+              void createWindow();
+            }
+          },
+        },
+        { type: "separator" },
+        {
+          label: "Pin on Top & Follow Fullscreen",
+          type: "checkbox",
+          checked: pinned,
+          click: () => {
+            if (!w) return;
+            const next = !w.isAlwaysOnTop();
+            writeStateValue("alwaysOnTop", next);
+            applyOverlayPinBehavior(w, next);
+          },
+        },
+        {
+          label: "No-Focus Mode (⌘⇧E)",
+          type: "checkbox",
+          checked: stealth,
+          click: () => {
+            if (w) toggleStealthMode(w);
+          },
+        },
+        { type: "separator" },
+        {
+          label: `Quit ${loadDisplayName()}`,
+          accelerator: "Command+Q",
+          click: () => app.quit(),
+        },
+      ]);
+      tray?.popUpContextMenu(menu);
+    };
+
+    tray.on("click", openMenu);
+    tray.on("right-click", openMenu);
+  } catch (err) {
+    console.warn("[electron main] Failed to initialize macOS menu bar tray:", err);
+  }
 }
 
 // Disable Windows MediaFoundation video capture when problematic on older drivers
@@ -187,9 +275,7 @@ async function createWindow() {
       showFallbackTimer = null;
       if (!win.isDestroyed() && !win.isVisible()) {
         win.show();
-        if (savedAlwaysOnTop !== false) {
-          win.setAlwaysOnTop(true, "screen-saver", 1);
-        }
+        applyOverlayPinBehavior(win, savedAlwaysOnTop !== false);
       }
     },
     3000,
@@ -207,9 +293,7 @@ async function createWindow() {
     // Whole-window opacity is not used for "see-through" (that is CSS backdrop only).
     win.setOpacity(1);
     win.show();
-    if (savedAlwaysOnTop !== false) {
-      win.setAlwaysOnTop(true, "screen-saver", 1);
-    }
+    applyOverlayPinBehavior(win, savedAlwaysOnTop !== false);
   });
 
   win.webContents.on("did-finish-load", () => {
@@ -280,15 +364,23 @@ if (installSingleInstanceAndDeepLinks(getMainWindow)) {
     app.setName(loadDisplayName());
     await initByokConfig();
     logDesktopLifecycle("desktop_app_ready", { is_packaged: app.isPackaged });
-    if (process.platform === "darwin" && app.dock) {
-      const dockIcon = resolveIconPath();
-      if (fs.existsSync(dockIcon)) {
+    if (process.platform === "darwin") {
+      // Run as a macOS accessory/LSUIElement overlay so pinned windows stay
+      // natively above fullscreen apps (Chrome, Zoom, Safari, VS Code) and
+      // clicking the overlay never swipes Spaces back to Desktop 1.
+      try {
+        app.setActivationPolicy("accessory");
+      } catch {
+        /* ignore if unsupported */
+      }
+      if (app.dock) {
         try {
-          app.dock.setIcon(dockIcon);
+          app.dock.hide();
         } catch {
-          /* ignore dock icon errors */
+          /* ignore dock hide errors */
         }
       }
+      initMacTray();
     }
 
     const isDev = !app.isPackaged && Boolean(process.env.DEV_PORT);
@@ -374,6 +466,10 @@ if (installSingleInstanceAndDeepLinks(getMainWindow)) {
   });
 
   app.on("will-quit", () => {
+    if (tray && !tray.isDestroyed()) {
+      tray.destroy();
+      tray = null;
+    }
     if (!app.isReady()) return;
     try {
       globalShortcut.unregisterAll();

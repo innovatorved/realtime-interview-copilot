@@ -8,11 +8,7 @@ import {
 } from "electron";
 
 import type { ScreenAccessStatus, ScreenCaptureResult } from "../types";
-import {
-  isClickThroughActive,
-  isStealthActive,
-  revealWindowInactive,
-} from "./window";
+import { isStealthActive, revealWindowInactive } from "./window";
 
 type WindowAccessor = () => BrowserWindow | null;
 
@@ -131,7 +127,7 @@ export function registerScreenIpc(getWindow: WindowAccessor): void {
 }
 
 /** Capture the display BEFORE revealing the window, then trigger Ask AI with
- *  the screenshot pre-attached. Respects Stealth & Click-Through modes so the
+ *  the screenshot pre-attached. Respects No-Focus (Stealth) mode so the
  *  browser/webpage keeps focus when non-focusing overlay mode is active. */
 export function triggerCaptureAndAsk(getWindow: WindowAccessor): void {
   if (captureInFlight) return;
@@ -155,7 +151,7 @@ export function triggerCaptureAndAsk(getWindow: WindowAccessor): void {
       }, SHORTCUT_CAPTURE_TTL_MS + 100);
 
       revealWindowInactive(w);
-      if (!isStealthActive() && !isClickThroughActive()) {
+      if (!isStealthActive()) {
         w.focus();
       }
       w.webContents.send("screen:capture-and-ask");

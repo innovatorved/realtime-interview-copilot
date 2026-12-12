@@ -43,10 +43,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke("window-is-stealth"),
   windowSetFocusable: (focusable: boolean) =>
     ipcRenderer.invoke("window-set-focusable", focusable),
-  windowIsClickThrough: (): Promise<boolean> =>
-    ipcRenderer.invoke("window-is-click-through"),
-  windowSetClickThrough: (enabled: boolean): Promise<boolean> =>
-    ipcRenderer.invoke("window-set-click-through", enabled),
   windowGetPosition: (): Promise<[number, number]> =>
     ipcRenderer.invoke("window-get-position"),
   windowSetPosition: (x: number, y: number): Promise<void> =>
@@ -58,15 +54,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ) => callback(stealth);
     ipcRenderer.on("window:stealth-changed", handler);
     return () => ipcRenderer.removeListener("window:stealth-changed", handler);
-  },
-  onWindowClickThroughChanged: (callback: (clickThrough: boolean) => void) => {
-    const handler = (
-      _event: Electron.IpcRendererEvent,
-      clickThrough: boolean,
-    ) => callback(clickThrough);
-    ipcRenderer.on("window:click-through-changed", handler);
-    return () =>
-      ipcRenderer.removeListener("window:click-through-changed", handler);
   },
   onWindowFocus: (callback: () => void) => {
     const handler = () => callback();

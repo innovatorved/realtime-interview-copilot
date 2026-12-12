@@ -164,7 +164,6 @@ export type GlobalShortcutAction =
   | "toggle-ask-mic"
   | "toggle-transcription"
   | "toggle-visibility"
-  | "toggle-click-through"
   | "toggle-stealth"
   | "scroll-up"
   | "scroll-down";

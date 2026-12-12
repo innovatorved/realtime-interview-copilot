@@ -148,8 +148,8 @@ export function ShortcutsSettingsSection({
               </p>
               <p className="mt-0.5 text-[11px] leading-relaxed text-text-tertiary">
                 When active, your browser never receives these key combos or
-                loses focus. Pair with Stealth Mode or Click-Through (Ghost
-                Mode) for zero-click control.
+                loses focus. Pair with No-Focus Mode (⌘⇧E / Ctrl+Shift+E) so
+                clicking or scrolling the overlay never leaves your browser.
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-2">

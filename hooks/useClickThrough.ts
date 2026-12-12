@@ -69,7 +69,6 @@ export function useClickThrough(
     const isWin32 = api.platform === "win32";
 
     let lastIgnore: boolean | null = null;
-    let globalClickThroughLocked = false;
     let activePointers = 0;
     let hasPointer = false;
     let lastX = 0;
@@ -79,7 +78,6 @@ export function useClickThrough(
     let pendingMoveY = 0;
 
     const setIgnore = (ignore: boolean) => {
-      if (globalClickThroughLocked) return;
       if (lastIgnore === ignore) return;
       lastIgnore = ignore;
       api
@@ -91,27 +89,18 @@ export function useClickThrough(
       hasPointer = true;
       lastX = clientX;
       lastY = clientY;
-      if (globalClickThroughLocked) return;
       const interactive = isInteractiveAt(clientX, clientY);
       setIgnore(!interactive);
     };
 
     const resyncLastPoint = () => {
-      if (!hasPointer || globalClickThroughLocked) return;
+      if (!hasPointer) return;
       syncFromPoint(lastX, lastY);
     };
 
     // Windows: start clickable so first click/hold/drag works. macOS/Linux:
     // start click-through; forward mousemove flips ignore off over chrome.
-    void api.windowIsClickThrough?.().then((locked) => {
-      globalClickThroughLocked = Boolean(locked);
-      if (!globalClickThroughLocked) {
-        setIgnore(!isWin32);
-      }
-    });
-    if (!api.windowIsClickThrough) {
-      setIgnore(!isWin32);
-    }
+    setIgnore(!isWin32);
 
     const onMove = (e: MouseEvent) => {
       if (activePointers > 0 && e.buttons === 0) {
@@ -179,20 +168,6 @@ export function useClickThrough(
       resyncLastPoint();
     });
 
-    const unsubscribeClickThrough = api.onWindowClickThroughChanged?.(
-      (locked) => {
-        globalClickThroughLocked = locked;
-        if (!locked) {
-          lastIgnore = null;
-          if (hasPointer) {
-            syncFromPoint(lastX, lastY);
-          } else {
-            setIgnore(!isWin32);
-          }
-        }
-      },
-    );
-
     return () => {
       if (moveRafId !== null) cancelAnimationFrame(moveRafId);
       window.removeEventListener("mousemove", onMove);
@@ -203,10 +178,7 @@ export function useClickThrough(
       window.removeEventListener("focus", onWindowFocus);
       window.removeEventListener("pointerenter", onPointerEnter);
       unsubscribeOsFocus?.();
-      unsubscribeClickThrough?.();
-      if (!globalClickThroughLocked) {
-        api.windowSetIgnoreMouseEvents?.(false)?.catch(() => {});
-      }
+      api.windowSetIgnoreMouseEvents?.(false)?.catch(() => {});
     };
   }, [compactMode, isElectron]);
 }

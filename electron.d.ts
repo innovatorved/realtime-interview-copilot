@@ -66,14 +66,9 @@ export interface ElectronAPI {
   windowFocus?: () => Promise<void>;
   windowIsStealth?: () => Promise<boolean>;
   windowSetFocusable?: (focusable: boolean) => Promise<boolean>;
-  windowIsClickThrough?: () => Promise<boolean>;
-  windowSetClickThrough?: (enabled: boolean) => Promise<boolean>;
   windowGetPosition?: () => Promise<[number, number]>;
   windowSetPosition?: (x: number, y: number) => Promise<void>;
   onWindowStealthChanged?: (callback: (stealth: boolean) => void) => () => void;
-  onWindowClickThroughChanged?: (
-    callback: (clickThrough: boolean) => void,
-  ) => () => void;
   onWindowFocus?: (callback: () => void) => () => void;
   appRelaunch: () => Promise<void>;
   openExternal?: (url: string) => Promise<boolean>;

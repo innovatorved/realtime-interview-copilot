@@ -1,6 +1,6 @@
 {
   "name": "realtime-interview-copilot",
-  "version": "0.27.2",
+  "version": "0.28.0",
   "description": "Real-time AI copilot for interviews (beta desktop app)",
   "author": "Ved Gupta <contact@vedgupta.in>",
   "private": true,
@@ -109,7 +109,7 @@
         "NSMicrophoneUsageDescription": "Meeting Copilot uses the microphone to transcribe your voice for the Ask AI feature.",
         "NSCameraUsageDescription": "Meeting Copilot does not record from the camera; this permission is requested only by macOS for media capture APIs and will not be used.",
         "NSAppleEventsUsageDescription": "Meeting Copilot does not script other apps; this permission is requested only by macOS for system integration.",
-        "LSUIElement": false,
+        "LSUIElement": true,
         "NSHighResolutionCapable": true
       },
       "target": [

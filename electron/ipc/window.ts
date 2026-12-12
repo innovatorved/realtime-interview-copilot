@@ -4,19 +4,13 @@ import { loadWindowState, writeStateValue } from "../windowState";
 
 const WINDOW_FOCUS_CHANNEL = "window:focus";
 const WINDOW_STEALTH_CHANNEL = "window:stealth-changed";
-const WINDOW_CLICK_THROUGH_CHANNEL = "window:click-through-changed";
 
 type WindowAccessor = () => BrowserWindow | null;
 
 let stealthActive = false;
-let clickThroughActive = false;
 
 export function isStealthActive(): boolean {
   return stealthActive;
-}
-
-export function isClickThroughActive(): boolean {
-  return clickThroughActive;
 }
 
 /** Reveal the overlay if hidden without stealing keyboard focus from the
@@ -62,7 +56,6 @@ export function applyOverlayPinBehavior(
 
   if (process.platform === "darwin") {
     const shouldFollow = alwaysOnTop && followSpaces;
-    const wasVisible = w.isVisible();
     try {
       w.setFullScreenable(false);
     } catch {
@@ -76,17 +69,15 @@ export function applyOverlayPinBehavior(
       w.setAlwaysOnTop(false);
     }
     try {
+      // App runs natively as an accessory/LSUIElement overlay on macOS, so
+      // skipTransformProcessType keeps macOS from toggling process policy or
+      // hiding the window during workspace updates.
       w.setVisibleOnAllWorkspaces(shouldFollow, {
         visibleOnFullScreen: shouldFollow,
+        skipTransformProcessType: true,
       });
     } catch {
       /* not supported on this macOS version */
-    }
-    // Calling setVisibleOnAllWorkspaces on macOS may briefly toggle process
-    // type and hide the window; re-reveal without stealing focus if it was
-    // visible before the call.
-    if (wasVisible && !w.isDestroyed() && !w.isVisible()) {
-      w.showInactive();
     }
   } else if (alwaysOnTop) {
     w.setAlwaysOnTop(true, "screen-saver", 1);
@@ -102,7 +93,7 @@ function applyStealthMode(w: BrowserWindow, stealth: boolean): boolean {
     if (w.isAlwaysOnTop()) {
       applyOverlayPinBehavior(w, true);
     }
-    if (!stealth && !clickThroughActive && w.isVisible()) {
+    if (!stealth && w.isVisible()) {
       w.focus();
     }
   } catch {
@@ -118,30 +109,6 @@ export function toggleStealthMode(w: BrowserWindow): boolean {
   if (w.isDestroyed()) return false;
   applyStealthMode(w, !stealthActive);
   return stealthActive;
-}
-
-function applyClickThroughMode(w: BrowserWindow, enabled: boolean): boolean {
-  clickThroughActive = enabled;
-  try {
-    if (enabled) {
-      // Pass 100% of mouse events straight to the app/webpage behind — no
-      // forwarding, so hovering over toolbar buttons never re-captures clicks.
-      w.setIgnoreMouseEvents(true);
-    } else {
-      w.setIgnoreMouseEvents(false);
-    }
-  } catch {
-    clickThroughActive = false;
-  }
-  if (!w.isDestroyed()) {
-    w.webContents.send(WINDOW_CLICK_THROUGH_CHANNEL, clickThroughActive);
-  }
-  return clickThroughActive;
-}
-
-export function toggleClickThroughMode(w: BrowserWindow): boolean {
-  if (w.isDestroyed()) return false;
-  return applyClickThroughMode(w, !clickThroughActive);
 }
 
 /** Window control IPC. Channel names and payload shapes are intentionally
@@ -167,14 +134,6 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
   ipcMain.handle("window-close", () => {
     const w = getWindow();
     if (!w || w.isDestroyed()) return;
-    if (clickThroughActive) {
-      clickThroughActive = false;
-      try {
-        w.setIgnoreMouseEvents(false);
-      } catch {
-        /* ignore */
-      }
-    }
     if (stealthActive) {
       stealthActive = false;
       try {
@@ -240,7 +199,7 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
     "window-set-ignore-mouse-events",
     (_, ignore: boolean, options?: { forward?: boolean }) => {
       const w = getWindow();
-      if (!w || w.isDestroyed() || clickThroughActive) return;
+      if (!w || w.isDestroyed()) return;
       const safeOptions =
         options && typeof options === "object" && "forward" in options
           ? { forward: Boolean(options.forward) }
@@ -283,7 +242,7 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
 
   ipcMain.handle("window-focus", () => {
     const w = getWindow();
-    if (!w || w.isDestroyed() || stealthActive || clickThroughActive) return;
+    if (!w || w.isDestroyed() || stealthActive) return;
     revealWindowInactive(w);
     w.focus();
   });
@@ -294,14 +253,6 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
     const w = getWindow();
     if (!w || w.isDestroyed()) return true;
     return applyStealthMode(w, !focusable);
-  });
-
-  ipcMain.handle("window-is-click-through", () => clickThroughActive);
-
-  ipcMain.handle("window-set-click-through", (_, enabled: boolean) => {
-    const w = getWindow();
-    if (!w || w.isDestroyed()) return false;
-    return applyClickThroughMode(w, Boolean(enabled));
   });
 
   ipcMain.handle("window-get-position", () => {
@@ -321,7 +272,6 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
 /** Notify renderer when the OS window gains focus (alt-tab back, etc.). */
 export function attachWindowFocusNotifier(window: BrowserWindow): void {
   stealthActive = false;
-  clickThroughActive = false;
   const notify = () => {
     if (!window.isDestroyed()) {
       window.webContents.send(WINDOW_FOCUS_CHANNEL);
@@ -330,6 +280,5 @@ export function attachWindowFocusNotifier(window: BrowserWindow): void {
   window.on("focus", notify);
   window.on("closed", () => {
     stealthActive = false;
-    clickThroughActive = false;
   });
 }
