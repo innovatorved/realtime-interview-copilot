@@ -101,7 +101,7 @@ export default function SettingsPanel({ onBack }: SettingsPanelProps = {}) {
       statusDot: sttConfigured ? "ready" : "missing",
     },
     { id: "prompts", label: "System Prompts", icon: Sparkles },
-    { id: "shortcuts", label: "Global Shortcuts", icon: Keyboard },
+    { id: "shortcuts", label: "Shortcuts", icon: Keyboard },
     { id: "privacy", label: "Privacy & Data", icon: ShieldCheck },
     {
       id: "updates",

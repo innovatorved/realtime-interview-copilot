@@ -69,6 +69,7 @@ export function useClickThrough(
     const isWin32 = api.platform === "win32";
 
     let lastIgnore: boolean | null = null;
+    let stealthLocked = false;
     let activePointers = 0;
     let hasPointer = false;
     let lastX = 0;
@@ -78,6 +79,7 @@ export function useClickThrough(
     let pendingMoveY = 0;
 
     const setIgnore = (ignore: boolean) => {
+      if (stealthLocked) return;
       if (lastIgnore === ignore) return;
       lastIgnore = ignore;
       api
@@ -89,18 +91,27 @@ export function useClickThrough(
       hasPointer = true;
       lastX = clientX;
       lastY = clientY;
+      if (stealthLocked) return;
       const interactive = isInteractiveAt(clientX, clientY);
       setIgnore(!interactive);
     };
 
     const resyncLastPoint = () => {
-      if (!hasPointer) return;
+      if (!hasPointer || stealthLocked) return;
       syncFromPoint(lastX, lastY);
     };
 
     // Windows: start clickable so first click/hold/drag works. macOS/Linux:
     // start click-through; forward mousemove flips ignore off over chrome.
-    setIgnore(!isWin32);
+    void api.windowIsStealth?.().then((locked) => {
+      stealthLocked = Boolean(locked);
+      if (!stealthLocked) {
+        setIgnore(!isWin32);
+      }
+    });
+    if (!api.windowIsStealth) {
+      setIgnore(!isWin32);
+    }
 
     const onMove = (e: MouseEvent) => {
       if (activePointers > 0 && e.buttons === 0) {
@@ -168,6 +179,18 @@ export function useClickThrough(
       resyncLastPoint();
     });
 
+    const unsubscribeStealth = api.onWindowStealthChanged?.((locked) => {
+      stealthLocked = locked;
+      if (!locked) {
+        lastIgnore = null;
+        if (hasPointer) {
+          syncFromPoint(lastX, lastY);
+        } else {
+          setIgnore(!isWin32);
+        }
+      }
+    });
+
     return () => {
       if (moveRafId !== null) cancelAnimationFrame(moveRafId);
       window.removeEventListener("mousemove", onMove);
@@ -178,7 +201,10 @@ export function useClickThrough(
       window.removeEventListener("focus", onWindowFocus);
       window.removeEventListener("pointerenter", onPointerEnter);
       unsubscribeOsFocus?.();
-      api.windowSetIgnoreMouseEvents?.(false)?.catch(() => {});
+      unsubscribeStealth?.();
+      if (!stealthLocked) {
+        api.windowSetIgnoreMouseEvents?.(false)?.catch(() => {});
+      }
     };
   }, [compactMode, isElectron]);
 }

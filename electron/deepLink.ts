@@ -97,6 +97,7 @@ export function installSingleInstanceAndDeepLinks(
     const w = getWindow();
     if (w && !w.isDestroyed()) {
       if (w.isMinimized()) w.restore();
+      if (!w.isVisible()) w.show();
       w.focus();
     }
   });

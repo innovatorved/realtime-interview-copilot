@@ -315,8 +315,8 @@ export default function TitleBar() {
               onClick={() => void handleToggleStealth()}
               title={
                 isStealth
-                  ? `No-focus mode ON — clicking copilot won't steal focus from your browser (${stealthShortcutLabel})`
-                  : `Enable no-focus mode (${stealthShortcutLabel})`
+                  ? `Stealth lock ON — clicks pass through to webpage (press ${stealthShortcutLabel} to unlock)`
+                  : `Enable stealth lock — clicks pass through to webpage, use shortcuts (${stealthShortcutLabel})`
               }
             >
               {isStealth ? (
@@ -325,6 +325,11 @@ export default function TitleBar() {
                 <Eye className="h-3 w-3" />
               )}
             </Button>
+            {isStealth && (
+              <span className="rounded bg-accent-muted px-1.5 py-0.5 font-mono text-[9px] font-semibold text-accent-text whitespace-nowrap">
+                {stealthShortcutLabel} unlock
+              </span>
+            )}
             <Button
               size="icon"
               variant="ghost"

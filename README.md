@@ -63,7 +63,7 @@ These shortcuts are registered with macOS/Windows directly, so they fire even wh
 | Voice Ask (start / stop & send) | ⌘⇧M | Ctrl+Shift+M |
 | Live Listen (start / stop transcription) | ⌘⇧L | Ctrl+Shift+L |
 | Show / hide overlay (without stealing focus) | ⌘⇧H | Ctrl+Shift+H |
-| Toggle No-Focus Mode (Stealth) | ⌘⇧E | Ctrl+Shift+E |
+| Toggle Stealth Lock (click-through & no focus) | ⌘⇧E | Ctrl+Shift+E |
 | Scroll answer up / down | ⌘⇧U · ⌘⇧D | Ctrl+Shift+U · Ctrl+Shift+D |
 
 ### In-App Shortcuts (when window is focused)

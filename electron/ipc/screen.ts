@@ -8,7 +8,7 @@ import {
 } from "electron";
 
 import type { ScreenAccessStatus, ScreenCaptureResult } from "../types";
-import { isStealthActive, revealWindowInactive } from "./window";
+import { revealWindowInactive } from "./window";
 
 type WindowAccessor = () => BrowserWindow | null;
 
@@ -150,10 +150,8 @@ export function triggerCaptureAndAsk(getWindow: WindowAccessor): void {
         pendingCaptureTimer = null;
       }, SHORTCUT_CAPTURE_TTL_MS + 100);
 
+      // Always reveal without stealing focus from the active browser/webpage.
       revealWindowInactive(w);
-      if (!isStealthActive()) {
-        w.focus();
-      }
       w.webContents.send("screen:capture-and-ask");
     } finally {
       captureInFlight = false;

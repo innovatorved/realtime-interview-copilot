@@ -8,7 +8,9 @@ import type {
 import { loadWindowState, writeStateValue } from "../windowState";
 import { triggerCaptureAndAsk } from "./screen";
 import {
+  isStealthActive,
   revealWindowInactive,
+  setStealthMode,
   toggleStealthMode,
   toggleWindowVisibility,
 } from "./window";
@@ -102,9 +104,9 @@ const SHORTCUT_SPECS: ShortcutSpec[] = [
   {
     action: "toggle-stealth",
     accelerator: "CommandOrControl+Shift+E",
-    label: "No-Focus Mode (Stealth)",
+    label: "Stealth Lock (Click-Through & No Focus)",
     description:
-      "Click and scroll the copilot without taking keyboard focus away from your browser.",
+      "Pass all mouse hovers and clicks straight through to your browser so webpages never detect focus loss. Press again to unlock.",
     run: (getWindow) => {
       const w = getWindow();
       if (w && !w.isDestroyed()) {
@@ -206,6 +208,13 @@ export function registerShortcutsIpc(getWindow: WindowAccessor): void {
   ipcMain.handle("shortcuts:set-enabled", (_, enabled: boolean) => {
     shortcutsEnabled = Boolean(enabled);
     writeStateValue("globalShortcutsEnabled", shortcutsEnabled);
+    // Never leave the window click-locked if global shortcuts are disabled.
+    if (!shortcutsEnabled && isStealthActive()) {
+      const w = getWindow();
+      if (w && !w.isDestroyed()) {
+        setStealthMode(w, false);
+      }
+    }
     return applyRegistrations(getWindow);
   });
 

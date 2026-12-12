@@ -86,10 +86,25 @@ export function applyOverlayPinBehavior(
   }
 }
 
+export function setStealthMode(w: BrowserWindow, stealth: boolean): boolean {
+  if (w.isDestroyed()) return false;
+  applyStealthMode(w, stealth);
+  return stealthActive;
+}
+
 function applyStealthMode(w: BrowserWindow, stealth: boolean): boolean {
   stealthActive = stealth;
   try {
-    w.setFocusable(!stealth);
+    if (stealth) {
+      // Make the entire overlay invisible to mouse hover/clicks and non-focusable
+      // so moving or clicking anywhere over the window goes straight to Chrome
+      // underneath (0 window.blur, 0 hasFocus drops, 0 mouseleave).
+      w.setIgnoreMouseEvents(true, { forward: false });
+      w.setFocusable(false);
+    } else {
+      w.setIgnoreMouseEvents(false);
+      w.setFocusable(true);
+    }
     if (w.isAlwaysOnTop()) {
       applyOverlayPinBehavior(w, true);
     }
@@ -137,6 +152,7 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
     if (stealthActive) {
       stealthActive = false;
       try {
+        w.setIgnoreMouseEvents(false);
         w.setFocusable(true);
       } catch {
         /* ignore */
@@ -199,7 +215,7 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
     "window-set-ignore-mouse-events",
     (_, ignore: boolean, options?: { forward?: boolean }) => {
       const w = getWindow();
-      if (!w || w.isDestroyed()) return;
+      if (!w || w.isDestroyed() || stealthActive) return;
       const safeOptions =
         options && typeof options === "object" && "forward" in options
           ? { forward: Boolean(options.forward) }
