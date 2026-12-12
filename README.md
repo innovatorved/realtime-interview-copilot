@@ -3,7 +3,9 @@
 Desktop app for live interview assistance. Captures system audio, transcribes speech in real time, and answers questions from live transcripts or screenshots using your own local API keys.
 
 > [!IMPORTANT]
-> **Check the [Shortcuts](#shortcuts) first for the best results.** Before joining a live session, open **Settings → Shortcuts** (or review the table below) and get comfortable with the OS-level global shortcuts — especially **Stealth Lock (`⌘⇧E` / `Ctrl+Shift+E`)**, **Answer (`⌘⇧G` / `Ctrl+Shift+G`)**, **Screenshot (`⌘⇧1` / `Ctrl+Shift+1`)**, and **Hide/Show (`⌘⇧H` / `Ctrl+Shift+H`)**. Using global shortcuts lets you control everything smoothly without ever clicking away or taking focus from your browser.
+> Check the [Shortcuts](#shortcuts) first for the best results. Before joining a live session, open **Settings → Shortcuts** (or review the table below) and get comfortable with the OS-level global shortcuts.
+>
+> Using global shortcuts lets you control everything smoothly without ever clicking away or taking focus from your browser.
 
 ## Privacy & Local Keys
 
@@ -68,18 +70,6 @@ These shortcuts are registered with macOS/Windows directly, so they fire even wh
 | Show / hide overlay (without stealing focus) | ⌘⇧H | Ctrl+Shift+H |
 | Toggle Stealth Lock (click-through & no focus) | ⌘⇧E | Ctrl+Shift+E |
 | Scroll answer up / down | ⌘⇧U · ⌘⇧D | Ctrl+Shift+U · Ctrl+Shift+D |
-
-### In-App Shortcuts (when window is focused)
-
-| Action | macOS | Windows |
-| --- | --- | --- |
-| Switch tabs | ⌥C · ⌥A · ⌥N · ⌥S | Alt+C · A · N · S |
-| Answer latest question | Enter · ⌘Enter | Enter · Ctrl+Enter |
-| Summarize transcript | ⌘⇧Enter | Ctrl+Shift+Enter |
-| Push-to-talk mic | Space (hold) | Space (hold) |
-| Toggle Ask drawer (compact) | ⌥A | Alt+A |
-| New Ask AI chat | ⌘⇧N | Ctrl+Shift+N |
-| Cancel / close | Esc | Esc |
 
 ## Links
 
