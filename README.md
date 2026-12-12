@@ -46,19 +46,37 @@ See the [Provider Setup Guide](./docs/providers.md) for OpenAI-compatible exampl
 - **One-Shot Call Summary** — Click **Summarize** in the Live Transcript header (or **Summary** in Compact mode, or press `⌘⇧Enter` / `Ctrl+Shift+Enter`) anytime to turn the full call into structured notes without leaving Answer mode.
 - **Smart Conversation Memory** — Keeps your resume/notes pinned, summarizes older history automatically, lets you browse past answers with Prev / Next, and focuses on the latest unanswered question.
 - **System Audio & Push-to-Talk** — Captures system audio directly (no virtual audio driver needed on macOS) plus Spacebar dictation in Ask AI.
-- **Compact Overlay** — Picture-in-picture floating bar with click-through empty space, transparency controls, and screen-share hiding.
+- **Compact Overlay & Fullscreen Follow** — Picture-in-picture floating bar with click-through empty space, transparency controls, screen-share hiding, and automatic follow across macOS Spaces & fullscreen apps whenever pinned.
+- **OS-Level Global Shortcuts & Ghost Mode** — Intercepted by macOS/Windows before your browser sees the keystroke, so you can generate answers, summarize, capture screenshots, dictate questions, scroll, or toggle click-through without ever stealing focus from your browser.
 
 ## Shortcuts
+
+### Global Shortcuts (Desktop App — OS-level, zero focus steal)
+
+These shortcuts are registered with macOS/Windows directly, so they fire even while you are clicking or typing in a browser or fullscreen app without taking focus away from it. Check live OS registration status anytime in **Settings → Global Shortcuts**.
+
+| Action | macOS | Windows |
+| --- | --- | --- |
+| Generate / stop answer | ⌘⇧G | Ctrl+Shift+G |
+| Summarize / stop | ⌘⇧S | Ctrl+Shift+S |
+| Screenshot & Ask AI | ⌘⇧1 | Ctrl+Shift+1 |
+| Voice Ask (start / stop & send) | ⌘⇧M | Ctrl+Shift+M |
+| Live Listen (start / stop transcription) | ⌘⇧L | Ctrl+Shift+L |
+| Show / hide overlay (without stealing focus) | ⌘⇧H | Ctrl+Shift+H |
+| Toggle Click-Through (Ghost Mode) | ⌘⇧K | Ctrl+Shift+K |
+| Toggle Stealth Mode (non-focusable) | ⌘⇧E | Ctrl+Shift+E |
+| Scroll answer up / down | ⌘⇧U · ⌘⇧D | Ctrl+Shift+U · Ctrl+Shift+D |
+
+### In-App Shortcuts (when window is focused)
 
 | Action | macOS | Windows |
 | --- | --- | --- |
 | Switch tabs | ⌥C · ⌥A · ⌥N · ⌥S | Alt+C · A · N · S |
 | Answer latest question | Enter · ⌘Enter | Enter · Ctrl+Enter |
 | Summarize transcript | ⌘⇧Enter | Ctrl+Shift+Enter |
-| Attach screenshot | ⌘⇧1 (global) | Ctrl+Shift+1 (global) |
-| Toggle Stealth Mode | ⌘⇧E (global) | Ctrl+Shift+E (global) |
 | Push-to-talk mic | Space (hold) | Space (hold) |
 | Toggle Ask drawer (compact) | ⌥A | Alt+A |
+| New Ask AI chat | ⌘⇧N | Ctrl+Shift+N |
 | Cancel / close | Esc | Esc |
 
 ## Links
