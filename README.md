@@ -2,6 +2,9 @@
 
 Desktop app for live interview assistance. Captures system audio, transcribes speech in real time, and answers questions from live transcripts or screenshots using your own local API keys.
 
+> [!IMPORTANT]
+> **Check the [Shortcuts](#shortcuts) first for the best results.** Before joining a live session, open **Settings → Shortcuts** (or review the table below) and get comfortable with the OS-level global shortcuts — especially **Stealth Lock (`⌘⇧E` / `Ctrl+Shift+E`)**, **Answer (`⌘⇧G` / `Ctrl+Shift+G`)**, **Screenshot (`⌘⇧1` / `Ctrl+Shift+1`)**, and **Hide/Show (`⌘⇧H` / `Ctrl+Shift+H`)**. Using global shortcuts lets you control everything smoothly without ever clicking away or taking focus from your browser.
+
 ## Privacy & Local Keys
 
 All AI and speech-to-text requests run directly from your computer to your chosen provider. In the desktop app, API keys are encrypted locally on disk (AES-256-GCM), stay strictly inside Electron's main process (never exposed to the renderer or our servers), and require no macOS Keychain password prompts.
@@ -53,7 +56,7 @@ See the [Provider Setup Guide](./docs/providers.md) for OpenAI-compatible exampl
 
 ### Global Shortcuts (Desktop App — OS-level, zero focus steal)
 
-These shortcuts are registered with macOS/Windows directly, so they fire even while you are clicking or typing in a browser or fullscreen app without taking focus away from it. Check live OS registration status anytime in **Settings → Global Shortcuts**.
+These shortcuts are registered with macOS/Windows directly, so they fire even while you are clicking or typing in a browser or fullscreen app without taking focus away from it. Check live OS registration status anytime in **Settings → Shortcuts**.
 
 | Action | macOS | Windows |
 | --- | --- | --- |
