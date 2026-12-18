@@ -65,10 +65,14 @@ export const PROVIDER_DOCS_URL =
   "https://github.com/innovatorved/realtime-interview-copilot/blob/main/docs/providers.md";
 
 export const REASONING_OPTIONS: { value: ReasoningEffort; label: string }[] = [
-  { value: "off", label: "Off (default)" },
+  { value: "off", label: "Default (omit field)" },
+  { value: "none", label: "None" },
+  { value: "minimal", label: "Minimal (fastest)" },
   { value: "low", label: "Low" },
   { value: "medium", label: "Medium" },
   { value: "high", label: "High" },
+  { value: "xhigh", label: "X-High" },
+  { value: "max", label: "Max" },
 ];
 
 export const OAI_STT_DEFAULT_MODEL = "gpt-live-transcribe";

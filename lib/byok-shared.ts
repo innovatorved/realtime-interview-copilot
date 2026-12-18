@@ -15,6 +15,8 @@ export const joinOpenAiUrl: (base: string, suffix: string) => string =
   shared.joinOpenAiUrl;
 export const isOpenRouterHost: (baseUrl: string) => boolean =
   shared.isOpenRouterHost;
+export const inferProviderName: (baseUrl: string) => string =
+  shared.inferProviderName;
 export const formatProviderHttpError: (
   status: number,
   rawBody: string,

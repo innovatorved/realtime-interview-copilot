@@ -248,6 +248,19 @@ export function resolveStoredLlmToken(): string {
   return cachedConfig.openai?.token?.trim() || "";
 }
 
+export function resolveStoredLlmTokenById(providerId?: string): string {
+  const id = typeof providerId === "string" ? providerId.trim() : "";
+  if (id) {
+    if (Array.isArray(cachedConfig.llmProviders)) {
+      const found = cachedConfig.llmProviders.find((p) => p.id === id);
+      return found?.token?.trim() || "";
+    }
+    // Legacy single-provider config has no `llmProviders` array; only "default" maps to `openai`.
+    return id === "default" ? cachedConfig.openai?.token?.trim() || "" : "";
+  }
+  return cachedConfig.openai?.token?.trim() || "";
+}
+
 export function resolveStoredDeepgramToken(): string {
   return cachedConfig.deepgram?.token?.trim() || "";
 }

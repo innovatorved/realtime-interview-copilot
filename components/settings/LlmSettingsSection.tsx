@@ -1,8 +1,16 @@
 "use client";
 
-import { ExternalLink, Loader2, Save, Trash2, Zap } from "lucide-react";
+import {
+  Check,
+  ExternalLink,
+  Loader2,
+  Plus,
+  Save,
+  Trash2,
+  Zap,
+} from "lucide-react";
 import { trackAnalyticsEvent } from "@/lib/analytics";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -10,9 +18,11 @@ import { scrubSecrets } from "@/lib/api-errors";
 import { openExternalUrl } from "@/lib/browser-utils";
 import {
   type ByokStatus,
+  ELECTRON_STORED_TOKEN,
   getByok,
   joinUrl,
   type ReasoningEffort,
+  type SavedLlmProviderStatus,
   safeHost,
   setByok,
 } from "@/lib/byok-local";
@@ -43,6 +53,7 @@ export function LlmSettingsSection({
   onError,
   onInfo,
 }: LlmSettingsSectionProps) {
+  const [providerName, setProviderName] = useState("");
   const [oaiBase, setOaiBase] = useState(OAI_DEFAULT_BASE);
   const [oaiToken, setOaiToken] = useState("");
   const [oaiModel, setOaiModel] = useState(OAI_DEFAULT_MODEL);
@@ -51,15 +62,99 @@ export function LlmSettingsSection({
   );
   const [oaiReasoning, setOaiReasoning] = useState<ReasoningEffort>("off");
   const [customPresetSelected, setCustomPresetSelected] = useState(false);
+  const [editingProviderId, setEditingProviderId] = useState<string | null>(
+    null,
+  );
+  const syncedProviderIdRef = useRef<string | null>(null);
+  const [isAddingNew, setIsAddingNew] = useState(false);
+  const [setActiveOnSave, setSetActiveOnSave] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [switchingId, setSwitchingId] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{
     ok: boolean;
     message: string;
   } | null>(null);
 
+  const savedProviders: SavedLlmProviderStatus[] = status?.llmProviders ?? [];
+  const activeProviderId = status?.activeLlmProviderId ?? null;
+  const editingProvider =
+    !isAddingNew && editingProviderId
+      ? (savedProviders.find((p) => p.id === editingProviderId) ?? null)
+      : null;
+
+  const loadProviderIntoForm = (provider: SavedLlmProviderStatus) => {
+    setIsAddingNew(false);
+    setEditingProviderId(provider.id);
+    syncedProviderIdRef.current = provider.id;
+    setProviderName(provider.name || "");
+    setOaiBase(provider.baseUrl || OAI_DEFAULT_BASE);
+    setOaiModel(provider.modelName || OAI_DEFAULT_MODEL);
+    setOaiMaxTokens(
+      typeof provider.maxTokens === "number" ? String(provider.maxTokens) : "",
+    );
+    setOaiReasoning(provider.reasoningEffort || "off");
+    setOaiToken("");
+    setCustomPresetSelected(false);
+    setTestResult(null);
+  };
+
+  const startAddingProvider = () => {
+    setIsAddingNew(true);
+    setEditingProviderId(null);
+    syncedProviderIdRef.current = null;
+    setProviderName("");
+    setOaiBase(OAI_DEFAULT_BASE);
+    setOaiModel(OAI_DEFAULT_MODEL);
+    setOaiMaxTokens(String(OAI_DEFAULT_MAX_TOKENS));
+    setOaiReasoning("off");
+    setOaiToken("");
+    setSetActiveOnSave(true);
+    setCustomPresetSelected(false);
+    setTestResult(null);
+  };
+
   useEffect(() => {
+    if (isAddingNew) return;
+    const providers = status?.llmProviders ?? [];
+    const currentStillExists =
+      editingProviderId &&
+      providers.some((p) => p.id === editingProviderId);
+
+    // Avoid overwriting unsaved edits when status refreshes (e.g. Set Active or STT saved).
+    if (
+      currentStillExists &&
+      syncedProviderIdRef.current === editingProviderId
+    ) {
+      return;
+    }
+
+    const target =
+      (currentStillExists
+        ? providers.find((p) => p.id === editingProviderId)
+        : undefined) ??
+      (status?.activeLlmProviderId
+        ? providers.find((p) => p.id === status.activeLlmProviderId)
+        : undefined) ??
+      providers[0];
+
+    if (target) {
+      setEditingProviderId(target.id);
+      syncedProviderIdRef.current = target.id;
+      setProviderName(target.name || "");
+      setOaiBase(target.baseUrl || OAI_DEFAULT_BASE);
+      setOaiModel(target.modelName || OAI_DEFAULT_MODEL);
+      setOaiMaxTokens(
+        typeof target.maxTokens === "number" ? String(target.maxTokens) : "",
+      );
+      setOaiReasoning(target.reasoningEffort || "off");
+      return;
+    }
+
     if (!status?.openai) {
+      setEditingProviderId(null);
+      syncedProviderIdRef.current = null;
+      setProviderName("");
       setOaiBase(OAI_DEFAULT_BASE);
       setOaiModel(OAI_DEFAULT_MODEL);
       setOaiMaxTokens(String(OAI_DEFAULT_MAX_TOKENS));
@@ -75,7 +170,7 @@ export function LlmSettingsSection({
       setOaiMaxTokens("");
     }
     setOaiReasoning(status.openai.reasoningEffort || "off");
-  }, [status]);
+  }, [status, isAddingNew, editingProviderId]);
 
   const normalizedBase = oaiBase.trim().replace(/\/+$/, "");
   const activePreset: LlmPreset =
@@ -114,6 +209,9 @@ export function LlmSettingsSection({
     setCustomPresetSelected(true);
     setOaiBase(preset.baseUrl);
     setOaiModel(preset.model);
+    if (isAddingNew || !providerName.trim()) {
+      setProviderName(preset.label.replace(/\s*\(.*?\)\s*/g, "").trim());
+    }
   };
 
   const cleanedToken = sanitizeApiKey(oaiToken);
@@ -136,7 +234,7 @@ export function LlmSettingsSection({
     setTestResult(null);
 
     const tokenToSave = sanitizeApiKey(oaiToken);
-    if (!status?.openai && !tokenToSave) {
+    if (!editingProvider && !tokenToSave) {
       onError("Enter your OpenAI-compatible API key.");
       return;
     }
@@ -162,13 +260,20 @@ export function LlmSettingsSection({
 
     setSaving(true);
     try {
+      const wasAddingNew = isAddingNew;
+      const shouldActivate = editingProvider
+        ? editingProvider.id === activeProviderId
+        : setActiveOnSave;
       const res = await setByok({
-        openai: {
+        llmProvider: {
+          id: editingProvider?.id,
+          name: providerName.trim() || undefined,
           token: tokenToSave,
           baseUrl: oaiBase.trim(),
           modelName: oaiModel.trim(),
           maxTokens,
           reasoningEffort: oaiReasoning,
+          setActive: shouldActivate,
         },
       });
       if (!res.ok) {
@@ -181,8 +286,27 @@ export function LlmSettingsSection({
           is_custom_host: normalizedBase !== OAI_DEFAULT_BASE,
           has_new_key: Boolean(oaiToken.trim()),
         });
-        onInfo("AI provider saved locally.");
+        onInfo(
+          wasAddingNew
+            ? "AI provider added locally."
+            : "AI provider saved locally.",
+        );
         setOaiToken("");
+        if (wasAddingNew) {
+          setIsAddingNew(false);
+          const nextProviders = res.status.llmProviders ?? [];
+          const nextTarget =
+            (shouldActivate && res.status.activeLlmProviderId
+              ? nextProviders.find(
+                  (p) => p.id === res.status.activeLlmProviderId,
+                )
+              : nextProviders[nextProviders.length - 1]) ?? null;
+          setEditingProviderId(nextTarget?.id ?? null);
+          syncedProviderIdRef.current = nextTarget?.id ?? null;
+          if (nextTarget) {
+            setProviderName(nextTarget.name || "");
+          }
+        }
         onStatusChange(res.status);
       }
     } catch (err) {
@@ -191,6 +315,33 @@ export function LlmSettingsSection({
       );
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSetActive = async (providerId: string) => {
+    onError(null);
+    onInfo(null);
+    setTestResult(null);
+    setSwitchingId(providerId);
+    try {
+      const res = await setByok({ activeLlmProviderId: providerId });
+      if (!res.ok) {
+        onError(res.error);
+      } else {
+        const picked = res.status.llmProviders.find((p) => p.id === providerId);
+        onInfo(
+          picked
+            ? `Active AI provider switched to ${picked.name}.`
+            : "Active AI provider updated.",
+        );
+        onStatusChange(res.status);
+      }
+    } catch (err) {
+      onError(
+        scrubSecrets(err instanceof Error ? err.message : String(err)),
+      );
+    } finally {
+      setSwitchingId(null);
     }
   };
 
@@ -211,7 +362,19 @@ export function LlmSettingsSection({
     const timeout = window.setTimeout(() => controller.abort(), 15_000);
     try {
       const runtime = await getByok();
-      const token = sanitizeApiKey(oaiToken) || runtime.openai?.token || "";
+      const savedRuntimeToken = editingProvider
+        ? (runtime.llmProviders?.find((p) => p.id === editingProvider.id)
+            ?.token ??
+          (editingProvider.id === activeProviderId
+            ? runtime.openai?.token
+            : undefined) ??
+          "")
+        : "";
+      const token =
+        sanitizeApiKey(oaiToken) ||
+        (window.electronAPI?.byok?.testLlm && editingProvider
+          ? ELECTRON_STORED_TOKEN
+          : savedRuntimeToken);
       if (!token) {
         setTestResult({
           ok: false,
@@ -225,6 +388,7 @@ export function LlmSettingsSection({
           baseUrl,
           apiKey: token,
           model,
+          providerId: editingProvider?.id,
         });
         trackAnalyticsEvent("byok_connection_tested", {
           category: "llm",
@@ -308,14 +472,21 @@ export function LlmSettingsSection({
     }
   };
 
-  const handleRemove = async () => {
+  const handleRemove = async (providerId?: string) => {
     onError(null);
     onInfo(null);
     setTestResult(null);
-    const res = await setByok({ openai: null });
+    const idToRemove = providerId ?? editingProvider?.id;
+    const res = idToRemove
+      ? await setByok({ removeLlmProviderId: idToRemove })
+      : await setByok({ openai: null });
     if (!res.ok) onError(res.error);
     else {
       onInfo("AI provider removed.");
+      if (idToRemove && idToRemove === editingProviderId) {
+        setEditingProviderId(res.status.activeLlmProviderId);
+        setIsAddingNew(false);
+      }
       onStatusChange(res.status);
     }
   };
@@ -350,6 +521,63 @@ export function LlmSettingsSection({
         </div>
       </header>
 
+      {savedProviders.length > 0 && (
+        <div
+          role="tablist"
+          aria-label="Saved AI providers"
+          className="mb-4 flex flex-wrap items-center gap-1 rounded-lg border border-border-default bg-surface-inset p-1"
+        >
+          {savedProviders.map((provider) => {
+            const isActive = provider.id === activeProviderId;
+            const isSelected =
+              !isAddingNew && provider.id === editingProviderId;
+            return (
+              <button
+                key={provider.id}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                onClick={() => loadProviderIntoForm(provider)}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                  isSelected
+                    ? "border border-border-default bg-surface-elevated text-text-primary"
+                    : "text-text-tertiary hover:text-text-secondary",
+                )}
+                title={
+                  isActive
+                    ? `${provider.name} (active) · ${provider.modelName}`
+                    : `${provider.name} · ${provider.modelName}`
+                }
+              >
+                <span>{provider.name}</span>
+                {isActive && (
+                  <span
+                    className="h-1.5 w-1.5 rounded-full bg-accent"
+                    aria-label="Active"
+                  />
+                )}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={isAddingNew}
+            onClick={startAddingProvider}
+            className={cn(
+              "inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+              isAddingNew
+                ? "border border-border-default bg-surface-elevated text-text-primary"
+                : "text-text-tertiary hover:text-text-secondary",
+            )}
+          >
+            <Plus className="h-3 w-3" />
+            Add
+          </button>
+        </div>
+      )}
+
       <form
         className="space-y-3.5"
         onSubmit={(e) => {
@@ -357,6 +585,25 @@ export function LlmSettingsSection({
           void handleSave();
         }}
       >
+        <div className="space-y-1.5">
+          <Label htmlFor="oai-name">
+            Provider Name{" "}
+            <span className="font-normal text-text-tertiary">
+              (optional — auto-filled from URL)
+            </span>
+          </Label>
+          <Input
+            id="oai-name"
+            name="oaiName"
+            value={providerName}
+            onChange={(e) => setProviderName(e.target.value)}
+            placeholder={
+              activeCompatiblePreset?.label.replace(/\s*\(.*?\)\s*/g, "").trim() ||
+              (activePreset === "openai" ? "OpenAI" : "My Provider")
+            }
+          />
+        </div>
+
         <div className="space-y-1.5">
           <span
             id="llm-provider-mode-label"
@@ -518,6 +765,11 @@ export function LlmSettingsSection({
                 </option>
               ))}
             </select>
+            <p className="text-[11px] text-text-tertiary">
+              Default omits <code className="font-mono">reasoning_effort</code>{" "}
+              (safe for non-reasoning models). Minimal or Low is fastest for
+              live interviews.
+            </p>
           </div>
         </div>
 
@@ -530,8 +782,8 @@ export function LlmSettingsSection({
             value={oaiToken}
             onChange={(e) => setOaiToken(e.target.value)}
             placeholder={
-              status?.openai
-                ? `Saved (••••${status.openai.tokenLast4}) — leave blank to keep`
+              editingProvider
+                ? `Saved (••••${editingProvider.tokenLast4}) — leave blank to keep`
                 : "sk-..."
             }
             autoComplete="off"
@@ -554,6 +806,18 @@ export function LlmSettingsSection({
           )}
         </div>
 
+        {!editingProvider && savedProviders.length > 0 && (
+          <label className="flex items-center gap-2 text-xs text-text-secondary cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={setActiveOnSave}
+              onChange={(e) => setSetActiveOnSave(e.target.checked)}
+              className="h-3.5 w-3.5 rounded border-border-default accent-[var(--color-accent)]"
+            />
+            Set as active provider after saving
+          </label>
+        )}
+
         <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-3.5">
           <Button type="submit" size="sm" disabled={saving}>
             {saving ? (
@@ -563,6 +827,23 @@ export function LlmSettingsSection({
             )}
             Save
           </Button>
+
+          {editingProvider && editingProvider.id !== activeProviderId && (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={switchingId === editingProvider.id}
+              onClick={() => void handleSetActive(editingProvider.id)}
+            >
+              {switchingId === editingProvider.id ? (
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Check className="mr-1.5 h-3.5 w-3.5" />
+              )}
+              Set Active
+            </Button>
+          )}
 
           <Button
             type="button"
@@ -579,12 +860,12 @@ export function LlmSettingsSection({
             Test Connection
           </Button>
 
-          {status?.openai && (
+          {editingProvider && (
             <Button
               type="button"
               size="sm"
               variant="outline"
-              onClick={() => void handleRemove()}
+              onClick={() => void handleRemove(editingProvider.id)}
             >
               <Trash2 className="mr-1.5 h-3.5 w-3.5" />
               Remove

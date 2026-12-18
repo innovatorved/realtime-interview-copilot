@@ -1,6 +1,6 @@
 {
   "name": "realtime-interview-copilot",
-  "version": "0.28.1",
+  "version": "0.29.0",
   "description": "Real-time AI copilot for interviews (beta desktop app)",
   "author": "Ved Gupta <contact@vedgupta.in>",
   "private": true,

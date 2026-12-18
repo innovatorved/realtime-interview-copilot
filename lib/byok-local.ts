@@ -2,21 +2,29 @@
 
 import type {
   ByokRuntime,
+  ByokSetPayload,
   ByokStatus,
   DeepgramKeys,
+  LlmProviderUpsertPayload,
   OpenAIKeys,
   OpenAISttKeys,
   ReasoningEffort,
+  SavedLlmProvider,
+  SavedLlmProviderStatus,
   SttProvider,
 } from "@/electron";
 
 export type {
   ByokRuntime,
+  ByokSetPayload,
   ByokStatus,
   DeepgramKeys,
+  LlmProviderUpsertPayload,
   OpenAIKeys,
   OpenAISttKeys,
   ReasoningEffort,
+  SavedLlmProvider,
+  SavedLlmProviderStatus,
   SttProvider,
 };
 
@@ -118,6 +126,42 @@ function lsLoad(): ByokRuntime {
           reasoningEffort: o.reasoningEffort,
         };
       }
+    }
+    if (Array.isArray(parsed.llmProviders)) {
+      const providers: SavedLlmProvider[] = [];
+      for (const item of parsed.llmProviders) {
+        if (!item || typeof item !== "object") continue;
+        const p = item as Partial<SavedLlmProvider>;
+        if (
+          typeof p.id === "string" &&
+          p.id.trim() &&
+          typeof p.token === "string" &&
+          typeof p.baseUrl === "string" &&
+          typeof p.modelName === "string"
+        ) {
+          providers.push({
+            id: p.id.trim(),
+            name: typeof p.name === "string" ? p.name.trim() : "",
+            token: p.token,
+            baseUrl: p.baseUrl,
+            modelName: p.modelName,
+            maxTokens:
+              typeof p.maxTokens === "number" && Number.isFinite(p.maxTokens)
+                ? p.maxTokens
+                : undefined,
+            reasoningEffort: p.reasoningEffort,
+          });
+        }
+      }
+      if (providers.length > 0) {
+        out.llmProviders = providers;
+      }
+    }
+    if (
+      typeof parsed.activeLlmProviderId === "string" &&
+      parsed.activeLlmProviderId.trim()
+    ) {
+      out.activeLlmProviderId = parsed.activeLlmProviderId.trim();
     }
     if (parsed.openaiStt && typeof parsed.openaiStt === "object") {
       const s = parsed.openaiStt as Partial<OpenAISttKeys>;
@@ -226,15 +270,8 @@ export async function getByokStatus(): Promise<ByokStatus | null> {
   return lsStatus(lsLoad());
 }
 
-type SetPartial = {
-  sttProvider?: SttProvider;
-  deepgram?: DeepgramKeys | null;
-  openai?: OpenAIKeys | null;
-  openaiStt?: OpenAISttKeys | null;
-};
-
 export async function setByok(
-  partial: SetPartial,
+  partial: ByokSetPayload,
 ): Promise<{ ok: true; status: ByokStatus } | { ok: false; error: string }> {
   if (hasElectron()) {
     const res = await window.electronAPI!.byok.set(partial);

@@ -26,7 +26,15 @@ export type UpdaterStatusPayload =
   | { type: "error"; message: string };
 
 export type SttProvider = "openai" | "deepgram";
-export type ReasoningEffort = "off" | "low" | "medium" | "high";
+export type ReasoningEffort =
+  | "off"
+  | "none"
+  | "minimal"
+  | "low"
+  | "medium"
+  | "high"
+  | "xhigh"
+  | "max";
 
 export interface DeepgramKeys {
   token: string;
@@ -42,6 +50,34 @@ export interface OpenAIKeys {
   reasoningEffort?: ReasoningEffort;
 }
 
+export interface SavedLlmProvider extends OpenAIKeys {
+  id: string;
+  name: string;
+}
+
+export interface SavedLlmProviderStatus {
+  id: string;
+  name: string;
+  tokenMasked?: string;
+  tokenLast4: string;
+  baseUrl: string;
+  host: string;
+  modelName: string;
+  maxTokens?: number;
+  reasoningEffort?: ReasoningEffort;
+}
+
+export interface LlmProviderUpsertPayload {
+  id?: string;
+  name?: string;
+  token?: string;
+  baseUrl: string;
+  modelName: string;
+  maxTokens?: number;
+  reasoningEffort?: ReasoningEffort;
+  setActive?: boolean;
+}
+
 export interface OpenAISttKeys {
   useLlmKey: boolean;
   token?: string;
@@ -54,6 +90,8 @@ export interface ByokRuntime {
   sttProvider?: SttProvider;
   deepgram?: DeepgramKeys;
   openai?: OpenAIKeys;
+  llmProviders?: SavedLlmProvider[];
+  activeLlmProviderId?: string;
   openaiStt?: OpenAISttKeys;
 }
 
@@ -61,6 +99,9 @@ export interface ByokSetPayload {
   sttProvider?: SttProvider;
   deepgram?: DeepgramKeys | null;
   openai?: OpenAIKeys | null;
+  llmProvider?: LlmProviderUpsertPayload;
+  activeLlmProviderId?: string;
+  removeLlmProviderId?: string;
   openaiStt?: OpenAISttKeys | null;
 }
 
@@ -82,6 +123,8 @@ export interface ByokStatus {
     maxTokens?: number;
     reasoningEffort?: ReasoningEffort;
   } | null;
+  llmProviders: SavedLlmProviderStatus[];
+  activeLlmProviderId: string | null;
   openaiStt: {
     useLlmKey: boolean;
     effectiveKeyConfigured: boolean;
@@ -116,6 +159,7 @@ export interface ByokTestLlmArgs {
   baseUrl: string;
   apiKey: string;
   model: string;
+  providerId?: string;
 }
 
 export interface ByokTestLlmResult {

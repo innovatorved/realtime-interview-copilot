@@ -8,6 +8,7 @@ import type {
 import {
   ELECTRON_STORED_TOKEN_SENTINEL,
   resolveStoredLlmToken,
+  resolveStoredLlmTokenById,
   resolveStoredOpenAiSttToken,
 } from "./byok-store";
 
@@ -293,7 +294,9 @@ export function registerByokNetworkIpc(): void {
 
   ipcMain.handle("byok:test-llm", async (_e, args: ByokTestLlmArgs) => {
     const baseUrl = String(args?.baseUrl || "").trim();
-    const apiKey = resolveEffectiveKey(args?.apiKey, resolveStoredLlmToken);
+    const apiKey = resolveEffectiveKey(args?.apiKey, () =>
+      resolveStoredLlmTokenById(args?.providerId),
+    );
     const model = String(args?.model || "").trim();
 
     if (!apiKey || !model || !validateHttpUrl(baseUrl)) {
