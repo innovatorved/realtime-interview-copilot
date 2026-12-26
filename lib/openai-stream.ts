@@ -20,7 +20,7 @@ import {
   VISION_FALLBACK_PROMPT,
 } from "@/lib/vision-screenshot";
 
-export interface ChatPart {
+interface ChatPart {
   type: "text" | "image_url";
   text?: string;
   image_url?: { url: string };
@@ -31,7 +31,7 @@ export interface ChatMessage {
   content: string | ChatPart[];
 }
 
-export interface AskThreadMessage {
+interface AskThreadMessage {
   role: "user" | "assistant";
   text: string;
   images?: string[];

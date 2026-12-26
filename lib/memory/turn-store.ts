@@ -20,7 +20,7 @@ export interface ArchivedAskMessage {
   ts: number;
 }
 
-export interface DebriefFollowUpItem {
+interface DebriefFollowUpItem {
   text: string;
   checked?: boolean;
 }
@@ -50,7 +50,7 @@ export interface ArchivedSessionSnapshot {
   debrief?: SessionDebrief | null;
 }
 
-export interface SessionSnapshotInput {
+interface SessionSnapshotInput {
   id?: string;
   title?: string;
   archivedAt?: number;
@@ -70,7 +70,7 @@ export interface SessionStorageAdapter {
   del: (key: string) => Promise<void>;
 }
 
-export interface ArchiveSaveResult {
+interface ArchiveSaveResult {
   ok: boolean;
   sessions: ArchivedSessionSnapshot[];
   error?: unknown;
@@ -602,7 +602,7 @@ export interface PendingUndoRecord {
   persistedToArchive: boolean;
 }
 
-export interface UndoRollbackManager {
+interface UndoRollbackManager {
   schedule: (
     snapshot: ArchivedSessionSnapshot,
     options: {

@@ -11,12 +11,7 @@ export {
   buildSmartCopilotMessages,
   buildTranscriptContextWindow,
   COMPACT_CONTEXT_TOKENS,
-  DEBRIEF_SYSTEM_PROMPT,
   isContextLengthError,
-  type BuildDebriefPromptMessagesArgs,
-  type BuildSmartCopilotMessagesArgs,
-  type SmartMemoryMessage,
-  type TranscriptContextWindow,
 } from "./memory/prompt-builder";
 export {
   countFinalizedPrefix,
@@ -44,12 +39,8 @@ export {
   type ArchivedAskMessage,
   type ArchivedSessionSnapshot,
   type ArchiveReason,
-  type ArchiveSaveResult,
   type CopilotTurn,
-  type DebriefFollowUpItem,
   type PendingUndoRecord,
   type SessionDebrief,
-  type SessionSnapshotInput,
   type SessionStorageAdapter,
-  type UndoRollbackManager,
 } from "./memory/turn-store";

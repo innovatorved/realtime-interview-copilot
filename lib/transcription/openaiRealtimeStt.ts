@@ -12,12 +12,12 @@ import {
 } from "./deepgramLiveConnection";
 import { openSttSocket } from "./sttSocket";
 
-export function isLiveTranscribeModel(model: string): boolean {
+function isLiveTranscribeModel(model: string): boolean {
   const m = model.trim().toLowerCase();
   return m === "gpt-live-transcribe" || m.startsWith("gpt-live-transcribe-");
 }
 
-export function isBatchOnlyOpenAiSttModel(model: string): boolean {
+function isBatchOnlyOpenAiSttModel(model: string): boolean {
   const m = model.trim().toLowerCase();
   return m === "gpt-transcribe" || m.startsWith("gpt-transcribe-");
 }
@@ -34,7 +34,7 @@ export function shouldUseOpenAiRealtimeStt(stt: {
   );
 }
 
-export interface OpenAiRealtimeSttOptions {
+interface OpenAiRealtimeSttOptions {
   token: string;
   model: string;
   language?: string;
@@ -292,7 +292,7 @@ export function startOpenAiRealtimeStt(
   };
 }
 
-export interface TranscribeAudioBlobArgs {
+interface TranscribeAudioBlobArgs {
   baseUrl: string;
   apiKey: string;
   model: string;
@@ -502,7 +502,7 @@ export function classifySlicedSttError(
   };
 }
 
-export interface SlicedAudioTranscriptionOptions {
+interface SlicedAudioTranscriptionOptions {
   stream: MediaStream;
   baseUrl: string;
   apiKey: string;

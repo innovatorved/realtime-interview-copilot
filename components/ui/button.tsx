@@ -32,7 +32,7 @@ const buttonVariants = cva(
   },
 );
 
-export type ButtonProps = React.ComponentProps<"button"> &
+type ButtonProps = React.ComponentProps<"button"> &
   VariantProps<typeof buttonVariants>;
 
 function Button({ className, variant, size, ref, ...props }: ButtonProps) {
@@ -45,4 +45,4 @@ function Button({ className, variant, size, ref, ...props }: ButtonProps) {
   );
 }
 
-export { Button, buttonVariants };
+export { Button };
