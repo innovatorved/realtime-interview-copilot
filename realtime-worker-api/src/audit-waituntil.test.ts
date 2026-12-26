@@ -593,12 +593,19 @@ describe("auth(env, ctx) & worker.fetch non-blocking PostHog audit dispatch", ()
         const { ctx } = createExecCtx();
         const startRes = await worker.fetch(
           new Request(
-            "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/start",
+            `https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/start?state=desktop-state-${encodeURIComponent(code)}&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256`,
           ),
           env,
           ctx,
         );
         assert.equal(startRes.status, 302);
+        const setCookies =
+          typeof startRes.headers.getSetCookie === "function"
+            ? startRes.headers.getSetCookie()
+            : [startRes.headers.get("set-cookie")].filter((v): v is string =>
+                Boolean(v),
+              );
+        const stateCookie = setCookies.map((c) => c.split(";")[0]).join("; ");
         const authUrl = new URL(startRes.headers.get("Location")!);
         const callbackUrl = new URL(authUrl.searchParams.get("redirect_uri")!);
         callbackUrl.searchParams.set("code", code);
@@ -606,22 +613,28 @@ describe("auth(env, ctx) & worker.fetch non-blocking PostHog audit dispatch", ()
           "state",
           authUrl.searchParams.get("state")!,
         );
-        return callbackUrl.toString();
+        return { callbackUrl: callbackUrl.toString(), stateCookie };
       };
 
       // 1. Successful OAuth login: neither 500ms PostHog capture nor 500ms lastActiveAt D1 write blocks redirect
       let activeSessionCookie = "";
       {
-        const callbackUrl = await startOAuth("code_active_waituntil");
+        const { callbackUrl, stateCookie } = await startOAuth(
+          "code_active_waituntil",
+        );
         const { ctx, pending, flush } = createExecCtx();
         const start = performance.now();
-        const res = await worker.fetch(new Request(callbackUrl), env, ctx);
+        const res = await worker.fetch(
+          new Request(callbackUrl, { headers: { Cookie: stateCookie } }),
+          env,
+          ctx,
+        );
         const elapsedMs = performance.now() - start;
 
         assert.equal(res.status, 302);
         assert.equal(
           res.headers.get("Location"),
-          "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/complete",
+          "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/complete?state=desktop-state-code_active_waituntil",
         );
         const setCookies =
           typeof res.headers.getSetCookie === "function"
@@ -669,10 +682,16 @@ describe("auth(env, ctx) & worker.fetch non-blocking PostHog audit dispatch", ()
 
       // 2. Banned OAuth login: deletes session synchronously before redirect, schedules security_blocked via waitUntil
       {
-        const callbackUrl = await startOAuth("code_banned_waituntil");
+        const { callbackUrl, stateCookie } = await startOAuth(
+          "code_banned_waituntil",
+        );
         const { ctx, pending, flush } = createExecCtx();
         const start = performance.now();
-        const res = await worker.fetch(new Request(callbackUrl), env, ctx);
+        const res = await worker.fetch(
+          new Request(callbackUrl, { headers: { Cookie: stateCookie } }),
+          env,
+          ctx,
+        );
         const elapsedMs = performance.now() - start;
 
         assert.equal(res.status, 302);

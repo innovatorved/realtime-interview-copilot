@@ -714,7 +714,9 @@ describe("OAuth state cookie binding and single-use callbacks", () => {
     );
 
     const startRes = await worker.fetch(
-      new Request(`${BASE_URL}/api/sso/desktop/start`),
+      new Request(
+        `${BASE_URL}/api/sso/desktop/start?state=desktop-state-cookieless-1&code_challenge=${createHash("sha256").update("verifier-cookieless-1").digest("base64url")}&code_challenge_method=S256`,
+      ),
       env,
       ctx,
     );
@@ -777,7 +779,9 @@ describe("OAuth state cookie binding and single-use callbacks", () => {
 
     // 1. Start OAuth flow and capture state cookie + callback URL
     const startRes = await worker.fetch(
-      new Request(`${BASE_URL}/api/sso/desktop/start`),
+      new Request(
+        `${BASE_URL}/api/sso/desktop/start?state=desktop-state-single-use-1&code_challenge=${createHash("sha256").update("verifier-single-use-1").digest("base64url")}&code_challenge_method=S256`,
+      ),
       env,
       ctx,
     );
@@ -795,8 +799,8 @@ describe("OAuth state cookie binding and single-use callbacks", () => {
       .get() as { cnt: number };
     assert.equal(
       beforeCount.cnt,
-      1,
-      "Expected one OAuth state row before callback",
+      2,
+      "Expected one OAuth state row and one PKCE binding row before callback",
     );
 
     // 2. First valid callback with initiating state cookie succeeds and deletes verification row
@@ -810,7 +814,7 @@ describe("OAuth state cookie binding and single-use callbacks", () => {
     assert.equal(cb1Res.status, 302);
     assert.equal(
       cb1Res.headers.get("location"),
-      `${BASE_URL}/api/sso/desktop/complete`,
+      `${BASE_URL}/api/sso/desktop/complete?state=desktop-state-single-use-1`,
     );
     assert.equal(
       hasSessionCookie(cb1Res.headers),
@@ -824,8 +828,8 @@ describe("OAuth state cookie binding and single-use callbacks", () => {
       .get() as { cnt: number };
     assert.equal(
       afterCount.cnt,
-      0,
-      "OAuth verification row must be deleted immediately after first use",
+      1,
+      "OAuth state verification row must be deleted immediately after first use",
     );
 
     // 3. Replaying the same (code, state) fails even if the state cookie is re-sent
@@ -856,7 +860,9 @@ describe("OAuth state cookie binding and single-use callbacks", () => {
     // 4. A fresh OAuth flow reusing the same authorization code must still hit the IdP
     // token endpoint directly (proving module-level tokenExchangeCache was removed)
     const startRes2 = await worker.fetch(
-      new Request(`${BASE_URL}/api/sso/desktop/start`),
+      new Request(
+        `${BASE_URL}/api/sso/desktop/start?state=desktop-state-single-use-2&code_challenge=${createHash("sha256").update("verifier-single-use-2").digest("base64url")}&code_challenge_method=S256`,
+      ),
       env,
       ctx,
     );

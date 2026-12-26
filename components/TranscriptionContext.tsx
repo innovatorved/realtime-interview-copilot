@@ -748,10 +748,13 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       getTranscriptionSegments,
     }),
     [
+      toggleSystemChannel,
+      toggleMicChannel,
       markAnsweredUpTo,
       startSession,
       stopSession,
       clearTranscription,
+      restoreSegments,
       dismissError,
       getTranscribedText,
       getTranscriptionSegments,
