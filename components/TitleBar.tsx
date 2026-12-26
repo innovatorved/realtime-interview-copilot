@@ -262,7 +262,7 @@ export default function TitleBar() {
               title="Preflight Check (verify keys & system audio)"
               aria-label="Open Preflight Check"
             >
-              <ListChecks className="h-3.5 w-3.5" aria-hidden />
+              <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
           )}
 
@@ -286,13 +286,14 @@ export default function TitleBar() {
               }}
               title="Settings (⌥S / Alt+S)"
               aria-label="Open Settings"
+              aria-pressed={activeTab === "settings" && !compactMode}
             >
-              <Settings className="h-3.5 w-3.5" />
+              <Settings className="h-3.5 w-3.5" aria-hidden="true" />
               {(updateStateType === "available" ||
                 updateStateType === "downloading" ||
                 updateStateType === "downloaded") && (
                 <span
-                  aria-hidden
+                  aria-hidden="true"
                   className={cn(
                     "absolute right-1 top-1 h-1.5 w-1.5 rounded-full",
                     updateStateType === "downloaded" ? "bg-accent" : "bg-info",
@@ -314,8 +315,9 @@ export default function TitleBar() {
               className="h-5 w-5"
               onClick={() => handleBackdropChange(-0.1)}
               title="More see-through (background only)"
+              aria-label="Decrease background opacity"
             >
-              <Minus className="h-3 w-3" />
+              <Minus className="h-3 w-3" aria-hidden="true" />
             </Button>
             <span className="hidden min-w-[26px] text-center text-[10px] font-medium tabular-nums text-text-secondary sm:inline">
               {Math.round(backdropOpacity * 100)}%
@@ -326,10 +328,14 @@ export default function TitleBar() {
               className="h-5 w-5"
               onClick={() => handleBackdropChange(0.1)}
               title="Darker background (UI stays sharp)"
+              aria-label="Increase background opacity"
             >
-              <Plus className="h-3 w-3" />
+              <Plus className="h-3 w-3" aria-hidden="true" />
             </Button>
-            <span className="mx-0.5 h-3 w-px bg-border-subtle" aria-hidden />
+            <span
+              className="mx-0.5 h-3 w-px bg-border-subtle"
+              aria-hidden="true"
+            />
             <Button
               size="icon"
               variant="ghost"
@@ -343,11 +349,15 @@ export default function TitleBar() {
                   ? `Stealth Lock ON — top bar stays clickable, body passes clicks through (click or press ${stealthShortcutLabel} to unlock)`
                   : `Enable Stealth Lock — top bar stays clickable, body passes clicks through (${stealthShortcutLabel})`
               }
+              aria-label={
+                isStealth ? "Disable Stealth Lock" : "Enable Stealth Lock"
+              }
+              aria-pressed={isStealth}
             >
               {isStealth ? (
-                <EyeOff className="h-3 w-3" />
+                <EyeOff className="h-3 w-3" aria-hidden="true" />
               ) : (
-                <Eye className="h-3 w-3" />
+                <Eye className="h-3 w-3" aria-hidden="true" />
               )}
             </Button>
             {isStealth && (
@@ -358,7 +368,7 @@ export default function TitleBar() {
                 className="inline-flex cursor-pointer items-center gap-1 rounded bg-accent-muted px-1.5 py-0.5 font-mono text-[9px] font-semibold text-accent-text whitespace-nowrap transition-colors hover:bg-accent/25"
               >
                 <span
-                  aria-hidden
+                  aria-hidden="true"
                   className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse"
                 />
                 {stealthShortcutLabel} unlock
@@ -374,11 +384,15 @@ export default function TitleBar() {
                   ? "Pinned on top (follows across screens & fullscreen — click to unpin)"
                   : "Pin on top (follows across screens & fullscreen)"
               }
+              aria-label={
+                isAlwaysOnTop ? "Unpin window from top" : "Pin window on top"
+              }
+              aria-pressed={isAlwaysOnTop}
             >
               {isAlwaysOnTop ? (
-                <Pin className="h-3 w-3" />
+                <Pin className="h-3 w-3" aria-hidden="true" />
               ) : (
-                <PinOff className="h-3 w-3" />
+                <PinOff className="h-3 w-3" aria-hidden="true" />
               )}
             </Button>
           </div>
@@ -397,14 +411,18 @@ export default function TitleBar() {
                   ? "Exit compact mode (full layout)"
                   : "Enter compact mode"
               }
+              aria-label={
+                compactMode ? "Exit compact mode" : "Enter compact mode"
+              }
+              aria-pressed={compactMode}
             >
               {compactMode ? (
                 <>
-                  <PanelTopOpen className="h-3 w-3" />
+                  <PanelTopOpen className="h-3 w-3" aria-hidden="true" />
                   <span className="text-[10px] font-medium">Full</span>
                 </>
               ) : (
-                <PictureInPicture2 className="h-3 w-3" />
+                <PictureInPicture2 className="h-3 w-3" aria-hidden="true" />
               )}
             </Button>
           )}
@@ -416,8 +434,9 @@ export default function TitleBar() {
               className="h-5 w-5"
               onClick={handleMinimize}
               title="Minimize"
+              aria-label="Minimize window"
             >
-              <Minus className="h-3 w-3" />
+              <Minus className="h-3 w-3" aria-hidden="true" />
             </Button>
             <Button
               size="icon"
@@ -425,8 +444,9 @@ export default function TitleBar() {
               className="h-5 w-5"
               onClick={handleMaximize}
               title={isMaximized ? "Restore" : "Maximize"}
+              aria-label={isMaximized ? "Restore window" : "Maximize window"}
             >
-              <Square className="h-3 w-3" />
+              <Square className="h-3 w-3" aria-hidden="true" />
             </Button>
             <Button
               size="icon"
@@ -434,8 +454,9 @@ export default function TitleBar() {
               className="h-5 w-5 hover:bg-destructive hover:text-accent-foreground"
               onClick={handleClose}
               title="Close"
+              aria-label="Close window"
             >
-              <X className="h-3 w-3" />
+              <X className="h-3 w-3" aria-hidden="true" />
             </Button>
           </div>
         </div>
@@ -474,7 +495,7 @@ export default function TitleBar() {
                 className="shrink-0 cursor-pointer rounded-lg p-1 text-text-tertiary transition-colors hover:bg-surface-overlay hover:text-text-primary"
                 onClick={() => setUpdateToast(null)}
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             </div>
           </div>

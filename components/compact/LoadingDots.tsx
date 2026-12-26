@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 
 export function LoadingDots({ color = "bg-sky-300" }: { color?: string }) {
   return (
-    <span className="flex items-center gap-1">
+    <span className="flex items-center gap-1" aria-hidden="true">
       <span className={cn("w-1 h-1 rounded-full animate-bounce", color)} />
       <span
         className={cn("w-1 h-1 rounded-full animate-bounce", color)}

@@ -50,7 +50,10 @@ export function UserMenu({
         title="Sign out"
         aria-label="Sign out"
       >
-        <LogOut className={isTitlebar ? "h-3 w-3" : "h-3.5 w-3.5"} />
+        <LogOut
+          className={isTitlebar ? "h-3 w-3" : "h-3.5 w-3.5"}
+          aria-hidden="true"
+        />
       </Button>
     </div>
   );

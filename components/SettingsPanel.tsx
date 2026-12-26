@@ -187,7 +187,10 @@ export default function SettingsPanel({
           </div>
         </div>
 
-        <nav className="flex-1 space-y-0.5 overflow-y-auto p-2.5 custom-scrollbar">
+        <nav
+          aria-label="Settings sections"
+          className="flex-1 space-y-0.5 overflow-y-auto p-2.5 custom-scrollbar"
+        >
           {navSections.map((section) => {
             const Icon = section.icon;
             const selected = activeSection === section.id;
@@ -195,6 +198,7 @@ export default function SettingsPanel({
               <button
                 key={section.id}
                 type="button"
+                aria-current={selected ? "page" : undefined}
                 onClick={() => selectSection(section.id)}
                 className={cn(
                   "relative flex w-full items-center justify-between gap-2 rounded-md px-3 py-2 text-[13px] transition-colors cursor-pointer",
@@ -209,20 +213,27 @@ export default function SettingsPanel({
                       "h-4 w-4 shrink-0",
                       selected ? "text-accent-text" : "text-text-tertiary",
                     )}
-                    aria-hidden
+                    aria-hidden="true"
                   />
                   <span className="truncate">{section.label}</span>
                 </span>
                 {section.statusDot && (
-                  <span
-                    aria-hidden
-                    className={cn(
-                      "h-1.5 w-1.5 shrink-0 rounded-full",
-                      section.statusDot === "ready"
-                        ? "bg-accent"
-                        : "bg-warning",
-                    )}
-                  />
+                  <span className="inline-flex shrink-0 items-center">
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "h-1.5 w-1.5 shrink-0 rounded-full",
+                        section.statusDot === "ready"
+                          ? "bg-accent"
+                          : "bg-warning",
+                      )}
+                    />
+                    <span className="sr-only">
+                      {section.statusDot === "ready"
+                        ? "Ready"
+                        : "Setup required"}
+                    </span>
+                  </span>
                 )}
               </button>
             );

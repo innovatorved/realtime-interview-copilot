@@ -185,6 +185,7 @@ export function UpdatesSettingsSection({
         </div>
         <span className="eco-pill">
           <span
+            aria-hidden="true"
             className={cn(
               "h-1.5 w-1.5 rounded-full",
               statusPill.tone === "accent" && "bg-accent",
@@ -232,7 +233,14 @@ export function UpdatesSettingsSection({
         {/* Live Download Progress Bar */}
         {updaterStatus.type === "downloading" && (
           <div className="space-y-1.5">
-            <div className="h-2 w-full overflow-hidden rounded-full bg-surface-inset">
+            <div
+              role="progressbar"
+              aria-label="Update download progress"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={percent}
+              className="h-2 w-full overflow-hidden rounded-full bg-surface-inset"
+            >
               <div
                 className="h-full rounded-full bg-accent transition-[width] duration-200"
                 style={{ width: `${percent}%` }}
@@ -265,9 +273,12 @@ export function UpdatesSettingsSection({
               disabled={isChecking || isDownloading}
             >
               {isChecking || isDownloading ? (
-                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                <Loader2
+                  className="mr-1.5 h-3.5 w-3.5 animate-spin"
+                  aria-hidden="true"
+                />
               ) : (
-                <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+                <RefreshCw className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
               )}
               {isChecking
                 ? "Checking…"
@@ -279,7 +290,7 @@ export function UpdatesSettingsSection({
 
           {updaterStatus.type === "downloaded" && (
             <Button type="button" size="sm" onClick={handleInstall}>
-              <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+              <RotateCcw className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
               Restart &amp; Install v{updaterStatus.version}
             </Button>
           )}
@@ -294,9 +305,9 @@ export function UpdatesSettingsSection({
             }
             onClick={handleOpenReleases}
           >
-            <Download className="mr-1.5 h-3.5 w-3.5" />
+            <Download className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
             GitHub Releases
-            <ExternalLink className="ml-1.5 h-3 w-3" />
+            <ExternalLink className="ml-1.5 h-3 w-3" aria-hidden="true" />
           </Button>
         </div>
 
@@ -318,12 +329,15 @@ export function UpdatesSettingsSection({
               >
                 {copiedBrew ? (
                   <>
-                    <Check className="h-3 w-3 text-accent-text" />
+                    <Check
+                      className="h-3 w-3 text-accent-text"
+                      aria-hidden="true"
+                    />
                     Copied
                   </>
                 ) : (
                   <>
-                    <Copy className="h-3 w-3" />
+                    <Copy className="h-3 w-3" aria-hidden="true" />
                     Copy
                   </>
                 )}
