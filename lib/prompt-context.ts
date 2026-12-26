@@ -1,6 +1,10 @@
 /** Build the interview background block from notes + resume/JD. */
 
-import { encode } from "gpt-tokenizer";
+import {
+  BoundedLruCache,
+  countTokens,
+  type BoundedLruCacheStats,
+} from "@/lib/token-cache";
 
 const RESUME_MARKER = "--- RESUME ---";
 const JD_MARKER = "--- JOB DESCRIPTION ---";
@@ -40,56 +44,57 @@ export function hasAttachedContext(fields: {
   return !!(fields.resumeText?.trim() || fields.jobDescription?.trim());
 }
 
+export const TRUNCATE_CONTEXT_CACHE_MAX_ENTRIES = 128;
+export const TRUNCATE_CONTEXT_CACHE_MAX_BYTES = 4 * 1024 * 1024;
+
+const truncateContextCache = new BoundedLruCache<string>({
+  maxEntries: TRUNCATE_CONTEXT_CACHE_MAX_ENTRIES,
+  maxBytes: TRUNCATE_CONTEXT_CACHE_MAX_BYTES,
+});
+
+/** Clear the memoized context-truncation cache (primarily for tests). */
+export function clearTruncateContextCache(): void {
+  truncateContextCache.clear();
+}
+
+/** Inspect current size and byte usage of the context-truncation cache. */
+export function getTruncateContextCacheStats(): BoundedLruCacheStats {
+  return truncateContextCache.stats();
+}
+
 function countTokensSafe(text: string): number {
-  if (!text) return 0;
-  try {
-    return encode(text).length;
-  } catch {
-    return Math.ceil(text.length / 4);
-  }
+  return countTokens(text);
 }
 
 const TRUNCATION_SUFFIX = "\n[…truncated to fit token budget]";
-let cachedTruncationSuffixTokens: number | null = null;
 function getTruncationSuffixTokens(): number {
-  if (cachedTruncationSuffixTokens === null) {
-    cachedTruncationSuffixTokens = countTokensSafe(TRUNCATION_SUFFIX);
-  }
-  return cachedTruncationSuffixTokens;
+  return countTokensSafe(TRUNCATION_SUFFIX);
 }
 
 function clipSingleBlock(text: string, maxTokens: number): string {
   const clean = text.trim();
   if (!clean || maxTokens <= 0) return "";
-  try {
-    const tokens = encode(clean);
-    if (tokens.length <= maxTokens) return clean;
-    const suffixTokens = getTruncationSuffixTokens();
-    const includeSuffix = maxTokens > suffixTokens + 4;
-    const contentBudget = includeSuffix
-      ? maxTokens - suffixTokens
-      : maxTokens;
-    const ratio = contentBudget / tokens.length;
-    let charCap = Math.max(1, Math.floor(clean.length * ratio * 0.92));
-    for (let i = 0; i < 6; i++) {
-      const slice = clean.slice(0, charCap).trimEnd();
-      const count = encode(slice).length;
-      if (count <= contentBudget) {
-        return includeSuffix ? `${slice}${TRUNCATION_SUFFIX}` : slice;
-      }
-      charCap = Math.max(
-        1,
-        Math.floor(((charCap * contentBudget) / Math.max(1, count)) * 0.9),
-      );
+  const totalTokens = countTokensSafe(clean);
+  if (totalTokens <= maxTokens) return clean;
+
+  const suffixTokens = getTruncationSuffixTokens();
+  const includeSuffix = maxTokens > suffixTokens + 4;
+  const contentBudget = includeSuffix ? maxTokens - suffixTokens : maxTokens;
+  const ratio = contentBudget / Math.max(1, totalTokens);
+  let charCap = Math.max(1, Math.floor(clean.length * ratio * 0.92));
+  for (let i = 0; i < 6; i++) {
+    const slice = clean.slice(0, charCap).trimEnd();
+    const count = countTokensSafe(slice);
+    if (count <= contentBudget) {
+      return includeSuffix ? `${slice}${TRUNCATION_SUFFIX}` : slice;
     }
-    const fallback = clean.slice(0, charCap).trimEnd();
-    return includeSuffix ? `${fallback}${TRUNCATION_SUFFIX}` : fallback;
-  } catch {
-    const charCap = Math.max(1, maxTokens * 4);
-    return clean.length <= charCap
-      ? clean
-      : `${clean.slice(0, charCap).trimEnd()}\n[…truncated]`;
+    charCap = Math.max(
+      1,
+      Math.floor(((charCap * contentBudget) / Math.max(1, count)) * 0.9),
+    );
   }
+  const fallback = clean.slice(0, charCap).trimEnd();
+  return includeSuffix ? `${fallback}${TRUNCATION_SUFFIX}` : fallback;
 }
 
 interface ContextSection {
@@ -160,12 +165,7 @@ function splitContextSections(clean: string): ContextSection[] | null {
  * (redistributing unused tokens from shorter sections) so a long resume never
  * silently chops off the Job Description or Interview Notes.
  */
-export function truncateContextForBudget(
-  bg: string,
-  maxTokens: number,
-): string {
-  const clean = bg.trim();
-  if (!clean || maxTokens <= 0) return "";
+function computeTruncatedContext(clean: string, maxTokens: number): string {
   if (countTokensSafe(clean) <= maxTokens) return clean;
 
   const sections = splitContextSections(clean);
@@ -235,4 +235,20 @@ export function truncateContextForBudget(
   return countTokensSafe(rebuilt) <= maxTokens
     ? rebuilt
     : clipSingleBlock(rebuilt, maxTokens);
+}
+
+export function truncateContextForBudget(
+  bg: string,
+  maxTokens: number,
+): string {
+  const clean = bg.trim();
+  if (!clean || maxTokens <= 0) return "";
+
+  const cacheKey = `${maxTokens}\0${clean}`;
+  const cached = truncateContextCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+
+  const result = computeTruncatedContext(clean, maxTokens);
+  truncateContextCache.set(cacheKey, result, result.length * 2);
+  return result;
 }

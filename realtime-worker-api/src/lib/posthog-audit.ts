@@ -11,9 +11,9 @@ import type { AuditEventType } from "../plugins/self-hosted-admin/types";
 
 export const POSTHOG_AUDIT_EVENT_NAME = "audit_event";
 
-export type AuditWindow = "24h" | "7d" | "30d" | "90d" | "all";
+type AuditWindow = "24h" | "7d" | "30d" | "90d" | "all";
 
-export interface AuditEventRecord {
+interface AuditEventRecord {
   id: string;
   eventType: string;
   userId: string | null;
@@ -24,7 +24,7 @@ export interface AuditEventRecord {
   createdAt: string;
 }
 
-export interface AuditCaptureParams {
+interface AuditCaptureParams {
   eventType: AuditEventType;
   userId?: string | null;
   userEmail?: string | null;
@@ -33,7 +33,7 @@ export interface AuditCaptureParams {
   metadata?: Record<string, unknown>;
 }
 
-export interface AuditQueryParams {
+interface AuditQueryParams {
   limit?: number;
   /** Keyset pagination cursor: "<isoTimestamp>|<uuid>" from previous response's `nextCursor`. */
   cursor?: string;
@@ -44,7 +44,7 @@ export interface AuditQueryParams {
   includeTotal?: boolean;
 }
 
-export interface AuditQueryResult {
+interface AuditQueryResult {
   events: AuditEventRecord[];
   total: number;
   hasMore: boolean;
@@ -81,18 +81,25 @@ function resolvePostHogQueryConfig(env: Env | undefined): {
   return { personalApiKey, projectId, queryHost, missingError };
 }
 
+function stripControlChars(value: string): string {
+  let out = "";
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code > 0x1f && code !== 0x7f) {
+      out += value[i];
+    }
+  }
+  return out;
+}
+
 /** Escape a string literal for safe interpolation inside single-quoted HogQL strings. */
 export function escapeHogQLString(value: string): string {
-  return value
-    .replace(/[\u0000-\u001f\u007f]/g, "")
-    .replace(/\\/g, "\\\\")
-    .replace(/'/g, "\\'");
+  return stripControlChars(value).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
 }
 
 /** Escape `%` and `_` wildcards inside a HogQL `ilike` pattern, then escape string quotes. */
 export function escapeHogQLLike(value: string): string {
-  const escapedWildcards = value
-    .replace(/[\u0000-\u001f\u007f]/g, "")
+  const escapedWildcards = stripControlChars(value)
     .replace(/\\/g, "\\\\")
     .replace(/%/g, "\\%")
     .replace(/_/g, "\\_");
@@ -158,9 +165,7 @@ export async function capturePostHogAuditEvent(
       }),
     });
     if (!res.ok) {
-      console.warn(
-        `[PostHogAudit] capture failed with HTTP ${res.status}`,
-      );
+      console.warn(`[PostHogAudit] capture failed with HTTP ${res.status}`);
       return false;
     }
     return true;
@@ -205,7 +210,10 @@ async function runHogQLQuery(
       };
     }
     const data = (await res.json()) as { results?: unknown[][] };
-    return { ok: true, results: Array.isArray(data.results) ? data.results : [] };
+    return {
+      ok: true,
+      results: Array.isArray(data.results) ? data.results : [],
+    };
   } catch (err) {
     return {
       ok: false,
@@ -255,7 +263,9 @@ export async function queryPostHogAuditEvents(
     );
   }
   if (params.userId) {
-    baseClauses.push(`properties.user_id = '${escapeHogQLString(params.userId)}'`);
+    baseClauses.push(
+      `properties.user_id = '${escapeHogQLString(params.userId)}'`,
+    );
   }
   if (params.q && params.q.trim().length > 0) {
     const pattern = `%${escapeHogQLLike(params.q.trim())}%`;
@@ -405,7 +415,7 @@ export async function countPostHogAuditEvents(
   return Number.isFinite(n) ? n : 0;
 }
 
-export interface PostHogInsightsResult {
+interface PostHogInsightsResult {
   configured: boolean;
   window: "24h" | "7d" | "30d";
   projectId: string | null;
@@ -609,9 +619,27 @@ export async function queryPostHogInsights(
   const [sumRes, verRes, topRes, excRes, connRes, aiRes] = await Promise.all([
     runHogQLQuery(queryHost, projectId, personalApiKey, summarySql, fetchImpl),
     runHogQLQuery(queryHost, projectId, personalApiKey, versionsSql, fetchImpl),
-    runHogQLQuery(queryHost, projectId, personalApiKey, topEventsSql, fetchImpl),
-    runHogQLQuery(queryHost, projectId, personalApiKey, exceptionsSql, fetchImpl),
-    runHogQLQuery(queryHost, projectId, personalApiKey, connectionTestsSql, fetchImpl),
+    runHogQLQuery(
+      queryHost,
+      projectId,
+      personalApiKey,
+      topEventsSql,
+      fetchImpl,
+    ),
+    runHogQLQuery(
+      queryHost,
+      projectId,
+      personalApiKey,
+      exceptionsSql,
+      fetchImpl,
+    ),
+    runHogQLQuery(
+      queryHost,
+      projectId,
+      personalApiKey,
+      connectionTestsSql,
+      fetchImpl,
+    ),
     runHogQLQuery(queryHost, projectId, personalApiKey, aiObsSql, fetchImpl),
   ]);
 
@@ -699,7 +727,7 @@ export async function queryPostHogInsights(
   };
 }
 
-export interface PostHogUserProfile {
+interface PostHogUserProfile {
   configured: boolean;
   personUrl: string | null;
   lastSeenAt: string | null;
@@ -863,8 +891,22 @@ export async function queryPostHogUserProfile(
   ].join("\n");
 
   const [profRes, timeRes] = await Promise.all([
-    runHogQLQuery(queryHost, projectId, personalApiKey, profileSql, fetchImpl, "blocking"),
-    runHogQLQuery(queryHost, projectId, personalApiKey, timelineSql, fetchImpl, "blocking"),
+    runHogQLQuery(
+      queryHost,
+      projectId,
+      personalApiKey,
+      profileSql,
+      fetchImpl,
+      "blocking",
+    ),
+    runHogQLQuery(
+      queryHost,
+      projectId,
+      personalApiKey,
+      timelineSql,
+      fetchImpl,
+      "blocking",
+    ),
   ]);
 
   if (!profRes.ok) {
@@ -934,7 +976,8 @@ export async function queryPostHogUserProfile(
           const baseDetail = asNullableString(r[2]);
           const okFlag = asNullableString(r[5]);
           const detail =
-            evName === "byok_connection_tested" && (okFlag === "true" || okFlag === "false")
+            evName === "byok_connection_tested" &&
+            (okFlag === "true" || okFlag === "false")
               ? `${baseDetail ? `${baseDetail} · ` : ""}${okFlag === "true" ? "passed" : "failed"}`
               : baseDetail;
           return {

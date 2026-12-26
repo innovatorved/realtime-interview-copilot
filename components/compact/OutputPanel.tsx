@@ -10,17 +10,22 @@
  *    - a "generating…" indicator with the appropriate copy
  */
 
-import { CornerDownRight, FileText, X } from "lucide-react";
+import { AlertTriangle, CornerDownRight, FileText, X } from "lucide-react";
+import { type ReactNode, useEffect, useRef } from "react";
 import {
   compactTextSurface,
   overlayErrorBlock,
   overlayTextShadow,
 } from "@/components/compact/compactTextStyles";
+import { useCopilotCompletion } from "@/components/CopilotSessionProvider";
 import { TurnStepper } from "@/components/copilot/TurnStepper";
 import SafeMarkdown from "@/components/SafeMarkdown";
 import { ChatThread } from "@/components/ui/ChatThread";
+import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import type { ChatMessage } from "@/hooks/useAskChat";
-import { FLAGS } from "@/lib/types";
+import { isSettingsRelatedError } from "@/lib/api-errors";
+import { resolveOutputPanelViewState } from "@/lib/output-view-state";
+import type { FLAGS } from "@/lib/types";
 
 export type CompactOutputMode = "transcript" | "chat";
 
@@ -29,9 +34,11 @@ interface OutputPanelProps {
   chatMessages: ChatMessage[];
   chatError: string | null;
   chatIsStreaming: boolean;
-  completion: string;
   error: string | null;
+  errorVariant?: "error" | "warning";
+  errorAction?: ReactNode;
   activeFlag: FLAGS | null;
+  isLoading?: boolean;
   focusedQuestion?: string;
   isSummary?: boolean;
   turnsCount?: number;
@@ -41,34 +48,90 @@ interface OutputPanelProps {
   onPrevTurn?: () => void;
   onNextTurn?: () => void;
   onDismissError?: () => void;
+  onRetry?: () => void;
+  onOpenSettings?: () => void;
   chatUserLabel?: string;
 }
 
 function InlineError({
   message,
   onDismiss,
+  onRetry,
+  onOpenSettings,
+  variant = "error",
+  action,
 }: {
   message: string;
   onDismiss?: () => void;
+  onRetry?: () => void;
+  onOpenSettings?: () => void;
+  variant?: "error" | "warning";
+  action?: ReactNode;
 }) {
+  const isWarning = variant === "warning";
+  const showSettingsAction = Boolean(
+    !isWarning && onOpenSettings && isSettingsRelatedError(message),
+  );
   return (
     <div
       data-clickable
       role="alert"
-      className={`flex items-start justify-between gap-2 px-2 py-1.5 text-[11px] text-destructive ${overlayErrorBlock}`}
+      className={
+        isWarning
+          ? "flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 rounded-md border border-warning/30 bg-warning/10 px-2 py-1.5 text-[11px] text-warning backdrop-blur-[2px]"
+          : `flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 text-[11px] text-destructive ${overlayErrorBlock}`
+      }
     >
-      <span className="min-w-0 flex-1 break-words">{message}</span>
-      {onDismiss && (
-        <button
-          type="button"
-          onClick={onDismiss}
-          aria-label="Dismiss error"
-          title="Dismiss error"
-          className="-mr-0.5 shrink-0 rounded p-0.5 text-destructive/80 transition-colors hover:bg-destructive-muted hover:text-destructive cursor-pointer"
-        >
-          <X className="h-3 w-3" />
-        </button>
-      )}
+      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <AlertTriangle
+          className={
+            isWarning
+              ? "h-3 w-3 shrink-0 text-warning"
+              : "h-3.5 w-3.5 shrink-0 text-destructive"
+          }
+          aria-hidden
+        />
+        <span className="min-w-0 flex-1 break-words">{message}</span>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {action}
+        {onRetry && (
+          <button
+            type="button"
+            data-clickable
+            onClick={onRetry}
+            className="h-6 rounded border border-destructive/35 bg-destructive/20 px-2 text-[11px] font-medium text-destructive transition-colors hover:bg-destructive/30 cursor-pointer"
+          >
+            Retry
+          </button>
+        )}
+        {showSettingsAction && (
+          <button
+            type="button"
+            data-clickable
+            onClick={onOpenSettings}
+            className="h-6 rounded border border-border-subtle/60 bg-surface-raised/70 px-2 text-[11px] font-medium text-text-primary transition-colors hover:bg-surface-raised cursor-pointer"
+          >
+            Open Settings
+          </button>
+        )}
+        {onDismiss && (
+          <button
+            type="button"
+            data-clickable
+            onClick={onDismiss}
+            aria-label={isWarning ? "Dismiss warning" : "Dismiss error"}
+            title={isWarning ? "Dismiss warning" : "Dismiss error"}
+            className={
+              isWarning
+                ? "flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded text-warning/80 transition-colors hover:bg-warning/15 hover:text-warning"
+                : "flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded text-destructive/80 transition-colors hover:bg-destructive-muted hover:text-destructive"
+            }
+          >
+            <X className="h-3 w-3" />
+          </button>
+        )}
+      </div>
     </div>
   );
 }
@@ -78,9 +141,11 @@ export function OutputPanel({
   chatMessages,
   chatError,
   chatIsStreaming,
-  completion,
   error,
+  errorVariant = "error",
+  errorAction,
   activeFlag,
+  isLoading = false,
   focusedQuestion,
   isSummary = false,
   turnsCount = 0,
@@ -90,30 +155,69 @@ export function OutputPanel({
   onPrevTurn,
   onNextTurn,
   onDismissError,
+  onRetry,
+  onOpenSettings,
   chatUserLabel,
 }: OutputPanelProps) {
+  const completion = useCopilotCompletion();
+  const announce = useLiveAnnouncement();
+  const wasLoadingRef = useRef(isLoading);
+  const isStreaming = outputMode === "chat" ? chatIsStreaming : isLoading;
+  const showQuestionHeader = Boolean(
+    isSummary || focusedQuestion?.trim() || turnsCount > 0,
+  );
+  const viewState = resolveOutputPanelViewState({
+    outputMode,
+    completion,
+    error,
+    chatError,
+    isLoading,
+    chatIsStreaming,
+    activeFlag,
+    hasChatMessages: chatMessages.length > 0,
+  });
+
+  useEffect(() => {
+    if (
+      outputMode === "transcript" &&
+      wasLoadingRef.current &&
+      !isLoading &&
+      completion.trim()
+    ) {
+      announce(isSummary ? "Call summary ready" : "Answer ready");
+    }
+    wasLoadingRef.current = isLoading;
+  }, [announce, completion, isLoading, isSummary, outputMode]);
+
   return (
     <div
       data-clickable
       data-copilot-scroll
+      aria-busy={isStreaming ? "true" : undefined}
       className="custom-scrollbar scroll-fade-y min-h-[96px] flex-1 overflow-y-auto border-t border-border-subtle/40 px-3 py-2"
     >
-      {outputMode === "chat" ? (
+      {viewState.kind === "chat" ? (
         <div data-clickable className="flex flex-col gap-2">
-          {(chatError || error) && (
+          {viewState.inlineError && (
             <InlineError
-              message={(chatError ?? error)!}
+              message={viewState.inlineError}
+              variant={chatError ? "error" : errorVariant}
+              action={chatError ? undefined : errorAction}
               onDismiss={onDismissError}
+              onRetry={onRetry}
+              onOpenSettings={onOpenSettings}
             />
           )}
-          {chatMessages.length > 0 ? (
+          {viewState.body === "chat-thread" ? (
             <ChatThread
               messages={chatMessages}
               density="compact"
               userLabel={chatUserLabel}
             />
-          ) : chatIsStreaming ? (
+          ) : viewState.body === "loading" ? (
             <div
+              role="status"
+              aria-live="polite"
               className={`inline-flex items-center gap-2 text-xs text-text-primary ${compactTextSurface} ${overlayTextShadow}`}
             >
               <span className="relative flex h-2 w-2" aria-hidden>
@@ -123,9 +227,58 @@ export function OutputPanel({
             </div>
           ) : null}
         </div>
-      ) : error ? (
-        <InlineError message={error} onDismiss={onDismissError} />
-      ) : completion ? (
+      ) : viewState.kind === "error" ? (
+        <div data-clickable className="flex flex-col gap-2">
+          {showQuestionHeader && (
+            <div
+              className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px] text-text-secondary ${compactTextSurface} ${overlayTextShadow}`}
+            >
+              <div className="flex min-w-0 items-center gap-1.5">
+                {isSummary ? (
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded border border-info/30 bg-info/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] text-info">
+                    <FileText className="h-2.5 w-2.5" aria-hidden />
+                    Call summary
+                  </span>
+                ) : (
+                  focusedQuestion?.trim() && (
+                    <>
+                      <CornerDownRight
+                        className="h-2.5 w-2.5 shrink-0 text-accent-text"
+                        aria-hidden
+                      />
+                      <span
+                        className="min-w-0 truncate font-medium text-text-primary"
+                        title={focusedQuestion}
+                      >
+                        {focusedQuestion}
+                      </span>
+                    </>
+                  )
+                )}
+              </div>
+              {turnsCount > 0 && onPrevTurn && onNextTurn && (
+                <TurnStepper
+                  compact
+                  turnsCount={turnsCount}
+                  activeTurnIndex={activeTurnIndex}
+                  canGoPrev={canGoPrevTurn}
+                  canGoNext={canGoNextTurn}
+                  onPrev={onPrevTurn}
+                  onNext={onNextTurn}
+                />
+              )}
+            </div>
+          )}
+          <InlineError
+            message={viewState.message}
+            variant={errorVariant}
+            action={errorAction}
+            onDismiss={onDismissError}
+            onRetry={onRetry}
+            onOpenSettings={onOpenSettings}
+          />
+        </div>
+      ) : viewState.kind === "completion" ? (
         <div
           data-clickable
           className={`rounded-lg px-2.5 py-1.5 text-xs leading-relaxed text-text-primary ${compactTextSurface} ${overlayTextShadow}`}
@@ -172,19 +325,25 @@ export function OutputPanel({
             <SafeMarkdown>{completion}</SafeMarkdown>
           </div>
         </div>
-      ) : (
+      ) : viewState.kind === "loading" ? (
         <div
           data-clickable
+          role="status"
+          aria-live="polite"
           className={`inline-flex items-center gap-2 text-xs text-text-primary ${compactTextSurface} ${overlayTextShadow}`}
         >
           <span className="relative flex h-2 w-2" aria-hidden>
             <span className="relative inline-flex h-2 w-2 rounded-full bg-accent" />
           </span>
-          {activeFlag === FLAGS.SUMMARIZER
-            ? "Generating summary…"
-            : "Generating answer…"}
+          {viewState.label}
         </div>
-      )}
+      ) : viewState.kind === "chat-thread" ? (
+        <ChatThread
+          messages={chatMessages}
+          density="compact"
+          userLabel={chatUserLabel}
+        />
+      ) : null}
     </div>
   );
 }

@@ -36,6 +36,31 @@ irm https://raw.githubusercontent.com/innovatorved/winget/main/install-realtime-
 
 Re-run the same command to update. Manual downloads are available on [GitHub Releases](https://github.com/innovatorved/realtime-interview-copilot/releases/latest).
 
+**Verify manual downloads**
+
+Each GitHub Release publishes a `SHA256SUMS.txt` manifest and GitHub build provenance attestations for all `.dmg`, `.zip`, and `.exe` installers.
+
+Verify file integrity against `SHA256SUMS.txt` (in the same directory as the downloaded installer):
+
+```bash
+# macOS
+shasum -a 256 --ignore-missing -c SHA256SUMS.txt
+
+# Linux
+sha256sum --ignore-missing -c SHA256SUMS.txt
+```
+
+```powershell
+# Windows (PowerShell) — compare the Hash output with the matching entry in SHA256SUMS.txt
+Get-FileHash .\Realtime.Interview.Copilot.Beta-*.exe -Algorithm SHA256
+```
+
+Verify build provenance with the [GitHub CLI](https://cli.github.com/):
+
+```bash
+gh attestation verify <downloaded-installer> --repo innovatorved/realtime-interview-copilot
+```
+
 ## Quick Setup
 
 Open Settings (⌥S on macOS or Alt+S on Windows) and configure:
@@ -60,16 +85,16 @@ See the [Provider Setup Guide](./docs/providers.md) for OpenAI-compatible exampl
 
 These shortcuts are registered with macOS/Windows directly, so they fire even while you are clicking or typing in a browser or fullscreen app without taking focus away from it. Check live OS registration status anytime in **Settings → Shortcuts**.
 
-| Action | macOS | Windows |
-| --- | --- | --- |
-| Generate / stop answer | ⌘⇧G | Ctrl+Shift+G |
-| Summarize / stop | ⌘⇧S | Ctrl+Shift+S |
-| Screenshot & Ask AI | ⌘⇧1 | Ctrl+Shift+1 |
-| Voice Ask (start / stop & send) | ⌘⇧M | Ctrl+Shift+M |
-| Live Listen (start / stop transcription) | ⌘⇧L | Ctrl+Shift+L |
-| Show / hide overlay (without stealing focus) | ⌘⇧H | Ctrl+Shift+H |
-| Toggle Stealth Lock (click-through & no focus) | ⌘⇧E | Ctrl+Shift+E |
-| Scroll answer up / down | ⌘⇧U · ⌘⇧D | Ctrl+Shift+U · Ctrl+Shift+D |
+| Action                                         | macOS     | Windows                     |
+| ---------------------------------------------- | --------- | --------------------------- |
+| Generate / stop answer                         | ⌘⇧G       | Ctrl+Shift+G                |
+| Summarize / stop                               | ⌘⇧S       | Ctrl+Shift+S                |
+| Screenshot & Ask AI                            | ⌘⇧1       | Ctrl+Shift+1                |
+| Voice Ask (start / stop & send)                | ⌘⇧M       | Ctrl+Shift+M                |
+| Live Listen (start / stop transcription)       | ⌘⇧L       | Ctrl+Shift+L                |
+| Show / hide overlay (without stealing focus)   | ⌘⇧H       | Ctrl+Shift+H                |
+| Toggle Stealth Lock (click-through & no focus) | ⌘⇧E       | Ctrl+Shift+E                |
+| Scroll answer up / down                        | ⌘⇧U · ⌘⇧D | Ctrl+Shift+U · Ctrl+Shift+D |
 
 ## Links
 

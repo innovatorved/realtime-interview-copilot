@@ -4,7 +4,10 @@ export const RESUME_MAX_CHARS = 6000;
 
 const ALLOWED_EXTENSIONS = new Set(["txt", "pdf", "docx"]);
 
-function truncateWithMeta(text: string, stoppedEarly = false): {
+function truncateWithMeta(
+  text: string,
+  stoppedEarly = false,
+): {
   text: string;
   truncated: boolean;
   originalLength: number;

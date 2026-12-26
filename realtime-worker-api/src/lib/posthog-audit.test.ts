@@ -1,5 +1,6 @@
-import test from "node:test";
 import assert from "node:assert/strict";
+import test from "node:test";
+import type { Env } from "../env";
 import {
   capturePostHogAuditEvent,
   countPostHogAuditEvents,
@@ -9,7 +10,6 @@ import {
   queryPostHogAuditEvents,
   queryPostHogInsights,
 } from "./posthog-audit";
-import type { Env } from "../env";
 
 function makeEnv(overrides: Partial<Env> = {}): Env {
   return {
@@ -36,7 +36,10 @@ test("capturePostHogAuditEvent sends structured audit_event payload to PostHog /
 
   const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     capturedUrl = String(input);
-    capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+    capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<
+      string,
+      unknown
+    >;
     return new Response(JSON.stringify({ status: 1 }), { status: 200 });
   }) as typeof fetch;
 
@@ -105,7 +108,8 @@ test("queryPostHogAuditEvents uses keyset cursor pagination (no OFFSET) and maps
 
   const mockFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
     authHeader =
-      (init?.headers as Record<string, string> | undefined)?.Authorization ?? "";
+      (init?.headers as Record<string, string> | undefined)?.Authorization ??
+      "";
     const body = JSON.parse(String(init?.body ?? "{}")) as {
       query: { query: string };
     };
@@ -176,7 +180,9 @@ test("queryPostHogAuditEvents uses keyset cursor pagination (no OFFSET) and maps
   });
   assert.equal(queries.length, 2);
   assert.ok(queries[0].includes("INTERVAL 7 DAY"));
-  assert.ok(queries[0].includes("parseDateTimeBestEffort('2026-12-01T04:00:00.000Z')"));
+  assert.ok(
+    queries[0].includes("parseDateTimeBestEffort('2026-12-01T04:00:00.000Z')"),
+  );
   assert.ok(queries[0].includes("toString(uuid) < 'ph-uuid-0'"));
   assert.ok(queries[0].includes("LIMIT 2"));
   assert.ok(!queries[0].includes("OFFSET"));
@@ -189,7 +195,9 @@ test("countPostHogAuditEvents returns integer count or 0 when unconfigured", asy
   );
 
   const mockFetch = (async () =>
-    new Response(JSON.stringify({ results: [[19]] }), { status: 200 })) as typeof fetch;
+    new Response(JSON.stringify({ results: [[19]] }), {
+      status: 200,
+    })) as typeof fetch;
   assert.equal(await countPostHogAuditEvents(makeEnv(), 30, mockFetch), 19);
 });
 
@@ -201,7 +209,9 @@ test("queryPostHogInsights aggregates DAU/WAU, versions, top events, and excepti
     const q = body.query.query;
     if (q.includes("dau24h")) {
       return new Response(
-        JSON.stringify({ results: [[12, 34, 88, 210, 2, 450, 20, 14, 10, 9, 8, 7, 6]] }),
+        JSON.stringify({
+          results: [[12, 34, 88, 210, 2, 450, 20, 14, 10, 9, 8, 7, 6]],
+        }),
         { status: 200 },
       );
     }
@@ -225,7 +235,12 @@ test("queryPostHogInsights aggregates DAU/WAU, versions, top events, and excepti
     }
     if (q.includes("GROUP BY event")) {
       return new Response(
-        JSON.stringify({ results: [["app_opened", 88, 34], ["audit_event", 19, 10]] }),
+        JSON.stringify({
+          results: [
+            ["app_opened", 88, 34],
+            ["audit_event", 19, 10],
+          ],
+        }),
         { status: 200 },
       );
     }

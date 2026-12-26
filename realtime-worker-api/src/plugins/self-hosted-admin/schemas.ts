@@ -9,7 +9,11 @@ import {
   ANNOUNCEMENT_STATUS,
 } from "./constants";
 
-const safeIdSchema = z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/);
+const safeIdSchema = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[a-zA-Z0-9_-]+$/);
 
 export { safeIdSchema };
 
@@ -43,10 +47,9 @@ export const bulkBanSchema = z.object({
 
 /** Enforce http/https on CTA URLs so an admin (or compromised admin
  *  account) cannot ship a `javascript:` or `data:` URL into every user's
- *  UI as a clickable button. Zod's `.url()` alone happily accepts
+ *  UI as a clickable button. Zod's `z.url()` alone happily accepts
  *  `javascript:alert(1)`. */
 const safeHttpUrlSchema = z
-  .string()
   .url()
   .max(500)
   .refine(
@@ -82,8 +85,8 @@ export const announcementCreateSchema = z
     dismissable: z.boolean().default(true),
     belowAppVersion: semverSchema.nullable().optional(),
     targetPlatform: z.enum(ANNOUNCEMENT_PLATFORM).nullable().optional(),
-    startsAt: z.string().datetime().nullable().optional(),
-    expiresAt: z.string().datetime().nullable().optional(),
+    startsAt: z.iso.datetime().nullable().optional(),
+    expiresAt: z.iso.datetime().nullable().optional(),
   })
   .refine(
     (v) =>
@@ -112,8 +115,8 @@ export const announcementUpdateSchema = z.object({
   dismissable: z.boolean().optional(),
   belowAppVersion: semverSchema.nullable().optional(),
   targetPlatform: z.enum(ANNOUNCEMENT_PLATFORM).nullable().optional(),
-  startsAt: z.string().datetime().nullable().optional(),
-  expiresAt: z.string().datetime().nullable().optional(),
+  startsAt: z.iso.datetime().nullable().optional(),
+  expiresAt: z.iso.datetime().nullable().optional(),
 });
 
 export const announcementIdSchema = z.object({ id: safeIdSchema });

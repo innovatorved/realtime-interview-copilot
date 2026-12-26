@@ -1,8 +1,9 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { bearer, genericOAuth } from "better-auth/plugins";
 import { eq } from "drizzle-orm";
-import { getDb, Env } from "./db";
+import { type Env, getDb } from "./db";
 import * as schema from "./db/schema";
 import { parseAdminEmails } from "./lib/admin-emails";
 import { selfHostedAdmin } from "./plugins/self-hosted-admin";
@@ -23,19 +24,21 @@ export const TRUSTED_ORIGINS = [
   "https://sso.vedgupta.in",
 ] as const;
 
-const tokenExchangeCache = new Map<
-  string,
-  Promise<{
-    accessToken?: string;
-    refreshToken?: string;
-    idToken?: string;
-    accessTokenExpiresAt?: Date;
-    refreshTokenExpiresAt?: Date;
-    scopes?: string[];
-    raw?: Record<string, unknown>;
-  }>
->();
+const PRIVILEGED_USER_FIELDS = [
+  "role",
+  "isApproved",
+  "isBanned",
+  "banReason",
+  "lastActiveAt",
+] as const;
 
+function hasPrivilegedUserField(data: unknown): boolean {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return false;
+  const record = data as Record<string, unknown>;
+  return PRIVILEGED_USER_FIELDS.some(
+    (field) => Object.hasOwn(record, field) && record[field] !== undefined,
+  );
+}
 function decodeJwtClaims(jwt: string): Record<string, unknown> | null {
   try {
     const parts = jwt.split(".");
@@ -44,23 +47,31 @@ function decodeJwtClaims(jwt: string): Record<string, unknown> | null {
     const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
     const json = Buffer.from(padded, "base64").toString("utf-8");
     const parsed = JSON.parse(json);
-    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+    return parsed && typeof parsed === "object"
+      ? (parsed as Record<string, unknown>)
+      : null;
   } catch {
     return null;
   }
 }
 
-export const auth = (env: Env) => {
+export const auth = (env: Env, ctx?: Pick<ExecutionContext, "waitUntil">) => {
   const db = getDb(env);
   const adminEmails = parseAdminEmails(env.ADMIN_EMAILS);
 
-  const ssoBase = (env.SSO_BASE_URL || "https://sso.vedgupta.in").replace(/\/$/, "");
+  const ssoBase = (env.SSO_BASE_URL || "https://sso.vedgupta.in").replace(
+    /\/$/,
+    "",
+  );
   const ssoClientId = env.SSO_CLIENT_ID || "realtime-interview-copilot-app";
   const ssoClientSecret = env.SSO_CLIENT_SECRET?.trim() || "";
 
   // Route server-to-server SSO calls through Cloudflare Service Binding when available
   // to avoid Cloudflare same-zone Worker-to-Worker 522 errors and save a public network hop.
-  const ssoFetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const ssoFetch = (
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ): Promise<Response> => {
     const req = new Request(input, init);
     if (env.SSO_SERVICE) {
       return env.SSO_SERVICE.fetch(req);
@@ -69,7 +80,8 @@ export const auth = (env: Env) => {
   };
 
   return betterAuth({
-    baseURL: env.BETTER_AUTH_URL || "https://realtime-worker-api-prod.vedgupta.in",
+    baseURL:
+      env.BETTER_AUTH_URL || "https://realtime-worker-api-prod.vedgupta.in",
     database: drizzleAdapter(db, {
       provider: "sqlite",
       schema: schema,
@@ -79,7 +91,6 @@ export const auth = (env: Env) => {
     },
     account: {
       storeStateStrategy: "database",
-      skipStateCookieCheck: true,
       accountLinking: {
         enabled: true,
         trustedProviders: ["vedgupta-sso"],
@@ -90,14 +101,54 @@ export const auth = (env: Env) => {
         enabled: false,
       },
     },
+    hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path === "/update-user" && hasPrivilegedUserField(ctx.body)) {
+          throw new APIError("BAD_REQUEST", {
+            message: "Cannot modify privileged user fields",
+          });
+        }
+      }),
+    },
     databaseHooks: {
-      verification: {
-        delete: {
-          // Keep unexpired OAuth state rows alive briefly so duplicate browser
-          // callbacks don't fail with state_mismatch; let expired rows delete immediately.
-          before: async (record) => {
-            const exp = record?.expiresAt ? new Date(record.expiresAt).getTime() : 0;
-            return exp > 0 && exp <= Date.now();
+      user: {
+        create: {
+          before: async (user) => {
+            const email = user.email?.toLowerCase().trim() ?? "";
+            const isPrimaryAdmin =
+              email.length > 0 && adminEmails.includes(email);
+            let isApproved = isPrimaryAdmin;
+            if (!isApproved) {
+              try {
+                const [cfgRow] = await db
+                  .select({ value: schema.adminConfig.value })
+                  .from(schema.adminConfig)
+                  .where(eq(schema.adminConfig.key, "auto_approve_signups"))
+                  .limit(1);
+                if (cfgRow?.value === "true" || cfgRow?.value === "1") {
+                  isApproved = true;
+                }
+              } catch {
+                // Leave isApproved false on config lookup error
+              }
+            }
+            return {
+              data: {
+                ...user,
+                role: isPrimaryAdmin ? "admin" : "user",
+                isApproved,
+              },
+            };
+          },
+        },
+        update: {
+          before: async (data) => {
+            if (hasPrivilegedUserField(data)) {
+              throw new APIError("BAD_REQUEST", {
+                message: "Cannot modify privileged user fields",
+              });
+            }
+            return { data };
           },
         },
       },
@@ -108,11 +159,13 @@ export const auth = (env: Env) => {
           type: "string",
           required: false,
           defaultValue: "user",
+          input: false,
         },
         isApproved: {
           type: "boolean",
           required: false,
           defaultValue: false,
+          input: false,
         },
       },
     },
@@ -138,72 +191,61 @@ export const auth = (env: Env) => {
             scopes: ["openid", "profile", "email", "offline_access"],
             pkce: true,
             getToken: async ({ code, redirectURI, codeVerifier }) => {
-              const cached = tokenExchangeCache.get(code);
-              if (cached) return cached;
-
-              const promise = (async () => {
-                const headers: Record<string, string> = {
-                  "content-type": "application/x-www-form-urlencoded",
-                  accept: "application/json",
-                  "user-agent": "realtime-interview-copilot/1.0",
-                };
-                const body = new URLSearchParams({
-                  grant_type: "authorization_code",
-                  code,
-                  redirect_uri: redirectURI,
-                });
-
-                if (ssoClientSecret) {
-                  const basic = btoa(`${ssoClientId}:${ssoClientSecret}`);
-                  headers.authorization = `Basic ${basic}`;
-                } else {
-                  body.set("client_id", ssoClientId);
-                }
-
-                if (codeVerifier) {
-                  body.set("code_verifier", codeVerifier);
-                }
-
-                const res = await ssoFetch(`${ssoBase}/api/auth/oauth2/token`, {
-                  method: "POST",
-                  headers,
-                  body: body.toString(),
-                });
-
-                const text = await res.text();
-                if (!res.ok) {
-                  throw new Error(`SSO token exchange failed (${res.status}): ${text}`);
-                }
-                const data = JSON.parse(text) as {
-                  access_token?: string;
-                  refresh_token?: string;
-                  id_token?: string;
-                  expires_in?: number;
-                  refresh_token_expires_in?: number;
-                  scope?: string;
-                };
-                return {
-                  accessToken: data.access_token,
-                  refreshToken: data.refresh_token,
-                  idToken: data.id_token,
-                  accessTokenExpiresAt: data.expires_in
-                    ? new Date(Date.now() + data.expires_in * 1000)
-                    : undefined,
-                  refreshTokenExpiresAt: data.refresh_token_expires_in
-                    ? new Date(Date.now() + data.refresh_token_expires_in * 1000)
-                    : undefined,
-                  scopes: data.scope ? data.scope.split(" ") : [],
-                  raw: data as Record<string, unknown>,
-                };
-              })();
-
-              tokenExchangeCache.set(code, promise);
-              promise.catch(() => {
-                tokenExchangeCache.delete(code);
+              const headers: Record<string, string> = {
+                "content-type": "application/x-www-form-urlencoded",
+                accept: "application/json",
+                "user-agent": "realtime-interview-copilot/1.0",
+              };
+              const body = new URLSearchParams({
+                grant_type: "authorization_code",
+                code,
+                redirect_uri: redirectURI,
               });
-              const cleanupTimer = setTimeout(() => tokenExchangeCache.delete(code), 60_000);
-              (cleanupTimer as { unref?: () => void }).unref?.();
-              return promise;
+
+              if (ssoClientSecret) {
+                const basic = btoa(`${ssoClientId}:${ssoClientSecret}`);
+                headers.authorization = `Basic ${basic}`;
+              } else {
+                body.set("client_id", ssoClientId);
+              }
+
+              if (codeVerifier) {
+                body.set("code_verifier", codeVerifier);
+              }
+
+              const res = await ssoFetch(`${ssoBase}/api/auth/oauth2/token`, {
+                method: "POST",
+                headers,
+                body: body.toString(),
+              });
+
+              const text = await res.text();
+              if (!res.ok) {
+                throw new Error(
+                  `SSO token exchange failed (${res.status}): ${text}`,
+                );
+              }
+              const data = JSON.parse(text) as {
+                access_token?: string;
+                refresh_token?: string;
+                id_token?: string;
+                expires_in?: number;
+                refresh_token_expires_in?: number;
+                scope?: string;
+              };
+              return {
+                accessToken: data.access_token,
+                refreshToken: data.refresh_token,
+                idToken: data.id_token,
+                accessTokenExpiresAt: data.expires_in
+                  ? new Date(Date.now() + data.expires_in * 1000)
+                  : undefined,
+                refreshTokenExpiresAt: data.refresh_token_expires_in
+                  ? new Date(Date.now() + data.refresh_token_expires_in * 1000)
+                  : undefined,
+                scopes: data.scope ? data.scope.split(" ") : [],
+                raw: data as Record<string, unknown>,
+              };
             },
             getUserInfo: async (tokens) => {
               // Fast path: decode id_token claims directly (saves 1 extra call to sso.vedgupta.in)
@@ -244,12 +286,15 @@ export const auth = (env: Env) => {
               }
 
               if (!profile || (!profile.sub && !profile.id) || !profile.email) {
-                const res = await ssoFetch(`${ssoBase}/api/auth/oauth2/userinfo`, {
-                  headers: {
-                    authorization: `Bearer ${tokens.accessToken}`,
-                    accept: "application/json",
+                const res = await ssoFetch(
+                  `${ssoBase}/api/auth/oauth2/userinfo`,
+                  {
+                    headers: {
+                      authorization: `Bearer ${tokens.accessToken}`,
+                      accept: "application/json",
+                    },
                   },
-                });
+                );
                 if (!res.ok) return null;
                 profile = (await res.json()) as SsoUserInfoProfile | null;
               }
@@ -308,7 +353,10 @@ export const auth = (env: Env) => {
                   }
                 }
               } catch (e) {
-                console.warn("[SSO] Failed to lookup existing user approval status:", e);
+                console.warn(
+                  "[SSO] Failed to lookup existing user approval status:",
+                  e,
+                );
               }
 
               // Sync role and isApproved onto existing user rows in realtime-interview-copilot-db
@@ -324,7 +372,10 @@ export const auth = (env: Env) => {
                     })
                     .where(eq(schema.user.email, email));
                 } catch (e) {
-                  console.warn("[SSO] Failed to sync user role/approval on login:", e);
+                  console.warn(
+                    "[SSO] Failed to sync user role/approval on login:",
+                    e,
+                  );
                 }
               }
 
@@ -333,7 +384,8 @@ export const auth = (env: Env) => {
                 email,
                 name: profile?.name ?? email.split("@")[0] ?? "User",
                 image: profile?.picture ?? profile?.image ?? undefined,
-                emailVerified: profile?.email_verified ?? profile?.emailVerified ?? true,
+                emailVerified:
+                  profile?.email_verified ?? profile?.emailVerified ?? true,
                 role: isPrimaryAdmin ? "admin" : effectiveRole,
                 isApproved: resolvedApproved,
               };
@@ -351,6 +403,7 @@ export const auth = (env: Env) => {
         d1: env.DB,
         env,
         adminEmails,
+        waitUntil: ctx ? (promise) => ctx.waitUntil(promise) : undefined,
       }),
     ],
   });

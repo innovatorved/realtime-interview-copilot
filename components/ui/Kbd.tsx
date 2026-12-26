@@ -1,7 +1,7 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 
-export interface KbdProps extends React.HTMLAttributes<HTMLSpanElement> {
+interface KbdProps extends React.HTMLAttributes<HTMLSpanElement> {
   /**
    * Sequence of keys to render. Pass either literal labels ("Esc", "↵",
    * "A") or one of the platform-aware tokens which automatically render
@@ -24,6 +24,12 @@ export interface KbdProps extends React.HTMLAttributes<HTMLSpanElement> {
    * `sm` is for the suggestion bar / empty-state hints.
    */
   size?: "xs" | "sm";
+  /**
+   * Expose the keyboard shortcut to assistive technology using a visually
+   * hidden spoken label while keeping the visual `<kbd>` pills decorative.
+   * Defaults to `false` so inline hints next to labeled buttons remain silent.
+   */
+  accessible?: boolean;
 }
 
 const sizeClasses: Record<NonNullable<KbdProps["size"]>, string> = {
@@ -39,11 +45,14 @@ const sizeClasses: Record<NonNullable<KbdProps["size"]>, string> = {
  * first paint matches the more common Windows/Linux audience; the next
  * effect tick will hydrate the correct glyphs on Mac clients.
  *
- * navigator.platform is officially deprecated but every browser still
- * returns the expected "MacIntel" / "Win32" / etc. values; userAgentData
- * isn't available cross-browser yet, so we fall back to userAgent text.
+ * Checks Electron's preload `platform` first when present so desktop builds
+ * and settings views always agree with `<Kbd>`. Falls back to
+ * `navigator.platform` and `navigator.userAgent` in browser contexts.
  */
 function detectMac(): boolean {
+  if (typeof window !== "undefined" && window.electronAPI?.platform) {
+    return window.electronAPI.platform === "darwin";
+  }
   if (typeof navigator === "undefined") return false;
   const platform = (navigator.platform ?? "").toLowerCase();
   if (platform.includes("mac")) return true;
@@ -52,18 +61,14 @@ function detectMac(): boolean {
 }
 
 const noopSubscribe = () => () => {};
-let cachedIsMac: boolean | null = null;
-function getClientIsMac(): boolean {
-  if (cachedIsMac === null) cachedIsMac = detectMac();
-  return cachedIsMac;
-}
 
-function useIsMac(): boolean {
-  return React.useSyncExternalStore(
-    noopSubscribe,
-    getClientIsMac,
-    () => false,
-  );
+/**
+ * SSR-safe platform detection hook shared between `<Kbd>` and settings views
+ * so visual keycaps and accessible labels always agree without hydration
+ * mismatches.
+ */
+export function useIsMac(): boolean {
+  return React.useSyncExternalStore(noopSubscribe, detectMac, () => false);
 }
 
 function translateKey(key: string, isMac: boolean): string {
@@ -84,8 +89,78 @@ function translateKey(key: string, isMac: boolean): string {
     case "Ctrl":
     case "Control":
       return isMac ? "⌃" : "Ctrl";
+    case "Enter":
+    case "Return":
+      return "↵";
+    case "Backspace":
+      return isMac ? "⌫" : "Bksp";
     default:
       return key;
+  }
+}
+
+function translateAccessibleKey(key: string, isMac: boolean): string | null {
+  switch (key) {
+    case "…":
+    case "...":
+      return null;
+    case "Mod":
+    case "⌘":
+    case "Cmd":
+    case "Command":
+      return isMac ? "Command" : "Control";
+    case "Alt":
+    case "⌥":
+    case "Option":
+      return isMac ? "Option" : "Alt";
+    case "Shift":
+    case "⇧":
+      return "Shift";
+    case "Ctrl":
+    case "Control":
+    case "⌃":
+      return "Control";
+    case "Enter":
+    case "Return":
+    case "↵":
+      return "Enter";
+    case "Esc":
+    case "Escape":
+      return "Escape";
+    case "Backspace":
+    case "⌫":
+    case "Bksp":
+      return "Backspace";
+    case "Delete":
+    case "Del":
+      return "Delete";
+    case "Space":
+    case " ":
+      return "Space";
+    case "Tab":
+      return "Tab";
+    case "↑":
+    case "Up":
+    case "ArrowUp":
+      return "Up Arrow";
+    case "↓":
+    case "Down":
+    case "ArrowDown":
+      return "Down Arrow";
+    case "←":
+    case "Left":
+    case "ArrowLeft":
+      return "Left Arrow";
+    case "→":
+    case "Right":
+    case "ArrowRight":
+      return "Right Arrow";
+    case "PageUp":
+      return "Page Up";
+    case "PageDown":
+      return "Page Down";
+    default:
+      return key.trim() ? key : null;
   }
 }
 
@@ -108,6 +183,24 @@ export function formatShortcut(
 }
 
 /**
+ * Convert a key tuple into a screen-reader-friendly spoken string
+ * (e.g. `["Mod","Shift","E"]` on Mac → `"Command + Shift + E"`, on
+ * Windows/Linux → `"Control + Shift + E"`). Omits recorder ellipsis
+ * placeholders (`"…"`) cleanly.
+ */
+export function formatAccessibleShortcut(
+  keys: string | string[],
+  options: { isMac?: boolean } = {},
+): string {
+  const isMac = options.isMac ?? detectMac();
+  const arr = typeof keys === "string" ? [keys] : keys;
+  return arr
+    .map((k) => translateAccessibleKey(k, isMac))
+    .filter((k): k is string => Boolean(k))
+    .join(" + ");
+}
+
+/**
  * Tiny `<kbd>` pill primitive — standardises every keyboard-shortcut hint
  * across Ask AI, Copilot, CompactCopilot and the title bar tabs.
  *
@@ -118,14 +211,18 @@ export function formatShortcut(
 export function Kbd({
   keys,
   size = "xs",
+  accessible = false,
   className,
   ...rest
 }: KbdProps) {
   const isMac = useIsMac();
   const arr = typeof keys === "string" ? [keys] : keys;
+  const spoken = accessible
+    ? formatAccessibleShortcut(arr, { isMac })
+    : undefined;
   return (
     <span
-      aria-hidden="true"
+      aria-hidden={accessible ? undefined : "true"}
       className={cn(
         "inline-flex items-center gap-0.5 text-current font-mono leading-none select-none",
         className,
@@ -139,6 +236,7 @@ export function Kbd({
           <kbd
             // biome-ignore lint/suspicious/noArrayIndexKey: keys are a small fixed tuple from props
             key={i}
+            aria-hidden={accessible ? "true" : undefined}
             className={cn(
               "inline-flex items-center justify-center rounded border border-border-subtle bg-surface-overlay text-current font-mono leading-none",
               sizeClasses[size],
@@ -149,6 +247,7 @@ export function Kbd({
           </kbd>
         );
       })}
+      {accessible && spoken && <span className="sr-only">{spoken}</span>}
     </span>
   );
 }

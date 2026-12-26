@@ -11,13 +11,14 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   type ReactNode,
 } from "react";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
-import { useTranscription } from "@/components/TranscriptionContext";
+import { useTranscriptionActions } from "@/components/TranscriptionContext";
 import { useAskChat, type UseAskChatHandle } from "@/hooks/useAskChat";
 import { APP_SESSION_KEYS } from "@/lib/app-session-storage";
 import { buildAskLiveContext } from "@/lib/interview-memory";
@@ -30,8 +31,8 @@ const AskChatContext = createContext<UseAskChatHandle | null>(null);
 
 export function AskChatProvider({ children }: { children: ReactNode }) {
   const { interviewNotes, resumeText, jobDescription } = useInterviewContext();
-  const { getTranscriptionSegments } = useTranscription();
-  const { turns } = useCopilotSession();
+  const { getTranscriptionSegments } = useTranscriptionActions();
+  const { turns, registerAskChatBridge } = useCopilotSession();
 
   const turnsRef = useRef(turns);
   turnsRef.current = turns;
@@ -64,6 +65,23 @@ export function AskChatProvider({ children }: { children: ReactNode }) {
     getLiveContext,
     sendCap: 16,
   });
+
+  const messagesRef = useRef(chat.messages);
+  messagesRef.current = chat.messages;
+  const restoreMessagesRef = useRef(chat.restoreMessages);
+  restoreMessagesRef.current = chat.restoreMessages;
+  const resetRef = useRef(chat.reset);
+  resetRef.current = chat.reset;
+
+  useEffect(() => {
+    registerAskChatBridge({
+      getMessages: () =>
+        messagesRef.current.map(({ pending: _pending, ...rest }) => rest),
+      restoreMessages: (msgs) => restoreMessagesRef.current(msgs),
+      reset: () => resetRef.current(),
+    });
+    return () => registerAskChatBridge(null);
+  }, [registerAskChatBridge]);
 
   return (
     <AskChatContext.Provider value={chat}>{children}</AskChatContext.Provider>

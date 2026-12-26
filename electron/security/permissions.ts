@@ -25,17 +25,13 @@ export function installPermissionRequestHandler(s: Session): void {
   /** Synchronous permission check handler — required in packaged builds
    *  where the page loads from file:// / app://.
    *
-   *  For "media" we unconditionally return true. This handler is just a
-   *  synchronous fast-path; the real security enforcement is in
-   *  setPermissionRequestHandler (which receives the full requestingUrl,
-   *  not the opaque "null" origin that file:// pages produce). If we
-   *  return false here, Chromium short-circuits the getUserMedia call
-   *  BEFORE it reaches the OS — so the macOS mic-permission dialog never
-   *  appears and the user can't grant access at all. */
-  s.setPermissionCheckHandler((wc, permission) => {
+   *  Packaged file:// pages pass an opaque "null" requestingOrigin here, so
+   *  we resolve the full URL from details.requestingUrl or wc.getURL() and
+   *  fail closed when the URL is missing or untrusted. */
+  s.setPermissionCheckHandler((wc, permission, _requestingOrigin, details) => {
     if (permission === "media" || permission === "display-capture") {
-      const url = wc?.getURL() || "";
-      return !url || isTrustedOrigin(url);
+      const url = details?.requestingUrl || wc?.getURL() || "";
+      return isTrustedOrigin(url);
     }
     return false;
   });
@@ -49,8 +45,8 @@ export function installPermissionRequestHandler(s: Session): void {
 export function installDisplayMediaHandler(s: Session): void {
   s.setDisplayMediaRequestHandler(
     async (request, callback) => {
-      const origin = request.frame?.url || request.securityOrigin || "";
-      if (origin && !isTrustedOrigin(origin)) {
+      const origin = request.frame?.url || "";
+      if (!isTrustedOrigin(origin)) {
         callback({});
         return;
       }

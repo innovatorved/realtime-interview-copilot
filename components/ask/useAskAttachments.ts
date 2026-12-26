@@ -82,7 +82,14 @@ export function useAskAttachments({
     } finally {
       setIsCapturing(false);
     }
-  }, [appendImage, attachedImages.length, inputRef, onAttach, onError, surface]);
+  }, [
+    appendImage,
+    attachedImages.length,
+    inputRef,
+    onAttach,
+    onError,
+    surface,
+  ]);
 
   return {
     attachedImages,

@@ -1,12 +1,16 @@
 "use client";
 
-import { Minimize2, Settings } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { ListChecks, PictureInPicture2, Settings } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppAnnouncements } from "@/components/announcements/AppAnnouncements";
 import { AppBackdrop, useAppBackdrop } from "@/components/AppBackdropContext";
 import { LogoMark } from "@/components/brand/v-logo";
-import { CompactCopilot } from "@/components/CompactCopilot";
+import {
+  CompactCopilot,
+  type TopErrorSource,
+} from "@/components/CompactCopilot";
 import { Copilot } from "@/components/copilot";
+import { useCopilotSession } from "@/components/CopilotSessionProvider";
 import History from "@/components/History";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
 import {
@@ -15,15 +19,22 @@ import {
   hasTrackedCurrentTerms,
   markCurrentTermsTracked,
 } from "@/components/legal/TermsPrivacyModal";
+import { PreflightDrawer } from "@/components/PreflightDrawer";
 import { QuestionAssistant } from "@/components/QuestionAssistant";
 import { ScreenRecordingOnboard } from "@/components/ScreenRecordingOnboard";
+import { SessionUndoToast } from "@/components/SessionUndoToast";
+import type { SettingsSection } from "@/components/settings/constants";
 import SettingsPanel from "@/components/SettingsPanel";
 import { AlertBanner } from "@/components/shell/AlertBanner";
+import { PageMain } from "@/components/shell/PageMain";
 import { SignalStrip } from "@/components/shell/SignalStrip";
 import { UserMenu } from "@/components/shell/UserMenu";
 import { WorkspaceTabs } from "@/components/shell/WorkspaceTabs";
 import { useTab } from "@/components/TabContext";
-import { useTranscription } from "@/components/TranscriptionContext";
+import {
+  useTranscriptionActions,
+  useTranscriptionSession,
+} from "@/components/TranscriptionContext";
 import { Button } from "@/components/ui/button";
 import { useCaptureAndAsk } from "@/hooks/useCaptureAndAsk";
 import { useClickThrough } from "@/hooks/useClickThrough";
@@ -35,9 +46,15 @@ import {
 import { useExport } from "@/hooks/useExport";
 import { useNotes } from "@/hooks/useNotes";
 import { authClient, signOutAndTrack } from "@/lib/auth-client";
-import { getByokStatus, isByokReady } from "@/lib/byok-local";
+import { type ByokStatus, getByokStatus, isByokReady } from "@/lib/byok-local";
 import { APP_DISPLAY_NAME } from "@/lib/constant";
+import {
+  detectPreflightPlatform,
+  isPreflightVerified,
+  PREFLIGHT_OPEN_EVENT,
+} from "@/lib/preflight";
 import { trackEvent } from "@/lib/session-tracking";
+import type { HistoryData } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export default function MainPage() {
@@ -49,11 +66,30 @@ export default function MainPage() {
     compactMode,
     setCompactMode,
   } = useTab();
-  const [byokReady, setByokReady] = useState(true);
+  const [byokReady, setByokReady] = useState<boolean | null>(null);
+  const [byokStatus, setByokStatus] = useState<ByokStatus | null>(null);
+  const [preflightOpen, setPreflightOpen] = useState(false);
+  const [preflightVerified, setPreflightVerified] = useState(true);
+  const [settingsSection, setSettingsSection] =
+    useState<SettingsSection>("llm");
+  const preflightDismissedRef = useRef(false);
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
   const { isElectron } = useAppBackdrop();
   const { saveContext } = useInterviewContext();
-  const { errorMessage: sttError, dismissError: dismissSttError } =
-    useTranscription();
+  const { errorMessage: sttError, isActive: isTranscribing } =
+    useTranscriptionSession();
+  const {
+    dismissError: dismissSttError,
+    startSession,
+    stopSession,
+  } = useTranscriptionActions();
+  const {
+    archivedSessions,
+    restoreSessionSnapshot,
+    updateSessionDebrief,
+    deleteSessionArchive,
+  } = useCopilotSession();
   const { data: session } = authClient.useSession();
   const [compactHeight, setCompactHeight] = useState(COMPACT_HEIGHT_IDLE);
 
@@ -62,27 +98,45 @@ export default function MainPage() {
     pagination,
     isLoading: notesLoading,
     error: notesError,
+    clearError: clearNotesError,
     fetchNotes,
     createNote,
     deleteNote,
   } = useNotes({ initialLimit: 8 });
 
-  const { isExporting, error: exportError, exportNotes } = useExport();
+  const {
+    isExporting,
+    error: exportError,
+    clearError: clearExportError,
+    exportNotes,
+  } = useExport();
   const [saveNoteError, setSaveNoteError] = useState<string | null>(null);
   const [captureError, setCaptureError] = useState<string | null>(null);
-  const [dismissedErrorText, setDismissedErrorText] = useState<string | null>(
-    null,
-  );
   const topError =
-    sttError ?? saveNoteError ?? captureError ?? notesError ?? exportError ?? null;
-  const visibleTopError =
-    topError && topError !== dismissedErrorText ? topError : null;
+    sttError ??
+    saveNoteError ??
+    captureError ??
+    notesError ??
+    exportError ??
+    null;
+  const topErrorSource: TopErrorSource = sttError
+    ? "stt"
+    : saveNoteError
+      ? "saveNote"
+      : captureError
+        ? "capture"
+        : notesError
+          ? "notes"
+          : exportError
+            ? "export"
+            : null;
   const handleDismissTopError = useCallback(() => {
     if (sttError) dismissSttError();
     setSaveNoteError(null);
     setCaptureError(null);
-    setDismissedErrorText(topError);
-  }, [dismissSttError, sttError, topError]);
+    clearNotesError();
+    clearExportError();
+  }, [clearExportError, clearNotesError, dismissSttError, sttError]);
 
   useCaptureAndAsk({
     compactMode,
@@ -91,7 +145,7 @@ export default function MainPage() {
   });
   useGlobalShortcuts({
     compactMode,
-    byokReady,
+    byokReady: byokReady === true,
     activeTab,
     setActiveTab,
   });
@@ -110,6 +164,11 @@ export default function MainPage() {
     },
     [saveContext, setCompactMode],
   );
+
+  const handleOpenSettingsFromCompact = useCallback(() => {
+    setCompactModePersisted(false);
+    setActiveTab("settings");
+  }, [setActiveTab, setCompactModePersisted]);
 
   useEffect(() => {
     const onExitCompactHotkey = (e: KeyboardEvent) => {
@@ -133,11 +192,21 @@ export default function MainPage() {
       void getByokStatus()
         .then((status) => {
           if (cancelled) return;
+          setByokStatus(status);
           const ready = isByokReady(status);
+          const platform = detectPreflightPlatform();
+          const verified = isPreflightVerified(status, platform);
           setByokReady(ready);
+          setPreflightVerified(verified);
           if (!ready) {
             setCompactMode(false);
-            setActiveTab("settings");
+          }
+          if (
+            (!ready || !verified) &&
+            !preflightDismissedRef.current &&
+            activeTabRef.current !== "settings"
+          ) {
+            setPreflightOpen(true);
           }
         })
         .catch(() => {
@@ -145,6 +214,11 @@ export default function MainPage() {
         });
     };
     syncByokGate();
+
+    const onOpenPreflight = () => {
+      setCompactMode(false);
+      setPreflightOpen(true);
+    };
 
     if (hasAcceptedCurrentTerms() && !hasTrackedCurrentTerms()) {
       trackEvent("terms_accepted", {
@@ -154,9 +228,11 @@ export default function MainPage() {
     }
 
     window.addEventListener("byok:updated", syncByokGate);
+    window.addEventListener(PREFLIGHT_OPEN_EVENT, onOpenPreflight);
     return () => {
       cancelled = true;
       window.removeEventListener("byok:updated", syncByokGate);
+      window.removeEventListener(PREFLIGHT_OPEN_EVENT, onOpenPreflight);
     };
   }, [setActiveTab, setCompactMode]);
 
@@ -173,12 +249,27 @@ export default function MainPage() {
     [createNote],
   );
 
+  const addInSavedData = useCallback(
+    ({ data, tag }: HistoryData) => handleSaveNote(data, tag),
+    [handleSaveNote],
+  );
+
   const handleLogout = useCallback(() => signOutAndTrack(), []);
+
+  const handleResumeSession = useCallback(
+    (snapshot: (typeof archivedSessions)[number]) => {
+      restoreSessionSnapshot(snapshot);
+      setActiveTab("copilot");
+    },
+    [restoreSessionSnapshot, setActiveTab],
+  );
 
   return (
     <div
       className={cn(
-        "flex h-screen flex-col overflow-hidden",
+        compactMode
+          ? "flex h-screen flex-col overflow-hidden"
+          : "flex min-h-dvh flex-col overflow-x-clip overflow-y-auto md:h-screen md:overflow-hidden",
         isElectron ? "bg-transparent" : "app-page-bg",
       )}
     >
@@ -188,7 +279,7 @@ export default function MainPage() {
         <header className="sticky top-0 z-40 border-b border-border-default bg-surface-raised">
           <SignalStrip activeTab={activeTab} />
           <nav
-            className="mx-auto flex h-12 max-w-6xl items-center gap-3 px-4 sm:gap-4 sm:px-6"
+            className="mx-auto flex min-h-12 max-w-6xl flex-wrap items-center gap-x-2 gap-y-1.5 px-3 py-1.5 sm:gap-x-4 sm:px-6"
             aria-label="Primary navigation"
           >
             <div className="flex min-w-0 shrink-0 items-center gap-2">
@@ -202,37 +293,55 @@ export default function MainPage() {
               activeTab={activeTab}
               onTabChange={setActiveTab}
               variant="header"
-              className="min-w-0 flex-1 justify-center"
+              className="min-w-0 flex-1 flex-wrap justify-center"
             />
 
-            <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <div className="ml-auto flex shrink-0 flex-wrap items-center gap-1 sm:gap-2">
               {session?.user && (
                 <UserMenu
                   user={session.user}
                   onLogout={() => void handleLogout()}
                   variant="header"
-                  className="hidden sm:flex"
                 />
               )}
+              <Button
+                type="button"
+                variant={preflightOpen ? "secondary" : "ghost"}
+                size="sm"
+                onClick={() => setPreflightOpen(true)}
+                title="Preflight Check — verify keys and system audio"
+                aria-label="Open Preflight Check"
+                className="relative h-7 w-7 gap-1.5 px-0 sm:h-8 sm:w-auto sm:px-2.5"
+              >
+                <ListChecks className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                <span className="hidden md:inline">Preflight</span>
+                {(byokReady === false || !preflightVerified) &&
+                  !preflightOpen && (
+                    <span
+                      aria-hidden
+                      className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-warning sm:static"
+                    />
+                  )}
+              </Button>
               <Button
                 type="button"
                 variant={activeTab === "settings" ? "secondary" : "ghost"}
                 size="sm"
                 onClick={toggleSettings}
                 title={
-                  byokReady
+                  byokReady !== false
                     ? "Settings (⌥S / Alt+S)"
                     : "Configure API keys in Settings (⌥S / Alt+S)"
                 }
                 aria-label="Open Settings"
-                className="relative gap-1.5"
+                className="relative h-7 w-7 gap-1.5 px-0 sm:h-8 sm:w-auto sm:px-2.5"
               >
                 <Settings className="h-3.5 w-3.5 shrink-0" aria-hidden />
                 <span className="hidden md:inline">Settings</span>
-                {!byokReady && activeTab !== "settings" && (
+                {byokReady === false && activeTab !== "settings" && (
                   <span
                     aria-hidden
-                    className="h-1.5 w-1.5 rounded-full bg-warning"
+                    className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-warning sm:static"
                   />
                 )}
               </Button>
@@ -243,9 +352,12 @@ export default function MainPage() {
                 onClick={() => setCompactModePersisted(true)}
                 title="Compact layout (picture-in-picture style)"
                 aria-label="Switch to compact mode"
-                className="gap-1.5"
+                className="h-7 w-7 gap-1.5 px-0 sm:h-8 sm:w-auto sm:px-2.5"
               >
-                <Minimize2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                <PictureInPicture2
+                  className="h-3.5 w-3.5 shrink-0"
+                  aria-hidden
+                />
                 <span className="hidden lg:inline">Compact</span>
               </Button>
             </div>
@@ -255,118 +367,157 @@ export default function MainPage() {
 
       <div
         className={cn(
-          "flex min-h-0 flex-1 flex-col overflow-hidden",
-          isElectron && "pt-8",
+          "flex min-h-0 flex-1 flex-col md:overflow-hidden",
+          isElectron && "pt-[var(--titlebar-height,2rem)]",
         )}
       >
-        <AppAnnouncements hideBanners={compactMode} />
+        <AppAnnouncements hideBanners={compactMode} hidePopups={compactMode} />
 
-        {!compactMode && visibleTopError && (
+        {!compactMode && topError && (
           <AlertBanner
-            message={visibleTopError}
+            message={topError}
             onDismiss={handleDismissTopError}
-            className="mx-3 mt-2 shrink-0 rounded-md"
+            className="mx-3 mt-2 shrink-0 rounded-lg"
           />
         )}
 
-        <main className="min-h-0 flex-1 overflow-hidden">
-          <div className="h-full min-h-0">
-          <div
-            className={cn(
-              "flex h-full min-h-0 flex-col",
-              compactMode && "hidden",
-            )}
-            aria-hidden={compactMode}
-          >
+        <PageMain className="flex min-h-0 flex-1 flex-col md:overflow-hidden">
+          <div className="flex min-h-0 flex-1 flex-col md:h-full">
             <div
-              id="panel-copilot"
-              role="tabpanel"
-              aria-labelledby="tab-copilot"
               className={cn(
-                "h-full min-h-0 transition-opacity duration-150",
-                activeTab === "copilot"
-                  ? "flex flex-col opacity-100"
-                  : "hidden opacity-0",
+                "flex min-h-0 flex-1 flex-col md:h-full",
+                compactMode && "hidden",
               )}
+              aria-hidden={compactMode}
             >
-              <Copilot
-                addInSavedData={({ data, tag }) => handleSaveNote(data, tag)}
-                isActive={activeTab === "copilot" && !compactMode}
-              />
-            </div>
-
-            <div
-              id="panel-ask-ai"
-              role="tabpanel"
-              aria-labelledby="tab-ask-ai"
-              className={cn(
-                "h-full min-h-0 transition-opacity duration-150",
-                activeTab === "ask-ai"
-                  ? "flex flex-col opacity-100"
-                  : "hidden opacity-0",
-              )}
-            >
-              <QuestionAssistant
-                isActive={activeTab === "ask-ai" && !compactMode}
-              />
-            </div>
-
-            <div
-              id="panel-notes"
-              role="tabpanel"
-              aria-labelledby="tab-notes"
-              className={cn(
-                "h-full min-h-0 overflow-hidden transition-opacity duration-150",
-                activeTab === "notes"
-                  ? "flex flex-col opacity-100"
-                  : "hidden opacity-0",
-              )}
-            >
-              <div className="h-full min-h-0 flex-1 overflow-hidden">
-                <History
-                  notes={notes}
-                  pagination={pagination}
-                  isLoading={notesLoading}
-                  onPageChange={(page) => fetchNotes(page)}
-                  onSearch={(q, tag) => fetchNotes(1, q, tag)}
-                  onDelete={deleteNote}
-                  onExport={exportNotes}
-                  isExporting={isExporting}
+              <div
+                id="panel-copilot"
+                role="tabpanel"
+                aria-labelledby="tab-copilot"
+                className={cn(
+                  "min-h-0 flex-1 transition-opacity duration-150 md:h-full",
+                  activeTab === "copilot"
+                    ? "flex flex-col opacity-100"
+                    : "hidden opacity-0",
+                )}
+              >
+                <Copilot
+                  addInSavedData={addInSavedData}
+                  isActive={activeTab === "copilot" && !compactMode}
                 />
               </div>
-            </div>
 
-            <div
-              id="panel-settings"
-              role="tabpanel"
-              aria-label="Settings"
-              className={cn(
-                "h-full min-h-0 overflow-hidden transition-opacity duration-150",
-                activeTab === "settings"
-                  ? "flex flex-col opacity-100"
-                  : "hidden opacity-0",
-              )}
-            >
-              <div className="h-full min-h-0 flex-1 overflow-hidden">
-                <SettingsPanel onBack={exitSettings} />
+              <div
+                id="panel-ask-ai"
+                role="tabpanel"
+                aria-labelledby="tab-ask-ai"
+                className={cn(
+                  "min-h-0 flex-1 transition-opacity duration-150 md:h-full",
+                  activeTab === "ask-ai"
+                    ? "flex flex-col opacity-100"
+                    : "hidden opacity-0",
+                )}
+              >
+                <QuestionAssistant
+                  addInSavedData={addInSavedData}
+                  isActive={activeTab === "ask-ai" && !compactMode}
+                />
+              </div>
+
+              <div
+                id="panel-notes"
+                role="tabpanel"
+                aria-labelledby="tab-notes"
+                className={cn(
+                  "min-h-0 flex-1 transition-opacity duration-150 md:h-full md:overflow-hidden",
+                  activeTab === "notes"
+                    ? "flex flex-col opacity-100"
+                    : "hidden opacity-0",
+                )}
+              >
+                <div className="flex min-h-0 flex-1 flex-col md:h-full md:overflow-hidden">
+                  <History
+                    notes={notes}
+                    archivedSessions={archivedSessions}
+                    pagination={pagination}
+                    isLoading={notesLoading}
+                    onPageChange={(page) => fetchNotes(page)}
+                    onSearch={(q, tag) => fetchNotes(1, q, tag)}
+                    onDelete={deleteNote}
+                    onDeleteSession={deleteSessionArchive}
+                    onResumeSession={handleResumeSession}
+                    onUpdateSessionDebrief={updateSessionDebrief}
+                    onExport={exportNotes}
+                    isExporting={isExporting}
+                  />
+                </div>
+              </div>
+
+              <div
+                id="panel-settings"
+                role="region"
+                aria-label="Settings"
+                className={cn(
+                  "min-h-0 flex-1 transition-opacity duration-150 md:h-full md:overflow-hidden",
+                  activeTab === "settings"
+                    ? "flex flex-col opacity-100"
+                    : "hidden opacity-0",
+                )}
+              >
+                <div className="flex min-h-0 flex-1 flex-col md:h-full md:overflow-hidden">
+                  <SettingsPanel
+                    onBack={exitSettings}
+                    initialSection={settingsSection}
+                    onOpenPreflight={() => setPreflightOpen(true)}
+                  />
+                </div>
               </div>
             </div>
-          </div>
 
-          {compactMode && (
-            <div className="flex h-full min-h-0 flex-col">
-              <CompactCopilot
-                addInSavedData={({ data, tag }) => handleSaveNote(data, tag)}
-                onExitCompact={() => setCompactModePersisted(false)}
-                onCompactHeightChange={setCompactHeight}
-              />
-            </div>
-          )}
+            {compactMode && (
+              <div className="flex h-full min-h-0 flex-col">
+                <CompactCopilot
+                  addInSavedData={addInSavedData}
+                  onExitCompact={() => setCompactModePersisted(false)}
+                  onCompactHeightChange={setCompactHeight}
+                  topError={topError}
+                  topErrorSource={topErrorSource}
+                  onDismissTopError={handleDismissTopError}
+                  onOpenSettings={handleOpenSettingsFromCompact}
+                />
+              </div>
+            )}
           </div>
-        </main>
+        </PageMain>
       </div>
 
-      <ScreenRecordingOnboard />
+      <PreflightDrawer
+        open={preflightOpen}
+        status={byokStatus}
+        isElectron={isElectron}
+        isTranscribing={isTranscribing}
+        onClose={() => {
+          preflightDismissedRef.current = true;
+          setPreflightOpen(false);
+        }}
+        onEditSettings={(section) => {
+          preflightDismissedRef.current = true;
+          setSettingsSection(section);
+          setActiveTab("settings");
+        }}
+        onStartLiveCopilot={async () => {
+          preflightDismissedRef.current = true;
+          setActiveTab("copilot");
+          await startSession();
+        }}
+        onStopLiveCopilot={stopSession}
+        onVerified={() => setPreflightVerified(true)}
+      />
+
+      {byokReady === true && activeTab !== "settings" && (
+        <ScreenRecordingOnboard suppressed={preflightOpen} />
+      )}
+      <SessionUndoToast />
     </div>
   );
 }

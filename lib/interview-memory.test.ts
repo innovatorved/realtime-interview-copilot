@@ -1,20 +1,79 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { encode } from "gpt-tokenizer";
+import { buildMaskedByokStatus, mergeByokPartial } from "./byok-shared";
 import {
   buildAskLiveContext,
+  buildDebriefPromptMessages,
   buildSmartCopilotMessages,
   buildTranscriptContextWindow,
+  COMPACT_CONTEXT_TOKENS,
   countFinalizedPrefix,
+  createSessionSnapshot,
+  createUndoRollbackManager,
+  deleteArchivedSession,
+  deserializeSessionSnapshot,
   detectInterviewQuestion,
+  extractAutoAnswerQuestion,
   extractFocusQuestion,
   formatDiarizedTranscript,
+  hasSessionSnapshotData,
   isContextLengthError,
   isSameInterviewQuestion,
+  loadArchivedSessions,
+  parseDebriefMarkdown,
+  saveArchivedSession,
+  serializeSessionSnapshot,
+  SESSION_UNDO_WINDOW_MS,
+  updateArchivedSession,
+  type ArchivedAskMessage,
   type CopilotTurn,
+  type SessionStorageAdapter,
 } from "./interview-memory";
-import { buildAskThreadOpenAiMessages } from "./openai-stream";
-import { buildContextBlock, truncateContextForBudget } from "./prompt-context";
+import {
+  clearGroupedTurnsCache,
+  FINALIZED_TURNS_CACHE_MAX_ENTRIES,
+  getGroupedTurnsCacheStats,
+  groupIntoSpeakerTurns,
+} from "./memory/question-detector";
+import {
+  buildAskThreadOpenAiMessages,
+  DEFAULT_ASK_SYSTEM_PROMPT,
+  DEFAULT_COPILOT_PROMPT,
+  DEFAULT_PROMPTS,
+  DEFAULT_SUMMARIZER_PROMPT,
+} from "./openai-stream";
+import {
+  buildContextBlock,
+  clearTruncateContextCache,
+  getTruncateContextCacheStats,
+  TRUNCATE_CONTEXT_CACHE_MAX_BYTES,
+  TRUNCATE_CONTEXT_CACHE_MAX_ENTRIES,
+  truncateContextForBudget,
+} from "./prompt-context";
+import {
+  DEFAULT_RESPONSE_PREFERENCES,
+  formatResponseStyleDirectives,
+  normalizeResponsePreferences,
+} from "./prompt-storage";
+import {
+  BoundedLruCache,
+  clearTokenCountCache,
+  countTokens,
+  getTokenCountCacheStats,
+  setTokenEncoderForTesting,
+  TOKEN_COUNT_CACHE_MAX_BYTES,
+  TOKEN_COUNT_CACHE_MAX_ENTRIES,
+} from "./token-cache";
+import { buildByokQueryString } from "./transcription/deepgramLiveConnection";
+import {
+  filterInterviewerSegments,
+  getSegmentSpeakerLabel,
+  isCandidateSegment,
+  isInterviewerSegment,
+  resolveSegmentSpeakerRole,
+} from "./transcription/speakerRoles";
+import { formatTranscriptMarkdown } from "./transcription/transcript-persistence";
 import type { TranscriptionSegment } from "./types";
 
 function seg(
@@ -30,6 +89,12 @@ function seg(
     endTime: opts.endTime ?? 1,
     isFinal: opts.isFinal ?? true,
     speaker: opts.speaker,
+    ...(opts.audioChannel !== undefined
+      ? { audioChannel: opts.audioChannel }
+      : {}),
+    ...(opts.speakerRole !== undefined
+      ? { speakerRole: opts.speakerRole }
+      : {}),
     timestamp: opts.timestamp ?? "2026-01-01T00:00:00.000Z",
   };
 }
@@ -590,5 +655,850 @@ describe("regression tests for real-world interview edge cases", () => {
       ),
       false,
     );
+  });
+});
+
+describe("response style preferences & inspectable prompt templates", () => {
+  it("exports built-in default prompts for Copilot, Summarizer, and Ask AI", () => {
+    assert.ok(DEFAULT_COPILOT_PROMPT.includes("acting AS the candidate"));
+    assert.ok(
+      DEFAULT_SUMMARIZER_PROMPT.includes("meeting and interview note-taker"),
+    );
+    assert.ok(DEFAULT_ASK_SYSTEM_PROMPT.includes("real-time interview coach"));
+    assert.equal(DEFAULT_PROMPTS.copilot, DEFAULT_COPILOT_PROMPT);
+    assert.equal(DEFAULT_PROMPTS.summarizer, DEFAULT_SUMMARIZER_PROMPT);
+    assert.equal(DEFAULT_PROMPTS.ask, DEFAULT_ASK_SYSTEM_PROMPT);
+  });
+
+  it("omits style directives when preferences match defaults", () => {
+    assert.equal(
+      formatResponseStyleDirectives(DEFAULT_RESPONSE_PREFERENCES, "copilot"),
+      "",
+    );
+    assert.equal(formatResponseStyleDirectives(undefined, "summarizer"), "");
+    assert.equal(formatResponseStyleDirectives(null, "ask"), "");
+  });
+
+  it("normalizes partial or invalid response preferences safely", () => {
+    const normalized = normalizeResponsePreferences({
+      answerLength: "invalid",
+      tone: "executive",
+      answerLanguage: "  Spanish ",
+      codingLanguage: "",
+    });
+    assert.deepEqual(normalized, {
+      answerLength: "default",
+      tone: "executive",
+      answerLanguage: "Spanish",
+      codingLanguage: "auto",
+    });
+  });
+
+  it("appends response style directives after base/custom prompt in Copilot and Summarizer modes", () => {
+    const segments: TranscriptionSegment[] = [
+      seg("1", "How do you implement an LRU cache?", { speaker: 0 }),
+    ];
+    const prefs = {
+      answerLength: "concise" as const,
+      tone: "executive" as const,
+      answerLanguage: "English",
+      codingLanguage: "Python",
+    };
+
+    const copilotMsgs = buildSmartCopilotMessages({
+      segments,
+      personaPrompt: "Staff Engineer resume",
+      responsePreferences: prefs,
+      flag: "copilot",
+    });
+    const copilotSys = copilotMsgs[0].content;
+    const baseIdx = copilotSys.indexOf(DEFAULT_COPILOT_PROMPT);
+    const prefIdx = copilotSys.indexOf("[RESPONSE PREFERENCES]:");
+    const ctxIdx = copilotSys.indexOf("[INTERVIEW CONTEXT]:");
+    assert.ok(baseIdx === 0);
+    assert.ok(prefIdx > baseIdx);
+    assert.ok(ctxIdx > prefIdx);
+    assert.ok(copilotSys.includes("Concise"));
+    assert.ok(copilotSys.includes("Executive"));
+    assert.ok(copilotSys.includes("Respond in English"));
+    assert.ok(copilotSys.includes("use Python"));
+
+    const customSummarizer = "Summarize in 3 executive bullets.";
+    const summarizerMsgs = buildSmartCopilotMessages({
+      systemPrompt: customSummarizer,
+      segments,
+      responsePreferences: {
+        answerLength: "detailed",
+        tone: "conversational",
+        answerLanguage: "French",
+        codingLanguage: "auto",
+      },
+      flag: "summarizer",
+    });
+    const sumSys = summarizerMsgs[0].content;
+    assert.ok(sumSys.startsWith(customSummarizer));
+    assert.ok(sumSys.includes("Summary length: Detailed"));
+    assert.ok(sumSys.includes("Tone: Conversational"));
+    assert.ok(sumSys.includes("Respond in French"));
+  });
+
+  it("appends response style directives after base/custom prompt in Ask AI messages", () => {
+    const msgs = buildAskThreadOpenAiMessages(
+      [{ role: "user", text: "Show me a binary search implementation." }],
+      undefined,
+      "Senior backend candidate",
+      "[LIVE INTERVIEW TRANSCRIPT (ongoing session)]:\n[Speaker 1]: Implement binary search.",
+      {
+        answerLength: "concise",
+        tone: "direct",
+        answerLanguage: "English",
+        codingLanguage: "Go",
+      },
+    );
+    const sys = String(msgs[0].content);
+    const baseIdx = sys.indexOf(DEFAULT_ASK_SYSTEM_PROMPT);
+    const prefIdx = sys.indexOf("[RESPONSE PREFERENCES]:");
+    const ctxIdx = sys.indexOf("[INTERVIEW CONTEXT]:");
+    assert.ok(baseIdx === 0);
+    assert.ok(prefIdx > baseIdx);
+    assert.ok(ctxIdx > prefIdx);
+    assert.ok(sys.includes("Answer length: Concise"));
+    assert.ok(sys.includes("Respond in English"));
+    assert.ok(sys.includes("use Go"));
+  });
+});
+
+describe("Deepgram language persistence & query string forwarding", () => {
+  it("defaults to language=multi for system pipeline and forwards explicit language for system and mic", () => {
+    const defaultSystem = new URLSearchParams(
+      buildByokQueryString({
+        baseUrl: "https://api.deepgram.com",
+        token: "dg-test",
+        model: "nova-3",
+        pipeline: "system",
+      }),
+    );
+    assert.equal(defaultSystem.get("language"), "multi");
+    assert.equal(defaultSystem.get("diarize"), "true");
+
+    const pinnedSystem = new URLSearchParams(
+      buildByokQueryString({
+        baseUrl: "https://api.deepgram.com",
+        token: "dg-test",
+        model: "nova-3",
+        language: "en-US",
+        pipeline: "system",
+      }),
+    );
+    assert.equal(pinnedSystem.get("language"), "en-US");
+
+    const defaultMic = new URLSearchParams(
+      buildByokQueryString({
+        baseUrl: "https://api.deepgram.com",
+        token: "dg-test",
+        model: "nova-3",
+        pipeline: "mic",
+      }),
+    );
+    assert.equal(defaultMic.get("language"), null);
+
+    const pinnedMic = new URLSearchParams(
+      buildByokQueryString({
+        baseUrl: "https://api.deepgram.com",
+        token: "dg-test",
+        model: "nova-3",
+        language: "es",
+        pipeline: "mic",
+      }),
+    );
+    assert.equal(pinnedMic.get("language"), "es");
+  });
+
+  it("persists and exposes deepgram.language through mergeByokPartial and buildMaskedByokStatus", () => {
+    const merged = mergeByokPartial(
+      {},
+      {
+        sttProvider: "deepgram",
+        deepgram: {
+          token: "dg-secret-1234",
+          baseUrl: "https://api.deepgram.com",
+          model: "nova-3",
+          language: "en",
+        },
+      },
+    );
+    assert.equal(merged.ok, true);
+    if (!merged.ok) return;
+    assert.equal(merged.next.deepgram?.language, "en");
+
+    const status = buildMaskedByokStatus(merged.next, false);
+    assert.equal(status.deepgram?.language, "en");
+  });
+});
+
+describe("dual-channel speaker roles & Auto-Answer filtering", () => {
+  it("resolves Interviewer and Me roles deterministically from audioChannel and speakerRole", () => {
+    const interviewerSeg = seg(
+      "sys-1",
+      "How would you design a rate limiter?",
+      {
+        audioChannel: "system",
+        speakerRole: "interviewer",
+      },
+    );
+    const candidateSeg = seg(
+      "mic-1",
+      "Should I optimize for latency or consistency?",
+      {
+        audioChannel: "mic",
+        speakerRole: "candidate",
+      },
+    );
+    const channelOnlyMic = seg("mic-2", "Let me clarify the requirements.", {
+      audioChannel: "mic",
+    });
+    const legacySeg = seg("leg-1", "Legacy diarized segment.", { speaker: 0 });
+
+    assert.equal(resolveSegmentSpeakerRole(interviewerSeg), "interviewer");
+    assert.equal(resolveSegmentSpeakerRole(candidateSeg), "candidate");
+    assert.equal(resolveSegmentSpeakerRole(channelOnlyMic), "candidate");
+    assert.equal(resolveSegmentSpeakerRole(legacySeg), null);
+
+    assert.equal(isInterviewerSegment(interviewerSeg), true);
+    assert.equal(isCandidateSegment(candidateSeg), true);
+    assert.equal(isInterviewerSegment(candidateSeg), false);
+    assert.equal(isInterviewerSegment(legacySeg), true);
+
+    assert.equal(getSegmentSpeakerLabel(interviewerSeg), "Interviewer");
+    assert.equal(getSegmentSpeakerLabel(candidateSeg), "Me");
+    assert.equal(getSegmentSpeakerLabel(legacySeg), "Speaker 1");
+  });
+
+  it("never triggers Auto-Answer when the candidate speaks a question into the mic", () => {
+    const segments: TranscriptionSegment[] = [
+      seg("1", "How would you design a rate limiter across regions?", {
+        audioChannel: "system",
+        speakerRole: "interviewer",
+      }),
+      seg(
+        "2",
+        "Could you clarify whether we need strict global consistency or eventual consistency?",
+        {
+          audioChannel: "mic",
+          speakerRole: "candidate",
+        },
+      ),
+    ];
+
+    // After answering segment 0 (cursor = 1), only the candidate question is unread.
+    assert.equal(extractAutoAnswerQuestion(segments, 1), "");
+
+    // Candidate-only session never triggers Auto-Answer either.
+    assert.equal(extractAutoAnswerQuestion([segments[1]], 0), "");
+  });
+
+  it("triggers Auto-Answer for unread interviewer questions even when candidate spoke earlier", () => {
+    const segments: TranscriptionSegment[] = [
+      seg("1", "I previously built a Go service handling 100k RPS.", {
+        audioChannel: "mic",
+        speakerRole: "candidate",
+      }),
+      seg(
+        "2",
+        "How would you handle cross-region failover without data loss?",
+        {
+          audioChannel: "system",
+          speakerRole: "interviewer",
+        },
+      ),
+    ];
+
+    const question = extractAutoAnswerQuestion(segments, 0);
+    assert.equal(
+      question,
+      "How would you handle cross-region failover without data loss?",
+    );
+  });
+
+  it("formats dual-channel transcripts with Interviewer and Me prefixes for prompts, summaries, and Markdown export", () => {
+    const segments: TranscriptionSegment[] = [
+      seg("1", "Thanks for joining today.", {
+        startTime: 14,
+        audioChannel: "system",
+        speakerRole: "interviewer",
+      }),
+      seg("2", "Happy to be here.", {
+        startTime: 22,
+        audioChannel: "mic",
+        speakerRole: "candidate",
+      }),
+      seg("3", "How would you design a rate limiter?", {
+        startTime: 45,
+        audioChannel: "system",
+        speakerRole: "interviewer",
+      }),
+    ];
+
+    // Filtering for display preserves the original array for export/summary.
+    const interviewerOnly = filterInterviewerSegments(segments);
+    assert.equal(interviewerOnly.length, 2);
+    assert.equal(segments.length, 3);
+
+    const diarized = formatDiarizedTranscript(segments);
+    assert.equal(
+      diarized,
+      [
+        "[Interviewer]: Thanks for joining today.",
+        "[Me]: Happy to be here.",
+        "[Interviewer]: How would you design a rate limiter?",
+      ].join("\n"),
+    );
+
+    const md = formatTranscriptMarkdown(segments);
+    assert.ok(
+      md.includes("- `00:14` **Interviewer**: Thanks for joining today."),
+    );
+    assert.ok(md.includes("- `00:22` **Me**: Happy to be here."));
+    assert.ok(
+      md.includes(
+        "- `00:45` **Interviewer**: How would you design a rate limiter?",
+      ),
+    );
+  });
+});
+
+function createMemoryStorage(): SessionStorageAdapter {
+  const map = new Map<string, unknown>();
+  return {
+    async get<T>(key: string) {
+      return map.get(key) as T | undefined;
+    },
+    async set(key: string, value: unknown) {
+      map.set(key, structuredClone(value));
+    },
+    async del(key: string) {
+      map.delete(key);
+    },
+  };
+}
+
+describe("session snapshot archiving, 8-second undo rollback, and debrief", () => {
+  it("skips creating a snapshot for completely empty sessions", () => {
+    assert.equal(
+      hasSessionSnapshotData({
+        segments: [],
+        turns: [],
+        askMessages: [],
+        completion: "   ",
+      }),
+      false,
+    );
+    assert.equal(
+      createSessionSnapshot({
+        segments: [],
+        turns: [],
+        askMessages: [],
+        completion: "",
+      }),
+      null,
+    );
+  });
+
+  it("serializes and deserializes full session snapshots with transcript, turns, Ask AI, and completion", () => {
+    const segments: TranscriptionSegment[] = [
+      seg("s1", "How would you partition the metadata store?", {
+        speaker: 0,
+        startTime: 10,
+        endTime: 14,
+      }),
+      seg("s2", "I would use consistent hashing with virtual nodes.", {
+        speaker: 1,
+        startTime: 15,
+        endTime: 20,
+      }),
+    ];
+    const turns: CopilotTurn[] = [
+      {
+        id: "t1",
+        question: "How would you partition the metadata store?",
+        answer: "Use consistent hashing with virtual nodes and a WAL.",
+        createdAt: 1700000001000,
+        kind: "copilot",
+      },
+    ];
+    const askMessages: ArchivedAskMessage[] = [
+      {
+        id: "m1",
+        role: "user",
+        text: "Compare virtual nodes vs range partitioning",
+        ts: 1700000002000,
+      },
+      {
+        id: "m2",
+        role: "assistant",
+        text: "Virtual nodes smooth hot shards; range partitioning helps scans.",
+        ts: 1700000003000,
+      },
+    ];
+
+    const snapshot = createSessionSnapshot({
+      id: "snap-1",
+      archivedAt: 1700000005000,
+      reason: "new-session",
+      segments,
+      turns,
+      askMessages,
+      completion: "Use consistent hashing with virtual nodes and a WAL.",
+      focusedQuestion: "How would you partition the metadata store?",
+      answerCursorIndex: 2,
+    });
+
+    assert.ok(snapshot);
+    assert.equal(snapshot.id, "snap-1");
+    assert.equal(snapshot.title, "How would you partition the metadata store?");
+
+    const serialized = serializeSessionSnapshot(snapshot);
+    const restored = deserializeSessionSnapshot(serialized);
+    assert.ok(restored);
+    assert.deepEqual(restored.segments, segments);
+    assert.deepEqual(restored.turns, turns);
+    assert.deepEqual(restored.askMessages, askMessages);
+    assert.equal(
+      restored.completion,
+      "Use consistent hashing with virtual nodes and a WAL.",
+    );
+    assert.equal(
+      restored.focusedQuestion,
+      "How would you partition the metadata store?",
+    );
+    assert.equal(restored.answerCursorIndex, 2);
+  });
+
+  it("persists, lists newest-first, updates debrief, deletes, and handles storage failures non-fatally", async () => {
+    const storage = createMemoryStorage();
+    const older = createSessionSnapshot({
+      id: "sess-old",
+      title: "Behavioral Loop - Hiring Manager",
+      archivedAt: 1700000001000,
+      segments: [
+        seg("s1", "Tell me about a conflict you resolved.", { speaker: 0 }),
+      ],
+      turns: [],
+      askMessages: [],
+      completion: "",
+    });
+    const newer = createSessionSnapshot({
+      id: "sess-new",
+      title: "System Design - Staff Backend",
+      archivedAt: 1700000009000,
+      segments: [seg("s2", "Design a global rate limiter.", { speaker: 0 })],
+      turns: [],
+      askMessages: [],
+      completion: "Use token bucket backed by Redis Lua scripts.",
+    });
+    assert.ok(older && newer);
+
+    const r1 = await saveArchivedSession(older, storage);
+    const r2 = await saveArchivedSession(newer, storage);
+    assert.equal(r1.ok, true);
+    assert.equal(r2.ok, true);
+
+    const listed = await loadArchivedSessions(storage);
+    assert.equal(listed.length, 2);
+    assert.equal(listed[0].id, "sess-new");
+    assert.equal(listed[1].id, "sess-old");
+
+    const debrief = parseDebriefMarkdown(`
+## Key Moments
+- Evaluated consistent hashing with virtual nodes.
+- Justified eventual consistency with vector clocks.
+
+## Strengths
+- Clear QPS and storage math early in the session.
+
+## Gaps
+- Spent less time on SLO alerting thresholds.
+
+## Follow-Up Items
+- [ ] Review multi-region active-active conflict resolution.
+- [x] Practice 2-minute tail-latency walkthrough.
+`);
+    const upd = await updateArchivedSession("sess-new", { debrief }, storage);
+    assert.equal(upd.ok, true);
+    const afterUpdate = await loadArchivedSessions(storage);
+    assert.equal(afterUpdate[0].debrief?.keyMoments.length, 2);
+    assert.equal(afterUpdate[0].debrief?.strengths.length, 1);
+    assert.equal(afterUpdate[0].debrief?.gaps.length, 1);
+    assert.equal(afterUpdate[0].debrief?.followUpItems.length, 2);
+    assert.equal(afterUpdate[0].debrief?.followUpItems[0].checked, false);
+    assert.equal(afterUpdate[0].debrief?.followUpItems[1].checked, true);
+
+    const delRes = await deleteArchivedSession("sess-old", storage);
+    assert.equal(delRes.ok, true);
+    assert.equal(delRes.sessions.length, 1);
+    assert.equal(delRes.sessions[0].id, "sess-new");
+
+    const failingStorage: SessionStorageAdapter = {
+      async get<T>() {
+        return [] as unknown as T;
+      },
+      async set() {
+        throw new Error("QuotaExceededError");
+      },
+      async del() {
+        throw new Error("QuotaExceededError");
+      },
+    };
+    const failedSave = await saveArchivedSession(newer, failingStorage);
+    assert.equal(failedSave.ok, false);
+    assert.ok(failedSave.error instanceof Error);
+  });
+
+  it("supports 8-second undo rollback within window and expires after 8 seconds", () => {
+    let clock = 10_000;
+    let scheduledFn: (() => void) | null = null;
+    let scheduledMs = 0;
+    let expiredCount = 0;
+
+    const manager = createUndoRollbackManager(
+      () => clock,
+      (fn, ms) => {
+        scheduledFn = fn;
+        scheduledMs = ms;
+        return 1 as unknown as ReturnType<typeof setTimeout>;
+      },
+      () => {
+        scheduledFn = null;
+      },
+    );
+
+    const snapshot = createSessionSnapshot({
+      id: "undo-snap",
+      segments: [seg("s1", "Explain Raft leader election.", { speaker: 0 })],
+      turns: [
+        {
+          id: "t1",
+          question: "Explain Raft leader election.",
+          answer: "Randomized election timeouts prevent split votes.",
+          createdAt: 10_000,
+          kind: "copilot",
+        },
+      ],
+      askMessages: [
+        { id: "a1", role: "user", text: "What about pre-vote?", ts: 10_001 },
+      ],
+      completion: "Randomized election timeouts prevent split votes.",
+    });
+    assert.ok(snapshot);
+
+    manager.schedule(snapshot, {
+      scope: "full",
+      persistedToArchive: true,
+      onExpire: () => {
+        expiredCount++;
+      },
+    });
+    assert.equal(scheduledMs, SESSION_UNDO_WINDOW_MS);
+    assert.equal(SESSION_UNDO_WINDOW_MS, 8_000);
+
+    // Undo at t + 5s restores the full snapshot
+    clock += 5_000;
+    const restored = manager.undo();
+    assert.ok(restored);
+    assert.equal(restored.snapshot.id, "undo-snap");
+    assert.equal(restored.snapshot.segments.length, 1);
+    assert.equal(restored.snapshot.turns.length, 1);
+    assert.equal(restored.snapshot.askMessages.length, 1);
+    assert.equal(manager.getPending(), null);
+
+    // Schedule again and let 8s elapse
+    manager.schedule(snapshot, {
+      scope: "full",
+      persistedToArchive: false,
+      onExpire: () => {
+        expiredCount++;
+      },
+    });
+    clock += 8_001;
+    assert.equal(manager.undo(), null);
+
+    // Schedule and trigger timer expiry callback
+    manager.schedule(snapshot, {
+      scope: "transcript-only",
+      persistedToArchive: true,
+      onExpire: () => {
+        expiredCount++;
+      },
+    });
+    assert.ok(scheduledFn);
+    (scheduledFn as () => void)();
+    assert.equal(expiredCount, 1);
+    assert.equal(manager.getPending(), null);
+  });
+
+  it("builds structured debrief prompts including transcript, Q&A turns, and Ask AI thread", () => {
+    const messages = buildDebriefPromptMessages({
+      personaPrompt: "Target role: Staff Backend Engineer.",
+      segments: [
+        seg("s1", "How do you handle hot keys in Redis?", { speaker: 0 }),
+        seg("s2", "Local L1 cache plus key salting.", { speaker: 1 }),
+      ],
+      turns: [
+        {
+          id: "t1",
+          question: "How do you handle hot keys in Redis?",
+          answer: "Use local read-through caching and read replicas.",
+          createdAt: 1,
+          kind: "copilot",
+        },
+      ],
+      askMessages: [
+        {
+          id: "a1",
+          role: "user",
+          text: "What TTL should L1 cache use?",
+          ts: 2,
+        },
+      ],
+    });
+
+    assert.equal(messages[0].role, "system");
+    assert.ok(messages[0].content.includes("## Key Moments"));
+    assert.ok(messages[0].content.includes("## Strengths"));
+    assert.ok(messages[0].content.includes("## Gaps"));
+    assert.ok(messages[0].content.includes("## Follow-Up Items"));
+    assert.ok(messages[0].content.includes("Staff Backend Engineer"));
+
+    const userMsg = messages[messages.length - 1];
+    assert.equal(userMsg.role, "user");
+    assert.ok(userMsg.content.includes("hot keys in Redis"));
+    assert.ok(userMsg.content.includes("[COPILOT Q&A TURNS]"));
+    assert.ok(userMsg.content.includes("[ASK AI THREAD]"));
+  });
+});
+
+describe("bounded token caching and incremental turn windowing", () => {
+  it("invokes gpt-tokenizer encode only on newly added segments across repeat 600-segment submits", () => {
+    clearTokenCountCache();
+    clearTruncateContextCache();
+    clearGroupedTurnsCache();
+
+    const baseSegments: TranscriptionSegment[] = Array.from(
+      { length: 600 },
+      (_, i) =>
+        seg(
+          `seg-${i}`,
+          i % 30 === 0
+            ? `Constraint ${i}: p99 latency must stay under 20ms at 100k RPS. How would you handle failover?`
+            : `Transcript discussion segment number ${i} about distributed systems reliability and observability.`,
+          {
+            speaker: i % 2,
+            startTime: i * 2,
+            endTime: i * 2 + 1.5,
+            isFinal: true,
+          },
+        ),
+    );
+    const persona = buildContextBlock({
+      existingBg: "Focus on distributed systems and low-latency architectures.",
+      resumeText:
+        "Staff Engineer at Acme Corp. Built high-throughput Kafka and Postgres pipelines. ".repeat(
+          20,
+        ),
+      jobDescription:
+        "Principal Backend Engineer working on Go, Kubernetes, and multi-region failover. ".repeat(
+          10,
+        ),
+    });
+    const qaTurns: CopilotTurn[] = Array.from({ length: 6 }, (_, i) => ({
+      id: `qa-${i}`,
+      question: `Prior question ${i}: How did you optimize tail latency?`,
+      answer: `Prior answer ${i}: Added connection pooling and async batching.`,
+      createdAt: i + 1,
+      kind: "copilot",
+    }));
+
+    const encodedInputs: string[] = [];
+    setTokenEncoderForTesting((text) => {
+      encodedInputs.push(text);
+      return encode(text);
+    });
+
+    try {
+      // 1. Cold call for buildSmartCopilotMessages (default & compact) and buildAskLiveContext
+      const firstCopilot = buildSmartCopilotMessages({
+        personaPrompt: persona,
+        segments: baseSegments,
+        turns: qaTurns,
+        answerCursorIndex: 598,
+        flag: "copilot",
+      });
+      const firstCompact = buildSmartCopilotMessages({
+        personaPrompt: persona,
+        segments: baseSegments,
+        turns: qaTurns,
+        answerCursorIndex: 598,
+        maxContextTokens: COMPACT_CONTEXT_TOKENS,
+        flag: "copilot",
+      });
+      const firstAsk = buildAskLiveContext(baseSegments, qaTurns);
+
+      assert.ok(encodedInputs.length > 0);
+      assert.ok(firstCopilot.length >= 2);
+      assert.ok(firstCompact.length >= 2);
+      assert.ok(firstAsk.includes("[LIVE INTERVIEW TRANSCRIPT"));
+
+      // 2. Second call on the exact same 600-segment transcript: 0 encode calls
+      encodedInputs.length = 0;
+      const secondCopilot = buildSmartCopilotMessages({
+        personaPrompt: persona,
+        segments: baseSegments,
+        turns: qaTurns,
+        answerCursorIndex: 598,
+        flag: "copilot",
+      });
+      const secondCompact = buildSmartCopilotMessages({
+        personaPrompt: persona,
+        segments: baseSegments,
+        turns: qaTurns,
+        answerCursorIndex: 598,
+        maxContextTokens: COMPACT_CONTEXT_TOKENS,
+        flag: "copilot",
+      });
+      const secondAsk = buildAskLiveContext(baseSegments, qaTurns);
+
+      assert.equal(
+        encodedInputs.length,
+        0,
+        `expected 0 encode calls on identical 600-segment repeat, got ${encodedInputs.length}`,
+      );
+      assert.deepEqual(secondCopilot, firstCopilot);
+      assert.deepEqual(secondCompact, firstCompact);
+      assert.equal(secondAsk, firstAsk);
+
+      // 3. Append 2 new segments: encode is invoked ONLY for the newly added segments
+      const appendedSegments: TranscriptionSegment[] = [
+        ...baseSegments,
+        seg(
+          "seg-600",
+          "Brand new interviewer follow-up: how would you shard the write path?",
+          { speaker: 0, startTime: 1200, endTime: 1202, isFinal: true },
+        ),
+        seg(
+          "seg-601",
+          "Brand new candidate response: I would partition by tenant ID with consistent hashing.",
+          { speaker: 1, startTime: 1203, endTime: 1205, isFinal: true },
+        ),
+      ];
+
+      encodedInputs.length = 0;
+      buildSmartCopilotMessages({
+        personaPrompt: persona,
+        segments: appendedSegments,
+        turns: qaTurns,
+        answerCursorIndex: 600,
+        flag: "copilot",
+      });
+      buildAskLiveContext(appendedSegments, qaTurns);
+
+      assert.ok(
+        encodedInputs.length > 0,
+        "expected encode to run for newly added segments",
+      );
+      for (const input of encodedInputs) {
+        assert.ok(
+          input.includes("Brand new interviewer follow-up") ||
+            input.includes("Brand new candidate response"),
+          `unexpected encode call for previously cached text: ${input.slice(0, 80)}`,
+        );
+      }
+    } finally {
+      setTokenEncoderForTesting();
+    }
+  });
+
+  it("enforces entry-count and byte ceilings across token, context, and turn caches", () => {
+    // 1. Generic BoundedLruCache eviction on both maxEntries and maxBytes
+    const smallCache = new BoundedLruCache<number>({
+      maxEntries: 3,
+      maxBytes: 240,
+    });
+    smallCache.set("a", 1, 8);
+    smallCache.set("b", 2, 8);
+    smallCache.set("c", 3, 8);
+    assert.equal(smallCache.stats().entries, 3);
+    // Refresh "a" so "b" becomes least recently used
+    assert.equal(smallCache.get("a"), 1);
+    smallCache.set("d", 4, 8);
+    assert.equal(smallCache.stats().entries, 3);
+    assert.equal(smallCache.get("b"), undefined);
+    assert.equal(smallCache.get("a"), 1);
+    // Oversized single entry is not stored and never breaks byte ceiling
+    smallCache.set("x".repeat(500), 99, 8);
+    assert.ok(smallCache.stats().bytes <= 240);
+
+    // 2. Shared countTokens cache stays bounded after exceeding max entries
+    clearTokenCountCache();
+    const totalTokenInserts = TOKEN_COUNT_CACHE_MAX_ENTRIES + 250;
+    for (let i = 0; i < totalTokenInserts; i++) {
+      const sample = `Unique token cache sample entry number ${i}`;
+      const count = countTokens(sample);
+      if (i === 0 || i === totalTokenInserts - 1) {
+        assert.equal(count, encode(sample).length);
+      }
+    }
+    const tokenStats = getTokenCountCacheStats();
+    assert.ok(tokenStats.entries <= TOKEN_COUNT_CACHE_MAX_ENTRIES);
+    assert.ok(tokenStats.bytes <= TOKEN_COUNT_CACHE_MAX_BYTES);
+
+    // Fallback matches Math.ceil(text.length / 4) on tokenizer errors
+    setTokenEncoderForTesting(() => {
+      throw new Error("simulated tokenizer failure");
+    });
+    try {
+      assert.equal(countTokens("abcdefghij"), Math.ceil(10 / 4));
+    } finally {
+      setTokenEncoderForTesting();
+    }
+
+    // 3. truncateContextForBudget memoization cache stays bounded after exceeding max entries
+    clearTruncateContextCache();
+    const totalContextInserts = TRUNCATE_CONTEXT_CACHE_MAX_ENTRIES + 40;
+    for (let i = 0; i < totalContextInserts; i++) {
+      truncateContextForBudget(`Interview background notes ${i}`, 500);
+    }
+    const ctxStats = getTruncateContextCacheStats();
+    assert.ok(ctxStats.entries <= TRUNCATE_CONTEXT_CACHE_MAX_ENTRIES);
+    assert.ok(ctxStats.bytes <= TRUNCATE_CONTEXT_CACHE_MAX_BYTES);
+
+    // 4. Finalized speaker-turn prefix cache stays bounded and handles interim updates
+    clearGroupedTurnsCache();
+    for (
+      let session = 0;
+      session < FINALIZED_TURNS_CACHE_MAX_ENTRIES + 5;
+      session++
+    ) {
+      const sessionSegs: TranscriptionSegment[] = [
+        seg(`s${session}-1`, `Session ${session} intro.`, { speaker: 0 }),
+        seg(`s${session}-2`, `Session ${session} follow-up.`, { speaker: 0 }),
+        seg(`s${session}-3`, `Interim words...`, {
+          speaker: 1,
+          isFinal: false,
+        }),
+      ];
+      const turnsWithInterim = groupIntoSpeakerTurns(sessionSegs, true);
+      assert.equal(turnsWithInterim.length, 2);
+      assert.equal(
+        turnsWithInterim[0].text,
+        `Session ${session} intro. Session ${session} follow-up.`,
+      );
+      assert.equal(turnsWithInterim[1].text, "Interim words...");
+
+      const turnsFinalOnly = groupIntoSpeakerTurns(sessionSegs, false);
+      assert.equal(turnsFinalOnly.length, 1);
+    }
+    const turnStats = getGroupedTurnsCacheStats();
+    assert.ok(turnStats.entries <= FINALIZED_TURNS_CACHE_MAX_ENTRIES);
+    assert.ok(turnStats.bytes <= turnStats.maxBytes);
   });
 });

@@ -4,12 +4,13 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -17,15 +18,23 @@ jobs:
     name: Lint, typecheck, test, build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.3.10
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "22"
+
+      - name: Cache Bun packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-packages-${{ runner.os }}-1.3.10-root-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-packages-${{ runner.os }}-1.3.10-root-
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -37,6 +46,9 @@ jobs:
             bun pm trust "$pkg" || true
           done
 
+      - name: Biome format check
+        run: bun run format:check
+
       - name: ESLint
         run: bun run lint
 
@@ -47,33 +59,59 @@ jobs:
         run: bun run build:electron
 
       - name: Unit tests
-        run: bun test lib/interview-memory.test.ts
+        run: bun run test
+
+      - name: Cache Next.js build
+        uses: actions/cache@v4
+        with:
+          path: .next/cache
+          key: nextjs-ci-${{ runner.os }}-${{ hashFiles('bun.lock') }}-${{ hashFiles('app/**', 'components/**', 'hooks/**', 'lib/**', 'instrumentation-client.ts', 'electron.d.ts', 'next.config.mjs', 'postcss.config.mjs', 'tsconfig.json') }}
+          restore-keys: |
+            nextjs-ci-${{ runner.os }}-${{ hashFiles('bun.lock') }}-
+            nextjs-ci-${{ runner.os }}-
 
       - name: Production build (Next.js static export)
         run: bun run build
 
   worker:
-    name: realtime-worker-api — typecheck + tests
+    name: realtime-worker-api — lint, typecheck, tests, bundle
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: realtime-worker-api
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.3.10
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "22"
 
+      - name: Cache Bun packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-packages-${{ runner.os }}-1.3.10-worker-${{ hashFiles('realtime-worker-api/bun.lock') }}
+          restore-keys: |
+            bun-packages-${{ runner.os }}-1.3.10-worker-
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
+
+      - name: Trust native postinstall scripts
+        run: bun pm trust @biomejs/biome || true
+
+      - name: Lint & format (Biome)
+        run: bun run lint
 
       - name: Typecheck
         run: bunx tsc -p tsconfig.json --noEmit
 
       - name: Tests
         run: bun run test
+
+      - name: Bundle dry-run
+        run: bun run build:check

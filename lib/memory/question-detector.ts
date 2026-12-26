@@ -1,6 +1,10 @@
 /** Diarized turn grouping, interview question detection, and focus extraction. */
 
-import type { TranscriptionSegment } from "@/lib/types";
+import {
+  filterInterviewerSegments,
+  resolveSegmentSpeakerRole,
+} from "@/lib/transcription/speakerRoles";
+import type { SpeakerRole, TranscriptionSegment } from "@/lib/types";
 
 const FOCUS_QUESTION_MAX_CHARS = 1200;
 
@@ -15,6 +19,7 @@ export const CONSTRAINT_OR_METRIC_RE =
 
 export interface DiarizedTurn {
   speaker: number | null;
+  speakerRole?: SpeakerRole | null;
   text: string;
   startTime: number;
   endTime: number;
@@ -78,7 +83,7 @@ export function countFinalizedPrefix(
 
 /** Keep all finalized segments plus any trailing interim segments after the
  *  last final (so live words spoken right before pressing Enter are never lost). */
-export function selectReadableSegments(
+function selectReadableSegments(
   segments: readonly TranscriptionSegment[],
   includeInterim = true,
 ): TranscriptionSegment[] {
@@ -99,6 +104,23 @@ export function selectReadableSegments(
 /** Split a single Deepgram segment into contiguous per-speaker runs whenever
  *  `seg.words` contains multiple speakers (common during fast turn-taking). */
 function expandSegmentSpeakerRuns(seg: TranscriptionSegment): DiarizedTurn[] {
+  const role = resolveSegmentSpeakerRole(seg);
+  // When deterministic channel/role metadata is present, do not split by diarizer IDs
+  // across a single channel — keep the deterministic role for the whole segment.
+  if (role !== null) {
+    const text = seg.text.replace(/\s+/g, " ").trim();
+    if (!text) return [];
+    return [
+      {
+        speaker: typeof seg.speaker === "number" ? seg.speaker : null,
+        speakerRole: role,
+        text,
+        startTime: seg.startTime ?? 0,
+        endTime: seg.endTime ?? 0,
+      },
+    ];
+  }
+
   const words = Array.isArray(seg.words) ? seg.words : [];
   if (words.length > 1) {
     let firstSpeaker: number | null = null;
@@ -168,45 +190,326 @@ function expandSegmentSpeakerRuns(seg: TranscriptionSegment): DiarizedTurn[] {
   ];
 }
 
-export function groupIntoSpeakerTurns(
+interface TurnBuilder {
+  speaker: number | null;
+  speakerRole?: DiarizedTurn["speakerRole"];
+  parts: string[];
+  startTime: number;
+  endTime: number;
+}
+
+interface FinalizedTurnsCacheEntry {
+  prefixRefs: TranscriptionSegment[];
+  prefixTexts: string[];
+  prefixFinals: boolean[];
+  turns: DiarizedTurn[];
+  bytes: number;
+}
+
+export const FINALIZED_TURNS_CACHE_MAX_ENTRIES = 8;
+const FINALIZED_TURNS_CACHE_MAX_BYTES = 2 * 1024 * 1024;
+
+const finalizedTurnsCache: FinalizedTurnsCacheEntry[] = [];
+let finalizedTurnsCacheBytes = 0;
+
+function estimateFinalizedEntryBytes(
+  prefixLen: number,
+  turns: readonly DiarizedTurn[],
+): number {
+  let bytes = prefixLen * 32 + 128;
+  for (let i = 0; i < turns.length; i++) {
+    bytes += turns[i].text.length * 2 + 64;
+  }
+  return bytes;
+}
+
+function matchesCachedPrefix(
   segments: readonly TranscriptionSegment[],
-  includeInterim = true,
+  finalizedPrefixLen: number,
+  entry: FinalizedTurnsCacheEntry,
+): boolean {
+  const len = entry.prefixRefs.length;
+  if (len === 0 || len > finalizedPrefixLen) return false;
+  if (
+    segments[0] !== entry.prefixRefs[0] ||
+    segments[len - 1] !== entry.prefixRefs[len - 1]
+  ) {
+    return false;
+  }
+  for (let i = 0; i < len; i++) {
+    const seg = segments[i];
+    if (
+      seg !== entry.prefixRefs[i] ||
+      seg.text !== entry.prefixTexts[i] ||
+      (seg.isFinal !== false) !== entry.prefixFinals[i]
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function evictFinalizedTurnsCache(incomingBytes: number): void {
+  while (
+    finalizedTurnsCache.length > 0 &&
+    (finalizedTurnsCache.length >= FINALIZED_TURNS_CACHE_MAX_ENTRIES ||
+      finalizedTurnsCacheBytes + incomingBytes >
+        FINALIZED_TURNS_CACHE_MAX_BYTES)
+  ) {
+    const oldest = finalizedTurnsCache.shift();
+    if (oldest) {
+      finalizedTurnsCacheBytes -= oldest.bytes;
+    }
+  }
+}
+
+/** Clear the finalized-prefix speaker-turn cache (primarily for tests). */
+export function clearGroupedTurnsCache(): void {
+  finalizedTurnsCache.length = 0;
+  finalizedTurnsCacheBytes = 0;
+}
+
+/** Inspect current size and approximate byte usage of the grouped-turns cache. */
+export function getGroupedTurnsCacheStats(): {
+  entries: number;
+  bytes: number;
+  maxEntries: number;
+  maxBytes: number;
+} {
+  return {
+    entries: finalizedTurnsCache.length,
+    bytes: finalizedTurnsCacheBytes,
+    maxEntries: FINALIZED_TURNS_CACHE_MAX_ENTRIES,
+    maxBytes: FINALIZED_TURNS_CACHE_MAX_BYTES,
+  };
+}
+
+function appendSegmentRangeToTurns(
+  baseTurns: readonly DiarizedTurn[],
+  segments: readonly TranscriptionSegment[],
+  startIdx: number,
+  endIdx: number,
+  finalizedOnly: boolean,
 ): DiarizedTurn[] {
-  const readable = selectReadableSegments(segments, includeInterim);
-  const turns: DiarizedTurn[] = [];
+  const prefixTurns: DiarizedTurn[] =
+    baseTurns.length > 0 ? baseTurns.slice() : [];
+  let activeBuilder: TurnBuilder | null = null;
+  const newBuilders: TurnBuilder[] = [];
 
-  for (const seg of readable) {
+  for (let i = startIdx; i < endIdx; i++) {
+    const seg = segments[i];
+    if (!seg.text?.trim()) continue;
+    if (finalizedOnly && seg.isFinal === false) continue;
     const runs = expandSegmentSpeakerRuns(seg);
-    for (const run of runs) {
-      const prev = turns[turns.length - 1];
+    for (let r = 0; r < runs.length; r++) {
+      const run = runs[r];
+      let prevSpeaker: number | null | undefined;
+      let prevRole: DiarizedTurn["speakerRole"] | undefined;
+      let prevEndTime = 0;
 
-      const sameSpeaker = prev !== undefined && prev.speaker === run.speaker;
-      // For undiarized streams (OpenAI STT), start a new line after a clear pause.
+      if (newBuilders.length > 0) {
+        const last = newBuilders[newBuilders.length - 1];
+        prevSpeaker = last.speaker;
+        prevRole = last.speakerRole;
+        prevEndTime = last.endTime;
+      } else if (activeBuilder !== null) {
+        prevSpeaker = activeBuilder.speaker;
+        prevRole = activeBuilder.speakerRole;
+        prevEndTime = activeBuilder.endTime;
+      } else if (prefixTurns.length > 0) {
+        const last = prefixTurns[prefixTurns.length - 1];
+        prevSpeaker = last.speaker;
+        prevRole = last.speakerRole;
+        prevEndTime = last.endTime;
+      }
+
+      const hasRole = run.speakerRole !== undefined && run.speakerRole !== null;
+      const prevHasRole = prevRole !== undefined && prevRole !== null;
+      const sameSpeaker =
+        prevSpeaker !== undefined &&
+        (hasRole || prevHasRole
+          ? prevRole === run.speakerRole
+          : prevSpeaker === run.speaker);
+      // For undiarized streams without role metadata, start a new line after a clear pause.
       const longPauseUndiarized =
+        !hasRole &&
         run.speaker === null &&
-        prev !== undefined &&
-        prev.endTime > 0 &&
+        prevSpeaker !== undefined &&
+        prevEndTime > 0 &&
         run.startTime > 0 &&
-        run.startTime - prev.endTime >= 3.0;
+        run.startTime - prevEndTime >= 3.0;
 
       if (sameSpeaker && !longPauseUndiarized) {
-        prev.text = `${prev.text} ${run.text}`;
-        if (run.endTime > prev.endTime) prev.endTime = run.endTime;
+        if (newBuilders.length > 0) {
+          const last = newBuilders[newBuilders.length - 1];
+          last.parts.push(run.text);
+          if (run.endTime > last.endTime) last.endTime = run.endTime;
+        } else {
+          if (activeBuilder === null) {
+            const popped = prefixTurns.pop()!;
+            activeBuilder = {
+              speaker: popped.speaker,
+              speakerRole: popped.speakerRole,
+              parts: [popped.text],
+              startTime: popped.startTime,
+              endTime: popped.endTime,
+            };
+          }
+          activeBuilder.parts.push(run.text);
+          if (run.endTime > activeBuilder.endTime) {
+            activeBuilder.endTime = run.endTime;
+          }
+        }
       } else {
-        turns.push({ ...run });
+        newBuilders.push({
+          speaker: run.speaker,
+          speakerRole: run.speakerRole,
+          parts: [run.text],
+          startTime: run.startTime,
+          endTime: run.endTime,
+        });
       }
     }
   }
 
-  return turns;
+  if (activeBuilder !== null) {
+    prefixTurns.push({
+      speaker: activeBuilder.speaker,
+      ...(activeBuilder.speakerRole !== undefined
+        ? { speakerRole: activeBuilder.speakerRole }
+        : {}),
+      text:
+        activeBuilder.parts.length === 1
+          ? activeBuilder.parts[0]
+          : activeBuilder.parts.join(" "),
+      startTime: activeBuilder.startTime,
+      endTime: activeBuilder.endTime,
+    });
+  }
+
+  for (let i = 0; i < newBuilders.length; i++) {
+    const b = newBuilders[i];
+    prefixTurns.push({
+      speaker: b.speaker,
+      ...(b.speakerRole !== undefined ? { speakerRole: b.speakerRole } : {}),
+      text: b.parts.length === 1 ? b.parts[0] : b.parts.join(" "),
+      startTime: b.startTime,
+      endTime: b.endTime,
+    });
+  }
+
+  return prefixTurns;
+}
+
+function getOrComputeFinalizedTurns(
+  segments: readonly TranscriptionSegment[],
+  finalizedPrefixLen: number,
+): readonly DiarizedTurn[] {
+  if (finalizedPrefixLen <= 0) return [];
+
+  let bestIdx = -1;
+  let bestLen = 0;
+  for (let i = finalizedTurnsCache.length - 1; i >= 0; i--) {
+    const entry = finalizedTurnsCache[i];
+    if (
+      entry.prefixRefs.length > bestLen &&
+      matchesCachedPrefix(segments, finalizedPrefixLen, entry)
+    ) {
+      bestIdx = i;
+      bestLen = entry.prefixRefs.length;
+      if (bestLen === finalizedPrefixLen) break;
+    }
+  }
+
+  if (bestIdx !== -1 && bestLen === finalizedPrefixLen) {
+    // Exact cache hit: refresh recency order.
+    const hit = finalizedTurnsCache[bestIdx];
+    if (bestIdx !== finalizedTurnsCache.length - 1) {
+      finalizedTurnsCache.splice(bestIdx, 1);
+      finalizedTurnsCache.push(hit);
+    }
+    return hit.turns;
+  }
+
+  const baseTurns = bestIdx !== -1 ? finalizedTurnsCache[bestIdx].turns : [];
+  const startIdx = bestIdx !== -1 ? bestLen : 0;
+  const computedTurns = appendSegmentRangeToTurns(
+    baseTurns,
+    segments,
+    startIdx,
+    finalizedPrefixLen,
+    true,
+  );
+
+  const entryBytes = estimateFinalizedEntryBytes(
+    finalizedPrefixLen,
+    computedTurns,
+  );
+
+  if (bestIdx !== -1) {
+    // Replace the extended prefix entry in place so live sessions occupy 1 slot.
+    const prev = finalizedTurnsCache.splice(bestIdx, 1)[0];
+    finalizedTurnsCacheBytes -= prev.bytes;
+  }
+
+  if (entryBytes <= FINALIZED_TURNS_CACHE_MAX_BYTES) {
+    evictFinalizedTurnsCache(entryBytes);
+    const prefixRefs = new Array<TranscriptionSegment>(finalizedPrefixLen);
+    const prefixTexts = new Array<string>(finalizedPrefixLen);
+    const prefixFinals = new Array<boolean>(finalizedPrefixLen);
+    for (let i = 0; i < finalizedPrefixLen; i++) {
+      const seg = segments[i];
+      prefixRefs[i] = seg;
+      prefixTexts[i] = seg.text;
+      prefixFinals[i] = seg.isFinal !== false;
+    }
+    finalizedTurnsCache.push({
+      prefixRefs,
+      prefixTexts,
+      prefixFinals,
+      turns: computedTurns,
+      bytes: entryBytes,
+    });
+    finalizedTurnsCacheBytes += entryBytes;
+  }
+
+  return computedTurns;
+}
+
+export function groupIntoSpeakerTurns(
+  segments: readonly TranscriptionSegment[],
+  includeInterim = true,
+): DiarizedTurn[] {
+  if (segments.length === 0) return [];
+
+  const finalizedPrefixLen = countFinalizedPrefix(segments);
+  const finalizedTurns = getOrComputeFinalizedTurns(
+    segments,
+    finalizedPrefixLen,
+  );
+
+  if (!includeInterim || finalizedPrefixLen >= segments.length) {
+    return finalizedTurns.slice();
+  }
+
+  return appendSegmentRangeToTurns(
+    finalizedTurns,
+    segments,
+    finalizedPrefixLen,
+    segments.length,
+    false,
+  );
+}
+
+export function formatTurnSpeakerPrefix(turn: DiarizedTurn): string {
+  if (turn.speakerRole === "interviewer") return "[Interviewer]: ";
+  if (turn.speakerRole === "candidate") return "[Me]: ";
+  if (turn.speaker !== null) return `[Speaker ${turn.speaker + 1}]: `;
+  return "";
 }
 
 export function formatTurnsToText(turns: readonly DiarizedTurn[]): string {
-  return turns
-    .map((t) =>
-      t.speaker !== null ? `[Speaker ${t.speaker + 1}]: ${t.text}` : t.text,
-    )
-    .join("\n");
+  return turns.map((t) => `${formatTurnSpeakerPrefix(t)}${t.text}`).join("\n");
 }
 
 /** Format transcription segments into speaker-attributed dialogue lines
@@ -223,50 +526,12 @@ export function formatDiarizedTranscript(
   return formatTurnsToText(turns);
 }
 
-/** Extract the most recent unanswered question WITH its surrounding setup
- *  sentences (never discarding constraints/context stated right before `?`),
- *  or return `explicitQuestion` if the caller specified one directly. */
-export function extractFocusQuestion(
-  segments: readonly TranscriptionSegment[],
-  answerCursorIndex = 0,
-  explicitQuestion?: string,
+/** Extract the focus question from pre-grouped speaker turns without rescanning segments. */
+export function extractFocusQuestionFromTurns(
+  speakerTurns: readonly DiarizedTurn[],
 ): string {
-  const explicit = explicitQuestion?.trim();
-  if (explicit) return explicit;
-  if (!segments || segments.length === 0) return "";
+  if (speakerTurns.length === 0) return "";
 
-  const clampedCursor = Math.max(
-    0,
-    Math.min(answerCursorIndex, segments.length),
-  );
-  const afterCursor = selectReadableSegments(
-    segments.slice(clampedCursor),
-    true,
-  );
-
-  let working: TranscriptionSegment[];
-  if (afterCursor.length > 0) {
-    working = afterCursor;
-  } else {
-    const allReadable = selectReadableSegments(segments, true);
-    if (allReadable.length === 0) return "";
-    const lastSpeaker = allReadable[allReadable.length - 1].speaker;
-    if (typeof lastSpeaker === "number") {
-      let start = allReadable.length - 1;
-      while (
-        start > 0 &&
-        allReadable[start - 1].speaker === lastSpeaker &&
-        allReadable.length - start < 16
-      ) {
-        start--;
-      }
-      working = allReadable.slice(start);
-    } else {
-      working = allReadable.slice(-10);
-    }
-  }
-
-  const speakerTurns = groupIntoSpeakerTurns(working, true);
   let candidateText = "";
   if (speakerTurns.length > 1) {
     for (let i = speakerTurns.length - 1; i >= 0; i--) {
@@ -311,4 +576,94 @@ export function extractFocusQuestion(
   }
 
   return candidateText.slice(-FOCUS_QUESTION_MAX_CHARS).trimStart();
+}
+
+/** Extract the most recent unanswered question WITH its surrounding setup
+ *  sentences (never discarding constraints/context stated right before `?`),
+ *  or return `explicitQuestion` if the caller specified one directly. */
+export function extractFocusQuestion(
+  segments: readonly TranscriptionSegment[],
+  answerCursorIndex = 0,
+  explicitQuestion?: string,
+): string {
+  const explicit = explicitQuestion?.trim();
+  if (explicit) return explicit;
+  if (!segments || segments.length === 0) return "";
+
+  const clampedCursor = Math.max(
+    0,
+    Math.min(answerCursorIndex, segments.length),
+  );
+  if (clampedCursor === 0) {
+    return extractFocusQuestionFromTurns(groupIntoSpeakerTurns(segments, true));
+  }
+
+  const afterCursor = selectReadableSegments(
+    segments.slice(clampedCursor),
+    true,
+  );
+
+  let working: TranscriptionSegment[];
+  if (afterCursor.length > 0) {
+    working = afterCursor;
+  } else {
+    // Scan backwards to collect only the trailing speaker's recent segments (max 16)
+    // or last 10 readable segments, avoiding an O(N) full-transcript scan.
+    const lastFinalIdx = countFinalizedPrefix(segments) - 1;
+    const collectedReversed: TranscriptionSegment[] = [];
+    let lastSpeaker: number | undefined;
+    let hasNumericSpeaker = false;
+
+    for (let i = segments.length - 1; i >= 0; i--) {
+      const seg = segments[i];
+      if (!seg.text?.trim()) continue;
+      const isReadable = seg.isFinal !== false || i > lastFinalIdx;
+      if (!isReadable) continue;
+
+      if (collectedReversed.length === 0) {
+        if (typeof seg.speaker === "number") {
+          lastSpeaker = seg.speaker;
+          hasNumericSpeaker = true;
+        }
+        collectedReversed.push(seg);
+      } else if (hasNumericSpeaker) {
+        if (seg.speaker !== lastSpeaker || collectedReversed.length >= 16) {
+          break;
+        }
+        collectedReversed.push(seg);
+      } else {
+        if (collectedReversed.length >= 10) {
+          break;
+        }
+        collectedReversed.push(seg);
+      }
+    }
+
+    if (collectedReversed.length === 0) return "";
+    working = collectedReversed.reverse();
+  }
+
+  const speakerTurns = groupIntoSpeakerTurns(working, true);
+  return extractFocusQuestionFromTurns(speakerTurns);
+}
+
+/** Extract the latest unread interviewer question for hands-free Auto-Answer.
+ *  Strictly ignores candidate (`mic` / `candidate`) segments after `answerCursorIndex`
+ *  so candidate speech never self-triggers Auto-Answer. */
+export function extractAutoAnswerQuestion(
+  segments: readonly TranscriptionSegment[],
+  answerCursorIndex = 0,
+): string {
+  if (!segments || segments.length === 0) return "";
+  const clampedCursor = Math.max(
+    0,
+    Math.min(answerCursorIndex, segments.length),
+  );
+  const unreadInterviewer = filterInterviewerSegments(
+    segments.slice(clampedCursor),
+  );
+  if (unreadInterviewer.length === 0) return "";
+  const question = extractFocusQuestion(unreadInterviewer, 0);
+  if (!question || !detectInterviewQuestion(question)) return "";
+  return question;
 }

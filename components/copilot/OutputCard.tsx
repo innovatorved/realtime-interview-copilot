@@ -5,26 +5,30 @@ import {
   Check,
   Copy,
   CornerDownRight,
-  Download,
+  FileDown,
   FileText,
 } from "lucide-react";
-import { memo, useCallback, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   compactTextSurface,
   overlayPanel,
   overlayTextShadow,
 } from "@/components/compact/compactTextStyles";
+import { useCopilotCompletion } from "@/components/CopilotSessionProvider";
 import { TurnStepper } from "@/components/copilot/TurnStepper";
 import SafeMarkdown from "@/components/SafeMarkdown";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/Kbd";
+import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
+import { useStickToBottom } from "@/hooks/useStickToBottom";
 import { copyToClipboard, downloadTextFile } from "@/lib/browser-utils";
+import { resolveOutputCardViewState } from "@/lib/output-view-state";
 
 interface OutputCardProps {
-  completion: string;
   onSave: () => Promise<boolean> | boolean | void;
   focusedQuestion?: string;
   isSummary?: boolean;
+  isLoading?: boolean;
   turnsCount?: number;
   activeTurnIndex?: number;
   canGoPrevTurn?: boolean;
@@ -34,10 +38,10 @@ interface OutputCardProps {
 }
 
 export const OutputCard = memo(function OutputCard({
-  completion,
   onSave,
   focusedQuestion,
   isSummary = false,
+  isLoading = false,
   turnsCount = 0,
   activeTurnIndex = 0,
   canGoPrevTurn = false,
@@ -45,25 +49,43 @@ export const OutputCard = memo(function OutputCard({
   onPrevTurn,
   onNextTurn,
 }: OutputCardProps) {
+  const completion = useCopilotCompletion();
+  const announce = useLiveAnnouncement();
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState(false);
+  const wasLoadingRef = useRef(isLoading);
+  const { ref: scrollRef, handleScroll } = useStickToBottom(completion);
+  const viewState = resolveOutputCardViewState({
+    completion,
+    isLoading,
+    isSummary,
+  });
+
+  useEffect(() => {
+    if (wasLoadingRef.current && !isLoading && completion.trim()) {
+      announce(isSummary ? "Call summary ready" : "Answer ready");
+    }
+    wasLoadingRef.current = isLoading;
+  }, [announce, completion, isLoading, isSummary]);
 
   const handleSaveClick = useCallback(async () => {
     if (!completion.trim()) return;
     const ok = await onSave();
     if (ok !== false) {
       setSaved(true);
+      announce("Note saved");
       setTimeout(() => setSaved(false), 1800);
     }
-  }, [completion, onSave]);
+  }, [announce, completion, onSave]);
 
   const handleCopy = useCallback(async () => {
     if (!completion.trim()) return;
     if (await copyToClipboard(completion)) {
       setCopied(true);
+      announce("Output copied to clipboard");
       setTimeout(() => setCopied(false), 1800);
     }
-  }, [completion]);
+  }, [announce, completion]);
 
   const handleDownload = useCallback(() => {
     if (!completion.trim()) return;
@@ -73,21 +95,21 @@ export const OutputCard = memo(function OutputCard({
 
   return (
     <div
-      className={`flex h-full min-h-0 flex-1 flex-col overflow-hidden ${overlayPanel}`}
+      className={`flex min-h-0 flex-1 flex-col md:h-full md:overflow-hidden ${overlayPanel}`}
     >
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border-default px-4">
+      <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-default px-3 py-1.5 sm:px-4">
         <div className="flex min-w-0 items-center gap-2.5">
           {isSummary ? (
-            <span className="inline-flex shrink-0 items-center gap-1 rounded border border-info/30 bg-info/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-info">
+            <h2 className="m-0 inline-flex shrink-0 items-center gap-1 rounded border border-info/30 bg-info/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-info">
               <FileText className="h-3 w-3" aria-hidden />
               Call summary
-            </span>
+            </h2>
           ) : (
-            <span
-              className={`shrink-0 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-text-tertiary ${overlayTextShadow}`}
+            <h2
+              className={`m-0 shrink-0 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-text-tertiary ${overlayTextShadow}`}
             >
               Answer
-            </span>
+            </h2>
           )}
 
           {turnsCount > 0 && onPrevTurn && onNextTurn && (
@@ -129,11 +151,11 @@ export const OutputCard = memo(function OutputCard({
                 size="sm"
                 className="h-7 shrink-0 gap-1 px-2 text-[11px] text-text-secondary hover:text-text-primary"
                 onClick={handleDownload}
-                title="Download output as Markdown (.md)"
-                aria-label="Download output as Markdown"
+                title="Export output as Markdown (.md)"
+                aria-label="Export output as Markdown"
               >
-                <Download className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden sm:inline">.md</span>
+                <FileDown className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden sm:inline">Export .md</span>
               </Button>
             </>
           )}
@@ -168,10 +190,34 @@ export const OutputCard = memo(function OutputCard({
       )}
 
       <div
+        ref={scrollRef}
+        onScroll={handleScroll}
         data-copilot-scroll
+        aria-busy={isLoading ? "true" : undefined}
         className="custom-scrollbar scroll-fade-y min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5 sm:py-5"
       >
-        {!completion ? (
+        {viewState.kind === "loading" ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex flex-col gap-3 px-1 py-1"
+          >
+            <div
+              className={`inline-flex items-center gap-2 text-xs font-medium text-text-secondary ${overlayTextShadow}`}
+            >
+              <span className="relative flex h-2 w-2" aria-hidden>
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-accent" />
+              </span>
+              {viewState.label}
+            </div>
+            <div className="space-y-2.5" aria-hidden>
+              <div className="h-3 w-3/4 animate-skeleton rounded" />
+              <div className="h-3 w-full animate-skeleton rounded" />
+              <div className="h-3 w-5/6 animate-skeleton rounded" />
+              <div className="h-3 w-2/3 animate-skeleton rounded" />
+            </div>
+          </div>
+        ) : viewState.kind === "empty" ? (
           <div
             className={`flex h-full min-h-[80px] flex-col items-start justify-center px-1 ${overlayTextShadow}`}
           >

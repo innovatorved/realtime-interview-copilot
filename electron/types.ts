@@ -9,6 +9,32 @@ export type ScreenCaptureResult =
   | { success: true; dataUrl: string }
   | { success: false; error: string };
 
+export type CaptureDisplayPreference =
+  | "cursor"
+  | "overlay"
+  | `display:${number}`;
+
+export interface DisplayInfo {
+  id: number;
+  label: string;
+  width: number;
+  height: number;
+  isPrimary: boolean;
+  isOverlayDisplay: boolean;
+}
+
+export interface ScreenDisplaysState {
+  preference: CaptureDisplayPreference;
+  effectivePreference: CaptureDisplayPreference;
+  displays: DisplayInfo[];
+}
+
+export interface WindowStealthStatus {
+  contentProtectionEnabled: boolean;
+  platform: string;
+  skipTaskbar: boolean;
+}
+
 export type UpdaterStatusPayload =
   | { type: "idle" }
   | { type: "checking" }
@@ -40,6 +66,7 @@ export interface DeepgramKeys {
   token: string;
   baseUrl: string;
   model?: string;
+  language?: string;
 }
 
 export interface OpenAIKeys {
@@ -113,6 +140,7 @@ export interface ByokStatus {
     baseUrl: string;
     host: string;
     model?: string;
+    language?: string;
   } | null;
   openai: {
     tokenMasked?: string;
@@ -169,6 +197,21 @@ export interface ByokTestLlmResult {
   message: string;
 }
 
+export interface ByokTestSttArgs {
+  provider: SttProvider;
+  baseUrl: string;
+  apiKey: string;
+  model?: string;
+  useLlmKey?: boolean;
+}
+
+export interface ByokTestSttResult {
+  ok: boolean;
+  status?: number;
+  latencyMs?: number;
+  message: string;
+}
+
 export interface ByokTranscribeAudioArgs {
   baseUrl: string;
   apiKey: string;
@@ -205,6 +248,8 @@ export type GlobalShortcutAction =
   | "generate-answer"
   | "generate-summary"
   | "capture-and-ask"
+  | "solve-ask"
+  | "clear-ask-screenshots"
   | "toggle-ask-mic"
   | "toggle-transcription"
   | "toggle-visibility"
@@ -215,6 +260,8 @@ export type GlobalShortcutAction =
 export interface GlobalShortcutEntry {
   action: GlobalShortcutAction;
   accelerator: string;
+  defaultAccelerator: string;
+  isCustom: boolean;
   label: string;
   description: string;
   registered: boolean;
@@ -224,3 +271,12 @@ export interface GlobalShortcutsStatus {
   enabled: boolean;
   shortcuts: GlobalShortcutEntry[];
 }
+
+export type GlobalShortcutUpdateResult =
+  | { ok: true; status: GlobalShortcutsStatus }
+  | {
+      ok: false;
+      error: string;
+      conflictAction?: GlobalShortcutAction;
+      status: GlobalShortcutsStatus;
+    };

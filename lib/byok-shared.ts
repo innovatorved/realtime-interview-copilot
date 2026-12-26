@@ -1,20 +1,96 @@
-import type { ByokRuntime, ByokStatus, SttProvider } from "@/electron";
+import type {
+  ByokRuntime,
+  ByokStatus,
+  ReasoningEffort,
+  SttProvider,
+} from "@/electron";
 import * as shared from "./byok-shared.mjs";
 
 export const DEFAULT_OPENAI_BASE_URL: string = shared.DEFAULT_OPENAI_BASE_URL;
 export const DEFAULT_OPENAI_STT_MODEL: string = shared.DEFAULT_OPENAI_STT_MODEL;
 export const SSE_BUFFER_MAX: number = shared.SSE_BUFFER_MAX;
+export const TOKEN_PARAM_CACHE_MAX: number = shared.TOKEN_PARAM_CACHE_MAX;
+
+export type TokenParamMode = "max_completion_tokens" | "max_tokens" | "none";
+export type TokenParamField = "max_completion_tokens" | "max_tokens" | null;
+
+export interface FetchWithTokenParamFallbackOptions {
+  url: string;
+  model: string;
+  maxTokens?: number;
+  send: (tokenField: TokenParamField) => Promise<Response>;
+}
+
+export interface FetchWithTokenParamFallbackResult {
+  response: Response;
+  errorText?: string;
+  tokenParamMode?: TokenParamMode;
+}
+
+export interface StreamOpenAiChatCompletionOptions {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  messages: unknown[];
+  onDelta: (delta: string) => void;
+  maxTokens?: number;
+  reasoningEffort?: ReasoningEffort;
+  signal?: AbortSignal;
+  redirect?: RequestRedirect;
+  fetchImpl?: typeof fetch;
+}
+
+export interface TranscribeOpenAiAudioOptions {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  blob: Blob;
+  fileName?: string;
+  language?: string;
+  signal?: AbortSignal;
+  redirect?: RequestRedirect;
+  fetchImpl?: typeof fetch;
+}
+
+export const getCachedTokenParamMode: (
+  completionsUrl: string,
+  model: string,
+) => TokenParamMode | undefined = shared.getCachedTokenParamMode;
+export const setCachedTokenParamMode: (
+  completionsUrl: string,
+  model: string,
+  mode: TokenParamMode,
+) => void = shared.setCachedTokenParamMode;
+export const clearTokenParamCache: () => void = shared.clearTokenParamCache;
+export const fetchWithTokenParamFallback =
+  shared.fetchWithTokenParamFallback as (
+    options: FetchWithTokenParamFallbackOptions,
+  ) => Promise<FetchWithTokenParamFallbackResult>;
+export const streamOpenAiChatCompletion = shared.streamOpenAiChatCompletion as (
+  options: StreamOpenAiChatCompletionOptions,
+) => Promise<void>;
+export const transcribeOpenAiAudio = shared.transcribeOpenAiAudio as (
+  options: TranscribeOpenAiAudioOptions,
+) => Promise<string>;
 
 export const scrubSecrets: (msg: string) => string = shared.scrubSecrets;
 export const sanitizeApiKey: (raw: unknown) => string = shared.sanitizeApiKey;
 export const safeHost: (url: string) => string = shared.safeHost;
 export const validateHttpUrl: (raw: string) => boolean = shared.validateHttpUrl;
+export const normalizeUrlOrigin: (raw: string) => string =
+  shared.normalizeUrlOrigin;
+export const isLoopbackHost: (hostname: string) => boolean =
+  shared.isLoopbackHost;
+export const matchesHttpBaseUrl: (
+  candidateUrl: string,
+  storedBaseUrl: string,
+) => boolean = shared.matchesHttpBaseUrl;
 export const validateHttpOrWsUrl: (raw: string) => boolean =
   shared.validateHttpOrWsUrl;
 export const joinOpenAiUrl: (base: string, suffix: string) => string =
   shared.joinOpenAiUrl;
-export const isOpenRouterHost: (baseUrl: string) => boolean =
-  shared.isOpenRouterHost;
+export const buildDeepgramProjectsUrl: (base: string) => string =
+  shared.buildDeepgramProjectsUrl;
 export const inferProviderName: (baseUrl: string) => string =
   shared.inferProviderName;
 export const formatProviderHttpError: (

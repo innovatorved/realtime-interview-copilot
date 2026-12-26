@@ -14,20 +14,29 @@ const FULL_WINDOW = { width: 1180, height: 640 } as const;
 /** Toolbar-only idle height (TitleBar 32px + CompactToolbar 41px). */
 export const COMPACT_HEIGHT_IDLE = 76;
 const COMPACT_HEIGHT_TRANSCRIPT = 280;
+const COMPACT_HEIGHT_TICKER_EXTRA = 72;
+const COMPACT_HEIGHT_TRANSCRIPT_COLLAPSED_EXTRA = 28;
 const COMPACT_HEIGHT_COMPOSER = 160;
 const COMPACT_HEIGHT_COMPOSER_IMAGES = 210;
 /** Unified compact height whenever output (Copilot, Summarize, or Ask AI) is visible. */
 const COMPACT_HEIGHT_OUTPUT_COMPOSER = 460;
 const COMPACT_HEIGHT_COMPOSER_EXTRA = 72;
 const COMPACT_HEIGHT_COMPOSER_IMAGES_EXTRA = 120;
-const COMPACT_HEIGHT_CONTEXT_EXTRA = 120;
+export const COMPACT_HEIGHT_CONTEXT_EXTRA = 244;
+export const COMPACT_HEIGHT_ALERT_EXTRA = 56;
+export const COMPACT_HEIGHT_ALERT_EXPANDED_EXTRA = 104;
 
 export type CompactLayoutState = {
   showContext: boolean;
   askMode: boolean;
   hasVisibleOutput: boolean;
   hasTranscript: boolean;
+  transcriptCollapsed?: boolean;
   hasAttachedImages: boolean;
+  hasAlert?: boolean;
+  /** @deprecated Use `hasAlert`. Preserved for backward compatibility. */
+  hasTopError?: boolean;
+  alertExpanded?: boolean;
 };
 
 /** Derive pixel height from which compact panels are open. */
@@ -37,13 +46,22 @@ export function resolveCompactHeight(state: CompactLayoutState): number {
     askMode,
     hasVisibleOutput,
     hasTranscript,
+    transcriptCollapsed = false,
     hasAttachedImages,
+    hasAlert = false,
+    hasTopError = false,
+    alertExpanded = false,
   } = state;
 
   let height = COMPACT_HEIGHT_IDLE;
 
   if (hasVisibleOutput) {
     height = COMPACT_HEIGHT_OUTPUT_COMPOSER;
+    if (hasTranscript) {
+      height += transcriptCollapsed
+        ? COMPACT_HEIGHT_TRANSCRIPT_COLLAPSED_EXTRA
+        : COMPACT_HEIGHT_TICKER_EXTRA;
+    }
     if (askMode) {
       height += hasAttachedImages
         ? COMPACT_HEIGHT_COMPOSER_IMAGES_EXTRA
@@ -53,12 +71,25 @@ export function resolveCompactHeight(state: CompactLayoutState): number {
     height = hasAttachedImages
       ? COMPACT_HEIGHT_COMPOSER_IMAGES
       : COMPACT_HEIGHT_COMPOSER;
+    if (hasTranscript) {
+      height += transcriptCollapsed
+        ? COMPACT_HEIGHT_TRANSCRIPT_COLLAPSED_EXTRA
+        : COMPACT_HEIGHT_TICKER_EXTRA;
+    }
   } else if (hasTranscript) {
-    height = COMPACT_HEIGHT_TRANSCRIPT;
+    height = transcriptCollapsed
+      ? COMPACT_HEIGHT_IDLE + COMPACT_HEIGHT_TRANSCRIPT_COLLAPSED_EXTRA
+      : COMPACT_HEIGHT_TRANSCRIPT;
   }
 
   if (showContext) {
     height += COMPACT_HEIGHT_CONTEXT_EXTRA;
+  }
+
+  if (hasAlert || hasTopError) {
+    height += alertExpanded
+      ? COMPACT_HEIGHT_ALERT_EXPANDED_EXTRA
+      : COMPACT_HEIGHT_ALERT_EXTRA;
   }
 
   return height;

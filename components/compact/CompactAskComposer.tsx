@@ -12,7 +12,8 @@ import type { useAskChat } from "@/hooks/useAskChat";
 import type { useAskMic } from "@/hooks/useAskMic";
 import type { useMicPushToTalk } from "@/hooks/useMicPushToTalk";
 import { Button } from "@/components/ui/button";
-import { formatShortcut } from "@/components/ui/Kbd";
+import { FormField } from "@/components/ui/form-field";
+import { formatShortcut, Kbd } from "@/components/ui/Kbd";
 import { cn } from "@/lib/utils";
 import type { CompactOutputMode } from "./OutputPanel";
 
@@ -28,6 +29,8 @@ interface CompactAskComposerProps {
   askMic: ReturnType<typeof useAskMic>;
   ptt: ReturnType<typeof useMicPushToTalk>;
   isLoading: boolean;
+  isElectron?: boolean;
+  isStealth?: boolean;
   setOutputMode: (mode: CompactOutputMode) => void;
   submitAskInput: (textOverride?: string) => void | Promise<void>;
 }
@@ -44,6 +47,8 @@ export function CompactAskComposer({
   askMic,
   ptt,
   isLoading,
+  isElectron = false,
+  isStealth = false,
   setOutputMode,
   submitAskInput,
 }: CompactAskComposerProps) {
@@ -75,7 +80,7 @@ export function CompactAskComposer({
             title={`New chat (${formatShortcut(["Mod", "Shift", "N"])})`}
             className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-text-tertiary transition-colors hover:bg-accent-muted hover:text-accent-text"
           >
-            <Plus className="h-2.5 w-2.5" />
+            <Plus className="h-2.5 w-2.5" aria-hidden="true" />
             New chat
           </button>
         </div>
@@ -86,80 +91,126 @@ export function CompactAskComposer({
       )}
 
       {attachedImages.length > 0 && (
-        <div className="flex items-center gap-2 overflow-x-auto custom-scrollbar">
-          {attachedImages.map((src, idx) => (
-            <div key={`${src.length}-${src.slice(-32)}`} className="relative shrink-0">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={src}
-                alt={`Attached screenshot ${idx + 1}`}
-                className="h-8 w-12 rounded border border-border-subtle object-cover"
-              />
-              <button
-                type="button"
-                onClick={() => removeImageAt(idx)}
-                aria-label={`Remove screenshot ${idx + 1}`}
-                className="absolute -right-1 -top-1 rounded-full border border-border-subtle bg-surface-raised p-0.5 text-text-tertiary hover:text-text-primary"
+        <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5 overflow-x-auto pt-2.5 pr-2.5 custom-scrollbar">
+            {attachedImages.map((src, idx) => (
+              <div
+                key={`${src.length}-${src.slice(-32)}`}
+                className="relative shrink-0"
               >
-                <X className="h-2.5 w-2.5" />
-              </button>
-            </div>
-          ))}
-          <span className="inline-flex shrink-0 items-center gap-1 text-[10px] text-accent-text">
-            <ImageIcon className="h-3 w-3" />
-            {attachedImages.length}/{maxImages}
-          </span>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={src}
+                  alt={`Attached screenshot ${idx + 1}`}
+                  className="h-8 w-12 rounded border border-border-subtle object-cover"
+                />
+                <button
+                  type="button"
+                  onClick={() => removeImageAt(idx)}
+                  aria-label={`Remove screenshot ${idx + 1}`}
+                  className="absolute -right-2 -top-2 inline-flex h-6 w-6 items-center justify-center rounded-full border border-border-subtle bg-surface-raised text-text-tertiary hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </div>
+            ))}
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 text-[10px] tabular-nums text-accent-text">
+              <ImageIcon className="h-3 w-3" aria-hidden="true" />
+              {attachedImages.length}/{maxImages}
+            </span>
+            {isElectron && (
+              <>
+                <button
+                  type="button"
+                  disabled={isLoading || chat.isStreaming}
+                  onClick={() => void submitAskInput()}
+                  title={`Solve queued screenshots (${formatShortcut(["Mod", "Shift", "Enter"])})`}
+                  className="inline-flex items-center gap-1 rounded border border-accent/30 bg-accent-muted/70 px-1.5 py-0.5 text-[10px] font-medium text-accent-text transition-colors hover:bg-accent-muted disabled:opacity-50"
+                >
+                  <span>Solve</span>
+                  <Kbd
+                    keys={["Mod", "Shift", "Enter"]}
+                    size="xs"
+                    className="text-accent-text"
+                  />
+                </button>
+                <button
+                  type="button"
+                  disabled={isLoading || chat.isStreaming}
+                  onClick={clearAttachedImages}
+                  title={`Clear queued screenshots (${formatShortcut(["Mod", "Shift", "Backspace"])})`}
+                  className="inline-flex items-center gap-1 rounded border border-border-subtle bg-surface-elevated/80 px-1.5 py-0.5 text-[10px] font-medium text-text-secondary transition-colors hover:text-text-primary disabled:opacity-50"
+                >
+                  <span>Clear</span>
+                  <Kbd
+                    keys={["Mod", "Shift", "Backspace"]}
+                    size="xs"
+                    className="text-text-secondary"
+                  />
+                </button>
+              </>
+            )}
+          </div>
         </div>
       )}
 
-      <form
-        className="flex items-center gap-1.5"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void submitAskInput();
-        }}
+      <FormField
+        id="compact-ask-input"
+        label="Ask AI question"
+        hideLabel
+        error={askMic.error}
+        errorClassName="text-[10px]"
+        className="space-y-1.5"
       >
-        <input
-          ref={askInputRef}
-          id="compact-ask-input"
-          name="compactQuestion"
-          aria-label="Ask AI question"
-          type="text"
-          value={askInput}
-          onChange={(e) => setAskInput(e.target.value)}
-          placeholder={
-            askMic.state === "recording"
-              ? "Listening… speak your question"
-              : attachedImages.length > 0
-                ? "Add a question (optional) or Enter…"
-                : "Ask the AI anything…"
-          }
-          autoFocus
-          className={cn(
-            "h-7 min-w-0 flex-1 rounded-md border px-2.5 py-1.5 text-xs text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-1 focus:ring-ring",
-            overlayInput,
-          )}
-        />
-        <Button
-          type="submit"
-          size="sm"
-          disabled={
-            (!askInput.trim() && attachedImages.length === 0) ||
-            isLoading ||
-            chat.isStreaming
-          }
-          title="Send (Enter)"
-          variant="default"
-          className="h-7 shrink-0 gap-1 px-2.5 text-[11px] font-medium"
-        >
-          <Send className="h-3 w-3" />
-          <span className="hidden sm:inline">Send</span>
-        </Button>
-      </form>
-
-      {askMic.error && (
-        <p className="text-[10px] text-destructive">{askMic.error}</p>
-      )}
+        {(fieldProps) => (
+          <form
+            className="flex items-center gap-1.5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submitAskInput();
+            }}
+          >
+            <input
+              ref={askInputRef}
+              {...fieldProps}
+              name="compactQuestion"
+              type="text"
+              value={askInput}
+              onChange={(e) => setAskInput(e.target.value)}
+              placeholder={
+                askMic.state === "recording"
+                  ? "Listening… speak your question"
+                  : attachedImages.length > 0
+                    ? "Add a question (optional) or Enter…"
+                    : "Ask the AI anything…"
+              }
+              autoFocus={!isStealth}
+              className={cn(
+                "h-7 min-w-0 flex-1 rounded-md border px-2.5 py-1.5 text-xs text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-1 focus:ring-ring",
+                overlayInput,
+              )}
+            />
+            <Button
+              type="submit"
+              size="sm"
+              disabled={
+                (!askInput.trim() && attachedImages.length === 0) ||
+                isLoading ||
+                chat.isStreaming
+              }
+              title="Send (Enter)"
+              aria-label="Send"
+              variant="default"
+              className="h-7 shrink-0 gap-1 px-2.5 text-[11px] font-medium"
+            >
+              <Send className="h-3 w-3" aria-hidden="true" />
+              <span className="hidden sm:inline">Send</span>
+            </Button>
+          </form>
+        )}
+      </FormField>
     </div>
   );
 }

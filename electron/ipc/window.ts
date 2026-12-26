@@ -1,6 +1,11 @@
 import { BrowserWindow, ipcMain, screen } from "electron";
 
-import { loadWindowState, writeStateValue } from "../windowState";
+import type { WindowStealthStatus } from "../types";
+import {
+  loadWindowState,
+  resolveSkipTaskbar,
+  writeStateValue,
+} from "../windowState";
 
 const WINDOW_FOCUS_CHANNEL = "window:focus";
 const WINDOW_STEALTH_CHANNEL = "window:stealth-changed";
@@ -8,9 +13,27 @@ const WINDOW_STEALTH_CHANNEL = "window:stealth-changed";
 type WindowAccessor = () => BrowserWindow | null;
 
 let stealthActive = false;
+let contentProtectionEnabled = false;
+let skipTaskbarEnabled = resolveSkipTaskbar();
 
 export function isStealthActive(): boolean {
   return stealthActive;
+}
+
+export function setContentProtectionState(enabled: boolean): void {
+  contentProtectionEnabled = Boolean(enabled);
+}
+
+export function setSkipTaskbarState(enabled: boolean): void {
+  skipTaskbarEnabled = Boolean(enabled);
+}
+
+function getStealthStatus(): WindowStealthStatus {
+  return {
+    contentProtectionEnabled,
+    platform: process.platform,
+    skipTaskbar: skipTaskbarEnabled,
+  };
 }
 
 /** Reveal the overlay if hidden without stealing keyboard focus from the
@@ -96,10 +119,10 @@ function applyStealthMode(w: BrowserWindow, stealth: boolean): boolean {
   stealthActive = stealth;
   try {
     if (stealth) {
-      // Make the entire overlay invisible to mouse hover/clicks and non-focusable
-      // so moving or clicking anywhere over the window goes straight to Chrome
-      // underneath (0 window.blur, 0 hasFocus drops, 0 mouseleave).
-      w.setIgnoreMouseEvents(true, { forward: false });
+      // Keep the overlay non-focusable so hovering/clicking window chrome never
+      // steals OS focus from the interview browser, while forwarding mousemove
+      // events so the renderer can toggle ignore off only over the titlebar.
+      w.setIgnoreMouseEvents(true, { forward: true });
       w.setFocusable(false);
     } else {
       w.setIgnoreMouseEvents(false);
@@ -215,13 +238,17 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
     "window-set-ignore-mouse-events",
     (_, ignore: boolean, options?: { forward?: boolean }) => {
       const w = getWindow();
-      if (!w || w.isDestroyed() || stealthActive) return;
-      const safeOptions =
-        options && typeof options === "object" && "forward" in options
+      if (!w || w.isDestroyed()) return;
+      const nextIgnore = Boolean(ignore);
+      const safeOptions = stealthActive
+        ? nextIgnore
+          ? { forward: true }
+          : undefined
+        : options && typeof options === "object" && "forward" in options
           ? { forward: Boolean(options.forward) }
           : undefined;
       try {
-        w.setIgnoreMouseEvents(!!ignore, safeOptions);
+        w.setIgnoreMouseEvents(nextIgnore, safeOptions);
       } catch {
         /* destroyed mid-call — ignore */
       }
@@ -237,33 +264,40 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
     return loadWindowState().visibleOnAllWorkspaces !== false;
   });
 
-  ipcMain.handle(
-    "window-set-visible-on-all-workspaces",
-    (_, flag: boolean) => {
-      if (process.platform !== "darwin") return false;
-      const next = Boolean(flag);
-      writeStateValue("visibleOnAllWorkspaces", next);
-      const w = getWindow();
-      if (w && !w.isDestroyed()) {
-        applyOverlayPinBehavior(w, w.isAlwaysOnTop());
-      }
-      return next;
-    },
-  );
+  ipcMain.handle("window-set-visible-on-all-workspaces", (_, flag: boolean) => {
+    if (process.platform !== "darwin") return false;
+    const next = Boolean(flag);
+    writeStateValue("visibleOnAllWorkspaces", next);
+    const w = getWindow();
+    if (w && !w.isDestroyed()) {
+      applyOverlayPinBehavior(w, w.isAlwaysOnTop());
+    }
+    return next;
+  });
 
   ipcMain.handle("window-is-maximized", () => {
     const w = getWindow();
     return w && !w.isDestroyed() ? w.isMaximized() : false;
   });
 
-  ipcMain.handle("window-focus", () => {
-    const w = getWindow();
-    if (!w || w.isDestroyed() || stealthActive) return;
-    revealWindowInactive(w);
-    w.focus();
-  });
-
   ipcMain.handle("window-is-stealth", () => stealthActive);
+
+  ipcMain.handle("window-get-stealth-status", () => getStealthStatus());
+
+  ipcMain.handle("window-set-skip-taskbar", (_, flag: boolean) => {
+    const next = Boolean(flag);
+    skipTaskbarEnabled = next;
+    writeStateValue("skipTaskbar", next);
+    const w = getWindow();
+    if (w && !w.isDestroyed()) {
+      try {
+        w.setSkipTaskbar(next);
+      } catch {
+        /* best-effort on unsupported platforms */
+      }
+    }
+    return next;
+  });
 
   ipcMain.handle("window-set-focusable", (_, focusable: boolean) => {
     const w = getWindow();

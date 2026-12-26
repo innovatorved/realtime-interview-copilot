@@ -19,6 +19,7 @@ interface ByokListenOptions {
   baseUrl: string;
   token: string;
   model?: string;
+  language?: string;
   /** System-audio uses diarize + multi-lang; Ask mic uses a simpler query. */
   pipeline?: "system" | "mic";
 }
@@ -75,19 +76,25 @@ function createDeferredWebSocketConnection(
   };
 }
 
-function buildByokQueryString(options: ByokListenOptions): string {
+export function buildByokQueryString(options: ByokListenOptions): string {
   const model = options.model?.trim() || "nova-3";
+  const explicitLanguage = options.language?.trim();
+  const language = explicitLanguage || "multi";
   if (options.pipeline === "mic") {
-    return new URLSearchParams({
+    const params = new URLSearchParams({
       model,
       interim_results: "true",
       smart_format: "true",
-    }).toString();
+    });
+    if (explicitLanguage) {
+      params.set("language", explicitLanguage);
+    }
+    return params.toString();
   }
   return new URLSearchParams({
     model,
     diarize: "true",
-    language: "multi",
+    language,
     smart_format: "true",
     interim_results: "true",
     endpointing: "450",

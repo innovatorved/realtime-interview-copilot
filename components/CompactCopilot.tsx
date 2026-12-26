@@ -1,5 +1,6 @@
 "use client";
 
+import { X } from "lucide-react";
 import { trackAnalyticsEvent } from "@/lib/analytics";
 import {
   useCallback,
@@ -15,17 +16,29 @@ import { useAskAttachments } from "@/components/ask/useAskAttachments";
 import { useAskKeyboard } from "@/components/ask/useAskKeyboard";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
+import { AlertBanner } from "@/components/shell/AlertBanner";
+import { PageHeading } from "@/components/shell/PageHeading";
 import { useTab } from "@/components/TabContext";
-import { useTranscription } from "@/components/TranscriptionContext";
+import {
+  useTranscriptionActions,
+  useTranscriptionData,
+  useTranscriptionSession,
+} from "@/components/TranscriptionContext";
 import { useAskMic } from "@/hooks/useAskMic";
 import { useAutoAnswer, useCopilotSubmit } from "@/hooks/useCopilotSubmit";
 import { GLOBAL_SHORTCUT_DOM_EVENT } from "@/hooks/useGlobalShortcuts";
+import { useStealthLock } from "@/hooks/useStealthLock";
 import type { GlobalShortcutAction } from "@/electron";
 import {
   type CompactLayoutState,
   resolveCompactHeight,
 } from "@/hooks/useCompactWindowSize";
 import { useMicPushToTalk } from "@/hooks/useMicPushToTalk";
+import { isSettingsRelatedError } from "@/lib/api-errors";
+import {
+  formatAskThreadForNote,
+  hasSaveableAskAnswer,
+} from "@/lib/ask-thread-format";
 import { authClient } from "@/lib/auth-client";
 import { isEditableTarget } from "@/lib/browser-utils";
 import { MAX_IMAGES } from "@/lib/constant";
@@ -33,34 +46,56 @@ import { buildContextBlock, hasAttachedContext } from "@/lib/prompt-context";
 import { sessionDisplayName } from "@/lib/session-display";
 import { FLAGS, type HistoryData } from "@/lib/types";
 import { VISION_FALLBACK_PROMPT } from "@/lib/vision-screenshot";
+import { overlayErrorBlock } from "./compact/compactTextStyles";
 import { CompactAskComposer } from "./compact/CompactAskComposer";
 import { CompactContextDrawer } from "./compact/CompactContextDrawer";
 import { CompactLiveTranscript } from "./compact/CompactLiveTranscript";
 import { CompactToolbar } from "./compact/CompactToolbar";
 import { OutputPanel } from "./compact/OutputPanel";
 
+export type TopErrorSource =
+  | "stt"
+  | "saveNote"
+  | "capture"
+  | "notes"
+  | "export"
+  | null;
+
 interface CompactCopilotProps {
   addInSavedData: (data: HistoryData) => Promise<boolean> | boolean | void;
   onExitCompact?: () => void;
   onCompactHeightChange?: (height: number) => void;
+  topError?: string | null;
+  topErrorSource?: TopErrorSource;
+  onDismissTopError?: () => void;
+  onOpenSettings?: () => void;
 }
 
 export function CompactCopilot({
   addInSavedData,
   onExitCompact,
   onCompactHeightChange,
+  topError,
+  topErrorSource = null,
+  onDismissTopError,
+  onOpenSettings,
 }: CompactCopilotProps) {
-  const { compactMode } = useTab();
+  const { compactMode, setActiveTab } = useTab();
   const { isElectron } = useAppBackdrop();
-  const { interviewNotes, resumeText, jobDescription, setInterviewNotes } =
+  const { isStealth, isStealthRef } = useStealthLock();
+  const { profileName, interviewNotes, resumeText, jobDescription } =
     useInterviewContext();
+  const { transcribedText, transcriptionSegments } = useTranscriptionData();
+  const { sessionState, errorMessage: sttError } = useTranscriptionSession();
   const {
-    transcribedText,
+    startSession,
+    dismissError: dismissSttError,
     getTranscribedText,
     clearTranscription,
-  } = useTranscription();
+  } = useTranscriptionActions();
   const {
-    completion,
+    hasCompletion,
+    getCompletion,
     setCompletion,
     flag: sessionFlag,
     setFlag: setSessionFlag,
@@ -70,19 +105,25 @@ export function CompactCopilot({
     setAutoAnswer,
     autoAnswerStatus,
     focusedQuestion,
+    setFocusedQuestion,
     turns,
     activeTurnIndex,
     canGoPrevTurn,
     canGoNextTurn,
     goPrevTurn,
     goNextTurn,
-    clearTurns,
+    archiveActiveSession,
   } = useCopilotSession();
   const [askMode, setAskMode] = useState<boolean>(false);
   const [askInput, setAskInput] = useState<string>("");
   const [captureError, setCaptureError] = useState<string | null>(null);
   const [showContext, setShowContext] = useState<boolean>(false);
   const [outputCollapsed, setOutputCollapsed] = useState<boolean>(false);
+  const [transcriptCollapsed, setTranscriptCollapsed] =
+    useState<boolean>(false);
+  const [expandedAlertMessage, setExpandedAlertMessage] = useState<
+    string | null
+  >(null);
   const { data: session } = authClient.useSession();
   const askInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -134,16 +175,21 @@ export function CompactCopilot({
     reset: chatReset,
     error: chatError,
     clearError: chatClearError,
+    regenerate: chatRegenerate,
+    canRegenerate: chatCanRegenerate,
   } = chat;
 
   const {
     isLoading,
     activeFlag,
     error: generateError,
+    errorKind: generateErrorKind,
     setError: setGenerateError,
     generate,
     submitQuestion,
     stop: abortGeneration,
+    regenerate: generateRegenerate,
+    canRegenerate: generateCanRegenerate,
   } = useCopilotSubmit({
     flag: sessionFlag,
     bg: effectiveBg,
@@ -170,9 +216,21 @@ export function CompactCopilot({
   const handleGenerate = useCallback(
     (flag: FLAGS) => {
       setAskMode(false);
+      setOutputCollapsed(false);
       void generate(flag);
     },
     [generate],
+  );
+
+  const handleAnswerLine = useCallback(
+    (lineText: string) => {
+      const trimmed = lineText.trim();
+      if (!trimmed || isLoading) return;
+      setAskMode(false);
+      setFocusedQuestion(trimmed);
+      void submitQuestion(trimmed, FLAGS.COPILOT);
+    },
+    [isLoading, setFocusedQuestion, submitQuestion],
   );
 
   useAutoAnswer({
@@ -242,11 +300,17 @@ export function CompactCopilot({
   const onMicArm = useCallback(() => {
     if (!askMode) setAskMode(true);
     micPrefixRef.current = askInput ? `${askInput} ` : "";
-    setTimeout(() => askInputRef.current?.focus(), 50);
-  }, [askInput, askMode]);
+    if (!isStealthRef.current) {
+      setTimeout(() => {
+        if (!isStealthRef.current) {
+          askInputRef.current?.focus();
+        }
+      }, 50);
+    }
+  }, [askInput, askMode, isStealthRef]);
 
-  // Push-to-talk: hold the mic button — or Space anywhere (Ctrl+Space
-  // as an override when the input has content) — to record. Release
+  // Push-to-talk: hold the mic button — or Ctrl+Space from anywhere
+  // (Space only on non-interactive regions) — to record. Release
   // auto-submits. Disabled mid-completion so a stray hold can't race a
   // duplicate request. The global hotkey is always on for this surface
   // so the user can dictate without first opening the Ask drawer.
@@ -304,7 +368,6 @@ export function CompactCopilot({
       if (modKey && (e.key === "Enter" || e.key === "Return")) {
         // Let the Ask drawer handle Enter / Mod+Enter for chat submit.
         if (isEditableTarget(e.target)) return;
-        if (!getTranscribedText().trim()) return;
         const wantSummarize = e.shiftKey;
         const wantFlag = wantSummarize ? FLAGS.SUMMARIZER : FLAGS.COPILOT;
         if (isLoading) {
@@ -330,14 +393,13 @@ export function CompactCopilot({
     abortGeneration,
     activeFlag,
     compactMode,
-    getTranscribedText,
     handleGenerate,
     isLoading,
     toggleAskComposer,
   ]);
 
-  // OS-level global shortcuts (Cmd/Ctrl+Shift+G/S/M) that fire even when a
-  // browser webpage has keyboard focus.
+  // OS-level global shortcuts (Cmd/Ctrl+Shift+G/S/M/Enter/Backspace) that fire
+  // even when a browser webpage has keyboard focus.
   useEffect(() => {
     if (!compactMode) return;
     const onGlobalAction = (event: Event) => {
@@ -345,7 +407,7 @@ export function CompactCopilot({
       if (action === "generate-answer") {
         if (isLoading && activeFlag === FLAGS.COPILOT) {
           abortGeneration();
-        } else if (!isLoading && getTranscribedText().trim()) {
+        } else if (!isLoading) {
           handleGenerate(FLAGS.COPILOT);
         }
         return;
@@ -353,8 +415,31 @@ export function CompactCopilot({
       if (action === "generate-summary") {
         if (isLoading && activeFlag === FLAGS.SUMMARIZER) {
           abortGeneration();
-        } else if (!isLoading && getTranscribedText().trim()) {
+        } else if (!isLoading) {
           handleGenerate(FLAGS.SUMMARIZER);
+        }
+        return;
+      }
+      if (action === "solve-ask") {
+        if (chatIsStreaming) {
+          chatAbort();
+        } else if (
+          !isLoading &&
+          (askInput.trim() || attachedImages.length > 0)
+        ) {
+          setAskMode(true);
+          void submitAskInput();
+        }
+        return;
+      }
+      if (action === "clear-ask-screenshots") {
+        setCaptureError(null);
+        if (attachedImages.length > 0) {
+          clearAttachedImages();
+        } else {
+          chatReset();
+          setAskInput("");
+          micPrefixRef.current = "";
         }
         return;
       }
@@ -373,60 +458,120 @@ export function CompactCopilot({
   }, [
     abortGeneration,
     activeFlag,
+    askInput,
     askMic,
+    attachedImages.length,
+    chatAbort,
+    chatIsStreaming,
+    chatReset,
+    clearAttachedImages,
     compactMode,
-    getTranscribedText,
     handleGenerate,
     isAnyStreaming,
     isLoading,
     onMicArm,
+    submitAskInput,
   ]);
 
   const handleSave = useCallback(async (): Promise<boolean> => {
-    if (!completion.trim()) return false;
+    if (outputMode === "chat") {
+      if (chatIsStreaming || !hasSaveableAskAnswer(chatMessages)) {
+        return false;
+      }
+      const formatted = formatAskThreadForNote(chatMessages);
+      if (!formatted) return false;
+      const ok = await addInSavedData({
+        data: formatted,
+        tag: "Ask AI",
+      });
+      if (ok !== false) {
+        trackAnalyticsEvent("completion_saved", {
+          mode: "ask_ai",
+          completion_length: formatted.length,
+          surface: "compact",
+        });
+        return true;
+      }
+      return false;
+    }
+
+    const currentCompletion = getCompletion();
+    if (isLoading || !currentCompletion.trim()) return false;
     const modeFlag = activeFlag ?? sessionFlag;
     const tag = modeFlag === FLAGS.SUMMARIZER ? "Summarizer" : "Copilot";
     const ok = await addInSavedData({
-      data: completion,
+      data: currentCompletion,
       tag,
     });
     if (ok !== false) {
       trackAnalyticsEvent("completion_saved", {
         mode: tag.toLowerCase(),
-        completion_length: completion.length,
+        completion_length: currentCompletion.length,
         surface: "compact",
       });
       return true;
     }
     return false;
-  }, [activeFlag, addInSavedData, completion, sessionFlag]);
+  }, [
+    activeFlag,
+    addInSavedData,
+    chatIsStreaming,
+    chatMessages,
+    getCompletion,
+    isLoading,
+    outputMode,
+    sessionFlag,
+  ]);
+
+  const handleToggleAutoAnswer = useCallback(() => {
+    setAutoAnswer(!autoAnswer);
+  }, [autoAnswer, setAutoAnswer]);
+
+  const handleCaptureScreenClick = useCallback(() => {
+    void handleCaptureScreen();
+  }, [handleCaptureScreen]);
+
+  const handleToggleContext = useCallback(() => {
+    setShowContext((s) => !s);
+  }, []);
+
+  const handleToggleOutputCollapsed = useCallback(() => {
+    setOutputCollapsed((c) => !c);
+  }, []);
+
+  const handleDismissError = useCallback(() => {
+    setError(null);
+    chatClearError();
+  }, [chatClearError, setError]);
 
   const clearAll = useCallback(() => {
     abortGeneration();
-    clearTranscription();
-    setCompletion("");
     setError(null);
-    chatReset();
-    clearTurns();
+    setTranscriptCollapsed(false);
     setOutputMode("transcript");
     setSessionFlag(FLAGS.COPILOT);
+    void archiveActiveSession({ reason: "new-session", scope: "full" });
   }, [
     abortGeneration,
-    chatReset,
-    clearTranscription,
-    clearTurns,
-    setCompletion,
+    archiveActiveSession,
     setError,
     setOutputMode,
     setSessionFlag,
   ]);
+
+  const handleClearTranscription = useCallback(() => {
+    void archiveActiveSession({
+      reason: "clear-transcript",
+      scope: "transcript-only",
+    });
+  }, [archiveActiveSession]);
 
   // hasOutput drives both the visibility of the output panel and the
   // parent's "needs expanded window" signal. We treat ANY pending state
   // (single-shot loading or chat streaming) and ANY actual content
   // (completion text, chat messages, or surfaced error) as output.
   const hasOutput =
-    completion.length > 0 ||
+    hasCompletion ||
     chatMessages.length > 0 ||
     isLoading ||
     chatIsStreaming ||
@@ -434,18 +579,92 @@ export function CompactCopilot({
     chatError !== null;
   const hasVisibleOutput = hasOutput && !outputCollapsed;
 
-  const showLiveTranscript =
-    transcribedText.trim().length > 0 &&
-    !askMode &&
-    !hasVisibleOutput &&
-    !showContext;
+  const showLiveTranscript = transcriptionSegments.some(
+    (segment) => segment.text.trim().length > 0,
+  );
+
+  const handleRetryOutputError = useMemo(() => {
+    if (outputMode === "chat") {
+      return chatError && chatCanRegenerate
+        ? () => {
+            void chatRegenerate();
+          }
+        : undefined;
+    }
+    return generateError && generateCanRegenerate
+      ? () => {
+          void generateRegenerate();
+        }
+      : undefined;
+  }, [
+    outputMode,
+    chatError,
+    chatCanRegenerate,
+    chatRegenerate,
+    generateError,
+    generateCanRegenerate,
+    generateRegenerate,
+  ]);
+
+  const activeTopError = topError ?? sttError ?? null;
+  const activeTopErrorSource: TopErrorSource =
+    topError !== undefined ? topErrorSource : sttError ? "stt" : null;
+  const alertExpanded =
+    Boolean(activeTopError) && expandedAlertMessage === activeTopError;
+
+  const handleDismissCompactAlert = useCallback(() => {
+    setExpandedAlertMessage(null);
+    if (onDismissTopError) {
+      onDismissTopError();
+    } else if (sttError) {
+      dismissSttError();
+    }
+  }, [dismissSttError, onDismissTopError, sttError]);
+
+  const showSettingsAction = Boolean(
+    activeTopError && onOpenSettings && isSettingsRelatedError(activeTopError),
+  );
+
+  const retryCompactAlert = useMemo(() => {
+    if (!activeTopError) return null;
+    if (activeTopErrorSource === "stt") {
+      return () => void startSession();
+    }
+    if (
+      activeTopErrorSource === "saveNote" &&
+      (outputMode === "chat"
+        ? !chatIsStreaming && hasSaveableAskAnswer(chatMessages)
+        : !isLoading && hasCompletion)
+    ) {
+      return () => void handleSave();
+    }
+    if (activeTopErrorSource === "capture" && isElectron) {
+      return () => void handleCaptureScreen();
+    }
+    return null;
+  }, [
+    activeTopError,
+    activeTopErrorSource,
+    chatIsStreaming,
+    chatMessages,
+    handleCaptureScreen,
+    handleSave,
+    hasCompletion,
+    isElectron,
+    isLoading,
+    outputMode,
+    startSession,
+  ]);
 
   const compactLayout: CompactLayoutState = {
     showContext,
     askMode,
     hasVisibleOutput,
     hasTranscript: showLiveTranscript,
+    transcriptCollapsed,
     hasAttachedImages: attachedImages.length > 0,
+    hasAlert: Boolean(activeTopError),
+    alertExpanded,
   };
   const compactHeight = resolveCompactHeight(compactLayout);
 
@@ -453,8 +672,49 @@ export function CompactCopilot({
     onCompactHeightChange?.(compactHeight);
   }, [compactHeight, onCompactHeightChange]);
 
+  const isNoInputWarning =
+    !captureError && !chatError && generateErrorKind === "no-input";
+  const isStartListeningDisabled = sessionState !== "idle";
+
+  const handleCheckAudio = useCallback(() => {
+    onExitCompact?.();
+    setActiveTab("settings");
+  }, [onExitCompact, setActiveTab]);
+
+  const noInputErrorAction = isNoInputWarning ? (
+    <>
+      {sessionState !== "live" && (
+        <button
+          type="button"
+          disabled={isStartListeningDisabled}
+          onClick={() => void startSession()}
+          className="cursor-pointer rounded-md bg-accent px-2 py-0.5 text-[10px] font-medium text-accent-foreground transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {sessionState === "reconnecting"
+            ? "Reconnecting…"
+            : sessionState === "connecting" || sessionState === "fetching-key"
+              ? "Starting…"
+              : "Start Listening"}
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={handleCheckAudio}
+        className="cursor-pointer text-[10px] text-text-secondary underline underline-offset-2 transition-colors hover:text-text-primary"
+      >
+        Check Audio
+      </button>
+    </>
+  ) : undefined;
+
+  const canSave =
+    outputMode === "chat"
+      ? !chatIsStreaming && hasSaveableAskAnswer(chatMessages)
+      : !isLoading && hasCompletion;
+
   return (
     <div className="flex flex-col h-full min-h-0 bg-transparent">
+      <PageHeading srOnly>Compact Copilot</PageHeading>
       <CompactToolbar
         askMic={askMic}
         ptt={ptt}
@@ -469,33 +729,84 @@ export function CompactCopilot({
         askMode={askMode}
         showContext={showContext}
         hasContextAttached={contextAttached}
+        activeProfileName={profileName}
         hasOutput={hasOutput}
         outputCollapsed={outputCollapsed}
-        completion={completion}
+        showTranscriptPreview={transcriptCollapsed || !showLiveTranscript}
+        onExpandTranscript={
+          showLiveTranscript && transcriptCollapsed
+            ? () => setTranscriptCollapsed(false)
+            : undefined
+        }
+        outputMode={outputMode}
+        canSave={canSave}
         autoAnswer={autoAnswer}
         autoAnswerStatus={autoAnswerStatus}
-        onToggleAutoAnswer={() => setAutoAnswer(!autoAnswer)}
-        onGenerate={(f) => handleGenerate(f)}
+        onToggleAutoAnswer={handleToggleAutoAnswer}
+        onGenerate={handleGenerate}
         onStop={stop}
-        onCaptureScreen={() => void handleCaptureScreen()}
+        onCaptureScreen={handleCaptureScreenClick}
         onToggleAskMode={toggleAskComposer}
-        onToggleContext={() => setShowContext((s) => !s)}
-        onToggleOutputCollapsed={() => setOutputCollapsed((c) => !c)}
+        onToggleContext={handleToggleContext}
+        onToggleOutputCollapsed={handleToggleOutputCollapsed}
         onSave={handleSave}
-        onClearTranscription={clearTranscription}
+        onClearTranscription={handleClearTranscription}
         onClearAll={clearAll}
         onExitCompact={onExitCompact}
       />
 
-      {showLiveTranscript && <CompactLiveTranscript text={transcribedText} />}
-
-      {showContext && (
-        <CompactContextDrawer
-          bg={interviewNotes}
-          onChange={setInterviewNotes}
-          hasSavedResumeOrJd={contextAttached}
+      {activeTopError && (
+        <AlertBanner
+          compact
+          clickable
+          message={activeTopError}
+          onDismiss={handleDismissCompactAlert}
+          onExpandedChange={(next) =>
+            setExpandedAlertMessage(next ? activeTopError : null)
+          }
+          className="mx-2 mt-1.5 shrink-0 rounded-lg bg-surface-raised/95 backdrop-blur-md"
+          action={
+            retryCompactAlert || showSettingsAction ? (
+              <>
+                {showSettingsAction && onOpenSettings && (
+                  <button
+                    type="button"
+                    data-clickable
+                    className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-destructive transition-colors hover:bg-destructive/15 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={onOpenSettings}
+                  >
+                    Settings
+                  </button>
+                )}
+                {retryCompactAlert && (
+                  <button
+                    type="button"
+                    data-clickable
+                    className="rounded-md border border-destructive/30 bg-destructive/15 px-2 py-0.5 text-[11px] font-medium text-destructive transition-colors hover:bg-destructive/25 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={retryCompactAlert}
+                  >
+                    Retry
+                  </button>
+                )}
+              </>
+            ) : undefined
+          }
         />
       )}
+
+      {showLiveTranscript && (
+        <CompactLiveTranscript
+          segments={transcriptionSegments}
+          mode={hasVisibleOutput ? "ticker" : "list"}
+          collapsed={transcriptCollapsed}
+          onToggleCollapsed={() => setTranscriptCollapsed((c) => !c)}
+          focusedQuestion={focusedQuestion}
+          onAnswerLine={handleAnswerLine}
+          isAnswerBusy={isLoading}
+        />
+      )}
+
+      {showContext && <CompactContextDrawer />}
 
       {askMode && (
         <CompactAskComposer
@@ -510,6 +821,8 @@ export function CompactCopilot({
           askMic={askMic}
           ptt={ptt}
           isLoading={isLoading}
+          isElectron={isElectron}
+          isStealth={isStealth}
           setOutputMode={setOutputMode}
           submitAskInput={submitAskInput}
         />
@@ -521,9 +834,11 @@ export function CompactCopilot({
           chatMessages={chatMessages}
           chatError={chatError}
           chatIsStreaming={chatIsStreaming}
-          completion={completion}
           error={error}
+          errorVariant={isNoInputWarning ? "warning" : "error"}
+          errorAction={noInputErrorAction}
           activeFlag={activeFlag}
+          isLoading={isLoading}
           focusedQuestion={focusedQuestion}
           isSummary={
             (isLoading && activeFlag === FLAGS.SUMMARIZER) ||
@@ -539,10 +854,9 @@ export function CompactCopilot({
           chatUserLabel={
             session?.user ? sessionDisplayName(session.user) : undefined
           }
-          onDismissError={() => {
-            setError(null);
-            chatClearError();
-          }}
+          onDismissError={handleDismissError}
+          onRetry={handleRetryOutputError}
+          onOpenSettings={onOpenSettings}
         />
       )}
     </div>

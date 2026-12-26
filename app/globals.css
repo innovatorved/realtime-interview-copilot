@@ -6,18 +6,18 @@
   --surface-raised: oklch(0.18 0.008 75);
   --surface-overlay: oklch(0.22 0.008 75);
 
-  --border-default: oklch(0.35 0.006 75 / 0.35);
+  --border-default: oklch(0.54 0.006 75);
   --border-subtle: oklch(0.3 0.006 75 / 0.2);
-  --border-strong: oklch(0.4 0.006 75 / 0.45);
+  --border-strong: oklch(0.62 0.006 75);
 
   --text-primary: oklch(0.93 0.005 75);
-  --text-secondary: oklch(0.65 0.006 75);
-  --text-tertiary: oklch(0.48 0.006 75);
+  --text-secondary: oklch(0.74 0.006 75);
+  --text-tertiary: oklch(0.62 0.006 75);
 
   --accent: oklch(0.62 0.12 155);
   --accent-hover: oklch(0.58 0.12 155);
   --accent-muted: oklch(0.62 0.12 155 / 0.12);
-  --accent-foreground: oklch(0.98 0.005 75);
+  --accent-foreground: oklch(0.14 0.008 75);
   --accent-text: oklch(0.78 0.1 155);
 
   --destructive: oklch(0.65 0.18 25);
@@ -26,6 +26,10 @@
   --info: oklch(0.65 0.12 240);
 
   --app-backdrop-opacity: 1;
+  --scroll-offset-top: 4rem;
+  --scroll-offset-bottom: 11rem;
+  --scroll-offset-overlay-bottom: 4.5rem;
+  --titlebar-height: 2rem;
 }
 
 @theme {
@@ -43,18 +47,18 @@
   --color-surface-inset: oklch(0.12 0.008 75);
   --color-surface-active: oklch(0.25 0.008 75);
 
-  --color-border-default: oklch(0.35 0.006 75 / 0.35);
+  --color-border-default: oklch(0.54 0.006 75);
   --color-border-subtle: oklch(0.3 0.006 75 / 0.2);
-  --color-border-strong: oklch(0.4 0.006 75 / 0.45);
+  --color-border-strong: oklch(0.62 0.006 75);
 
   --color-text-primary: oklch(0.93 0.005 75);
-  --color-text-secondary: oklch(0.65 0.006 75);
-  --color-text-tertiary: oklch(0.48 0.006 75);
+  --color-text-secondary: oklch(0.74 0.006 75);
+  --color-text-tertiary: oklch(0.62 0.006 75);
 
   --color-accent: oklch(0.62 0.12 155);
   --color-accent-hover: oklch(0.58 0.12 155);
   --color-accent-muted: oklch(0.62 0.12 155 / 0.12);
-  --color-accent-foreground: oklch(0.98 0.005 75);
+  --color-accent-foreground: oklch(0.14 0.008 75);
   --color-accent-text: oklch(0.78 0.1 155);
 
   --color-signal-copilot: oklch(0.72 0.14 65);
@@ -65,7 +69,7 @@
   --color-destructive-muted: oklch(0.65 0.18 25 / 0.12);
   --color-warning: oklch(0.75 0.14 85);
   --color-info: oklch(0.65 0.12 240);
-  --color-ring: oklch(0.62 0.12 155 / 0.35);
+  --color-ring: oklch(0.72 0.12 155 / 0.85);
 
   --radius-sm: 6px;
   --radius-md: 8px;
@@ -78,6 +82,12 @@ html {
   background-color: transparent;
   color-scheme: dark;
   accent-color: var(--accent);
+}
+
+html,
+body {
+  scroll-padding-top: var(--scroll-offset-top);
+  scroll-padding-bottom: var(--scroll-offset-bottom);
 }
 
 ::selection {
@@ -201,6 +211,11 @@ html {
     background-color: var(--surface-raised);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-md);
+  }
+
+  .custom-scrollbar {
+    scroll-padding-top: var(--scroll-offset-top);
+    scroll-padding-bottom: var(--scroll-offset-bottom);
   }
 
   .custom-scrollbar::-webkit-scrollbar {

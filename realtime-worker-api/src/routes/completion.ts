@@ -4,8 +4,8 @@
  *  Returns HTTP 410 Gone with code BYOK_REQUIRED so older clients surface
  *  a clear upgrade/settings prompt without invoking any upstream provider. */
 
-import { jsonResponse } from "../lib/http";
 import type { Env } from "../env";
+import { jsonResponse } from "../lib/http";
 
 const BYOK_RETIRED_BODY = {
   error:

@@ -1,17 +1,56 @@
 /** Admin announcements CRUD + stats. */
 
+import {
+  APIError,
+  createAuthEndpoint,
+  sessionMiddleware,
+} from "better-auth/api";
 import { and, count, desc, eq, inArray } from "drizzle-orm";
-import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
-import { appAnnouncement, appAnnouncementDismissal, user } from "../../../db/schema";
+import {
+  appAnnouncement,
+  appAnnouncementDismissal,
+  user,
+} from "../../../db/schema";
 import { DEFAULT_LIMIT } from "../constants";
 import { chunkArray, parseAdminQuery } from "../helpers";
+import {
+  announcementsListQuerySchema,
+  requiredIdQuerySchema,
+} from "../query-schemas";
 import {
   announcementCreateSchema,
   announcementIdSchema,
   announcementUpdateSchema,
 } from "../schemas";
-import { announcementsListQuerySchema, requiredIdQuerySchema } from "../query-schemas";
 import type { AdminDeps } from "../types";
+
+type AdminDb = ReturnType<AdminDeps["opts"]["getDb"]>;
+
+/**
+ * Deduplicates targetUserIds, verifies existence in D1 in chunks, preserves
+ * input order, and throws BAD_REQUEST if none of the IDs exist.
+ */
+export async function verifyTargetUserIds(
+  db: AdminDb,
+  targetUserIds: readonly string[],
+): Promise<string[]> {
+  const uniqueTargetIds = Array.from(new Set(targetUserIds));
+  const existing = (
+    await Promise.all(
+      chunkArray(uniqueTargetIds).map((chunk) =>
+        db.select({ id: user.id }).from(user).where(inArray(user.id, chunk)),
+      ),
+    )
+  ).flat();
+  const found = new Set(existing.map((r) => r.id));
+  const valid = uniqueTargetIds.filter((id) => found.has(id));
+  if (valid.length === 0) {
+    throw new APIError("BAD_REQUEST", {
+      message: "None of targetUserIds exist",
+    });
+  }
+  return valid;
+}
 
 export function announcementEndpoints(deps: AdminDeps) {
   const { requireAdmin, opts, recordAudit } = deps;
@@ -44,8 +83,19 @@ export function announcementEndpoints(deps: AdminDeps) {
 
         const [rows, totalRows] = await Promise.all([
           where
-            ? db.select().from(appAnnouncement).where(where).orderBy(desc(appAnnouncement.createdAt)).limit(limit).offset(offset)
-            : db.select().from(appAnnouncement).orderBy(desc(appAnnouncement.createdAt)).limit(limit).offset(offset),
+            ? db
+                .select()
+                .from(appAnnouncement)
+                .where(where)
+                .orderBy(desc(appAnnouncement.createdAt))
+                .limit(limit)
+                .offset(offset)
+            : db
+                .select()
+                .from(appAnnouncement)
+                .orderBy(desc(appAnnouncement.createdAt))
+                .limit(limit)
+                .offset(offset),
           where
             ? db.select({ total: count() }).from(appAnnouncement).where(where)
             : db.select({ total: count() }).from(appAnnouncement),
@@ -61,30 +111,23 @@ export function announcementEndpoints(deps: AdminDeps) {
 
     adminAnnouncementsCreate: createAuthEndpoint(
       "/self-hosted-admin/announcements/create",
-      { method: "POST", use: [sessionMiddleware, requireAdmin], body: announcementCreateSchema },
+      {
+        method: "POST",
+        use: [sessionMiddleware, requireAdmin],
+        body: announcementCreateSchema,
+      },
       async (ctx) => {
         const adminEmail = ctx.context.session.user.email;
         const db = opts.getDb();
         const v = ctx.body;
 
         let targetUserIdsJson: string | null = null;
-        if (v.audience === "users" && v.targetUserIds && v.targetUserIds.length > 0) {
-          const uniqueTargetIds = Array.from(new Set(v.targetUserIds));
-          const existing = (
-            await Promise.all(
-              chunkArray(uniqueTargetIds).map((chunk) =>
-                db
-                  .select({ id: user.id })
-                  .from(user)
-                  .where(inArray(user.id, chunk)),
-              ),
-            )
-          ).flat();
-          const found = new Set(existing.map((r) => r.id));
-          const valid = uniqueTargetIds.filter((id) => found.has(id));
-          if (valid.length === 0) {
-            throw new APIError("BAD_REQUEST", { message: "None of targetUserIds exist" });
-          }
+        if (
+          v.audience === "users" &&
+          v.targetUserIds &&
+          v.targetUserIds.length > 0
+        ) {
+          const valid = await verifyTargetUserIds(db, v.targetUserIds);
           targetUserIdsJson = JSON.stringify(valid);
         }
 
@@ -102,8 +145,13 @@ export function announcementEndpoints(deps: AdminDeps) {
           targetUserIds: targetUserIdsJson,
           status: v.status,
           dismissable: v.dismissable ? 1 : 0,
-          belowAppVersion: v.belowAppVersion ? v.belowAppVersion.replace(/^v/, "") : null,
-          targetPlatform: v.targetPlatform && v.targetPlatform !== "all" ? v.targetPlatform : null,
+          belowAppVersion: v.belowAppVersion
+            ? v.belowAppVersion.replace(/^v/, "")
+            : null,
+          targetPlatform:
+            v.targetPlatform && v.targetPlatform !== "all"
+              ? v.targetPlatform
+              : null,
           startsAt: v.startsAt ? new Date(v.startsAt) : null,
           expiresAt: v.expiresAt ? new Date(v.expiresAt) : null,
           createdBy: adminEmail,
@@ -128,7 +176,11 @@ export function announcementEndpoints(deps: AdminDeps) {
 
     adminAnnouncementsUpdate: createAuthEndpoint(
       "/self-hosted-admin/announcements/update",
-      { method: "POST", use: [sessionMiddleware, requireAdmin], body: announcementUpdateSchema },
+      {
+        method: "POST",
+        use: [sessionMiddleware, requireAdmin],
+        body: announcementUpdateSchema,
+      },
       async (ctx) => {
         const adminEmail = ctx.context.session.user.email;
         const db = opts.getDb();
@@ -139,7 +191,10 @@ export function announcementEndpoints(deps: AdminDeps) {
           .from(appAnnouncement)
           .where(eq(appAnnouncement.id, id))
           .limit(1);
-        if (!existing) throw new APIError("NOT_FOUND", { message: "Announcement not found" });
+        if (!existing)
+          throw new APIError("NOT_FOUND", {
+            message: "Announcement not found",
+          });
 
         const effectiveStartsAt =
           fields.startsAt !== undefined
@@ -188,12 +243,17 @@ export function announcementEndpoints(deps: AdminDeps) {
           updates.startsAt = fields.startsAt ? new Date(fields.startsAt) : null;
         }
         if (fields.expiresAt !== undefined) {
-          updates.expiresAt = fields.expiresAt ? new Date(fields.expiresAt) : null;
+          updates.expiresAt = fields.expiresAt
+            ? new Date(fields.expiresAt)
+            : null;
         }
 
         // Audience + targetUserIds change as a pair so we never end
         // up with audience='users' and an empty list.
-        if (fields.audience !== undefined || fields.targetUserIds !== undefined) {
+        if (
+          fields.audience !== undefined ||
+          fields.targetUserIds !== undefined
+        ) {
           const newAudience = fields.audience ?? existing.audience;
           if (newAudience === "users") {
             let existingIds: string[] = [];
@@ -209,27 +269,15 @@ export function announcementEndpoints(deps: AdminDeps) {
                 existingIds = [];
               }
             }
-            const ids = Array.from(new Set(fields.targetUserIds ?? existingIds));
+            const ids = Array.from(
+              new Set(fields.targetUserIds ?? existingIds),
+            );
             if (ids.length === 0) {
               throw new APIError("BAD_REQUEST", {
                 message: "audience='users' requires non-empty targetUserIds",
               });
             }
-            const verified = (
-              await Promise.all(
-                chunkArray(ids).map((chunk) =>
-                  db
-                    .select({ id: user.id })
-                    .from(user)
-                    .where(inArray(user.id, chunk)),
-                ),
-              )
-            ).flat();
-            const valid = new Set(verified.map((r) => r.id));
-            const filtered = ids.filter((u) => valid.has(u));
-            if (filtered.length === 0) {
-              throw new APIError("BAD_REQUEST", { message: "None of targetUserIds exist" });
-            }
+            const filtered = await verifyTargetUserIds(db, ids);
             updates.audience = "users";
             updates.targetUserIds = JSON.stringify(filtered);
           } else if (newAudience === "all") {
@@ -270,7 +318,10 @@ export function announcementEndpoints(deps: AdminDeps) {
             db.delete(appAnnouncement).where(eq(appAnnouncement.id, id)),
           ]);
         } else {
-          await db.update(appAnnouncement).set(updates).where(eq(appAnnouncement.id, id));
+          await db
+            .update(appAnnouncement)
+            .set(updates)
+            .where(eq(appAnnouncement.id, id));
         }
 
         await recordAudit({
@@ -290,7 +341,11 @@ export function announcementEndpoints(deps: AdminDeps) {
 
     adminAnnouncementsDelete: createAuthEndpoint(
       "/self-hosted-admin/announcements/delete",
-      { method: "POST", use: [sessionMiddleware, requireAdmin], body: announcementIdSchema },
+      {
+        method: "POST",
+        use: [sessionMiddleware, requireAdmin],
+        body: announcementIdSchema,
+      },
       async (ctx) => {
         const adminEmail = ctx.context.session.user.email;
         const db = opts.getDb();
@@ -308,7 +363,11 @@ export function announcementEndpoints(deps: AdminDeps) {
 
     adminAnnouncementsReset: createAuthEndpoint(
       "/self-hosted-admin/announcements/reset",
-      { method: "POST", use: [sessionMiddleware, requireAdmin], body: announcementIdSchema },
+      {
+        method: "POST",
+        use: [sessionMiddleware, requireAdmin],
+        body: announcementIdSchema,
+      },
       async (ctx) => {
         const adminEmail = ctx.context.session.user.email;
         const db = opts.getDb();
@@ -320,7 +379,9 @@ export function announcementEndpoints(deps: AdminDeps) {
           .where(eq(appAnnouncement.id, id))
           .limit(1);
         if (!existing) {
-          throw new APIError("NOT_FOUND", { message: "Announcement not found" });
+          throw new APIError("NOT_FOUND", {
+            message: "Announcement not found",
+          });
         }
 
         const [{ dismissed }] = await db

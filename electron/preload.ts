@@ -7,15 +7,21 @@ import type {
   ByokStatus,
   ByokTestLlmArgs,
   ByokTestLlmResult,
+  ByokTestSttArgs,
+  ByokTestSttResult,
   ByokTranscribeAudioArgs,
   ByokWsEvent,
   ByokWsOpenArgs,
   ByokWsSendArgs,
+  CaptureDisplayPreference,
   GlobalShortcutAction,
   GlobalShortcutsStatus,
+  GlobalShortcutUpdateResult,
   ScreenAccessStatus,
   ScreenCaptureResult,
+  ScreenDisplaysState,
   UpdaterStatusPayload,
+  WindowStealthStatus,
 } from "./types";
 
 contextBridge.exposeInMainWorld("electronAPI", {
@@ -38,9 +44,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ignore: boolean,
     options?: { forward?: boolean },
   ) => ipcRenderer.invoke("window-set-ignore-mouse-events", ignore, options),
-  windowFocus: () => ipcRenderer.invoke("window-focus"),
   windowIsStealth: (): Promise<boolean> =>
     ipcRenderer.invoke("window-is-stealth"),
+  windowGetStealthStatus: (): Promise<WindowStealthStatus> =>
+    ipcRenderer.invoke("window-get-stealth-status"),
+  windowSetSkipTaskbar: (flag: boolean): Promise<boolean> =>
+    ipcRenderer.invoke("window-set-skip-taskbar", flag),
   windowSetFocusable: (focusable: boolean) =>
     ipcRenderer.invoke("window-set-focusable", focusable),
   windowGetPosition: (): Promise<[number, number]> =>
@@ -48,10 +57,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   windowSetPosition: (x: number, y: number): Promise<void> =>
     ipcRenderer.invoke("window-set-position", x, y),
   onWindowStealthChanged: (callback: (stealth: boolean) => void) => {
-    const handler = (
-      _event: Electron.IpcRendererEvent,
-      stealth: boolean,
-    ) => callback(stealth);
+    const handler = (_event: Electron.IpcRendererEvent, stealth: boolean) =>
+      callback(stealth);
     ipcRenderer.on("window:stealth-changed", handler);
     return () => ipcRenderer.removeListener("window:stealth-changed", handler);
   },
@@ -66,12 +73,17 @@ contextBridge.exposeInMainWorld("electronAPI", {
   onAuthCallback: (
     callback: (payload: {
       ticket?: string | null;
+      state?: string | null;
       error?: string | null;
     }) => void,
   ) => {
     const handler = (
       _event: Electron.IpcRendererEvent,
-      payload: { ticket?: string | null; error?: string | null },
+      payload: {
+        ticket?: string | null;
+        state?: string | null;
+        error?: string | null;
+      },
     ) => callback(payload);
     ipcRenderer.on("auth:deep-link-callback", handler);
     return () => ipcRenderer.removeListener("auth:deep-link-callback", handler);
@@ -105,6 +117,21 @@ contextBridge.exposeInMainWorld("electronAPI", {
       return () =>
         ipcRenderer.removeListener("screen:capture-and-ask", handler);
     },
+    getDisplays: (): Promise<ScreenDisplaysState> =>
+      ipcRenderer.invoke("screen:get-displays"),
+    setCaptureDisplay: (
+      preference: CaptureDisplayPreference,
+    ): Promise<ScreenDisplaysState> =>
+      ipcRenderer.invoke("screen:set-capture-display", preference),
+    onDisplaysChanged: (callback: (state: ScreenDisplaysState) => void) => {
+      const handler = (
+        _event: Electron.IpcRendererEvent,
+        state: ScreenDisplaysState,
+      ) => callback(state);
+      ipcRenderer.on("screen:displays-changed", handler);
+      return () =>
+        ipcRenderer.removeListener("screen:displays-changed", handler);
+    },
   },
   shortcuts: {
     getStatus: (): Promise<GlobalShortcutsStatus> =>
@@ -113,6 +140,19 @@ contextBridge.exposeInMainWorld("electronAPI", {
       ipcRenderer.invoke("shortcuts:set-enabled", enabled),
     reregister: (): Promise<GlobalShortcutsStatus> =>
       ipcRenderer.invoke("shortcuts:reregister"),
+    setShortcut: (
+      action: GlobalShortcutAction,
+      accelerator: string,
+    ): Promise<GlobalShortcutUpdateResult> =>
+      ipcRenderer.invoke("shortcuts:set", action, accelerator),
+    resetShortcut: (
+      action: GlobalShortcutAction,
+    ): Promise<GlobalShortcutUpdateResult> =>
+      ipcRenderer.invoke("shortcuts:reset", action),
+    resetAll: (): Promise<GlobalShortcutsStatus> =>
+      ipcRenderer.invoke("shortcuts:reset-all"),
+    setRecording: (recording: boolean): Promise<void> =>
+      ipcRenderer.invoke("shortcuts:set-recording", recording),
     onAction: (callback: (action: GlobalShortcutAction) => void) => {
       const handler = (
         _event: Electron.IpcRendererEvent,
@@ -141,8 +181,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
     clear: (): Promise<{ ok: true }> => ipcRenderer.invoke("byok:clear"),
     chatStream: (
       args: ByokChatStreamArgs,
-    ): Promise<{ ok: true } | { ok: false; error: string; aborted?: boolean }> =>
-      ipcRenderer.invoke("byok:chat-stream", args),
+    ): Promise<
+      { ok: true } | { ok: false; error: string; aborted?: boolean }
+    > => ipcRenderer.invoke("byok:chat-stream", args),
     chatAbort: (streamId: string): Promise<{ ok: true }> =>
       ipcRenderer.invoke("byok:chat-abort", streamId),
     onChatChunk: (callback: (chunk: ByokChatChunk) => void) => {
@@ -155,6 +196,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
     },
     testLlm: (args: ByokTestLlmArgs): Promise<ByokTestLlmResult> =>
       ipcRenderer.invoke("byok:test-llm", args),
+    testStt: (args: ByokTestSttArgs): Promise<ByokTestSttResult> =>
+      ipcRenderer.invoke("byok:test-stt", args),
     transcribeAudio: (
       args: ByokTranscribeAudioArgs,
     ): Promise<{ text: string }> =>
@@ -163,8 +206,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
       args: ByokWsOpenArgs,
     ): Promise<{ ok: true } | { ok: false; error: string }> =>
       ipcRenderer.invoke("byok:ws-open", args),
-    wsSend: (args: ByokWsSendArgs): Promise<{ ok: boolean }> =>
-      ipcRenderer.invoke("byok:ws-send", args),
+    wsSend: (args: ByokWsSendArgs): void =>
+      ipcRenderer.send("byok:ws-send", args),
     wsClose: (
       wsId: string,
       code?: number,

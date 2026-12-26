@@ -13,16 +13,15 @@ import {
   ChevronUp,
   Eraser,
   FileText,
-  Maximize2,
   MessageSquare,
   Mic,
-  RotateCcw,
-  Settings2,
+  PanelTopOpen,
 } from "lucide-react";
 import dynamic from "next/dynamic";
-import { useCallback, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { LogoMark } from "@/components/brand/v-logo";
 import { AutoAnswerToggle } from "@/components/copilot/AutoAnswerToggle";
+import { InlineConfirmReset } from "@/components/copilot/InlineConfirmReset";
 import { overlayTextShadow } from "@/components/compact/compactTextStyles";
 import { Button } from "@/components/ui/button";
 import { formatShortcut } from "@/components/ui/Kbd";
@@ -32,6 +31,7 @@ import type { useMicPushToTalk } from "@/hooks/useMicPushToTalk";
 import { FLAGS } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { LoadingDots } from "./LoadingDots";
+import type { CompactOutputMode } from "./OutputPanel";
 
 const RecorderTranscriber = dynamic(() => import("@/components/recorder"), {
   ssr: false,
@@ -54,9 +54,13 @@ interface CompactToolbarProps {
   askMode: boolean;
   showContext: boolean;
   hasContextAttached?: boolean;
+  activeProfileName?: string;
   hasOutput: boolean;
   outputCollapsed: boolean;
-  completion: string;
+  showTranscriptPreview?: boolean;
+  onExpandTranscript?: () => void;
+  outputMode?: CompactOutputMode;
+  canSave: boolean;
   autoAnswer: boolean;
   autoAnswerStatus: "off" | "listening" | "speaking" | "thinking";
   onToggleAutoAnswer: () => void;
@@ -72,7 +76,7 @@ interface CompactToolbarProps {
   onExitCompact?: () => void;
 }
 
-export function CompactToolbar({
+export const CompactToolbar = memo(function CompactToolbar({
   askMic,
   ptt,
   isLoading,
@@ -86,9 +90,13 @@ export function CompactToolbar({
   askMode,
   showContext,
   hasContextAttached = false,
+  activeProfileName,
   hasOutput,
   outputCollapsed,
-  completion,
+  showTranscriptPreview,
+  onExpandTranscript,
+  outputMode = "transcript",
+  canSave,
   autoAnswer,
   autoAnswerStatus,
   onToggleAutoAnswer,
@@ -105,15 +113,24 @@ export function CompactToolbar({
 }: CompactToolbarProps) {
   const [saved, setSaved] = useState(false);
   const handleSaveClick = useCallback(async () => {
-    if (!completion.trim()) return;
+    if (!canSave) return;
     const ok = await onSave();
     if (ok !== false) {
       setSaved(true);
       setTimeout(() => setSaved(false), 1800);
     }
-  }, [completion, onSave]);
+  }, [canSave, onSave]);
 
-  const collapsedTranscript = transcribedText.replace(/\s+/g, " ").trim();
+  const saveLabel = saved
+    ? "Saved to notes"
+    : outputMode === "chat"
+      ? "Save Ask AI chat to notes"
+      : "Save answer to notes";
+
+  const collapsedTranscript = useMemo(
+    () => transcribedText.replace(/\s+/g, " ").trim(),
+    [transcribedText],
+  );
 
   return (
     <div
@@ -151,6 +168,11 @@ export function CompactToolbar({
               ? `Answer the latest question (${formatShortcut(["Mod", "Shift", "G"])} global · ${formatShortcut(["Mod", "Enter"])})`
               : `Start transcription first (${formatShortcut(["Mod", "Shift", "L"])})`
         }
+        aria-label={
+          isLoading && activeFlag === FLAGS.COPILOT
+            ? "Stop generating answer"
+            : "Answer"
+        }
         className={cn(
           "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md border px-2.5 text-[11px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           isLoading && activeFlag === FLAGS.COPILOT
@@ -163,7 +185,7 @@ export function CompactToolbar({
         ) : (
           <>
             <span className="hidden sm:inline">Answer</span>
-            <ArrowRight className="h-3 w-3" aria-hidden />
+            <ArrowRight className="h-3 w-3" aria-hidden="true" />
           </>
         )}
       </button>
@@ -186,6 +208,11 @@ export function CompactToolbar({
               ? `Summarize full transcript into notes (${formatShortcut(["Mod", "Shift", "S"])} global · ${formatShortcut(["Mod", "Shift", "Enter"])})`
               : `Start transcription first to summarize (${formatShortcut(["Mod", "Shift", "L"])})`
         }
+        aria-label={
+          isLoading && activeFlag === FLAGS.SUMMARIZER
+            ? "Stop summarizing"
+            : "Summary"
+        }
         className={cn(
           "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           isLoading && activeFlag === FLAGS.SUMMARIZER
@@ -199,13 +226,13 @@ export function CompactToolbar({
           <LoadingDots color="bg-info" />
         ) : (
           <>
-            <FileText className="h-3 w-3" />
+            <FileText className="h-3 w-3" aria-hidden="true" />
             <span className="hidden sm:inline">Summary</span>
           </>
         )}
       </button>
 
-      <span className="h-4 w-px shrink-0 bg-border-subtle" aria-hidden />
+      <span className="h-4 w-px shrink-0 bg-border-subtle" aria-hidden="true" />
 
       <Button
         type="button"
@@ -217,6 +244,8 @@ export function CompactToolbar({
             ? `Hide Ask input (${formatShortcut(["Alt", "A"])})`
             : `Show Ask input (${formatShortcut(["Alt", "A"])})`
         }
+        aria-label={askMode ? "Hide Ask AI" : "Ask AI"}
+        aria-expanded={askMode}
         className={cn(
           "h-7 gap-1.5 rounded-md border px-2 text-[11px] font-medium",
           askMode
@@ -224,7 +253,7 @@ export function CompactToolbar({
             : "border-transparent text-text-secondary hover:border-border-subtle hover:bg-surface-overlay hover:text-text-primary",
         )}
       >
-        <MessageSquare className="h-3 w-3" />
+        <MessageSquare className="h-3 w-3" aria-hidden="true" />
         <span className="hidden sm:inline">Ask AI</span>
       </Button>
 
@@ -238,9 +267,9 @@ export function CompactToolbar({
         title={
           askMic.state === "recording"
             ? ptt.isTapLocked
-              ? `Tap to stop & send (${formatShortcut(["Mod", "Shift", "M"])} global or ${formatShortcut(["Space"])})`
+              ? `Tap to stop & send (${formatShortcut(["Mod", "Shift", "M"])} global or ${formatShortcut(["Ctrl", "Space"])})`
               : "Release to send"
-            : `Tap to start · Hold to push-to-talk (${formatShortcut(["Mod", "Shift", "M"])} global · ${formatShortcut(["Space"])})`
+            : `Tap to start · Hold to push-to-talk (${formatShortcut(["Mod", "Shift", "M"])} global · ${formatShortcut(["Ctrl", "Space"])})`
         }
         className={cn(
           "relative flex h-7 shrink-0 items-center gap-1 rounded-md px-2 transition-all select-none touch-none cursor-pointer",
@@ -253,7 +282,7 @@ export function CompactToolbar({
               : "border border-transparent text-text-secondary hover:bg-surface-overlay hover:text-text-primary",
         )}
       >
-        <Mic className="h-3.5 w-3.5" />
+        <Mic className="h-3.5 w-3.5" aria-hidden="true" />
         {askMic.state === "recording" && (
           <LevelMeter
             level={askMic.level}
@@ -289,7 +318,7 @@ export function CompactToolbar({
                 : "text-text-secondary hover:bg-surface-overlay hover:text-text-primary",
           )}
         >
-          <Camera className="h-3.5 w-3.5" />
+          <Camera className="h-3.5 w-3.5" aria-hidden="true" />
           {attachedImages.length > 0 && (
             <span className="absolute -right-1 -top-1 flex h-[14px] min-w-[14px] items-center justify-center rounded-full bg-accent px-0.5 text-[10px] font-bold text-accent-foreground">
               {attachedImages.length}
@@ -298,22 +327,22 @@ export function CompactToolbar({
         </Button>
       )}
 
-      <span className="h-4 w-px shrink-0 bg-border-subtle" aria-hidden />
+      <span className="h-4 w-px shrink-0 bg-border-subtle" aria-hidden="true" />
 
       <Button
         type="button"
         variant="ghost"
         size="sm"
         onClick={() => void handleSaveClick()}
-        disabled={!completion.trim()}
-        title={saved ? "Saved to notes" : "Save answer to notes"}
-        aria-label={saved ? "Saved to notes" : "Save answer to notes"}
+        disabled={!canSave}
+        title={saveLabel}
+        aria-label={saveLabel}
         className="h-7 w-7 rounded-md p-0 text-text-secondary hover:bg-accent-muted hover:text-accent-text disabled:opacity-35"
       >
         {saved ? (
-          <Check className="h-3.5 w-3.5 text-accent-text" />
+          <Check className="h-3.5 w-3.5 text-accent-text" aria-hidden="true" />
         ) : (
-          <BookmarkPlus className="h-3.5 w-3.5" />
+          <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
         )}
       </Button>
 
@@ -323,12 +352,15 @@ export function CompactToolbar({
         size="sm"
         onClick={onToggleContext}
         aria-label={showContext ? "Hide context" : "Edit context"}
+        aria-expanded={showContext}
         title={
           showContext
             ? "Hide context"
-            : hasContextAttached
-              ? "Edit context (resume/JD attached)"
-              : "Edit context"
+            : activeProfileName?.trim()
+              ? `Context: ${activeProfileName.trim()}${hasContextAttached ? " (resume/JD attached)" : ""}`
+              : hasContextAttached
+                ? "Edit context (resume/JD attached)"
+                : "Edit context"
         }
         className={cn(
           "relative h-7 w-7 rounded-md p-0",
@@ -337,7 +369,7 @@ export function CompactToolbar({
             : "text-text-secondary hover:bg-surface-overlay hover:text-text-primary",
         )}
       >
-        <Settings2 className="w-3.5 h-3.5" />
+        <FileText className="h-3.5 w-3.5" aria-hidden="true" />
         {hasContextAttached && (
           <span
             className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-info ring-2 ring-surface-raised"
@@ -348,16 +380,30 @@ export function CompactToolbar({
 
       <div className="flex-1" />
 
-      {collapsedTranscript && !hasOutput && (
-        <span
-          className={`hidden max-w-[32ch] truncate text-[10px] italic text-text-tertiary sm:inline ${overlayTextShadow}`}
-          title={transcribedText}
-        >
-          {collapsedTranscript.length > 40
-            ? `${collapsedTranscript.slice(0, 40)}…`
-            : collapsedTranscript}
-        </span>
-      )}
+      {collapsedTranscript &&
+        (showTranscriptPreview ?? !hasOutput) &&
+        (onExpandTranscript ? (
+          <button
+            type="button"
+            onClick={onExpandTranscript}
+            className={`hidden max-w-[32ch] truncate text-[10px] italic text-text-tertiary transition-colors hover:text-text-secondary sm:inline cursor-pointer ${overlayTextShadow}`}
+            title={`${transcribedText}\n\nClick to expand live transcript`}
+            aria-label="Expand live transcript"
+          >
+            {collapsedTranscript.length > 40
+              ? `${collapsedTranscript.slice(0, 40)}…`
+              : collapsedTranscript}
+          </button>
+        ) : (
+          <span
+            className={`hidden max-w-[32ch] truncate text-[10px] italic text-text-tertiary sm:inline ${overlayTextShadow}`}
+            title={transcribedText}
+          >
+            {collapsedTranscript.length > 40
+              ? `${collapsedTranscript.slice(0, 40)}…`
+              : collapsedTranscript}
+          </span>
+        ))}
 
       {transcribedText.trim() && (
         <Button
@@ -369,7 +415,7 @@ export function CompactToolbar({
           aria-label="Clear transcription"
           className="h-7 w-7 rounded-md p-0 text-text-tertiary hover:bg-info/10 hover:text-info"
         >
-          <Eraser className="w-3.5 h-3.5" />
+          <Eraser className="w-3.5 h-3.5" aria-hidden="true" />
         </Button>
       )}
 
@@ -380,29 +426,25 @@ export function CompactToolbar({
           size="sm"
           onClick={onToggleOutputCollapsed}
           title={outputCollapsed ? "Show answer" : "Hide answer"}
+          aria-label={outputCollapsed ? "Show answer" : "Hide answer"}
+          aria-expanded={!outputCollapsed}
           className="h-7 w-7 rounded-md p-0 text-text-tertiary hover:bg-surface-overlay hover:text-text-primary"
         >
           {outputCollapsed ? (
-            <ChevronDown className="w-3.5 h-3.5" />
+            <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
           ) : (
-            <ChevronUp className="w-3.5 h-3.5" />
+            <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
           )}
         </Button>
       )}
 
       {(hasOutput || transcribedText) && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={onClearAll}
+        <InlineConfirmReset
+          size="compact"
+          onConfirm={onClearAll}
           title="Start new session (clears transcript, outputs & chat)"
-          aria-label="Start new session"
-          className="h-7 gap-1 rounded-md px-1.5 text-text-tertiary hover:bg-destructive-muted hover:text-destructive"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          <span className="hidden lg:inline text-[10px] font-medium">New</span>
-        </Button>
+          ariaLabel="Start new session"
+        />
       )}
 
       {!isElectron && onExitCompact && (
@@ -414,10 +456,10 @@ export function CompactToolbar({
           title="Exit compact mode (full layout)"
           className="h-7 gap-1 rounded-md px-2 text-accent-text hover:bg-accent-muted"
         >
-          <Maximize2 className="w-3.5 h-3.5" />
+          <PanelTopOpen className="h-3.5 w-3.5" aria-hidden="true" />
           <span className="text-[10px] font-medium">Full</span>
         </Button>
       )}
     </div>
   );
-}
+});

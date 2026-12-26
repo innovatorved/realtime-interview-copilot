@@ -7,11 +7,23 @@ import {
   systemPreferences,
 } from "electron";
 
-import type { ScreenAccessStatus, ScreenCaptureResult } from "../types";
+import {
+  buildScreenDisplaysState,
+  normalizeCaptureDisplayPreference,
+  resolveCaptureDisplay,
+} from "../captureDisplay";
+import type {
+  CaptureDisplayPreference,
+  ScreenAccessStatus,
+  ScreenCaptureResult,
+  ScreenDisplaysState,
+} from "../types";
+import { loadWindowState, writeStateValue } from "../windowState";
 import { revealWindowInactive } from "./window";
 
 type WindowAccessor = () => BrowserWindow | null;
 
+const SCREEN_DISPLAYS_CHANGED_CHANNEL = "screen:displays-changed";
 const MAX_CAPTURE_EDGE = 1920;
 const SHORTCUT_CAPTURE_TTL_MS = 5000;
 
@@ -45,18 +57,72 @@ function getScreenAccess(): ScreenAccessStatus {
   }
 }
 
+function getSavedCaptureDisplayPreference(): CaptureDisplayPreference {
+  return normalizeCaptureDisplayPreference(loadWindowState().captureDisplay);
+}
+
+function getCursorDisplaySafe(): Electron.Display | null {
+  try {
+    return screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  } catch {
+    return null;
+  }
+}
+
+function getOverlayDisplaySafe(
+  w: BrowserWindow | null,
+): Electron.Display | null {
+  if (!w || w.isDestroyed()) return null;
+  try {
+    return screen.getDisplayMatching(w.getBounds());
+  } catch {
+    return null;
+  }
+}
+
+function buildCurrentDisplaysState(
+  w: BrowserWindow | null,
+): ScreenDisplaysState {
+  const preference = getSavedCaptureDisplayPreference();
+  const displays = screen.getAllDisplays();
+  const primary = screen.getPrimaryDisplay();
+  const overlay = getOverlayDisplaySafe(w);
+  return buildScreenDisplaysState({
+    preference,
+    displays,
+    primaryDisplayId: primary.id,
+    overlayDisplayId: overlay?.id ?? null,
+  });
+}
+
+function broadcastDisplaysChanged(getWindow: WindowAccessor): void {
+  const w = getWindow();
+  if (!w || w.isDestroyed()) return;
+  try {
+    w.webContents.send(
+      SCREEN_DISPLAYS_CHANGED_CHANNEL,
+      buildCurrentDisplaysState(w),
+    );
+  } catch {
+    /* best-effort */
+  }
+}
+
 async function captureWindowDisplay(
   w: BrowserWindow | null,
 ): Promise<ScreenCaptureResult> {
   try {
-    const targetDisplay =
-      w && !w.isDestroyed()
-        ? screen.getDisplayMatching(w.getBounds())
-        : screen.getPrimaryDisplay();
+    const preference = getSavedCaptureDisplayPreference();
+    const targetDisplay = resolveCaptureDisplay({
+      preference,
+      displays: screen.getAllDisplays(),
+      cursorDisplay: getCursorDisplaySafe(),
+      overlayDisplay: getOverlayDisplaySafe(w),
+      primaryDisplay: screen.getPrimaryDisplay(),
+    });
     const { width, height } = targetDisplay.size;
     const longEdge = Math.max(width, height, 1);
-    const scale =
-      longEdge > MAX_CAPTURE_EDGE ? MAX_CAPTURE_EDGE / longEdge : 1;
+    const scale = longEdge > MAX_CAPTURE_EDGE ? MAX_CAPTURE_EDGE / longEdge : 1;
     const targetW = Math.max(1, Math.round(width * scale));
     const targetH = Math.max(1, Math.round(height * scale));
     const sources = await desktopCapturer.getSources({
@@ -99,6 +165,10 @@ export function registerScreenIpc(getWindow: WindowAccessor): void {
       );
       return true;
     }
+    if (process.platform === "win32") {
+      await shell.openExternal("ms-settings:sound");
+      return true;
+    }
     return false;
   });
 
@@ -114,6 +184,18 @@ export function registerScreenIpc(getWindow: WindowAccessor): void {
     return getScreenAccess();
   });
 
+  ipcMain.handle("screen:get-displays", () =>
+    buildCurrentDisplaysState(getWindow()),
+  );
+
+  ipcMain.handle("screen:set-capture-display", (_, rawPreference: unknown) => {
+    const next = normalizeCaptureDisplayPreference(rawPreference);
+    writeStateValue("captureDisplay", next);
+    const state = buildCurrentDisplaysState(getWindow());
+    broadcastDisplaysChanged(getWindow);
+    return state;
+  });
+
   ipcMain.handle("screen:capture", async () => {
     if (pendingShortcutCapture) {
       const pending = pendingShortcutCapture;
@@ -124,6 +206,18 @@ export function registerScreenIpc(getWindow: WindowAccessor): void {
     }
     return captureWindowDisplay(getWindow());
   });
+}
+
+let displayListenersInstalled = false;
+
+/** Subscribe to OS display connect/disconnect/metric changes (call after app.whenReady). */
+export function initScreenDisplayListeners(getWindow: WindowAccessor): void {
+  if (displayListenersInstalled) return;
+  displayListenersInstalled = true;
+  const onDisplaysUpdated = () => broadcastDisplaysChanged(getWindow);
+  screen.on("display-added", onDisplaysUpdated);
+  screen.on("display-removed", onDisplaysUpdated);
+  screen.on("display-metrics-changed", onDisplaysUpdated);
 }
 
 /** Capture the display BEFORE revealing the window, then trigger Ask AI with

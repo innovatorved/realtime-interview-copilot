@@ -3,34 +3,75 @@ import { ipcMain } from "electron";
 import type {
   ByokChatStreamArgs,
   ByokTestLlmArgs,
+  ByokTestSttArgs,
+  ByokTestSttResult,
   ByokTranscribeAudioArgs,
+  ReasoningEffort,
 } from "../types";
 import {
   ELECTRON_STORED_TOKEN_SENTINEL,
-  resolveStoredLlmToken,
-  resolveStoredLlmTokenById,
-  resolveStoredOpenAiSttToken,
+  type StoredProviderEndpoint,
+  ensureByokConfigLoaded,
+  resolveStoredDeepgramConfig,
+  resolveStoredLlmConfig,
+  resolveStoredLlmConfigById,
+  resolveStoredOpenAiSttConfig,
 } from "./byok-store";
 
 const {
-  SSE_BUFFER_MAX,
   scrubSecrets,
   sanitizeApiKey,
   joinOpenAiUrl,
-  isOpenRouterHost,
+  buildDeepgramProjectsUrl,
   validateHttpUrl,
+  validateHttpOrWsUrl,
+  matchesHttpBaseUrl,
   formatProviderHttpError,
+  fetchWithTokenParamFallback,
+  streamOpenAiChatCompletion,
+  transcribeOpenAiAudio,
 } = require("../../lib/byok-shared.mjs") as {
-  SSE_BUFFER_MAX: number;
   scrubSecrets: (msg: string) => string;
   sanitizeApiKey: (raw: unknown) => string;
   joinOpenAiUrl: (base: string, suffix: string) => string;
-  isOpenRouterHost: (baseUrl: string) => boolean;
+  buildDeepgramProjectsUrl: (base: string) => string;
   validateHttpUrl: (raw: string) => boolean;
+  validateHttpOrWsUrl: (raw: string) => boolean;
+  matchesHttpBaseUrl: (candidateUrl: string, storedBaseUrl: string) => boolean;
   formatProviderHttpError: (status: number, rawBody: string) => string;
+  fetchWithTokenParamFallback: (options: {
+    url: string;
+    model: string;
+    maxTokens?: number;
+    send: (
+      tokenField: "max_completion_tokens" | "max_tokens" | null,
+    ) => Promise<Response>;
+  }) => Promise<{ response: Response; errorText?: string }>;
+  streamOpenAiChatCompletion: (options: {
+    baseUrl: string;
+    apiKey: string;
+    model: string;
+    messages: unknown[];
+    onDelta: (delta: string) => void;
+    maxTokens?: number;
+    reasoningEffort?: ReasoningEffort;
+    signal?: AbortSignal;
+    redirect?: "follow" | "error" | "manual";
+  }) => Promise<void>;
+  transcribeOpenAiAudio: (options: {
+    baseUrl: string;
+    apiKey: string;
+    model: string;
+    blob: Blob;
+    fileName?: string;
+    language?: string;
+    signal?: AbortSignal;
+    redirect?: "follow" | "error" | "manual";
+  }) => Promise<string>;
 };
 
 const TEST_LLM_TIMEOUT_MS = 15_000;
+const TEST_STT_TIMEOUT_MS = 15_000;
 
 type TranscribeAudioPayload = Omit<ByokTranscribeAudioArgs, "audioBytes"> & {
   audioBytes: Uint8Array | ArrayBuffer;
@@ -42,15 +83,42 @@ const activeStreams = new Map<
 >();
 const hookedSenders = new Set<number>();
 
-function resolveEffectiveKey(
-  candidate: unknown,
-  storedResolver: () => string,
-): string {
-  const cleaned = sanitizeApiKey(candidate);
-  if (!cleaned || cleaned === ELECTRON_STORED_TOKEN_SENTINEL) {
-    return storedResolver();
+type ResolvedEndpointResult =
+  | { ok: true; apiKey: string; baseUrl: string }
+  | { ok: false; error: string };
+
+function resolveBoundEndpoint(
+  candidateKey: unknown,
+  candidateBaseUrl: string,
+  storedResolver: () => StoredProviderEndpoint | null,
+  options: { allowOmittedKeyForStored: boolean; mismatchError: string },
+): ResolvedEndpointResult {
+  const cleanedKey = sanitizeApiKey(candidateKey);
+  const wantsStored =
+    cleanedKey === ELECTRON_STORED_TOKEN_SENTINEL ||
+    (!cleanedKey && options.allowOmittedKeyForStored);
+
+  if (wantsStored) {
+    const stored = storedResolver();
+    if (!stored || !validateHttpUrl(stored.baseUrl)) {
+      return {
+        ok: false,
+        error: "Stored provider credentials are not configured.",
+      };
+    }
+    if (
+      candidateBaseUrl &&
+      !matchesHttpBaseUrl(candidateBaseUrl, stored.baseUrl)
+    ) {
+      return { ok: false, error: options.mismatchError };
+    }
+    return { ok: true, apiKey: stored.token, baseUrl: stored.baseUrl };
   }
-  return cleaned;
+
+  if (!cleanedKey || !validateHttpUrl(candidateBaseUrl)) {
+    return { ok: false, error: "" };
+  }
+  return { ok: true, apiKey: cleanedKey, baseUrl: candidateBaseUrl };
 }
 
 function ensureSenderCleanup(sender: Electron.WebContents): void {
@@ -81,21 +149,33 @@ export function registerByokNetworkIpc(): void {
   ipcMain.handle(
     "byok:chat-stream",
     async (event, args: ByokChatStreamArgs) => {
+      await ensureByokConfigLoaded();
       const streamId = String(args?.streamId || "").trim();
-      const baseUrl = String(args?.baseUrl || "").trim();
-      const apiKey = resolveEffectiveKey(args?.apiKey, resolveStoredLlmToken);
+      const requestedBaseUrl = String(args?.baseUrl || "").trim();
       const model = String(args?.model || "").trim();
       const messages = Array.isArray(args?.messages) ? args.messages : [];
       const maxTokens = args?.maxTokens;
       const reasoningEffort = args?.reasoningEffort;
 
-      if (!streamId || !apiKey || !model || !validateHttpUrl(baseUrl)) {
+      const resolved = resolveBoundEndpoint(
+        args?.apiKey,
+        requestedBaseUrl,
+        resolveStoredLlmConfig,
+        {
+          allowOmittedKeyForStored: true,
+          mismatchError:
+            "Requested base URL does not match the saved AI provider.",
+        },
+      );
+      if (!streamId || !model || !resolved.ok) {
         return {
           ok: false as const,
-          error: "Invalid LLM configuration.",
+          error:
+            (!resolved.ok && resolved.error) || "Invalid LLM configuration.",
           aborted: false,
         };
       }
+      const { apiKey, baseUrl } = resolved;
 
       ensureSenderCleanup(event.sender);
       const existing = activeStreams.get(streamId);
@@ -118,157 +198,18 @@ export function registerByokNetworkIpc(): void {
         }
       };
 
-      const url = joinOpenAiUrl(baseUrl, "/chat/completions");
-      const openRouter = isOpenRouterHost(baseUrl);
-
-      const buildBody = (
-        tokenField: "max_completion_tokens" | "max_tokens" | null,
-      ): Record<string, unknown> => {
-        const b: Record<string, unknown> = { model, messages, stream: true };
-        if (tokenField && typeof maxTokens === "number" && maxTokens > 0) {
-          b[tokenField] = maxTokens;
-        }
-        if (reasoningEffort && reasoningEffort !== "off") {
-          b.reasoning_effort = reasoningEffort;
-          if (openRouter) {
-            b.reasoning = { effort: reasoningEffort };
-          }
-        }
-        return b;
-      };
-
-      const post = (body: Record<string, unknown>) =>
-        fetch(url, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${apiKey}`,
-          },
-          body: JSON.stringify(body),
-          signal: controller.signal,
-        });
-
       try {
-        let res = await post(buildBody("max_completion_tokens"));
-        if (
-          res.status === 400 &&
-          typeof maxTokens === "number" &&
-          maxTokens > 0
-        ) {
-          let errText = "";
-          try {
-            errText = await res.text();
-          } catch {
-            /* ignore */
-          }
-          const lower = errText.toLowerCase();
-          if (
-            lower.includes("max_completion_tokens") ||
-            lower.includes("max_tokens")
-          ) {
-            res = await post(buildBody("max_tokens"));
-            if (res.status === 400) {
-              try {
-                errText = await res.text();
-              } catch {
-                /* ignore */
-              }
-              const lower2 = errText.toLowerCase();
-              if (
-                lower2.includes("max_tokens") ||
-                lower2.includes("max_completion_tokens")
-              ) {
-                res = await post(buildBody(null));
-              } else {
-                const msg = formatProviderHttpError(res.status, errText);
-                sendChunk({ streamId, done: true, error: msg });
-                return { ok: false as const, error: msg, aborted: false };
-              }
-            }
-          } else {
-            const msg = formatProviderHttpError(res.status, errText);
-            sendChunk({ streamId, done: true, error: msg });
-            return { ok: false as const, error: msg, aborted: false };
-          }
-        }
-
-        if (!res.ok || !res.body) {
-          let text = "";
-          try {
-            text = await res.text();
-          } catch {
-            /* ignore */
-          }
-          const msg = formatProviderHttpError(res.status, text);
-          sendChunk({ streamId, done: true, error: msg });
-          return { ok: false as const, error: msg, aborted: false };
-        }
-
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-
-        const processEvent = (eventStr: string): boolean => {
-          if (!eventStr.trim()) return false;
-          const lines = eventStr.split("\n");
-          const dataLines = lines
-            .filter((l) => l.startsWith("data:"))
-            .map((l) => l.slice(5).replace(/^ /, ""));
-          if (dataLines.length === 0) return false;
-          const data = dataLines.join("\n").trim();
-          if (data === "[DONE]") return true;
-          try {
-            const parsed = JSON.parse(data);
-            const delta =
-              parsed?.choices?.[0]?.delta?.content ??
-              parsed?.choices?.[0]?.message?.content ??
-              "";
-            if (typeof delta === "string" && delta.length > 0) {
-              sendChunk({ streamId, delta });
-            }
-          } catch {
-            /* ignore non-JSON SSE keepalives */
-          }
-          return false;
-        };
-
-        try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) {
-              const tail = decoder.decode().replace(/\r\n/g, "\n");
-              if (tail) buffer += tail;
-              if (buffer.trim()) {
-                processEvent(buffer);
-              }
-              break;
-            }
-
-            const chunkText = decoder
-              .decode(value, { stream: true })
-              .replace(/\r\n/g, "\n");
-            buffer =
-              buffer.endsWith("\r") && chunkText.startsWith("\n")
-                ? `${buffer.slice(0, -1)}${chunkText}`
-                : `${buffer}${chunkText}`;
-            if (buffer.length > SSE_BUFFER_MAX) {
-              throw new Error("SSE buffer overflow");
-            }
-
-            let sepIdx: number;
-            while ((sepIdx = buffer.indexOf("\n\n")) !== -1) {
-              const eventStr = buffer.slice(0, sepIdx);
-              buffer = buffer.slice(sepIdx + 2);
-              if (processEvent(eventStr)) {
-                await reader.cancel().catch(() => {});
-                sendChunk({ streamId, done: true });
-                return { ok: true as const };
-              }
-            }
-          }
-        } finally {
-          reader.releaseLock();
-        }
+        await streamOpenAiChatCompletion({
+          baseUrl,
+          apiKey,
+          model,
+          messages,
+          maxTokens,
+          reasoningEffort,
+          redirect: "error",
+          signal: controller.signal,
+          onDelta: (delta) => sendChunk({ streamId, delta }),
+        });
 
         sendChunk({ streamId, done: true });
         return { ok: true as const };
@@ -293,25 +234,37 @@ export function registerByokNetworkIpc(): void {
   );
 
   ipcMain.handle("byok:test-llm", async (_e, args: ByokTestLlmArgs) => {
-    const baseUrl = String(args?.baseUrl || "").trim();
-    const apiKey = resolveEffectiveKey(args?.apiKey, () =>
-      resolveStoredLlmTokenById(args?.providerId),
-    );
+    await ensureByokConfigLoaded();
+    const requestedBaseUrl = String(args?.baseUrl || "").trim();
     const model = String(args?.model || "").trim();
+    const resolved = resolveBoundEndpoint(
+      args?.apiKey,
+      requestedBaseUrl,
+      () => resolveStoredLlmConfigById(args?.providerId),
+      {
+        allowOmittedKeyForStored: false,
+        mismatchError:
+          "Base URL does not match the saved provider. Enter an API key to test a different endpoint.",
+      },
+    );
 
-    if (!apiKey || !model || !validateHttpUrl(baseUrl)) {
+    if (!model || !resolved.ok) {
       return {
         ok: false,
-        message: "Base URL, API key, and model name are required.",
+        message:
+          (!resolved.ok && resolved.error) ||
+          "Base URL, API key, and model name are required.",
       };
     }
+    const { apiKey, baseUrl } = resolved;
 
     const url = joinOpenAiUrl(baseUrl, "/chat/completions");
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TEST_LLM_TIMEOUT_MS);
     const t0 = Date.now();
 
-    const post = (includeMaxTokens: boolean) =>
+    const testMaxTokens = 16;
+    const post = (tokenField: "max_completion_tokens" | "max_tokens" | null) =>
       fetch(url, {
         method: "POST",
         headers: {
@@ -321,33 +274,20 @@ export function registerByokNetworkIpc(): void {
         body: JSON.stringify({
           model,
           messages: [{ role: "user", content: "Reply with ok" }],
-          ...(includeMaxTokens ? { max_completion_tokens: 16 } : {}),
+          ...(tokenField ? { [tokenField]: testMaxTokens } : {}),
           stream: false,
         }),
+        redirect: "error",
         signal: controller.signal,
       });
 
     try {
-      let res = await post(true);
-      if (res.status === 400) {
-        let bodyText = "";
-        try {
-          bodyText = await res.text();
-        } catch {
-          /* ignore */
-        }
-        if (bodyText.toLowerCase().includes("max_completion_tokens")) {
-          res = await post(false);
-        } else {
-          const latencyMs = Math.max(0, Date.now() - t0);
-          return {
-            ok: false,
-            status: res.status,
-            latencyMs,
-            message: formatProviderHttpError(res.status, bodyText),
-          };
-        }
-      }
+      const { response: res, errorText } = await fetchWithTokenParamFallback({
+        url,
+        model,
+        maxTokens: testMaxTokens,
+        send: post,
+      });
 
       const latencyMs = Math.max(0, Date.now() - t0);
       if (res.ok) {
@@ -360,11 +300,13 @@ export function registerByokNetworkIpc(): void {
         };
       }
 
-      let bodyText = "";
-      try {
-        bodyText = await res.text();
-      } catch {
-        /* ignore */
+      let bodyText = errorText ?? "";
+      if (errorText === undefined) {
+        try {
+          bodyText = await res.text();
+        } catch {
+          /* ignore */
+        }
       }
       return {
         ok: false,
@@ -395,21 +337,138 @@ export function registerByokNetworkIpc(): void {
   });
 
   ipcMain.handle(
+    "byok:test-stt",
+    async (_e, args: ByokTestSttArgs): Promise<ByokTestSttResult> => {
+      await ensureByokConfigLoaded();
+      const provider = args?.provider === "deepgram" ? "deepgram" : "openai";
+      const requestedBaseUrl = String(args?.baseUrl || "").trim();
+      const resolved = resolveBoundEndpoint(
+        args?.apiKey,
+        requestedBaseUrl,
+        () =>
+          provider === "deepgram"
+            ? resolveStoredDeepgramConfig()
+            : args?.useLlmKey
+              ? resolveStoredLlmConfig()
+              : resolveStoredOpenAiSttConfig(),
+        {
+          allowOmittedKeyForStored: false,
+          mismatchError:
+            "Stored STT API key cannot be used with a different Base URL. Enter a key for this endpoint.",
+        },
+      );
+      if (!resolved.ok) {
+        return { ok: false, message: resolved.error };
+      }
+      const { apiKey, baseUrl } = resolved;
+
+      const urlValid =
+        provider === "deepgram"
+          ? validateHttpOrWsUrl(baseUrl)
+          : validateHttpUrl(baseUrl);
+
+      if (!apiKey || !urlValid) {
+        return {
+          ok: false,
+          message:
+            provider === "deepgram"
+              ? "Deepgram Base URL and API key are required."
+              : "OpenAI STT Base URL and API key are required.",
+        };
+      }
+
+      const targetUrl =
+        provider === "deepgram"
+          ? buildDeepgramProjectsUrl(baseUrl)
+          : joinOpenAiUrl(baseUrl, "/models");
+      const authHeader =
+        provider === "deepgram" ? `Token ${apiKey}` : `Bearer ${apiKey}`;
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), TEST_STT_TIMEOUT_MS);
+      const t0 = Date.now();
+
+      try {
+        const res = await fetch(targetUrl, {
+          method: "GET",
+          headers: {
+            Authorization: authHeader,
+          },
+          signal: controller.signal,
+        });
+        const latencyMs = Math.max(0, Date.now() - t0);
+
+        if (res.ok) {
+          await res.body?.cancel().catch(() => {});
+          return {
+            ok: true,
+            status: res.status,
+            latencyMs,
+            message: `Connected (${latencyMs}ms)`,
+          };
+        }
+
+        let bodyText = "";
+        try {
+          bodyText = await res.text();
+        } catch {
+          /* ignore */
+        }
+        return {
+          ok: false,
+          status: res.status,
+          latencyMs,
+          message: scrubSecrets(formatProviderHttpError(res.status, bodyText)),
+        };
+      } catch (err) {
+        const latencyMs = Math.max(0, Date.now() - t0);
+        if (controller.signal.aborted) {
+          return {
+            ok: false,
+            latencyMs,
+            message: "Speech-to-text connection test timed out after 15s.",
+          };
+        }
+        const msg = scrubSecrets(
+          err instanceof Error ? err.message : String(err),
+        );
+        return {
+          ok: false,
+          latencyMs,
+          message: msg || "Failed to reach speech-to-text provider.",
+        };
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+  );
+
+  ipcMain.handle(
     "byok:transcribe-audio",
     async (_e, args: TranscribeAudioPayload) => {
-      const baseUrl = String(args?.baseUrl || "").trim();
-      const apiKey = resolveEffectiveKey(
-        args?.apiKey,
-        resolveStoredOpenAiSttToken,
-      );
+      await ensureByokConfigLoaded();
+      const requestedBaseUrl = String(args?.baseUrl || "").trim();
       const model = String(args?.model || "").trim();
       const language = args?.language ? String(args.language).trim() : "";
       const mimeType = String(args?.mimeType || "audio/webm").trim();
       const fileName = String(args?.fileName || "audio.webm").trim();
 
-      if (!apiKey || !model || !validateHttpUrl(baseUrl)) {
-        throw new Error("Invalid STT configuration.");
+      const resolved = resolveBoundEndpoint(
+        args?.apiKey,
+        requestedBaseUrl,
+        resolveStoredOpenAiSttConfig,
+        {
+          allowOmittedKeyForStored: true,
+          mismatchError:
+            "Requested STT base URL does not match the saved provider.",
+        },
+      );
+      if (!model || !resolved.ok) {
+        throw new Error(
+          (!resolved.ok && resolved.error) || "Invalid STT configuration.",
+        );
       }
+      const { apiKey, baseUrl } = resolved;
 
       const rawBytes = args?.audioBytes;
       const view: Uint8Array<ArrayBuffer> =
@@ -426,26 +485,20 @@ export function registerByokNetworkIpc(): void {
               : new Uint8Array(0);
       const blob = new Blob([view], { type: mimeType || "audio/webm" });
 
-      const form = new FormData();
-      form.append("file", blob, fileName || "audio.webm");
-      form.append("model", model);
-      if (language) {
-        form.append("language", language);
-      }
-
-      const url = joinOpenAiUrl(baseUrl, "/audio/transcriptions");
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 30_000);
-      let res: Response;
       try {
-        res = await fetch(url, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-          },
-          body: form,
+        const text = await transcribeOpenAiAudio({
+          baseUrl,
+          apiKey,
+          model,
+          language,
+          blob,
+          fileName: fileName || "audio.webm",
+          redirect: "error",
           signal: controller.signal,
         });
+        return { text };
       } catch (err) {
         if (controller.signal.aborted) {
           throw new Error("Transcription request timed out after 30s.");
@@ -456,36 +509,6 @@ export function registerByokNetworkIpc(): void {
       } finally {
         clearTimeout(timeout);
       }
-
-      if (!res.ok) {
-        let detail = "";
-        try {
-          detail = await res.text();
-        } catch {
-          /* ignore */
-        }
-        const clean = scrubSecrets(detail).trim().slice(0, 180);
-        if (res.status === 401 || res.status === 403) {
-          throw new Error(
-            `Transcription API rejected your key (HTTP ${res.status}). Check Settings.`,
-          );
-        }
-        throw new Error(
-          clean
-            ? `Transcription error (HTTP ${res.status}): ${clean}`
-            : `Transcription error (HTTP ${res.status}).`,
-        );
-      }
-
-      const ct = res.headers.get("content-type") || "";
-      if (ct.includes("application/json")) {
-        const data = (await res.json()) as { text?: string };
-        return {
-          text: typeof data.text === "string" ? data.text.trim() : "",
-        };
-      }
-      const text = await res.text();
-      return { text: text.trim() };
     },
   );
 }

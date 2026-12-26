@@ -35,16 +35,29 @@ function makeWsId(): string {
 }
 
 export function openSttSocket(options: SttSocketOptions): SttSocketHandle {
-  const { provider, url, browserProtocols, onOpen, onMessage, onError, onClose } =
-    options;
+  const {
+    provider,
+    url,
+    browserProtocols,
+    onOpen,
+    onMessage,
+    onError,
+    onClose,
+  } = options;
   const byokApi =
     typeof window !== "undefined" ? window.electronAPI?.byok : undefined;
 
-  if (byokApi?.wsOpen && byokApi.wsSend && byokApi.wsClose && byokApi.onWsEvent) {
+  if (
+    byokApi?.wsOpen &&
+    byokApi.wsSend &&
+    byokApi.wsClose &&
+    byokApi.onWsEvent
+  ) {
     const wsId = makeWsId();
     let open = false;
     let closed = false;
     let sendChain: Promise<void> = Promise.resolve();
+    let pendingBlobs = 0;
 
     const unsubscribe = byokApi.onWsEvent((ev) => {
       if (ev.wsId !== wsId || closed) return;
@@ -54,9 +67,7 @@ export function openSttSocket(options: SttSocketOptions): SttSocketHandle {
       } else if (ev.type === "message" && typeof ev.data === "string") {
         onMessage?.(ev.data);
       } else if (ev.type === "error") {
-        onError?.(
-          new Error(ev.error || "STT WebSocket connection failed."),
-        );
+        onError?.(new Error(ev.error || "STT WebSocket connection failed."));
       } else if (ev.type === "close") {
         open = false;
         closed = true;
@@ -79,9 +90,7 @@ export function openSttSocket(options: SttSocketOptions): SttSocketHandle {
         if (!closed) {
           closed = true;
           unsubscribe();
-          onError?.(
-            err instanceof Error ? err : new Error(String(err)),
-          );
+          onError?.(err instanceof Error ? err : new Error(String(err)));
           onClose?.({ code: 1006 });
         }
       });
@@ -90,23 +99,41 @@ export function openSttSocket(options: SttSocketOptions): SttSocketHandle {
       isOpen: () => open && !closed,
       sendText(text: string) {
         if (!open || closed) return;
-        sendChain = sendChain
-          .then(async () => {
+        if (pendingBlobs === 0) {
+          try {
+            byokApi.wsSend({ wsId, data: text });
+          } catch {
+            /* ignore */
+          }
+          return;
+        }
+        pendingBlobs += 1;
+        sendChain = sendChain.then(() => {
+          try {
             if (!open || closed) return;
-            await byokApi.wsSend({ wsId, data: text });
-          })
-          .catch(() => {});
+            byokApi.wsSend({ wsId, data: text });
+          } catch {
+            /* ignore */
+          } finally {
+            pendingBlobs -= 1;
+          }
+        });
       },
       sendBlob(blob: Blob) {
         if (!open || closed) return;
-        sendChain = sendChain
-          .then(async () => {
-            if (!open || closed) return;
-            const buf = await blob.arrayBuffer();
-            if (!open || closed) return;
-            await byokApi.wsSend({ wsId, data: new Uint8Array(buf) });
-          })
-          .catch(() => {});
+        pendingBlobs += 1;
+        const bufPromise = blob.arrayBuffer().catch(() => null);
+        sendChain = sendChain.then(async () => {
+          try {
+            const buf = await bufPromise;
+            if (!buf || !open || closed) return;
+            byokApi.wsSend({ wsId, data: new Uint8Array(buf) });
+          } catch {
+            /* ignore */
+          } finally {
+            pendingBlobs -= 1;
+          }
+        });
       },
       close() {
         if (closed) return;

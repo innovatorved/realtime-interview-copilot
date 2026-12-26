@@ -12,11 +12,18 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  verify:
+    name: Verify (CI)
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   build:
     name: Build ${{ matrix.os }}
+    needs: verify
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -27,17 +34,49 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.3.10
 
       - name: Setup Node (for electron-builder tooling)
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "22"
+
+      - name: Cache Bun packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-packages-${{ runner.os }}-1.3.10-root-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-packages-${{ runner.os }}-1.3.10-root-
+
+      - name: Cache Electron & electron-builder (macOS)
+        if: startsWith(matrix.os, 'macos')
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: electron-${{ runner.os }}-${{ hashFiles('bun.lock', 'package.json') }}
+          restore-keys: |
+            electron-${{ runner.os }}-
+
+      - name: Cache Electron & electron-builder (Windows)
+        if: startsWith(matrix.os, 'windows')
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: electron-${{ runner.os }}-${{ hashFiles('bun.lock', 'package.json') }}
+          restore-keys: |
+            electron-${{ runner.os }}-
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -55,6 +94,15 @@ jobs:
 
       - name: Build Electron main + preload
         run: bun run build:electron
+
+      - name: Cache Next.js build
+        uses: actions/cache@v4
+        with:
+          path: .next/cache
+          key: nextjs-release-${{ runner.os }}-${{ hashFiles('bun.lock') }}-${{ hashFiles('app/**', 'components/**', 'hooks/**', 'lib/**', 'instrumentation-client.ts', 'electron.d.ts', 'next.config.mjs', 'postcss.config.mjs', 'tsconfig.json') }}
+          restore-keys: |
+            nextjs-release-${{ runner.os }}-${{ hashFiles('bun.lock') }}-
+            nextjs-release-${{ runner.os }}-
 
       - name: Build Next.js frontend
         env:
@@ -100,7 +148,7 @@ jobs:
         run: ls -lh dist/ || dir dist
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
           name: ${{ matrix.os }}-artifacts
           path: |
@@ -108,19 +156,24 @@ jobs:
             dist/*.zip
             dist/*.exe
             dist/*.blockmap
-            dist/*.yml
-          if-no-files-found: warn
+            dist/latest-mac.yml
+            dist/latest.yml
+          if-no-files-found: error
           retention-days: 14
 
   release:
     name: Publish GitHub Release
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     outputs:
       tag: ${{ steps.tag.outputs.name }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Resolve tag name
         id: tag
@@ -141,7 +194,7 @@ jobs:
           echo "name=$TAG_VALUE" >> "$GITHUB_OUTPUT"
 
       - name: Download all artifacts
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
           path: release-assets
           merge-multiple: true
@@ -149,8 +202,109 @@ jobs:
       - name: List release assets
         run: ls -lh release-assets/
 
+      - name: Verify release assets
+        shell: bash
+        env:
+          TAG_NAME: ${{ steps.tag.outputs.name }}
+        run: |
+          set -euo pipefail
+
+          ASSETS_DIR="release-assets"
+          VERSION="${TAG_NAME#[vV]}"
+          if [ -z "$VERSION" ]; then
+            echo "Unable to resolve semver version from tag: '$TAG_NAME'" >&2
+            exit 1
+          fi
+
+          if [ ! -d "$ASSETS_DIR" ]; then
+            echo "Release assets directory not found: $ASSETS_DIR" >&2
+            exit 1
+          fi
+
+          APP_NAME="$(sed -n 's/^export const APP_DISPLAY_NAME = "\([^"]*\)".*/\1/p' lib/constant.ts | head -n 1)"
+          if [ -z "$APP_NAME" ]; then
+            APP_NAME="Meeting Copilot"
+          fi
+          APP_NAME_DOTS="${APP_NAME// /.}"
+
+          missing=0
+
+          check_installer_and_blockmap() {
+            local suffix="$1"
+            local label="$2"
+            local space_path="$ASSETS_DIR/${APP_NAME}-${VERSION}-${suffix}"
+            local dot_path="$ASSETS_DIR/${APP_NAME_DOTS}-${VERSION}-${suffix}"
+            local matched=""
+
+            if [ -f "$space_path" ]; then
+              matched="$space_path"
+            elif [ -f "$dot_path" ]; then
+              matched="$dot_path"
+            else
+              echo "Missing required ${label} for version ${VERSION} (expected '${space_path}' or '${dot_path}')" >&2
+              missing=1
+              return
+            fi
+
+            if [ ! -f "${matched}.blockmap" ]; then
+              echo "Missing matching blockmap for ${label}: ${matched}.blockmap" >&2
+              missing=1
+            fi
+          }
+
+          check_installer_and_blockmap "mac-arm64.dmg" "macOS DMG installer"
+          check_installer_and_blockmap "mac-arm64.zip" "macOS ZIP archive"
+          check_installer_and_blockmap "win-x64.exe" "Windows EXE installer"
+
+          for manifest in "latest-mac.yml" "latest.yml"; do
+            if [ ! -f "$ASSETS_DIR/$manifest" ]; then
+              echo "Missing required updater manifest: $ASSETS_DIR/$manifest" >&2
+              missing=1
+            fi
+          done
+
+          if [ -e "$ASSETS_DIR/builder-debug.yml" ]; then
+            echo "Unexpected debug artifact found in $ASSETS_DIR: builder-debug.yml" >&2
+            missing=1
+          fi
+
+          if [ "$missing" -ne 0 ]; then
+            echo "Release asset verification failed for tag ${TAG_NAME}." >&2
+            exit 1
+          fi
+
+          echo "Verified all release assets for ${TAG_NAME} (semver ${VERSION})."
+
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          cd release-assets
+          files=(*.dmg *.zip *.exe)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "No installer artifacts (.dmg, .zip, .exe) found in release-assets/" >&2
+            exit 1
+          fi
+          : > SHA256SUMS.txt
+          for f in "${files[@]}"; do
+            hash="$(sha256sum -- "$f" | awk '{print $1}')"
+            normalized="${f// /.}"
+            printf '%s  %s\n' "$hash" "$normalized" >> SHA256SUMS.txt
+          done
+          LC_ALL=C sort -k2,2 -o SHA256SUMS.txt SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Generate build provenance attestations
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release-assets/*.dmg
+            release-assets/*.zip
+            release-assets/*.exe
+
       - name: Create or update GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ steps.tag.outputs.name }}
           name: ${{ steps.tag.outputs.name }}
@@ -161,13 +315,15 @@ jobs:
           prerelease: ${{ contains(steps.tag.outputs.name, 'alpha') || contains(steps.tag.outputs.name, 'rc') }}
           make_latest: ${{ !(contains(steps.tag.outputs.name, 'alpha') || contains(steps.tag.outputs.name, 'rc')) }}
           generate_release_notes: true
-          fail_on_unmatched_files: false
+          fail_on_unmatched_files: true
           files: |
             release-assets/*.dmg
             release-assets/*.zip
             release-assets/*.exe
             release-assets/*.blockmap
-            release-assets/*.yml
+            release-assets/latest-mac.yml
+            release-assets/latest.yml
+            release-assets/SHA256SUMS.txt
 
   sync-distribution:
     name: Sync Homebrew + WinGet hubs
@@ -176,16 +332,18 @@ jobs:
     if: ${{ !(contains(needs.release.outputs.tag, 'alpha') || contains(needs.release.outputs.tag, 'rc')) }}
     steps:
       - name: Checkout source repo
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
 
       - name: Download release artifacts
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
           path: release-assets
           merge-multiple: true
 
       - name: Setup Node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "22"
 

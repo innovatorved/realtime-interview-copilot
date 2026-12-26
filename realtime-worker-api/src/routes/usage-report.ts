@@ -5,6 +5,7 @@
  *  or API keys. Rejects payloads containing secret key patterns. */
 
 import { z } from "zod";
+import type { Env } from "../env";
 import { jsonResponse } from "../lib/http";
 import { SAFE_SESSION_ID_RE } from "../lib/ids";
 import {
@@ -13,14 +14,16 @@ import {
   isAuthed,
 } from "../middleware/auth";
 import { recordUsage } from "../usage";
-import type { Env } from "../env";
 
 const SECRET_PATTERN_RE =
   /sk-[A-Za-z0-9_-]{10,}|gsk_[A-Za-z0-9_-]{10,}|AIza[0-9A-Za-z_-]{20,}|:\/\/[^/\s@]+:[^/\s@]+@|Bearer\s+|Token\s+|openai-insecure-api-key/i;
 
 const usageReportSchema = z.object({
   action: z.enum(["completion", "stt_session", "ask_mic"]),
-  flag: z.enum(["COPILOT", "SUMMARIZER", "ASK_AI", "raw"]).optional().nullable(),
+  flag: z
+    .enum(["COPILOT", "SUMMARIZER", "ASK_AI", "raw"])
+    .optional()
+    .nullable(),
   provider: z.enum(["openai", "deepgram", "openai_compatible"]),
   model: z.string().min(1).max(120),
   host: z.string().max(120).optional().nullable(),

@@ -7,24 +7,40 @@
 
 export {
   buildAskLiveContext,
+  buildDebriefPromptMessages,
   buildSmartCopilotMessages,
   buildTranscriptContextWindow,
   COMPACT_CONTEXT_TOKENS,
   isContextLengthError,
-  type BuildSmartCopilotMessagesArgs,
-  type SmartMemoryMessage,
-  type TranscriptContextWindow,
 } from "./memory/prompt-builder";
 export {
   countFinalizedPrefix,
   detectInterviewQuestion,
+  extractAutoAnswerQuestion,
   extractFocusQuestion,
   formatDiarizedTranscript,
   isSameInterviewQuestion,
 } from "./memory/question-detector";
 export {
   clearPersistedTurns,
+  createSessionSnapshot,
+  createUndoRollbackManager,
+  deleteArchivedSession,
+  deserializeSessionSnapshot,
+  hasSessionSnapshotData,
+  loadArchivedSessions,
   loadPersistedTurns,
+  parseDebriefMarkdown,
   persistTurns,
+  saveArchivedSession,
+  serializeSessionSnapshot,
+  SESSION_UNDO_WINDOW_MS,
+  updateArchivedSession,
+  type ArchivedAskMessage,
+  type ArchivedSessionSnapshot,
+  type ArchiveReason,
   type CopilotTurn,
+  type PendingUndoRecord,
+  type SessionDebrief,
+  type SessionStorageAdapter,
 } from "./memory/turn-store";

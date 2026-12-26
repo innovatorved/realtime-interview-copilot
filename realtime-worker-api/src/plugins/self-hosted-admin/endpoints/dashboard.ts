@@ -1,13 +1,11 @@
 /** Identity (admin/me) + control-plane overview & health endpoints. */
 
-import { and, count, desc, eq, gte, sql } from "drizzle-orm";
 import { createAuthEndpoint, sessionMiddleware } from "better-auth/api";
-import {
-  session,
-  user,
-} from "../../../db/schema";
+import { and, count, desc, eq, gte, sql } from "drizzle-orm";
+import { session, user } from "../../../db/schema";
 import { countPostHogAuditEvents } from "../../../lib/posthog-audit";
 import { getByokUsage30d } from "../../../usage";
+import { buildUserStatsSelect } from "../helpers";
 import type { AdminDeps } from "../types";
 
 export function dashboardEndpoints(deps: AdminDeps) {
@@ -41,15 +39,14 @@ export function dashboardEndpoints(deps: AdminDeps) {
         ] = await Promise.all([
           db
             .select({
-              totalUsers: count(),
+              ...buildUserStatsSelect(dayAgo, weekAgo),
               approvedUsers: sql<number>`COALESCE(SUM(CASE WHEN ${eq(user.isApproved, true)} THEN 1 ELSE 0 END), 0)`,
-              pendingApproval: sql<number>`COALESCE(SUM(CASE WHEN COALESCE(${user.isApproved}, 0) = 0 AND COALESCE(${user.isBanned}, 0) = 0 THEN 1 ELSE 0 END), 0)`,
-              bannedUsers: sql<number>`COALESCE(SUM(CASE WHEN ${eq(user.isBanned, true)} THEN 1 ELSE 0 END), 0)`,
-              newUsers24h: sql<number>`COALESCE(SUM(CASE WHEN ${gte(user.createdAt, dayAgo)} THEN 1 ELSE 0 END), 0)`,
-              newUsersWeek: sql<number>`COALESCE(SUM(CASE WHEN ${gte(user.createdAt, weekAgo)} THEN 1 ELSE 0 END), 0)`,
             })
             .from(user),
-          db.select({ activeSessions: count() }).from(session).where(gte(session.expiresAt, now)),
+          db
+            .select({ activeSessions: count() })
+            .from(session)
+            .where(gte(session.expiresAt, now)),
           countPostHogAuditEvents(opts.env, 30).catch(() => 0),
           db
             .select({
@@ -146,9 +143,12 @@ export function dashboardEndpoints(deps: AdminDeps) {
             count: counts[i],
           });
         }
-        return ctx.json({ chart: points }, {
-          headers: { "Cache-Control": "no-store" },
-        });
+        return ctx.json(
+          { chart: points },
+          {
+            headers: { "Cache-Control": "no-store" },
+          },
+        );
       },
     ),
 
@@ -159,7 +159,10 @@ export function dashboardEndpoints(deps: AdminDeps) {
         const db = opts.getDb();
         const now = new Date();
 
-        const checks: Record<string, { ok: boolean; latencyMs: number; error?: string }> = {};
+        const checks: Record<
+          string,
+          { ok: boolean; latencyMs: number; error?: string }
+        > = {};
 
         const dbStart = Date.now();
         try {

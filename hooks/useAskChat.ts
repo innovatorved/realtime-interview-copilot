@@ -5,23 +5,20 @@ import {
   createAndStoreAiSessionId,
   getOrCreateAiSessionId,
 } from "@/lib/ai-observability";
-import { trackAnalyticsException } from "@/lib/analytics";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  classifyErrorCode,
-  humanizeError,
-  scrubSecrets,
-} from "@/lib/api-errors";
-import { getByok, safeHost } from "@/lib/byok-local";
-import { isContextLengthError } from "@/lib/interview-memory";
-import {
-  buildAskThreadOpenAiMessages,
-  streamChatCompletion,
-} from "@/lib/openai-stream";
+import { humanizeError, scrubSecrets } from "@/lib/api-errors";
+import { runByokCompletion } from "@/lib/byok-completion";
+import { buildAskThreadOpenAiMessages } from "@/lib/openai-stream";
 import { truncateContextForBudget } from "@/lib/prompt-context";
-import { ASK_SYSTEM_PROMPT_KEY, readPrompt } from "@/lib/prompt-storage";
-import { reportUsageTelemetry } from "@/lib/session-tracking";
-import { createStreamFlusher } from "@/lib/stream-flush";
+import {
+  ASK_SYSTEM_PROMPT_KEY,
+  readPrompt,
+  readResponsePreferences,
+} from "@/lib/prompt-storage";
+import {
+  type ChatPersistenceController,
+  createChatPersistenceController,
+} from "@/lib/session-persist";
 
 /**
  * One turn in an Ask AI conversation.
@@ -88,6 +85,8 @@ export interface UseAskChatHandle {
   abort: () => void;
   /** Clear the entire conversation and any pending stream. */
   reset: () => void;
+  /** Replace the conversation thread with restored messages (undo or session resume). */
+  restoreMessages: (messages: ChatMessage[]) => void;
   /** Clear just the last transport error without touching the message thread. */
   clearError: () => void;
   /** Retry the last failed send (same user message). */
@@ -99,9 +98,6 @@ const DEFAULT_SEND_CAP = 16;
 
 /** Hard cap on the in-memory + persisted thread. */
 const MAX_THREAD_MESSAGES = 40;
-
-/** Debounce window for sessionStorage writes. */
-const PERSIST_DEBOUNCE_MS = 1000;
 
 function generateId(): string {
   if (
@@ -171,7 +167,9 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
   const [canRegenerate, setCanRegenerate] = useState(false);
 
   const controllerRef = useRef<AbortController | null>(null);
-  const aiSessionStorageKey = storageKey ? `${storageKey}:ai-session` : undefined;
+  const aiSessionStorageKey = storageKey
+    ? `${storageKey}:ai-session`
+    : undefined;
   const aiSessionIdRef = useRef(
     getOrCreateAiSessionId(aiSessionStorageKey, "ask"),
   );
@@ -183,54 +181,55 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
   const optsRef = useRef({ background, getLiveContext, sendCap, storageKey });
   optsRef.current = { background, getLiveContext, sendCap, storageKey };
 
-  const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const writePersist = useCallback((key: string | undefined) => {
-    if (!key || typeof window === "undefined") return;
-    if (messagesRef.current.length === 0) {
-      try {
+  const persistControllerRef = useRef<ChatPersistenceController | null>(null);
+  if (!persistControllerRef.current) {
+    persistControllerRef.current = createChatPersistenceController({
+      writeItem: (key, value) => {
+        if (typeof window === "undefined") return;
+        sessionStorage.setItem(key, value);
+      },
+      removeItem: (key) => {
+        if (typeof window === "undefined") return;
         sessionStorage.removeItem(key);
-      } catch {
-        /* ignore */
-      }
+      },
+    });
+  }
+  const hasMountedRef = useRef(false);
+
+  useEffect(() => {
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
       return;
     }
-    const persistable = messagesRef.current.map(
-      ({ pending: _pending, ...rest }) => rest,
-    );
-    try {
-      sessionStorage.setItem(key, JSON.stringify(persistable));
-    } catch {
-      try {
-        const textOnly = messagesRef.current.map(
-          ({ pending: _pending, images: _images, ...rest }) => rest,
-        );
-        sessionStorage.setItem(key, JSON.stringify(textOnly));
-      } catch {
-        /* give up silently */
-      }
-    }
-  }, []);
-
-  useEffect(() => {
     if (!storageKey || typeof window === "undefined") return;
     if (messages.length === 0) return;
-    if (persistTimerRef.current !== null) return;
-    persistTimerRef.current = setTimeout(() => {
-      persistTimerRef.current = null;
-      writePersist(storageKey);
-    }, PERSIST_DEBOUNCE_MS);
-  }, [messages, storageKey, writePersist]);
+    persistControllerRef.current?.sync(storageKey, messages, isLoading);
+  }, [messages, isLoading, storageKey]);
 
   useEffect(() => {
-    return () => {
-      if (persistTimerRef.current !== null) {
-        clearTimeout(persistTimerRef.current);
-        persistTimerRef.current = null;
-      }
-      writePersist(optsRef.current.storageKey);
+    if (
+      typeof window === "undefined" ||
+      typeof window.addEventListener !== "function"
+    ) {
+      return;
+    }
+    const flush = () => {
+      persistControllerRef.current?.flushIfDirty(
+        optsRef.current.storageKey,
+        messagesRef.current,
+      );
     };
-  }, [writePersist]);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      if (
+        typeof window !== "undefined" &&
+        typeof window.removeEventListener === "function"
+      ) {
+        window.removeEventListener("pagehide", flush);
+      }
+      flush();
+    };
+  }, []);
 
   useEffect(
     () => () => {
@@ -253,10 +252,6 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
       controllerRef.current.abort();
       controllerRef.current = null;
     }
-    if (persistTimerRef.current !== null) {
-      clearTimeout(persistTimerRef.current);
-      persistTimerRef.current = null;
-    }
     messagesRef.current = [];
     setMessages([]);
     setError(null);
@@ -267,15 +262,41 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
       aiSessionStorageKey,
       "ask",
     );
-    const key = optsRef.current.storageKey;
-    if (key && typeof window !== "undefined") {
-      try {
-        sessionStorage.removeItem(key);
-      } catch {
-        /* ignore */
-      }
-    }
+    persistControllerRef.current?.reset(optsRef.current.storageKey);
   }, [aiSessionStorageKey]);
+
+  const restoreMessages = useCallback((incoming: ChatMessage[]) => {
+    if (controllerRef.current) {
+      controllerRef.current.abort();
+      controllerRef.current = null;
+    }
+    const normalized = capThread(
+      incoming
+        .filter(
+          (m): m is ChatMessage =>
+            !!m &&
+            typeof m === "object" &&
+            (m.role === "user" || m.role === "assistant") &&
+            typeof m.text === "string",
+        )
+        .map(({ pending: _pending, ...rest }) => ({
+          ...rest,
+          id: typeof rest.id === "string" && rest.id ? rest.id : generateId(),
+          ts: typeof rest.ts === "number" ? rest.ts : Date.now(),
+        })),
+    );
+    messagesRef.current = normalized;
+    setMessages(normalized);
+    setError(null);
+    setIsLoading(false);
+    setCanRegenerate(false);
+    lastFailedSendRef.current = null;
+    persistControllerRef.current?.sync(
+      optsRef.current.storageKey,
+      normalized,
+      false,
+    );
+  }, []);
 
   const clearError = useCallback(() => {
     setError(null);
@@ -322,91 +343,50 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
       const controller = new AbortController();
       controllerRef.current = controller;
 
-      const t0 = performance.now();
       const surface =
         typeof window !== "undefined" && window.electronAPI
           ? "electron"
           : "web";
 
-      let configuredModel = "";
-      let configuredHost = "";
-      let configuredProvider: "openai" | "openai_compatible" = "openai";
-      let hasConfig = false;
-      let full = "";
-
       try {
-        const cfg = await getByok();
-        const o = cfg.openai;
-        if (!o?.token || !o.baseUrl || !o.modelName) {
-          throw new Error(
-            "Configure your OpenAI-compatible API key, base URL, and model in Settings.",
-          );
-        }
-
-        hasConfig = true;
-        configuredModel = o.modelName;
-        configuredHost = safeHost(o.baseUrl);
-        configuredProvider =
-          configuredHost === "api.openai.com" ? "openai" : "openai_compatible";
-
         const customAskPrompt = readPrompt(ASK_SYSTEM_PROMPT_KEY);
-        const buildMessages = (compact: boolean) => {
-          const hist = compact
-            ? trimForServer(trimmedHistory, Math.min(cap, 6))
-            : trimmedHistory;
-          const effectiveBg = compact ? truncateContextForBudget(bg, 1500) : bg;
-          const liveContext =
-            readLiveContext?.(compact ? 1500 : undefined) || undefined;
-          return buildAskThreadOpenAiMessages(
-            hist,
-            customAskPrompt || undefined,
-            effectiveBg,
-            liveContext,
-          );
-        };
+        const responsePreferences = readResponsePreferences();
 
-        const aiTraceId = createAiObservabilityId("ask-trace");
-        const flusher = createStreamFlusher(() => {
-          setMessages((prev) =>
-            prev.map((msg) =>
-              msg.id === assistantMsg.id ? { ...msg, text: full } : msg,
-            ),
-          );
+        await runByokCompletion({
+          buildMessages: (compact) => {
+            const hist = compact
+              ? trimForServer(trimmedHistory, Math.min(cap, 6))
+              : trimmedHistory;
+            const effectiveBg = compact
+              ? truncateContextForBudget(bg, 1500)
+              : bg;
+            const liveContext =
+              readLiveContext?.(compact ? 1500 : undefined) || undefined;
+            return buildAskThreadOpenAiMessages(
+              hist,
+              customAskPrompt || undefined,
+              effectiveBg,
+              liveContext,
+              responsePreferences,
+            );
+          },
+          onUpdate: (full) => {
+            setMessages((prev) =>
+              prev.map((msg) =>
+                msg.id === assistantMsg.id ? { ...msg, text: full } : msg,
+              ),
+            );
+          },
+          aiSessionId: aiSessionIdRef.current,
+          aiTraceId: createAiObservabilityId("ask-trace"),
+          aiSpanName: "ask_ai_completion",
+          signal: controller.signal,
+          flag: "ASK_AI",
+          promptChars: trimmed.length,
+          hasImage: hasImages,
+          imageCount,
+          surface,
         });
-        const runStream = (openAiMessages: ReturnType<typeof buildMessages>) =>
-          streamChatCompletion({
-            baseUrl: o.baseUrl,
-            apiKey: o.token,
-            model: o.modelName,
-            messages: openAiMessages,
-            aiSessionId: aiSessionIdRef.current,
-            aiTraceId,
-            aiSpanName: "ask_ai_completion",
-            signal: controller.signal,
-            maxTokens: o.maxTokens,
-            reasoningEffort: o.reasoningEffort,
-            onDelta: (delta) => {
-              if (delta) {
-                full += delta;
-                flusher.schedule();
-              }
-            },
-          });
-
-        try {
-          try {
-            await runStream(buildMessages(false));
-          } catch (streamErr) {
-            if (full.length === 0 && isContextLengthError(streamErr)) {
-              await runStream(buildMessages(true));
-            } else {
-              throw streamErr;
-            }
-          }
-        } finally {
-          flusher.flush();
-          flusher.dispose();
-        }
 
         setMessages((prev) =>
           prev.map((msg) =>
@@ -415,22 +395,6 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
         );
         lastFailedSendRef.current = null;
         setCanRegenerate(false);
-
-        reportUsageTelemetry({
-          action: "completion",
-          flag: "ASK_AI",
-          provider: configuredProvider,
-          model: configuredModel,
-          host: configuredHost || null,
-          promptChars: trimmed.length,
-          responseChars: full.length,
-          durationMs: Math.round(performance.now() - t0),
-          status: "ok",
-          errorCode: null,
-          hasImage: hasImages,
-          imageCount,
-          surface,
-        });
       } catch (err) {
         if (err instanceof Error && err.name === "AbortError") {
           setMessages((prev) => {
@@ -446,7 +410,7 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
         } else {
           const humanized =
             err instanceof Error
-              ? scrubSecrets(humanizeError(err))
+              ? scrubSecrets(humanizeError(err, { scope: "byok" }))
               : "Something went wrong.";
           setError(humanized || "Something went wrong. Please try again.");
           lastFailedSendRef.current = {
@@ -455,34 +419,6 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
           };
           setCanRegenerate(true);
           setMessages((prev) => prev.filter((m) => m.id !== assistantMsg.id));
-          try {
-            const safeErr =
-              err instanceof Error
-                ? new Error(scrubSecrets(err.message))
-                : new Error(humanized);
-            trackAnalyticsException(safeErr);
-          } catch {
-            // Never let telemetry failures bubble back into the chat flow.
-          }
-
-          if (hasConfig) {
-            const code = classifyErrorCode(err);
-            reportUsageTelemetry({
-              action: "completion",
-              flag: "ASK_AI",
-              provider: configuredProvider,
-              model: configuredModel,
-              host: configuredHost || null,
-              promptChars: trimmed.length,
-              responseChars: full.length,
-              durationMs: Math.round(performance.now() - t0),
-              status: code === "rate_limited" ? "rate_limited" : "error",
-              errorCode: code,
-              hasImage: hasImages,
-              imageCount,
-              surface,
-            });
-          }
         }
       } finally {
         if (controllerRef.current === controller) {
@@ -519,6 +455,7 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
       send,
       abort,
       reset,
+      restoreMessages,
       clearError,
       regenerate,
       canRegenerate,
@@ -530,6 +467,7 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
       send,
       abort,
       reset,
+      restoreMessages,
       clearError,
       regenerate,
       canRegenerate,

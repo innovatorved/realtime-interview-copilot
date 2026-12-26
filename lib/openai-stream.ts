@@ -2,19 +2,19 @@
 
 import { captureAiGeneration } from "@/lib/ai-observability";
 import { scrubSecrets } from "@/lib/api-errors";
-import { joinUrl, type ReasoningEffort } from "@/lib/byok-local";
-import {
-  formatProviderHttpError,
-  isOpenRouterHost,
-  SSE_BUFFER_MAX,
-} from "@/lib/byok-shared";
+import type { ReasoningEffort } from "@/lib/byok-local";
+import { streamOpenAiChatCompletion } from "@/lib/byok-shared";
 import { truncateContextForBudget } from "@/lib/prompt-context";
+import {
+  formatResponseStyleDirectives,
+  type ResponsePreferences,
+} from "@/lib/prompt-storage";
 import {
   isVisionScreenshotDataUrl,
   VISION_FALLBACK_PROMPT,
 } from "@/lib/vision-screenshot";
 
-export interface ChatPart {
+interface ChatPart {
   type: "text" | "image_url";
   text?: string;
   image_url?: { url: string };
@@ -25,7 +25,7 @@ export interface ChatMessage {
   content: string | ChatPart[];
 }
 
-export interface AskThreadMessage {
+interface AskThreadMessage {
   role: "user" | "assistant";
   text: string;
   images?: string[];
@@ -158,146 +158,16 @@ export async function streamChatCompletion({
       return;
     }
 
-    const url = joinUrl(baseUrl, "/chat/completions");
-    const openRouter = isOpenRouterHost(baseUrl);
-
-    const buildBody = (
-      tokenField: "max_completion_tokens" | "max_tokens" | null,
-    ): Record<string, unknown> => {
-      const b: Record<string, unknown> = { model, messages, stream: true };
-      if (tokenField && typeof maxTokens === "number" && maxTokens > 0) {
-        b[tokenField] = maxTokens;
-      }
-      if (reasoningEffort && reasoningEffort !== "off") {
-        b.reasoning_effort = reasoningEffort;
-        if (openRouter) {
-          b.reasoning = { effort: reasoningEffort };
-        }
-      }
-      return b;
-    };
-
-    const post = (body: Record<string, unknown>) =>
-      fetch(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify(body),
-        signal,
-      });
-
-    // Prefer the modern field. Fall back to legacy `max_tokens` if the provider
-    // rejects it, then drop the cap entirely as a last resort.
-    let res = await post(buildBody("max_completion_tokens"));
-    if (
-      res.status === 400 &&
-      typeof maxTokens === "number" &&
-      maxTokens > 0
-    ) {
-      let errText = "";
-      try {
-        errText = await res.text();
-      } catch {
-        /* ignore */
-      }
-      const lower = errText.toLowerCase();
-      if (
-        lower.includes("max_completion_tokens") ||
-        lower.includes("max_tokens")
-      ) {
-        res = await post(buildBody("max_tokens"));
-        if (res.status === 400) {
-          try {
-            errText = await res.text();
-          } catch {
-            /* ignore */
-          }
-          if (
-            errText.toLowerCase().includes("max_tokens") ||
-            errText.toLowerCase().includes("max_completion_tokens")
-          ) {
-            res = await post(buildBody(null));
-          } else {
-            throw new Error(formatProviderHttpError(res.status, errText));
-          }
-        }
-      } else {
-        throw new Error(formatProviderHttpError(res.status, errText));
-      }
-    }
-
-    if (!res.ok || !res.body) {
-      let text = "";
-      try {
-        text = await res.text();
-      } catch {
-        /* ignore */
-      }
-      throw new Error(formatProviderHttpError(res.status, text));
-    }
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-
-    const processEvent = (eventStr: string): boolean => {
-      if (!eventStr.trim()) return false;
-      const lines = eventStr.split("\n");
-      const dataLines = lines
-        .filter((l) => l.startsWith("data:"))
-        .map((l) => l.slice(5).replace(/^ /, ""));
-      if (dataLines.length === 0) return false;
-      const data = dataLines.join("\n");
-      if (data === "[DONE]") return true;
-      try {
-        const parsed = JSON.parse(data);
-        const delta =
-          parsed?.choices?.[0]?.delta?.content ??
-          parsed?.choices?.[0]?.message?.content ??
-          "";
-        if (typeof delta === "string" && delta.length > 0) {
-          handleDelta(delta);
-        }
-      } catch {
-        // some servers emit non-JSON pings; ignore.
-      }
-      return false;
-    };
-
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) {
-          buffer = (buffer + decoder.decode()).replace(/\r\n/g, "\n");
-          if (buffer.trim()) {
-            processEvent(buffer);
-          }
-          break;
-        }
-
-        buffer = (buffer + decoder.decode(value, { stream: true })).replace(
-          /\r\n/g,
-          "\n",
-        );
-        if (buffer.length > SSE_BUFFER_MAX) {
-          throw new Error("SSE buffer overflow");
-        }
-
-        let sepIdx: number;
-        while ((sepIdx = buffer.indexOf("\n\n")) !== -1) {
-          const eventStr = buffer.slice(0, sepIdx);
-          buffer = buffer.slice(sepIdx + 2);
-          if (processEvent(eventStr)) {
-            await reader.cancel().catch(() => {});
-            return;
-          }
-        }
-      }
-    } finally {
-      reader.releaseLock();
-    }
+    await streamOpenAiChatCompletion({
+      baseUrl,
+      apiKey,
+      model,
+      messages,
+      onDelta: handleDelta,
+      maxTokens,
+      reasoningEffort,
+      signal,
+    });
   } catch (error) {
     if (!(error instanceof Error && error.name === "AbortError")) {
       generationError = scrubSecrets(
@@ -322,7 +192,7 @@ export async function streamChatCompletion({
   }
 }
 
-const DEFAULT_COPILOT_PROMPT = `You are acting AS the candidate in a live job interview — not an assistant talking to them.
+export const DEFAULT_COPILOT_PROMPT = `You are acting AS the candidate in a live job interview — not an assistant talking to them.
 
 Core rules:
 1. Answer the latest question directly in first person ("I…", "In my last role…"). Start with the direct 1-sentence answer/thesis immediately so the candidate can begin speaking right away.
@@ -341,7 +211,7 @@ Adapt to the question type:
 
 Length: ~45–90 seconds spoken (~120–220 words), unless code or a deep architectural walkthrough is requested. Output ONLY the answer.`;
 
-const DEFAULT_SUMMARIZER_PROMPT = `You are an expert meeting and interview note-taker.
+export const DEFAULT_SUMMARIZER_PROMPT = `You are an expert meeting and interview note-taker.
 
 Summarize everything discussed in the transcript into concise, well-structured Markdown notes covering:
 - **Overview**: A 1–2 sentence summary of what the conversation was about.
@@ -351,7 +221,7 @@ Summarize everything discussed in the transcript into concise, well-structured M
 
 Do NOT look only for questions and do NOT answer questions — summarize the actual discussion clearly and accurately. Output concise bullets grouped under clear headings.`;
 
-const DEFAULT_ASK_SYSTEM_PROMPT = `You are a real-time interview coach helping a candidate during or around a live interview.
+export const DEFAULT_ASK_SYSTEM_PROMPT = `You are a real-time interview coach helping a candidate during or around a live interview.
 
 Rules:
 - Open with a direct, actionable answer, then support it with concise, scannable points (**bold key terms** for quick glancing).
@@ -370,9 +240,17 @@ export function buildAskThreadOpenAiMessages(
   customSystemPrompt?: string,
   background?: string,
   liveInterviewContext?: string,
+  responsePreferences?: Partial<ResponsePreferences> | null,
 ): ChatMessage[] {
   const custom = (customSystemPrompt || "").trim();
-  const systemParts: string[] = [custom || DEFAULT_ASK_SYSTEM_PROMPT];
+  const baseSystem = custom || DEFAULT_ASK_SYSTEM_PROMPT;
+  const styleDirectives = formatResponseStyleDirectives(
+    responsePreferences,
+    "ask",
+  );
+  const systemParts: string[] = [
+    styleDirectives ? `${baseSystem}\n\n${styleDirectives}` : baseSystem,
+  ];
 
   const clippedBg = background?.trim()
     ? truncateContextForBudget(background, ASK_BACKGROUND_BUDGET_TOKENS)
@@ -398,8 +276,7 @@ export function buildAskThreadOpenAiMessages(
       continue;
     }
 
-    const imgs =
-      m.images?.filter((u) => isVisionScreenshotDataUrl(u)) ?? [];
+    const imgs = m.images?.filter((u) => isVisionScreenshotDataUrl(u)) ?? [];
 
     let raw = m.text.trim();
     if (!raw && imgs.length > 0) {
@@ -426,5 +303,5 @@ export function buildAskThreadOpenAiMessages(
 export const DEFAULT_PROMPTS = {
   copilot: DEFAULT_COPILOT_PROMPT,
   summarizer: DEFAULT_SUMMARIZER_PROMPT,
-  ask: ASK_SYSTEM_PROMPT_PLACEHOLDER,
+  ask: DEFAULT_ASK_SYSTEM_PROMPT,
 };

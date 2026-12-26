@@ -5,15 +5,20 @@
  */
 
 import { scrubSecrets } from "@/lib/api-errors";
-import { joinUrl, safeHost } from "@/lib/byok-local";
+import { safeHost } from "@/lib/byok-local";
+import { transcribeOpenAiAudio } from "@/lib/byok-shared";
+import {
+  DEEPGRAM_RECONNECT_MAX_ATTEMPTS,
+  deepgramReconnectDelayMs,
+} from "./deepgramLiveConnection";
 import { openSttSocket } from "./sttSocket";
 
-export function isLiveTranscribeModel(model: string): boolean {
+function isLiveTranscribeModel(model: string): boolean {
   const m = model.trim().toLowerCase();
   return m === "gpt-live-transcribe" || m.startsWith("gpt-live-transcribe-");
 }
 
-export function isBatchOnlyOpenAiSttModel(model: string): boolean {
+function isBatchOnlyOpenAiSttModel(model: string): boolean {
   const m = model.trim().toLowerCase();
   return m === "gpt-transcribe" || m.startsWith("gpt-transcribe-");
 }
@@ -30,7 +35,7 @@ export function shouldUseOpenAiRealtimeStt(stt: {
   );
 }
 
-export interface OpenAiRealtimeSttOptions {
+interface OpenAiRealtimeSttOptions {
   token: string;
   model: string;
   language?: string;
@@ -288,7 +293,7 @@ export function startOpenAiRealtimeStt(
   };
 }
 
-export interface TranscribeAudioBlobArgs {
+interface TranscribeAudioBlobArgs {
   baseUrl: string;
   apiKey: string;
   model: string;
@@ -340,61 +345,142 @@ export async function transcribeAudioBlob({
     return typeof res.text === "string" ? res.text.trim() : "";
   }
 
-  const url = joinUrl(baseUrl, "/audio/transcriptions");
-  const form = new FormData();
-  form.append("file", blob, filename);
-  form.append("model", effectiveModel);
-  if (language?.trim()) {
-    form.append("language", language.trim());
-  }
-
-  const res = await fetch(url, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: form,
+  return transcribeOpenAiAudio({
+    baseUrl,
+    apiKey,
+    model: effectiveModel,
+    language,
+    blob,
+    fileName: filename,
     signal,
   });
-
-  if (!res.ok) {
-    let detail = "";
-    try {
-      detail = await res.text();
-    } catch {
-      /* ignore */
-    }
-    const clean = scrubSecrets(detail).trim().slice(0, 180);
-    if (res.status === 401 || res.status === 403) {
-      throw new Error(
-        `Transcription API rejected your key (HTTP ${res.status}). Check Settings.`,
-      );
-    }
-    throw new Error(
-      clean
-        ? `Transcription error (HTTP ${res.status}): ${clean}`
-        : `Transcription error (HTTP ${res.status}).`,
-    );
-  }
-
-  const ct = res.headers.get("content-type") || "";
-  if (ct.includes("application/json")) {
-    const data = (await res.json()) as { text?: string };
-    return typeof data.text === "string" ? data.text.trim() : "";
-  }
-  const text = await res.text();
-  return text.trim();
 }
 
-export interface SlicedAudioTranscriptionOptions {
+export type SlicedSttErrorKind = "fatal" | "transient";
+
+export interface SlicedSttErrorClassification {
+  kind: SlicedSttErrorKind;
+  status?: number;
+  reason: string;
+}
+
+export interface SlicedAudioErrorMeta {
+  kind: SlicedSttErrorKind;
+  fatal: boolean;
+  exhausted: boolean;
+  status?: number;
+  consecutiveFailures: number;
+  maxFailures: number;
+  retryDelayMs?: number;
+}
+
+function extractHttpStatus(err: unknown, message: string): number | undefined {
+  if (err && typeof err === "object") {
+    const candidate =
+      (err as { status?: unknown; statusCode?: unknown }).status ??
+      (err as { statusCode?: unknown }).statusCode;
+    if (
+      typeof candidate === "number" &&
+      Number.isInteger(candidate) &&
+      candidate >= 100 &&
+      candidate <= 599
+    ) {
+      return candidate;
+    }
+  }
+  const statusMatch = message.match(/\bHTTP\s*(\d{3})\b|status:\s*(\d{3})/i);
+  if (statusMatch) {
+    const parsed = Number.parseInt(statusMatch[1] ?? statusMatch[2], 10);
+    if (Number.isInteger(parsed) && parsed >= 100 && parsed <= 599) {
+      return parsed;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Classify sliced STT upload / recorder errors into fatal (stop immediately)
+ * vs transient (apply exponential backoff up to the consecutive failure cap).
+ * Handles both structured `status` fields from browser `fetch` and `(HTTP <n>)`
+ * messages serialized across Electron IPC.
+ */
+export function classifySlicedSttError(
+  err: unknown,
+): SlicedSttErrorClassification {
+  const name = err instanceof Error ? err.name : "";
+  const message =
+    err instanceof Error ? err.message : typeof err === "string" ? err : "";
+  const status = extractHttpStatus(err, message);
+
+  if (status === 401 || status === 403 || status === 404) {
+    return {
+      kind: "fatal",
+      status,
+      reason: status === 404 ? "http_404" : "auth_error",
+    };
+  }
+
+  if (
+    status === 429 ||
+    status === 408 ||
+    (status !== undefined && status >= 500 && status < 600)
+  ) {
+    return {
+      kind: "transient",
+      status,
+      reason:
+        status === 429
+          ? "rate_limited"
+          : status === 408
+            ? "timeout"
+            : "http_5xx",
+    };
+  }
+
+  const combined = `${name} ${message}`;
+  if (/MediaRecorder/i.test(combined)) {
+    return { kind: "fatal", status, reason: "media_recorder" };
+  }
+
+  if (
+    /not configured|configure your|invalid\s+(?:api\s+key|base\s*url|url|config|configuration|endpoint|model)|missing\s+(?:api\s+key|config|configuration)|api\s+key\s+(?:is\s+)?(?:missing|required|invalid)|rejected your key|unsupported\s+model/i.test(
+      message,
+    )
+  ) {
+    return { kind: "fatal", status, reason: "invalid_config" };
+  }
+
+  if (/timed?\s*out|timeout|ETIMEDOUT/i.test(combined)) {
+    return { kind: "transient", status, reason: "timeout" };
+  }
+
+  if (
+    /Failed to fetch|NetworkError|net::|ECONNREFUSED|ENOTFOUND|ECONNRESET|EAI_AGAIN|fetch failed|ERR_NETWORK|ERR_INTERNET_DISCONNECTED|socket hang up/i.test(
+      combined,
+    )
+  ) {
+    return { kind: "transient", status, reason: "network_error" };
+  }
+
+  return {
+    kind: "transient",
+    status,
+    reason: status ? `http_${status}` : "unknown_transient",
+  };
+}
+
+interface SlicedAudioTranscriptionOptions {
   stream: MediaStream;
   baseUrl: string;
   apiKey: string;
   model: string;
   language?: string;
   sliceMs?: number;
+  maxConsecutiveFailures?: number;
+  retryDelayMs?: (attempt: number) => number;
   onTranscript: (text: string) => void;
-  onError: (err: Error) => void;
+  onError: (err: Error, meta?: SlicedAudioErrorMeta) => void;
+  onStateChange?: (state: "live" | "reconnecting") => void;
 }
 
 export interface SlicedAudioTranscriptionHandle {
@@ -416,13 +502,20 @@ export function startSlicedAudioTranscription(
     model,
     language,
     sliceMs = 4_000,
+    maxConsecutiveFailures = DEEPGRAM_RECONNECT_MAX_ATTEMPTS,
+    retryDelayMs = deepgramReconnectDelayMs,
     onTranscript,
     onError,
+    onStateChange,
   } = options;
 
   let stopped = false;
   let activeRecorder: MediaRecorder | null = null;
   let sliceTimer: ReturnType<typeof setTimeout> | null = null;
+  let backoffTimer: ReturnType<typeof setTimeout> | null = null;
+  let inBackoff = false;
+  let consecutiveFailures = 0;
+  let transportState: "live" | "reconnecting" = "live";
   const abortController = new AbortController();
   let uploadChain: Promise<void> = Promise.resolve();
 
@@ -483,14 +576,53 @@ export function startSlicedAudioTranscription(
   const MAX_PENDING_UPLOADS = 3;
   let pendingUploads = 0;
 
+  const createAnnotatedError = (message: string, status?: number): Error => {
+    const err = new Error(message) as Error & { status?: number };
+    if (status !== undefined) {
+      err.status = status;
+    }
+    return err;
+  };
+
+  const pauseForBackoff = (delayMs: number) => {
+    inBackoff = true;
+    if (sliceTimer !== null) {
+      clearTimeout(sliceTimer);
+      sliceTimer = null;
+    }
+    if (activeRecorder && activeRecorder.state !== "inactive") {
+      try {
+        activeRecorder.stop();
+      } catch {
+        /* ignore */
+      }
+    }
+    activeRecorder = null;
+    if (backoffTimer !== null) {
+      clearTimeout(backoffTimer);
+      backoffTimer = null;
+    }
+    backoffTimer = setTimeout(() => {
+      backoffTimer = null;
+      if (stopped) return;
+      inBackoff = false;
+      startNextSlice();
+    }, delayMs);
+  };
+
   const queueUpload = (blob: Blob) => {
-    if (stopped || blob.size === 0 || pendingUploads >= MAX_PENDING_UPLOADS) {
+    if (
+      stopped ||
+      inBackoff ||
+      blob.size === 0 ||
+      pendingUploads >= MAX_PENDING_UPLOADS
+    ) {
       return;
     }
     pendingUploads++;
     uploadChain = uploadChain
       .then(async () => {
-        if (stopped) return;
+        if (stopped || inBackoff) return;
         const text = await transcribeAudioBlob({
           baseUrl,
           apiKey,
@@ -499,18 +631,68 @@ export function startSlicedAudioTranscription(
           blob,
           signal: abortController.signal,
         });
-        if (!stopped && text) {
+        if (stopped) return;
+        consecutiveFailures = 0;
+        if (transportState !== "live") {
+          transportState = "live";
+          onStateChange?.("live");
+        }
+        if (text) {
           onTranscript(text);
         }
       })
       .catch((err) => {
         if (stopped) return;
         if (err instanceof Error && err.name === "AbortError") return;
-        onError(
+        const classification = classifySlicedSttError(err);
+        const scrubbedMsg =
           err instanceof Error
-            ? new Error(scrubSecrets(err.message))
-            : new Error("Audio transcription failed."),
-        );
+            ? scrubSecrets(err.message)
+            : "Audio transcription failed.";
+
+        if (classification.kind === "fatal") {
+          stopAll();
+          onError(createAnnotatedError(scrubbedMsg, classification.status), {
+            kind: "fatal",
+            fatal: true,
+            exhausted: false,
+            status: classification.status,
+            consecutiveFailures,
+            maxFailures: maxConsecutiveFailures,
+          });
+          return;
+        }
+
+        consecutiveFailures += 1;
+        if (consecutiveFailures >= maxConsecutiveFailures) {
+          stopAll();
+          const recoveryMsg = `Transcription stopped after ${maxConsecutiveFailures} failed attempts (${scrubbedMsg}). Please check your connection or settings and start recording again.`;
+          onError(createAnnotatedError(recoveryMsg, classification.status), {
+            kind: "transient",
+            fatal: false,
+            exhausted: true,
+            status: classification.status,
+            consecutiveFailures,
+            maxFailures: maxConsecutiveFailures,
+          });
+          return;
+        }
+
+        const delay = retryDelayMs(consecutiveFailures - 1);
+        pauseForBackoff(delay);
+        if (transportState !== "reconnecting") {
+          transportState = "reconnecting";
+          onStateChange?.("reconnecting");
+        }
+        onError(createAnnotatedError(scrubbedMsg, classification.status), {
+          kind: "transient",
+          fatal: false,
+          exhausted: false,
+          status: classification.status,
+          consecutiveFailures,
+          maxFailures: maxConsecutiveFailures,
+          retryDelayMs: delay,
+        });
       })
       .finally(() => {
         pendingUploads = Math.max(0, pendingUploads - 1);
@@ -520,6 +702,11 @@ export function startSlicedAudioTranscription(
   const stopAll = () => {
     if (stopped) return;
     stopped = true;
+    inBackoff = false;
+    if (backoffTimer !== null) {
+      clearTimeout(backoffTimer);
+      backoffTimer = null;
+    }
     if (sliceTimer !== null) {
       clearTimeout(sliceTimer);
       sliceTimer = null;
@@ -557,7 +744,7 @@ export function startSlicedAudioTranscription(
   };
 
   const startNextSlice = () => {
-    if (stopped) return;
+    if (stopped || inBackoff) return;
     const chunks: Blob[] = [];
     let recorder: MediaRecorder;
     try {
@@ -574,6 +761,13 @@ export function startSlicedAudioTranscription(
               : "Could not start MediaRecorder for audio slices.",
           ),
         ),
+        {
+          kind: "fatal",
+          fatal: true,
+          exhausted: false,
+          consecutiveFailures,
+          maxFailures: maxConsecutiveFailures,
+        },
       );
       return;
     }
@@ -589,9 +783,10 @@ export function startSlicedAudioTranscription(
       const peakRms = peakRmsSinceLastSlice;
       peakRmsSinceLastSlice = 0;
 
-      if (!stopped) {
-        startNextSlice();
+      if (stopped || inBackoff) {
+        return;
       }
+      startNextSlice();
       if (
         audioMonitorAvailable &&
         audioCtx?.state === "running" &&
@@ -618,6 +813,13 @@ export function startSlicedAudioTranscription(
               : "Could not start MediaRecorder for audio slices.",
           ),
         ),
+        {
+          kind: "fatal",
+          fatal: true,
+          exhausted: false,
+          consecutiveFailures,
+          maxFailures: maxConsecutiveFailures,
+        },
       );
       return;
     }

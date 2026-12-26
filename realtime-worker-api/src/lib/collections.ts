@@ -20,8 +20,5 @@ export function escapeCsvCell(raw: unknown, alwaysQuote = false): string {
 
 /** Escape `%`, `_`, and `\` so literal characters in SQLite `LIKE ... ESCAPE '\\'` don't act as wildcards. */
 export function escapeLikePattern(raw: string): string {
-  return raw
-    .replace(/\\/g, "\\\\")
-    .replace(/%/g, "\\%")
-    .replace(/_/g, "\\_");
+  return raw.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_");
 }

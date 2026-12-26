@@ -1,0 +1,23 @@
+pre-commit:
+  parallel: true
+  commands:
+    biome-format:
+      exclude:
+        - "realtime-worker-api/**"
+        - "electron/*.js"
+        - "electron/**/*.js"
+      run: bun x @biomejs/biome format --no-errors-on-unmatched {staged_files}
+    eslint:
+      glob: "*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}"
+      exclude:
+        - "realtime-worker-api/**"
+        - "electron/*.js"
+        - "electron/**/*.js"
+      run: bun x eslint {staged_files}
+    typecheck-electron:
+      glob: "electron/{*,**/*}.ts"
+      run: bun run build:electron
+    typecheck-worker:
+      root: "realtime-worker-api/"
+      glob: "*.ts"
+      run: bun x tsc -p tsconfig.json --noEmit

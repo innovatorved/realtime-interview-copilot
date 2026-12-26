@@ -7,10 +7,7 @@ import {
   clearStoredSessionToken,
   getStoredSessionToken,
 } from "@/lib/auth-client";
-import {
-  notifyAccessChanged,
-  notifySessionExpired,
-} from "@/lib/auth-events";
+import { notifyAccessChanged, notifySessionExpired } from "@/lib/auth-events";
 import { BACKEND_API_URL } from "@/lib/constant";
 
 export const RIC_CLIENT_HEADER = "RIC-Desktop";

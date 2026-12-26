@@ -32,6 +32,7 @@ export interface SelfHostedAdminOptions {
   d1: D1Database;
   env?: import("../../env").Env;
   adminEmails: string[];
+  waitUntil?: (promise: Promise<unknown>) => void;
 }
 
 /** Internal helpers passed to every endpoint group. */

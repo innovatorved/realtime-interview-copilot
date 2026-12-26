@@ -1,7 +1,8 @@
 "use client";
 
 import { trackAnalyticsEvent } from "@/lib/analytics";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { Sparkles } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSharedAskChat } from "@/components/AskChatProvider";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
 import { ContextCard } from "@/components/copilot/ContextCard";
@@ -9,8 +10,17 @@ import { OutputCard } from "@/components/copilot/OutputCard";
 import { TranscriptionCard } from "@/components/copilot/TranscriptionCard";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
 import { AlertBanner } from "@/components/shell/AlertBanner";
+import { PageHeading } from "@/components/shell/PageHeading";
+import {
+  ResponsiveSplitView,
+  type SplitViewPane,
+} from "@/components/shell/ResponsiveSplitView";
 import { useTab } from "@/components/TabContext";
-import { useTranscription } from "@/components/TranscriptionContext";
+import {
+  useTranscriptionActions,
+  useTranscriptionData,
+  useTranscriptionSession,
+} from "@/components/TranscriptionContext";
 import type { GlobalShortcutAction } from "@/electron";
 import { useClientReady } from "@/hooks/useClientReady";
 import { useAutoAnswer, useCopilotSubmit } from "@/hooks/useCopilotSubmit";
@@ -19,6 +29,7 @@ import { useStickToBottom } from "@/hooks/useStickToBottom";
 import { isEditableTarget } from "@/lib/browser-utils";
 import { buildContextBlock } from "@/lib/prompt-context";
 import { FLAGS, type HistoryData } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 interface CopilotProps {
   addInSavedData: (data: HistoryData) => Promise<boolean> | boolean | void;
@@ -27,29 +38,26 @@ interface CopilotProps {
 
 export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
   const isClientReady = useClientReady();
-  const { compactMode } = useTab();
+  const [narrowPane, setNarrowPane] = useState<SplitViewPane>("secondary");
+  const { compactMode, setActiveTab } = useTab();
   const {
     interviewNotes,
     resumeText,
-    resumeFileName,
     jobDescription,
-    setInterviewNotes,
-    setJobDescription,
-    setResumeParsed,
-    clearResume,
     isLoading: contextLoading,
-    isSaving,
     error: contextError,
+    fetchContext,
+    clearError: clearContextError,
   } = useInterviewContext();
 
+  const { transcriptionSegments, hasRestoredTranscript } =
+    useTranscriptionData();
+  const { sessionState } = useTranscriptionSession();
+  const { startSession, clearTranscription, getTranscribedText } =
+    useTranscriptionActions();
   const {
-    transcriptionSegments,
-    sessionState,
-    clearTranscription,
-    getTranscribedText,
-    hasRestoredTranscript,
-  } = useTranscription();
-  const {
+    hasCompletion,
+    getCompletion,
     autoAnswer,
     setAutoAnswer,
     autoAnswerStatus,
@@ -61,9 +69,9 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     canGoNextTurn,
     goPrevTurn,
     goNextTurn,
-    clearTurns,
+    archiveActiveSession,
   } = useCopilotSession();
-  const { reset: resetAskChat, messages: askMessages } = useSharedAskChat();
+  const { messages: askMessages } = useSharedAskChat();
   const {
     ref: transcriptionBoxRef,
     showLatest,
@@ -82,11 +90,11 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
   );
 
   const {
-    completion,
     setCompletion,
     isLoading,
     activeFlag,
     error,
+    errorKind,
     setError,
     generate,
     submit,
@@ -111,6 +119,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
       const trimmed = lineText.trim();
       if (!trimmed || isLoading) return;
       setFocusedQuestion(trimmed);
+      setNarrowPane("secondary");
       void submitQuestion(trimmed, FLAGS.COPILOT);
     },
     [isLoading, setFocusedQuestion, submitQuestion],
@@ -122,8 +131,17 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
       return;
     }
     if (isLoading) return;
+    setNarrowPane("secondary");
     void generate(FLAGS.SUMMARIZER);
   }, [activeFlag, generate, isLoading, stop]);
+
+  const handleSubmit = useCallback(
+    (e: React.SubmitEvent<HTMLFormElement>) => {
+      setNarrowPane("secondary");
+      submit(e);
+    },
+    [submit],
+  );
 
   const formRef = useRef<HTMLFormElement>(null);
 
@@ -160,7 +178,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
       if (action === "generate-answer") {
         if (isLoading && activeFlag !== FLAGS.SUMMARIZER) {
           stop();
-        } else if (!isLoading && getTranscribedText().trim()) {
+        } else if (!isLoading) {
           void generate(FLAGS.COPILOT);
         }
         return;
@@ -172,61 +190,59 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     window.addEventListener(GLOBAL_SHORTCUT_DOM_EVENT, onGlobalAction);
     return () =>
       window.removeEventListener(GLOBAL_SHORTCUT_DOM_EVENT, onGlobalAction);
-  }, [
-    activeFlag,
-    compactMode,
-    generate,
-    getTranscribedText,
-    handleSummarize,
-    isLoading,
-    stop,
-  ]);
+  }, [activeFlag, compactMode, generate, handleSummarize, isLoading, stop]);
 
-  const handleSave = async (): Promise<boolean> => {
+  const handleSave = useCallback(async (): Promise<boolean> => {
+    const currentCompletion = getCompletion();
     const activeTurn =
       activeTurnIndex >= 0 ? turns[activeTurnIndex] : undefined;
     const resolvedMode =
       activeTurn?.kind === "summarizer" ? "summarizer" : "copilot";
     const ok = await addInSavedData({
-      data: completion,
+      data: currentCompletion,
       tag: resolvedMode === "copilot" ? "Copilot" : "Summarizer",
     });
     if (ok !== false) {
       trackAnalyticsEvent("completion_saved", {
         mode: resolvedMode,
-        completion_length: completion.length,
+        completion_length: currentCompletion.length,
       });
       return true;
     }
     return false;
-  };
+  }, [activeTurnIndex, addInSavedData, getCompletion, turns]);
+
+  const handleToggleAutoAnswer = useCallback(() => {
+    setAutoAnswer(!autoAnswer);
+  }, [autoAnswer, setAutoAnswer]);
 
   const handleNewSession = useCallback(() => {
     stop();
-    clearTranscription();
-    setCompletion("");
     setError(null);
-    clearTurns();
-    resetAskChat();
-  }, [
-    clearTranscription,
-    clearTurns,
-    resetAskChat,
-    setCompletion,
-    setError,
-    stop,
-  ]);
+    void archiveActiveSession({ reason: "new-session", scope: "full" });
+  }, [archiveActiveSession, setError, stop]);
+
+  const handleClearTranscription = useCallback(() => {
+    void archiveActiveSession({
+      reason: "clear-transcript",
+      scope: "transcript-only",
+    });
+  }, [archiveActiveSession]);
+
+  const handleDismissError = useCallback(() => {
+    setError(null);
+    clearContextError();
+  }, [clearContextError, setError]);
 
   const isSummarizing = isLoading && activeFlag === FLAGS.SUMMARIZER;
   const isCopilotGenerating = isLoading && !isSummarizing;
-  const activeTurn =
-    activeTurnIndex >= 0 ? turns[activeTurnIndex] : undefined;
+  const activeTurn = activeTurnIndex >= 0 ? turns[activeTurnIndex] : undefined;
   const isSummaryOutput =
-    isSummarizing || (activeTurn?.kind === "summarizer" && Boolean(completion));
+    isSummarizing || (activeTurn?.kind === "summarizer" && hasCompletion);
 
   const hasSessionData =
     transcriptionSegments.length > 0 ||
-    completion.length > 0 ||
+    hasCompletion ||
     turns.length > 0 ||
     askMessages.length > 0;
 
@@ -235,19 +251,61 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
   }
 
   const displayError = error ?? (contextError ? new Error(contextError) : null);
+  const isNoInputWarning = Boolean(error && errorKind === "no-input");
+  const isStartListeningDisabled = sessionState !== "idle";
+
+  const noInputAction = isNoInputWarning ? (
+    <>
+      {sessionState !== "live" && (
+        <button
+          type="button"
+          disabled={isStartListeningDisabled}
+          onClick={() => void startSession()}
+          className="cursor-pointer rounded-full bg-accent px-3 py-1 text-xs font-medium text-accent-foreground transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {sessionState === "reconnecting"
+            ? "Reconnecting…"
+            : sessionState === "connecting" || sessionState === "fetching-key"
+              ? "Starting…"
+              : "Start Listening"}
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={() => setActiveTab("settings")}
+        className="cursor-pointer text-xs text-text-secondary underline underline-offset-4 transition-colors hover:text-text-primary"
+      >
+        Check Audio
+      </button>
+    </>
+  ) : undefined;
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden px-3 py-3 sm:px-4 sm:py-4">
+    <div className="flex min-h-0 w-full flex-1 flex-col px-3 py-3 sm:px-4 sm:py-4 md:h-full md:overflow-hidden">
+      <PageHeading srOnly>Copilot</PageHeading>
       {displayError && (
         <AlertBanner
           message={displayError.message}
-          className="fixed left-1/2 top-12 z-[60] max-w-md -translate-x-1/2 rounded-md animate-fade-in-scale"
+          variant={isNoInputWarning ? "warning" : "error"}
+          onDismiss={handleDismissError}
+          className="mb-3 w-full shrink-0 rounded-lg animate-fade-in-scale"
           action={
-            canRegenerate && error ? (
+            isNoInputWarning ? (
+              noInputAction
+            ) : canRegenerate && error ? (
               <button
                 type="button"
-                className="underline underline-offset-2"
+                className="rounded-md border border-destructive/30 bg-destructive/15 px-2.5 py-1 text-xs font-medium text-destructive transition-colors hover:bg-destructive/25 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={() => void regenerate()}
+              >
+                Retry
+              </button>
+            ) : !error && contextError ? (
+              <button
+                type="button"
+                className="rounded-md border border-destructive/30 bg-destructive/15 px-2.5 py-1 text-xs font-medium text-destructive transition-colors hover:bg-destructive/25 cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                disabled={contextLoading}
+                onClick={() => void fetchContext()}
               >
                 Retry
               </button>
@@ -255,38 +313,50 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
           }
         />
       )}
-
       <ContextCard
-        interviewNotes={interviewNotes}
-        onInterviewNotesChange={setInterviewNotes}
-        resumeText={resumeText}
-        resumeFileName={resumeFileName}
-        jobDescription={jobDescription}
-        onJobDescriptionChange={setJobDescription}
-        onResumeParsed={setResumeParsed}
-        onClearResume={clearResume}
-        isSaving={isSaving}
-        isLoading={contextLoading}
         formRef={formRef}
         activeFlag={activeFlag}
         isLoadingGenerate={isLoading}
         autoAnswer={autoAnswer}
         autoAnswerStatus={autoAnswerStatus}
-        onToggleAutoAnswer={() => setAutoAnswer(!autoAnswer)}
-        onSubmit={submit}
+        onToggleAutoAnswer={handleToggleAutoAnswer}
+        onSubmit={handleSubmit}
         onStop={stop}
         onNewSession={handleNewSession}
         hasSessionData={hasSessionData}
         hasTranscript={transcriptionSegments.length > 0}
       />
 
-      <div className="mt-3 flex min-h-0 flex-1 flex-col gap-0 overflow-hidden rounded-lg border border-border-default bg-transparent md:flex-row">
-        <div className="flex min-h-[200px] min-w-0 flex-1 flex-col border-border-default md:max-w-[45%] md:border-r">
+      <ResponsiveSplitView
+        mode="switcher"
+        activePane={narrowPane}
+        onActivePaneChange={setNarrowPane}
+        switcherAriaLabel="Copilot workspace pane"
+        primaryLabel="Live transcript"
+        secondaryLabel="Answer"
+        primaryTabIcon={
+          <span
+            aria-hidden
+            className={cn(
+              "h-1.5 w-1.5 shrink-0 rounded-full",
+              sessionState === "live"
+                ? "animate-recording-pulse bg-signal-copilot"
+                : "bg-accent",
+            )}
+          />
+        }
+        secondaryTabIcon={
+          <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        }
+        className="mt-3"
+        panesClassName="rounded-lg border border-border-default bg-transparent"
+        primaryClassName="border-border-default md:max-w-[45%] md:border-r"
+        primaryPane={
           <TranscriptionCard
             transcriptionBoxRef={transcriptionBoxRef}
             segments={transcriptionSegments}
             isRecording={sessionState === "live"}
-            onClear={clearTranscription}
+            onClear={handleClearTranscription}
             onScroll={handleTranscriptScroll}
             showLatest={showLatest}
             onJumpToLatest={scrollToLatest}
@@ -297,13 +367,13 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
             isSummarizing={isSummarizing}
             summarizeDisabled={isCopilotGenerating}
           />
-        </div>
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        }
+        secondaryPane={
           <OutputCard
-            completion={completion}
             onSave={handleSave}
             focusedQuestion={focusedQuestion}
             isSummary={isSummaryOutput}
+            isLoading={isLoading}
             turnsCount={turns.length}
             activeTurnIndex={activeTurnIndex}
             canGoPrevTurn={canGoPrevTurn}
@@ -311,8 +381,8 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
             onPrevTurn={goPrevTurn}
             onNextTurn={goNextTurn}
           />
-        </div>
-      </div>
+        }
+      />
     </div>
   );
 }
@@ -320,6 +390,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
 function CopilotSkeleton() {
   return (
     <div className="space-y-3 p-4">
+      <PageHeading srOnly>Copilot</PageHeading>
       <div className="surface-panel h-24 animate-skeleton" />
       <div className="mt-3 flex min-h-[320px] gap-0 overflow-hidden rounded-lg border border-border-default bg-transparent">
         <div className="min-h-0 flex-1 border-r border-border-default p-4">

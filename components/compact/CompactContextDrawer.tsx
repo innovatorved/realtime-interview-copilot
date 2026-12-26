@@ -1,45 +1,20 @@
 "use client";
 
-/** Optional context drawer for the Compact surface. Pure presentational
- *  — the parent owns the `bg` state and the visibility flag. */
+/**
+ * Compact surface context drawer hosting the full shared InterviewContextEditor
+ * (profile switcher, notes, resume upload/clear, job description) inside a
+ * height-capped scrollable container so live answers remain readable.
+ */
 
-import { overlayInput } from "@/components/compact/compactTextStyles";
-import { Textarea } from "@/components/ui/textarea";
-import { cn } from "@/lib/utils";
+import { InterviewContextEditor } from "@/components/InterviewContextEditor";
 
-interface CompactContextDrawerProps {
-  bg: string;
-  onChange: (value: string) => void;
-  hasSavedResumeOrJd?: boolean;
-}
-
-export function CompactContextDrawer({
-  bg,
-  onChange,
-  hasSavedResumeOrJd = false,
-}: CompactContextDrawerProps) {
+export function CompactContextDrawer() {
   return (
     <div
       data-clickable
-      className="app-toolbar space-y-1 border-t border-border-subtle px-3 py-2"
+      className="app-toolbar shrink-0 max-h-[240px] overflow-y-auto border-t border-border-subtle px-3 py-2 custom-scrollbar"
     >
-      {hasSavedResumeOrJd && (
-        <p className="text-[10px] text-accent-text">
-          Saved resume and job description are included automatically.
-        </p>
-      )}
-      <Textarea
-        id="compact-interview-notes"
-        name="compactInterviewNotes"
-        aria-label="Interview notes"
-        placeholder="Optional: add quick interview notes or talking points…"
-        className={cn(
-          "max-h-[120px] min-h-[64px] resize-none text-xs leading-relaxed",
-          overlayInput,
-        )}
-        value={bg}
-        onChange={(e) => onChange(e.target.value)}
-      />
+      <InterviewContextEditor variant="compact" />
     </div>
   );
 }

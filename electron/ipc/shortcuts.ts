@@ -4,9 +4,14 @@ import type {
   GlobalShortcutAction,
   GlobalShortcutEntry,
   GlobalShortcutsStatus,
+  GlobalShortcutUpdateResult,
 } from "../types";
 import { loadWindowState, writeStateValue } from "../windowState";
 import { triggerCaptureAndAsk } from "./screen";
+import {
+  sanitizeShortcutOverrides,
+  validateAndNormalizeAccelerator,
+} from "./shortcut-validation";
 import {
   isStealthActive,
   revealWindowInactive,
@@ -67,8 +72,26 @@ const SHORTCUT_SPECS: ShortcutSpec[] = [
     accelerator: "CommandOrControl+Shift+1",
     label: "Screenshot & Ask AI",
     description:
-      "Capture your screen and attach it to Ask AI (keeps browser focus in no-focus mode).",
+      "Capture the selected display and attach it to Ask AI (keeps browser focus in no-focus mode).",
     run: (getWindow) => triggerCaptureAndAsk(getWindow),
+  },
+  {
+    action: "solve-ask",
+    accelerator: "CommandOrControl+Shift+Enter",
+    label: "Solve Screenshots",
+    description:
+      "Submit queued screenshots to Ask AI (or stop streaming) without unlocking Stealth Lock.",
+    run: (getWindow) =>
+      dispatchToRenderer(getWindow, "solve-ask", { reveal: true }),
+  },
+  {
+    action: "clear-ask-screenshots",
+    accelerator: "CommandOrControl+Shift+Backspace",
+    label: "Clear Screenshots",
+    description:
+      "Clear queued screenshots, or reset the Ask AI thread when no screenshots are queued.",
+    run: (getWindow) =>
+      dispatchToRenderer(getWindow, "clear-ask-screenshots", { reveal: true }),
   },
   {
     action: "toggle-ask-mic",
@@ -85,8 +108,7 @@ const SHORTCUT_SPECS: ShortcutSpec[] = [
     label: "Live Listen (Start / Stop)",
     description:
       "Start or stop live interview audio transcription from anywhere.",
-    run: (getWindow) =>
-      dispatchToRenderer(getWindow, "toggle-transcription"),
+    run: (getWindow) => dispatchToRenderer(getWindow, "toggle-transcription"),
   },
   {
     action: "toggle-visibility",
@@ -132,17 +154,43 @@ const SHORTCUT_SPECS: ShortcutSpec[] = [
   },
 ];
 
+const DEFAULT_ACCELERATORS = new Map<GlobalShortcutAction, string>(
+  SHORTCUT_SPECS.map((spec) => [spec.action, spec.accelerator]),
+);
+
 let shortcutsEnabled = true;
+let isRecording = false;
+let shortcutOverrides: Partial<Record<GlobalShortcutAction, string>> = {};
 const registeredMap = new Map<GlobalShortcutAction, boolean>();
+const registeredAccelerators = new Map<GlobalShortcutAction, string>();
+
+function getSpec(action: GlobalShortcutAction): ShortcutSpec | undefined {
+  return SHORTCUT_SPECS.find((spec) => spec.action === action);
+}
+
+function getEffectiveAccelerator(spec: ShortcutSpec): string {
+  return shortcutOverrides[spec.action] ?? spec.accelerator;
+}
+
+function persistOverrides(): void {
+  writeStateValue("globalShortcutOverrides", { ...shortcutOverrides });
+}
 
 function buildStatus(): GlobalShortcutsStatus {
-  const shortcuts: GlobalShortcutEntry[] = SHORTCUT_SPECS.map((spec) => ({
-    action: spec.action,
-    accelerator: spec.accelerator,
-    label: spec.label,
-    description: spec.description,
-    registered: shortcutsEnabled ? Boolean(registeredMap.get(spec.action)) : false,
-  }));
+  const shortcuts: GlobalShortcutEntry[] = SHORTCUT_SPECS.map((spec) => {
+    const accelerator = getEffectiveAccelerator(spec);
+    return {
+      action: spec.action,
+      accelerator,
+      defaultAccelerator: spec.accelerator,
+      isCustom: accelerator !== spec.accelerator,
+      label: spec.label,
+      description: spec.description,
+      registered: shortcutsEnabled
+        ? Boolean(registeredMap.get(spec.action))
+        : false,
+    };
+  });
   return {
     enabled: shortcutsEnabled,
     shortcuts,
@@ -155,17 +203,48 @@ function broadcastStatus(getWindow: WindowAccessor): void {
   w.webContents.send(SHORTCUT_STATUS_CHANNEL, buildStatus());
 }
 
-function unregisterAllManaged(): void {
-  for (const spec of SHORTCUT_SPECS) {
-    if (registeredMap.get(spec.action)) {
-      try {
-        globalShortcut.unregister(spec.accelerator);
-      } catch {
-        /* best-effort */
-      }
+function unregisterAllManaged(options?: { preserveStatus?: boolean }): void {
+  for (const [, acc] of registeredAccelerators.entries()) {
+    try {
+      globalShortcut.unregister(acc);
+    } catch {
+      /* best-effort */
     }
-    registeredMap.set(spec.action, false);
   }
+  registeredAccelerators.clear();
+  if (!options?.preserveStatus) {
+    for (const spec of SHORTCUT_SPECS) {
+      registeredMap.set(spec.action, false);
+    }
+  }
+}
+
+function registerSpec(spec: ShortcutSpec, getWindow: WindowAccessor): boolean {
+  const accelerator = getEffectiveAccelerator(spec);
+  let ok = false;
+  try {
+    ok = globalShortcut.register(accelerator, () => {
+      spec.run(getWindow);
+    });
+    if (!ok) {
+      console.warn(
+        `[shortcuts] Could not register ${accelerator} (${spec.action}) — already in use by another app.`,
+      );
+    }
+  } catch (err) {
+    console.warn(
+      `[shortcuts] Failed to register ${accelerator} (${spec.action}):`,
+      err,
+    );
+    ok = false;
+  }
+  registeredMap.set(spec.action, ok);
+  if (ok) {
+    registeredAccelerators.set(spec.action, accelerator);
+  } else {
+    registeredAccelerators.delete(spec.action);
+  }
+  return ok;
 }
 
 function applyRegistrations(getWindow: WindowAccessor): GlobalShortcutsStatus {
@@ -176,24 +255,7 @@ function applyRegistrations(getWindow: WindowAccessor): GlobalShortcutsStatus {
   }
 
   for (const spec of SHORTCUT_SPECS) {
-    let ok = false;
-    try {
-      ok = globalShortcut.register(spec.accelerator, () => {
-        spec.run(getWindow);
-      });
-      if (!ok) {
-        console.warn(
-          `[shortcuts] Could not register ${spec.accelerator} (${spec.action}) — already in use by another app.`,
-        );
-      }
-    } catch (err) {
-      console.warn(
-        `[shortcuts] Failed to register ${spec.accelerator} (${spec.action}):`,
-        err,
-      );
-      ok = false;
-    }
-    registeredMap.set(spec.action, ok);
+    registerSpec(spec, getWindow);
   }
 
   const status = buildStatus();
@@ -207,6 +269,7 @@ export function registerShortcutsIpc(getWindow: WindowAccessor): void {
 
   ipcMain.handle("shortcuts:set-enabled", (_, enabled: boolean) => {
     shortcutsEnabled = Boolean(enabled);
+    isRecording = false;
     writeStateValue("globalShortcutsEnabled", shortcutsEnabled);
     // Never leave the window click-locked if global shortcuts are disabled.
     if (!shortcutsEnabled && isStealthActive()) {
@@ -218,12 +281,197 @@ export function registerShortcutsIpc(getWindow: WindowAccessor): void {
     return applyRegistrations(getWindow);
   });
 
-  ipcMain.handle("shortcuts:reregister", () => applyRegistrations(getWindow));
+  ipcMain.handle("shortcuts:reregister", () => {
+    isRecording = false;
+    return applyRegistrations(getWindow);
+  });
+
+  ipcMain.handle("shortcuts:set-recording", (_, recording: boolean) => {
+    const next = Boolean(recording);
+    if (next === isRecording) return;
+    isRecording = next;
+    if (isRecording) {
+      unregisterAllManaged({ preserveStatus: true });
+    } else {
+      applyRegistrations(getWindow);
+    }
+  });
+
+  ipcMain.handle(
+    "shortcuts:set",
+    (
+      _,
+      action: GlobalShortcutAction,
+      rawAccelerator: string,
+    ): GlobalShortcutUpdateResult => {
+      const spec = getSpec(action);
+      if (!spec) {
+        return {
+          ok: false,
+          error: "Unknown shortcut action.",
+          status: buildStatus(),
+        };
+      }
+
+      const validated = validateAndNormalizeAccelerator(rawAccelerator);
+      if (!validated.ok) {
+        return {
+          ok: false,
+          error: validated.error,
+          status: buildStatus(),
+        };
+      }
+      const nextAccelerator = validated.accelerator;
+
+      const duplicate = SHORTCUT_SPECS.find(
+        (other) =>
+          other.action !== action &&
+          getEffectiveAccelerator(other).toLowerCase() ===
+            nextAccelerator.toLowerCase(),
+      );
+      if (duplicate) {
+        return {
+          ok: false,
+          error: `Already assigned to "${duplicate.label}".`,
+          conflictAction: duplicate.action,
+          status: buildStatus(),
+        };
+      }
+
+      if (!shortcutsEnabled) {
+        if (nextAccelerator === spec.accelerator) {
+          delete shortcutOverrides[action];
+        } else {
+          shortcutOverrides[action] = nextAccelerator;
+        }
+        persistOverrides();
+        isRecording = false;
+        const status = buildStatus();
+        broadcastStatus(getWindow);
+        return { ok: true, status };
+      }
+
+      const previousRegisteredAcc = registeredAccelerators.get(action);
+      if (!isRecording && previousRegisteredAcc) {
+        try {
+          globalShortcut.unregister(previousRegisteredAcc);
+        } catch {
+          /* best-effort */
+        }
+        registeredAccelerators.delete(action);
+      }
+
+      let ok = false;
+      try {
+        ok = globalShortcut.register(nextAccelerator, () => {
+          spec.run(getWindow);
+        });
+      } catch (err) {
+        console.warn(
+          `[shortcuts] Failed to register ${nextAccelerator} (${action}):`,
+          err,
+        );
+        ok = false;
+      }
+
+      if (!ok) {
+        // Roll back: restore the previous binding if we are not paused in recording mode.
+        if (!isRecording && previousRegisteredAcc) {
+          let restored = false;
+          try {
+            restored = globalShortcut.register(previousRegisteredAcc, () => {
+              spec.run(getWindow);
+            });
+          } catch {
+            restored = false;
+          }
+          registeredMap.set(action, restored);
+          if (restored) {
+            registeredAccelerators.set(action, previousRegisteredAcc);
+          }
+        }
+        return {
+          ok: false,
+          error: `${nextAccelerator} is already in use by another application.`,
+          status: buildStatus(),
+        };
+      }
+
+      if (nextAccelerator === spec.accelerator) {
+        delete shortcutOverrides[action];
+      } else {
+        shortcutOverrides[action] = nextAccelerator;
+      }
+      persistOverrides();
+      registeredMap.set(action, true);
+      registeredAccelerators.set(action, nextAccelerator);
+
+      if (isRecording) {
+        isRecording = false;
+        for (const other of SHORTCUT_SPECS) {
+          if (other.action !== action) {
+            registerSpec(other, getWindow);
+          }
+        }
+      }
+
+      const status = buildStatus();
+      broadcastStatus(getWindow);
+      return { ok: true, status };
+    },
+  );
+
+  ipcMain.handle(
+    "shortcuts:reset",
+    (_, action: GlobalShortcutAction): GlobalShortcutUpdateResult => {
+      const spec = getSpec(action);
+      if (!spec) {
+        return {
+          ok: false,
+          error: "Unknown shortcut action.",
+          status: buildStatus(),
+        };
+      }
+
+      const duplicate = SHORTCUT_SPECS.find(
+        (other) =>
+          other.action !== action &&
+          getEffectiveAccelerator(other).toLowerCase() ===
+            spec.accelerator.toLowerCase(),
+      );
+      if (duplicate) {
+        return {
+          ok: false,
+          error: `Default shortcut is currently assigned to "${duplicate.label}".`,
+          conflictAction: duplicate.action,
+          status: buildStatus(),
+        };
+      }
+
+      delete shortcutOverrides[action];
+      persistOverrides();
+      isRecording = false;
+      const status = applyRegistrations(getWindow);
+      return { ok: true, status };
+    },
+  );
+
+  ipcMain.handle("shortcuts:reset-all", () => {
+    shortcutOverrides = {};
+    persistOverrides();
+    isRecording = false;
+    return applyRegistrations(getWindow);
+  });
 }
 
 /** Initialize OS-level global shortcuts once `app.whenReady()` resolves. */
 export function initGlobalShortcuts(getWindow: WindowAccessor): void {
-  const saved = loadWindowState().globalShortcutsEnabled;
-  shortcutsEnabled = saved !== false;
+  const saved = loadWindowState();
+  shortcutsEnabled = saved.globalShortcutsEnabled !== false;
+  shortcutOverrides = sanitizeShortcutOverrides(
+    saved.globalShortcutOverrides,
+    DEFAULT_ACCELERATORS,
+  );
+  isRecording = false;
   applyRegistrations(getWindow);
 }

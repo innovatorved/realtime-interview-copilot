@@ -11,10 +11,10 @@ import { eq } from "drizzle-orm";
 import { auth } from "../auth";
 import { getDb } from "../db";
 import { user as userTable } from "../db/schema";
+import type { Env } from "../env";
 import { KV, KV_TTL_SECONDS } from "../kv-keys";
 import { isEnvAdminEmail } from "../lib/admin-emails";
 import { jsonResponse } from "../lib/http";
-import type { Env } from "../env";
 
 export type AuthFailureReason = "unauthorized" | "pending_approval" | "banned";
 
@@ -24,48 +24,70 @@ export interface AuthedUser {
   name: string;
 }
 
-export async function getAuthenticatedUser(
+interface SessionUserLike {
+  id: string;
+  email: string;
+  name: string;
+  role?: string | null;
+  isApproved?: unknown;
+  approved?: unknown;
+  isBanned?: unknown;
+  banned?: unknown;
+}
+
+type SessionLoader = (
   request: Request,
   env: Env,
-  ctx: ExecutionContext,
+) => Promise<{ user?: SessionUserLike | null } | null>;
+
+const defaultLoadSession: SessionLoader = (request, env) =>
+  auth(env).api.getSession({ headers: request.headers }) as Promise<{
+    user?: SessionUserLike | null;
+  } | null>;
+
+let loadSession: SessionLoader = defaultLoadSession;
+
+/** @internal Test-only hook for injecting custom session payloads or errors. */
+export function _setSessionLoaderForTest(loader?: SessionLoader): void {
+  loadSession = loader ?? defaultLoadSession;
+}
+
+async function resolveAuthenticatedSession(
+  request: Request,
+  env: Env,
+  options: { requireApproval: boolean },
 ): Promise<AuthedUser | { error: AuthFailureReason }> {
-  let session;
+  let session: { user?: SessionUserLike | null } | null;
   try {
-    session = await auth(env).api.getSession({ headers: request.headers });
+    session = await loadSession(request, env);
   } catch (e) {
     console.warn("[Worker] getSession failed:", e);
     return { error: "unauthorized" };
   }
   if (!session?.user) return { error: "unauthorized" };
 
-  const userId = session.user.id;
-  const sessionUser = session.user as {
-    id: string;
-    email: string;
-    name: string;
-    role?: string | null;
-    isApproved?: boolean | null;
-    approved?: boolean | null;
-    isBanned?: boolean | null;
-    banned?: boolean | null;
-  };
+  const sessionUser = session.user;
+  const userId = sessionUser.id;
+  const { requireApproval } = options;
 
   const hasApprovedFlag =
     sessionUser.isApproved !== undefined || sessionUser.approved !== undefined;
   const hasBannedFlag =
     sessionUser.isBanned !== undefined || sessionUser.banned !== undefined;
 
-  const isEnvAdmin = isEnvAdminEmail(sessionUser.email, env.ADMIN_EMAILS);
+  const isEnvAdmin = requireApproval
+    ? isEnvAdminEmail(sessionUser.email, env.ADMIN_EMAILS)
+    : false;
 
   let isApproved =
+    !requireApproval ||
     Boolean(sessionUser.isApproved) ||
     Boolean(sessionUser.approved) ||
     sessionUser.role === "admin" ||
     isEnvAdmin;
-  let isBanned =
-    Boolean(sessionUser.isBanned) || Boolean(sessionUser.banned);
+  let isBanned = Boolean(sessionUser.isBanned) || Boolean(sessionUser.banned);
 
-  if (!hasApprovedFlag || !hasBannedFlag) {
+  if (!hasBannedFlag || (requireApproval && !hasApprovedFlag)) {
     try {
       const rows = await getDb(env)
         .select({
@@ -80,7 +102,7 @@ export async function getAuthenticatedUser(
       if (!hasBannedFlag) {
         isBanned = Boolean(flags?.isBanned);
       }
-      if (!hasApprovedFlag) {
+      if (requireApproval && !hasApprovedFlag) {
         isApproved =
           Boolean(flags?.isApproved) || flags?.role === "admin" || isEnvAdmin;
       }
@@ -91,13 +113,30 @@ export async function getAuthenticatedUser(
   }
 
   if (isBanned) return { error: "banned" };
-  if (!isApproved) return { error: "pending_approval" };
+  if (requireApproval && !isApproved) return { error: "pending_approval" };
+
+  return {
+    id: userId,
+    email: sessionUser.email,
+    name: sessionUser.name,
+  };
+}
+
+export async function getAuthenticatedUser(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
+): Promise<AuthedUser | { error: AuthFailureReason }> {
+  const result = await resolveAuthenticatedSession(request, env, {
+    requireApproval: true,
+  });
+  if (!isAuthed(result)) return result;
 
   // KV-backed throttle so lastActiveAt writes happen at most every 5 minutes
   // per user, consistent across isolates — run entirely off the hot path.
   if (env.CONFIG_KV) {
     const kv = env.CONFIG_KV;
-    const key = KV.userActivity(userId);
+    const key = KV.userActivity(result.id);
     ctx.waitUntil(
       (async () => {
         try {
@@ -109,7 +148,7 @@ export async function getAuthenticatedUser(
           await getDb(env)
             .update(userTable)
             .set({ lastActiveAt: new Date() })
-            .where(eq(userTable.id, userId))
+            .where(eq(userTable.id, result.id))
             .execute();
         } catch (e) {
           console.warn("[Worker] activity update failed:", e);
@@ -118,11 +157,7 @@ export async function getAuthenticatedUser(
     );
   }
 
-  return {
-    id: userId,
-    email: session.user.email,
-    name: session.user.name,
-  };
+  return result;
 }
 
 export function authErrorResponse(reason: AuthFailureReason): Response {
@@ -137,7 +172,6 @@ export function authErrorResponse(reason: AuthFailureReason): Response {
         { error: "Account pending approval", code: "PENDING_APPROVAL" },
         403,
       );
-    case "unauthorized":
     default:
       return jsonResponse({ error: "Unauthorized" }, 401);
   }
@@ -158,47 +192,7 @@ export async function getAuthenticatedUserAllowPending(
   request: Request,
   env: Env,
 ): Promise<AuthedUser | { error: AuthFailureReason }> {
-  let session;
-  try {
-    session = await auth(env).api.getSession({ headers: request.headers });
-  } catch (e) {
-    console.warn("[Worker] getSession failed:", e);
-    return { error: "unauthorized" };
-  }
-  if (!session?.user) return { error: "unauthorized" };
-
-  const userId = session.user.id;
-  const sessionUser = session.user as {
-    id: string;
-    email: string;
-    name: string;
-    isBanned?: boolean | null;
-    banned?: boolean | null;
-  };
-
-  let isBanned =
-    sessionUser.isBanned === true || sessionUser.banned === true;
-  if (sessionUser.isBanned === undefined && sessionUser.banned === undefined) {
-    try {
-      const rows = await getDb(env)
-        .select({
-          isBanned: userTable.isBanned,
-        })
-        .from(userTable)
-        .where(eq(userTable.id, userId))
-        .limit(1);
-      isBanned = rows[0]?.isBanned === true;
-    } catch (e) {
-      console.warn("[Worker] flag lookup failed:", e);
-      return { error: "unauthorized" };
-    }
-  }
-
-  if (isBanned) return { error: "banned" };
-
-  return {
-    id: userId,
-    email: session.user.email,
-    name: session.user.name,
-  };
+  return resolveAuthenticatedSession(request, env, {
+    requireApproval: false,
+  });
 }

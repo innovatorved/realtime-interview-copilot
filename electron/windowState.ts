@@ -2,6 +2,10 @@ import { app, screen, BrowserWindow } from "electron";
 import * as fs from "fs";
 import * as path from "path";
 
+import { resolveSkipTaskbar } from "./stealthPolicy";
+
+export { resolveSkipTaskbar };
+
 /**
  * Persist window geometry and overlay preferences across launches.
  *
@@ -10,6 +14,8 @@ import * as path from "path";
  * being applied — a saved position on a detached monitor must never
  * resurrect the window off-screen.
  */
+
+import type { CaptureDisplayPreference } from "./types";
 
 interface WindowBounds {
   x: number;
@@ -22,8 +28,11 @@ interface PersistedWindowState {
   bounds?: WindowBounds;
   alwaysOnTop?: boolean;
   visibleOnAllWorkspaces?: boolean;
+  skipTaskbar?: boolean;
   micSettingsNudgeAt?: string;
   globalShortcutsEnabled?: boolean;
+  captureDisplay?: CaptureDisplayPreference;
+  globalShortcutOverrides?: Record<string, string>;
 }
 
 /** Generic small-persist helper reused for other launch-once flags

@@ -8,14 +8,19 @@ import type {
   ByokStatus,
   ByokTestLlmArgs,
   ByokTestLlmResult,
+  ByokTestSttArgs,
+  ByokTestSttResult,
   ByokTranscribeAudioArgs,
   ByokWsEvent,
   ByokWsOpenArgs,
   ByokWsSendArgs,
+  CaptureDisplayPreference,
   DeepgramKeys,
+  DisplayInfo,
   GlobalShortcutAction,
   GlobalShortcutEntry,
   GlobalShortcutsStatus,
+  GlobalShortcutUpdateResult,
   LlmProviderUpsertPayload,
   OpenAIKeys,
   OpenAISttKeys,
@@ -24,18 +29,27 @@ import type {
   SavedLlmProviderStatus,
   ScreenAccessStatus,
   ScreenCaptureResult,
+  ScreenDisplaysState,
   SttProvider,
   UpdaterStatusPayload,
+  WindowStealthStatus,
 } from "./electron/types";
 
 export type {
   ByokRuntime,
   ByokSetPayload,
   ByokStatus,
+  CaptureDisplayPreference,
+  ByokTestLlmArgs,
+  ByokTestLlmResult,
+  ByokTestSttArgs,
+  ByokTestSttResult,
   DeepgramKeys,
+  DisplayInfo,
   GlobalShortcutAction,
   GlobalShortcutEntry,
   GlobalShortcutsStatus,
+  GlobalShortcutUpdateResult,
   LlmProviderUpsertPayload,
   OpenAIKeys,
   OpenAISttKeys,
@@ -44,8 +58,10 @@ export type {
   SavedLlmProviderStatus,
   ScreenAccessStatus,
   ScreenCaptureResult,
+  ScreenDisplaysState,
   SttProvider,
   UpdaterStatusPayload,
+  WindowStealthStatus,
 };
 
 export interface ElectronAPI {
@@ -70,8 +86,9 @@ export interface ElectronAPI {
     ignore: boolean,
     options?: { forward?: boolean },
   ) => Promise<void>;
-  windowFocus?: () => Promise<void>;
   windowIsStealth?: () => Promise<boolean>;
+  windowGetStealthStatus?: () => Promise<WindowStealthStatus>;
+  windowSetSkipTaskbar?: (flag: boolean) => Promise<boolean>;
   windowSetFocusable?: (focusable: boolean) => Promise<boolean>;
   windowGetPosition?: () => Promise<[number, number]>;
   windowSetPosition?: (x: number, y: number) => Promise<void>;
@@ -82,6 +99,7 @@ export interface ElectronAPI {
   onAuthCallback?: (
     callback: (payload: {
       ticket?: string | null;
+      state?: string | null;
       error?: string | null;
     }) => void,
   ) => () => void;
@@ -99,11 +117,27 @@ export interface ElectronAPI {
     triggerPrompt: () => Promise<ScreenAccessStatus>;
     capture: () => Promise<ScreenCaptureResult>;
     onCaptureAndAsk: (callback: () => void) => () => void;
+    getDisplays?: () => Promise<ScreenDisplaysState>;
+    setCaptureDisplay?: (
+      preference: CaptureDisplayPreference,
+    ) => Promise<ScreenDisplaysState>;
+    onDisplaysChanged?: (
+      callback: (state: ScreenDisplaysState) => void,
+    ) => () => void;
   };
   shortcuts?: {
     getStatus: () => Promise<GlobalShortcutsStatus>;
     setEnabled: (enabled: boolean) => Promise<GlobalShortcutsStatus>;
     reregister: () => Promise<GlobalShortcutsStatus>;
+    setShortcut?: (
+      action: GlobalShortcutAction,
+      accelerator: string,
+    ) => Promise<GlobalShortcutUpdateResult>;
+    resetShortcut?: (
+      action: GlobalShortcutAction,
+    ) => Promise<GlobalShortcutUpdateResult>;
+    resetAll?: () => Promise<GlobalShortcutsStatus>;
+    setRecording?: (recording: boolean) => Promise<void>;
     onAction: (callback: (action: GlobalShortcutAction) => void) => () => void;
     onStatusChanged: (
       callback: (status: GlobalShortcutsStatus) => void,
@@ -125,13 +159,14 @@ export interface ElectronAPI {
     chatAbort: (streamId: string) => Promise<{ ok: true }>;
     onChatChunk: (cb: (chunk: ByokChatChunk) => void) => () => void;
     testLlm: (args: ByokTestLlmArgs) => Promise<ByokTestLlmResult>;
+    testStt: (args: ByokTestSttArgs) => Promise<ByokTestSttResult>;
     transcribeAudio: (
       args: ByokTranscribeAudioArgs,
     ) => Promise<{ text: string }>;
     wsOpen: (
       args: ByokWsOpenArgs,
     ) => Promise<{ ok: true } | { ok: false; error: string }>;
-    wsSend: (args: ByokWsSendArgs) => Promise<{ ok: boolean }>;
+    wsSend: (args: ByokWsSendArgs) => void;
     wsClose: (
       wsId: string,
       code?: number,

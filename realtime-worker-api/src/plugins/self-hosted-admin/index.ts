@@ -12,10 +12,6 @@ import {
 import { eq } from "drizzle-orm";
 import { user } from "../../db/schema";
 import { getClientIpFromHeaders } from "../../lib/ip";
-import { getUserAgentStr } from "./helpers";
-import { createRecordAudit } from "./internal/audit";
-import { createAdminSet } from "./internal/admin-set";
-import { createRequireAdminMiddleware } from "./middleware";
 import { announcementEndpoints } from "./endpoints/announcements";
 import { auditEndpoints } from "./endpoints/audit";
 import { cleanupEndpoints } from "./endpoints/cleanup";
@@ -26,12 +22,16 @@ import { importantEventsEndpoints } from "./endpoints/important-events";
 import { sessionEndpoints } from "./endpoints/sessions";
 import { usageEndpoints } from "./endpoints/usage";
 import { userEndpoints } from "./endpoints/users";
+import { getUserAgentStr } from "./helpers";
+import { createAdminSet } from "./internal/admin-set";
+import { createRecordAudit } from "./internal/audit";
+import { createRequireAdminMiddleware } from "./middleware";
 import type { AdminDeps, SelfHostedAdminOptions } from "./types";
 
 export const selfHostedAdmin = (opts: SelfHostedAdminOptions) => {
   const envAdmins = new Set(opts.adminEmails.map((e) => e.toLowerCase()));
 
-  const recordAudit = createRecordAudit(opts.env);
+  const recordAudit = createRecordAudit(opts.env, opts.waitUntil);
   const { isAdmin } = createAdminSet(envAdmins);
   const signOutUserByHeaders = new WeakMap<
     Headers,
@@ -51,10 +51,20 @@ export const selfHostedAdmin = (opts: SelfHostedAdminOptions) => {
     schema: {
       user: {
         fields: {
-          role: { type: "string", required: false, defaultValue: "user" },
-          isBanned: { type: "boolean", required: false, defaultValue: false },
-          banReason: { type: "string", required: false },
-          lastActiveAt: { type: "date", required: false },
+          role: {
+            type: "string",
+            required: false,
+            defaultValue: "user",
+            input: false,
+          },
+          isBanned: {
+            type: "boolean",
+            required: false,
+            defaultValue: false,
+            input: false,
+          },
+          banReason: { type: "string", required: false, input: false },
+          lastActiveAt: { type: "date", required: false, input: false },
         },
       },
     },
@@ -153,13 +163,20 @@ export const selfHostedAdmin = (opts: SelfHostedAdminOptions) => {
                 ipAddress: getClientIpFromHeaders(ctx.headers),
                 userAgent: getUserAgentStr(ctx.headers),
               });
-              try {
-                await db
-                  .update(user)
-                  .set({ lastActiveAt: new Date() })
-                  .where(eq(user.id, s.user.id));
-              } catch {
-                /* non-critical */
+              const updateLastActive = (async () => {
+                try {
+                  await db
+                    .update(user)
+                    .set({ lastActiveAt: new Date() })
+                    .where(eq(user.id, s.user.id));
+                } catch {
+                  /* non-critical */
+                }
+              })();
+              if (opts.waitUntil) {
+                opts.waitUntil(updateLastActive);
+              } else {
+                await updateLastActive;
               }
             } else if (ctx.context.returned instanceof APIError) {
               await recordAudit({

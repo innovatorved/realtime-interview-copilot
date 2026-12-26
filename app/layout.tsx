@@ -20,15 +20,18 @@ import { AskChatProvider } from "@/components/AskChatProvider";
 import { CopilotSessionProvider } from "@/components/CopilotSessionProvider";
 import { InterviewContextProvider } from "@/components/InterviewContextProvider";
 import { PostHogProvider } from "@/components/PostHogProvider";
+import { BottomRightOverlayProvider } from "@/components/shell/BottomRightOverlayStack";
+import { SkipLink } from "@/components/shell/SkipLink";
 import { TabProvider } from "@/components/TabContext";
 import TitleBar from "@/components/TitleBar";
 import { TranscriptionProvider } from "@/components/TranscriptionContext";
-import { APP_DISPLAY_NAME } from "@/lib/constant";
+import { LiveAnnouncerProvider } from "@/components/ui/LiveAnnouncer";
+import { APP_DESCRIPTION, APP_DISPLAY_NAME } from "@/lib/constant";
 import { PROD_META_CSP } from "@/lib/csp";
 
 export const metadata: Metadata = {
   title: APP_DISPLAY_NAME,
-  description: "Get Interview Answers Realtime",
+  description: APP_DESCRIPTION,
   icons: {
     icon: [
       { url: "./icons/favicon.ico" },
@@ -83,22 +86,27 @@ export default function RootLayout({
       </head>
       <body className="font-sans bg-transparent text-text-primary antialiased">
         <AppErrorBoundary>
-          <PostHogProvider>
-            <AppBackdropProvider>
-              <TabProvider>
-                <TranscriptionProvider>
-                  <InterviewContextProvider>
-                    <CopilotSessionProvider>
-                      <AskChatProvider>
-                        <TitleBar />
-                        {children}
-                      </AskChatProvider>
-                    </CopilotSessionProvider>
-                  </InterviewContextProvider>
-                </TranscriptionProvider>
-              </TabProvider>
-            </AppBackdropProvider>
-          </PostHogProvider>
+          <LiveAnnouncerProvider>
+            <PostHogProvider>
+              <AppBackdropProvider>
+                <TabProvider>
+                  <TranscriptionProvider>
+                    <InterviewContextProvider>
+                      <CopilotSessionProvider>
+                        <AskChatProvider>
+                          <BottomRightOverlayProvider>
+                            <SkipLink />
+                            <TitleBar />
+                            {children}
+                          </BottomRightOverlayProvider>
+                        </AskChatProvider>
+                      </CopilotSessionProvider>
+                    </InterviewContextProvider>
+                  </TranscriptionProvider>
+                </TabProvider>
+              </AppBackdropProvider>
+            </PostHogProvider>
+          </LiveAnnouncerProvider>
         </AppErrorBoundary>
       </body>
     </html>

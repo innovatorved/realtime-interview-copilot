@@ -6,7 +6,8 @@ export type SettingsSection =
   | "prompts"
   | "shortcuts"
   | "privacy"
-  | "updates";
+  | "updates"
+  | "help";
 export type LlmPreset = "openai" | "compatible";
 
 export const OAI_DEFAULT_BASE = "https://api.openai.com/v1";
@@ -65,7 +66,7 @@ export const PROVIDER_DOCS_URL =
   "https://github.com/innovatorved/realtime-interview-copilot/blob/main/docs/providers.md";
 
 export const REASONING_OPTIONS: { value: ReasoningEffort; label: string }[] = [
-  { value: "off", label: "Default (omit field)" },
+  { value: "off", label: "Default (model standard)" },
   { value: "none", label: "None" },
   { value: "minimal", label: "Minimal (fastest)" },
   { value: "low", label: "Low" },
@@ -91,10 +92,29 @@ export const OAI_STT_MODEL_OPTIONS = [
 
 export const DG_DEFAULT_BASE = "https://api.deepgram.com";
 export const DG_DEFAULT_MODEL = "nova-3";
+export const DG_DEFAULT_LANGUAGE = "multi";
 export const DG_MODEL_OPTIONS = [
   { value: "nova-3", label: "Nova-3 (latest, multilingual)" },
   { value: "nova-2", label: "Nova-2" },
   { value: "nova-3-general", label: "Nova-3 General" },
   { value: "nova-2-meeting", label: "Nova-2 Meeting" },
   { value: "__custom__", label: "Custom…" },
+];
+export const DG_LANGUAGE_OPTIONS = [
+  { value: "multi", label: "Auto (multi-language)" },
+  { value: "en", label: "English" },
+  { value: "en-US", label: "English (US)" },
+  { value: "en-GB", label: "English (UK)" },
+  { value: "es", label: "Spanish" },
+  { value: "fr", label: "French" },
+  { value: "de", label: "German" },
+  { value: "pt", label: "Portuguese" },
+  { value: "hi", label: "Hindi" },
+  { value: "ja", label: "Japanese" },
+  { value: "ko", label: "Korean" },
+  { value: "it", label: "Italian" },
+  { value: "nl", label: "Dutch" },
+  { value: "pl", label: "Polish" },
+  { value: "ru", label: "Russian" },
+  { value: "tr", label: "Turkish" },
 ];

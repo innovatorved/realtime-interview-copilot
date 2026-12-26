@@ -3,17 +3,17 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { getDb } from "../db";
 import { savedNote } from "../db/schema";
-import {
-  authErrorResponse,
-  getAuthenticatedUser,
-  isAuthed,
-} from "../middleware/auth";
+import type { Env } from "../env";
 import { chunkArray } from "../lib/collections";
 import { escapeHtml } from "../lib/html";
 import { jsonResponse } from "../lib/http";
 import { SAFE_RESOURCE_ID_RE } from "../lib/ids";
 import { renderMarkdownToHtml } from "../lib/markdown-to-html";
-import type { Env } from "../env";
+import {
+  authErrorResponse,
+  getAuthenticatedUser,
+  isAuthed,
+} from "../middleware/auth";
 
 const MAX_NOTE_IDS_PER_EXPORT = 500;
 
@@ -65,7 +65,7 @@ export async function handleExport(
 
   const db = getDb(env);
 
-  let notes;
+  let notes: Array<typeof savedNote.$inferSelect>;
   if (body.noteIds !== undefined) {
     const uniqueIds = Array.from(new Set(body.noteIds));
     if (uniqueIds.length === 0) {
@@ -77,7 +77,9 @@ export async function handleExport(
         db
           .select()
           .from(savedNote)
-          .where(and(eq(savedNote.userId, user.id), inArray(savedNote.id, chunk))),
+          .where(
+            and(eq(savedNote.userId, user.id), inArray(savedNote.id, chunk)),
+          ),
       ),
     );
     notes = chunkResults

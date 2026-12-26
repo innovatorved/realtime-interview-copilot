@@ -17,12 +17,23 @@
  *   });
  */
 
+import {
+  and,
+  count,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  ne,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
-import { and, count, desc, eq, gte, inArray, isNotNull, ne, sql } from "drizzle-orm";
-import type { Env } from "./env";
 import { getDb } from "./db";
-import { usageEvent, user as userTable } from "./db/schema";
 import type * as schemaTypes from "./db/schema";
+import { usageEvent, user as userTable } from "./db/schema";
+import type { Env } from "./env";
 import { getClientIpFromHeaders } from "./lib/ip";
 
 export interface TrackedUser {
@@ -131,23 +142,34 @@ function sumPerAction(perAction: readonly PerActionRow[]) {
   );
 }
 
+const usageAggregateColumns = {
+  events: count(),
+  promptChars: sql<number>`COALESCE(SUM(${usageEvent.promptChars}), 0)`,
+  responseChars: sql<number>`COALESCE(SUM(${usageEvent.responseChars}), 0)`,
+  durationMs: sql<number>`COALESCE(SUM(${usageEvent.durationMs}), 0)`,
+  errors: sql<number>`COALESCE(SUM(CASE WHEN ${usageEvent.status} != 'ok' THEN 1 ELSE 0 END), 0)`,
+};
+
+function queryPerActionUsage(db: Db, where: SQL | undefined) {
+  return db
+    .select({
+      action: usageEvent.action,
+      ...usageAggregateColumns,
+    })
+    .from(usageEvent)
+    .where(where)
+    .groupBy(usageEvent.action);
+}
+
 /**
  * Aggregate counts + totals for a single user over a window. Returns overall
  * totals plus a per-action breakdown.
  */
 export async function getUserUsageSummary(db: Db, userId: string, since: Date) {
-  const perAction = await db
-    .select({
-      action: usageEvent.action,
-      events: count(),
-      promptChars: sql<number>`COALESCE(SUM(${usageEvent.promptChars}), 0)`,
-      responseChars: sql<number>`COALESCE(SUM(${usageEvent.responseChars}), 0)`,
-      durationMs: sql<number>`COALESCE(SUM(${usageEvent.durationMs}), 0)`,
-      errors: sql<number>`COALESCE(SUM(CASE WHEN ${usageEvent.status} != 'ok' THEN 1 ELSE 0 END), 0)`,
-    })
-    .from(usageEvent)
-    .where(and(eq(usageEvent.userId, userId), gte(usageEvent.createdAt, since)))
-    .groupBy(usageEvent.action);
+  const perAction = await queryPerActionUsage(
+    db,
+    and(eq(usageEvent.userId, userId), gte(usageEvent.createdAt, since)),
+  );
 
   return {
     totals: sumPerAction(perAction),
@@ -160,22 +182,28 @@ export async function getUserUsageSummary(db: Db, userId: string, since: Date) {
  * Joins `user` for email/name display. `userId` is nullable on usage_event
  * (anonymous actions) — we exclude those here.
  */
-export async function getTopUsersByUsage(db: Db, since: Date, limit: number, offset = 0) {
+export async function getTopUsersByUsage(
+  db: Db,
+  since: Date,
+  limit: number,
+  offset = 0,
+) {
   return await db
     .select({
       userId: usageEvent.userId,
       userEmail: userTable.email,
       userName: userTable.name,
-      events: count(),
-      promptChars: sql<number>`COALESCE(SUM(${usageEvent.promptChars}), 0)`,
-      responseChars: sql<number>`COALESCE(SUM(${usageEvent.responseChars}), 0)`,
-      durationMs: sql<number>`COALESCE(SUM(${usageEvent.durationMs}), 0)`,
-      errors: sql<number>`COALESCE(SUM(CASE WHEN ${usageEvent.status} != 'ok' THEN 1 ELSE 0 END), 0)`,
+      ...usageAggregateColumns,
       lastSeen: sql<number>`MAX(${usageEvent.createdAt})`,
     })
     .from(usageEvent)
     .leftJoin(userTable, eq(userTable.id, usageEvent.userId))
-    .where(and(gte(usageEvent.createdAt, since), sql`${usageEvent.userId} IS NOT NULL`))
+    .where(
+      and(
+        gte(usageEvent.createdAt, since),
+        sql`${usageEvent.userId} IS NOT NULL`,
+      ),
+    )
     .groupBy(usageEvent.userId)
     .orderBy(desc(count()))
     .limit(limit)
@@ -191,18 +219,7 @@ export async function getSystemUsageSummary(db: Db, since: Date) {
       })
       .from(usageEvent)
       .where(gte(usageEvent.createdAt, since)),
-    db
-      .select({
-        action: usageEvent.action,
-        events: count(),
-        promptChars: sql<number>`COALESCE(SUM(${usageEvent.promptChars}), 0)`,
-        responseChars: sql<number>`COALESCE(SUM(${usageEvent.responseChars}), 0)`,
-        durationMs: sql<number>`COALESCE(SUM(${usageEvent.durationMs}), 0)`,
-        errors: sql<number>`COALESCE(SUM(CASE WHEN ${usageEvent.status} != 'ok' THEN 1 ELSE 0 END), 0)`,
-      })
-      .from(usageEvent)
-      .where(gte(usageEvent.createdAt, since))
-      .groupBy(usageEvent.action),
+    queryPerActionUsage(db, gte(usageEvent.createdAt, since)),
   ]);
 
   return {
@@ -264,7 +281,12 @@ export async function getUsagePerModel(
   userId?: string | null,
   limit = 25,
 ): Promise<
-  Array<{ action: string; model: string | null; events: number; errors: number }>
+  Array<{
+    action: string;
+    model: string | null;
+    events: number;
+    errors: number;
+  }>
 > {
   const baseConditions = [
     gte(usageEvent.createdAt, since),
@@ -365,8 +387,12 @@ export async function getByokUsage30d(
   db: Db,
   since: Date,
 ): Promise<ByokUsage30d> {
-  const providerExpr = sql<string | null>`CASE WHEN json_valid(${usageEvent.metadata}) THEN json_extract(${usageEvent.metadata}, '$.provider') ELSE NULL END`;
-  const hostExpr = sql<string | null>`CASE WHEN json_valid(${usageEvent.metadata}) THEN json_extract(${usageEvent.metadata}, '$.host') ELSE NULL END`;
+  const providerExpr = sql<
+    string | null
+  >`CASE WHEN json_valid(${usageEvent.metadata}) THEN json_extract(${usageEvent.metadata}, '$.provider') ELSE NULL END`;
+  const hostExpr = sql<
+    string | null
+  >`CASE WHEN json_valid(${usageEvent.metadata}) THEN json_extract(${usageEvent.metadata}, '$.host') ELSE NULL END`;
   const audioExpr = sql<number>`CASE WHEN json_valid(${usageEvent.metadata}) AND CAST(COALESCE(json_extract(${usageEvent.metadata}, '$.audioSeconds'), 0) AS INTEGER) > 0 THEN CAST(json_extract(${usageEvent.metadata}, '$.audioSeconds') AS INTEGER) ELSE 0 END`;
 
   const [groupedRows, [totalsRow], modelRows] = await Promise.all([

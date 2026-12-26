@@ -17,9 +17,7 @@ export const USAGE_WINDOW_MS: Record<string, number> = {
  * Product/UI telemetry (mode switches, screen captures, question clicks, etc.)
  * is sent directly to PostHog from the client instead of D1.
  */
-export const CLIENT_TRACKED_ACTIONS = [
-  "terms_accepted",
-] as const;
+export const CLIENT_TRACKED_ACTIONS = ["terms_accepted"] as const;
 
 /**
  * Legacy client UI actions that older desktop versions (< 0.24.2) may still

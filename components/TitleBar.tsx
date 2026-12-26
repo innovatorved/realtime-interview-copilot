@@ -3,31 +3,35 @@
 import {
   Eye,
   EyeOff,
-  Maximize2,
-  Minimize2,
+  ListChecks,
   Minus,
+  PanelTopOpen,
+  PictureInPicture2,
   Pin,
   PinOff,
   Plus,
-  Rows3,
   Settings,
+  Square,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppBackdrop } from "@/components/AppBackdropContext";
 import { LogoMark } from "@/components/brand/v-logo";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
+import { BottomRightOverlayPortal } from "@/components/shell/BottomRightOverlayStack";
 import { SignalStrip } from "@/components/shell/SignalStrip";
 import { UserMenu } from "@/components/shell/UserMenu";
 import { WorkspaceTabs } from "@/components/shell/WorkspaceTabs";
 import { useTab } from "@/components/TabContext";
 import { Button } from "@/components/ui/button";
+import { useDismissOnEscape } from "@/hooks/useDismissOnEscape";
 import {
   authClient,
   isApprovedSessionUser,
   signOutAndTrack,
 } from "@/lib/auth-client";
 import { APP_DISPLAY_NAME } from "@/lib/constant";
+import { PREFLIGHT_OPEN_EVENT } from "@/lib/preflight";
 import { cn } from "@/lib/utils";
 
 export default function TitleBar() {
@@ -36,11 +40,17 @@ export default function TitleBar() {
   const [isStealth, setIsStealth] = useState(false);
   const [updateStateType, setUpdateStateType] = useState<string | null>(null);
   const [updateToast, setUpdateToast] = useState<string | null>(null);
+  const titleBarRef = useRef<HTMLElement>(null);
   const { backdropOpacity, adjustBackdropOpacity, isElectron } =
     useAppBackdrop();
   const { data: session } = authClient.useSession();
-  const { activeTab, setActiveTab, toggleSettings, compactMode, setCompactMode } =
-    useTab();
+  const {
+    activeTab,
+    setActiveTab,
+    toggleSettings,
+    compactMode,
+    setCompactMode,
+  } = useTab();
   const { saveContext } = useInterviewContext();
 
   useEffect(() => {
@@ -117,7 +127,7 @@ export default function TitleBar() {
   // On Windows, Electron's `-webkit-app-region: drag` stops working when
   // `setFocusable(false)` (Stealth Mode) is active. Fall back to pointer-based
   // window dragging via IPC so the user can always move the window.
-  const handleStealthDragMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleStealthDragMouseDown = (e: React.MouseEvent<HTMLElement>) => {
     if (!isStealth || e.button !== 0) return;
     const target = e.target as HTMLElement | null;
     if (
@@ -179,6 +189,46 @@ export default function TitleBar() {
     void saveContext();
   };
 
+  const dismissUpdateToast = useCallback(() => {
+    setUpdateToast(null);
+  }, []);
+
+  useDismissOnEscape(
+    Boolean(isElectron && updateToast && !compactMode),
+    dismissUpdateToast,
+  );
+
+  useEffect(() => {
+    if (!isElectron || typeof document === "undefined") return;
+    const node = titleBarRef.current;
+    if (!node) return;
+
+    const syncHeight = () => {
+      const height = Math.ceil(node.getBoundingClientRect().height);
+      if (height > 0) {
+        document.documentElement.style.setProperty(
+          "--titlebar-height",
+          `${height}px`,
+        );
+      }
+    };
+
+    syncHeight();
+
+    if (typeof ResizeObserver === "undefined") {
+      return () => {
+        document.documentElement.style.removeProperty("--titlebar-height");
+      };
+    }
+
+    const observer = new ResizeObserver(syncHeight);
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      document.documentElement.style.removeProperty("--titlebar-height");
+    };
+  }, [isElectron]);
+
   if (!isElectron) {
     return null;
   }
@@ -191,257 +241,310 @@ export default function TitleBar() {
   const stealthShortcutLabel = isMac ? "⌘⇧E" : "Ctrl+Shift+E";
 
   return (
-    <div
-      data-clickable
-      data-window-chrome
-      onMouseDown={handleStealthDragMouseDown}
-      className={cn(
-        "titlebar-chrome fixed left-0 right-0 top-0 z-50 flex h-8 select-none flex-col",
-        isStealth && "cursor-grab active:cursor-grabbing",
-      )}
-      style={
-        { WebkitAppRegion: isStealth ? "no-drag" : "drag" } as React.CSSProperties
-      }
-    >
-      {isApprovedUser && !compactMode && <SignalStrip activeTab={activeTab} />}
-      <div className="flex min-h-0 flex-1 items-center justify-between px-3">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <LogoMark size="xs" />
-          <span
-            className={cn(
-              "truncate text-[11px] font-semibold tracking-[-0.01em] text-text-primary",
-              isApprovedUser && !compactMode && "hidden lg:inline",
-            )}
-          >
-            {APP_DISPLAY_NAME}
-          </span>
-
-          {isApprovedUser && !compactMode && (
-            <WorkspaceTabs
-              activeTab={activeTab}
-              onTabChange={setActiveTab}
-              variant="titlebar"
-              style={noDragStyle}
-              className="ml-0.5 flex"
-            />
-          )}
-        </div>
-
-        <div
-          className="flex items-center gap-1"
-          style={noDragStyle}
-          data-no-drag
-        >
-          {isApprovedUser && session?.user && (
-            <UserMenu
-              user={session.user}
-              onLogout={() => void handleLogout()}
-              variant="titlebar"
-              className="mr-0.5 hidden sm:flex"
-            />
-          )}
-
-          {isApprovedUser && (
-            <Button
-              size="icon"
-              variant="ghost"
+    <>
+      <header
+        ref={titleBarRef}
+        data-clickable
+        data-window-chrome
+        onMouseDown={handleStealthDragMouseDown}
+        className={cn(
+          "titlebar-chrome fixed left-0 right-0 top-0 z-50 flex min-h-8 select-none flex-col",
+          isStealth && "cursor-grab active:cursor-grabbing",
+        )}
+        style={
+          {
+            WebkitAppRegion: isStealth ? "no-drag" : "drag",
+          } as React.CSSProperties
+        }
+      >
+        {isApprovedUser && !compactMode && (
+          <SignalStrip activeTab={activeTab} />
+        )}
+        <div className="flex min-h-8 flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 py-0.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <LogoMark size="xs" />
+            <span
               className={cn(
-                "relative h-6 w-6 inline-flex",
-                activeTab === "settings" &&
-                  !compactMode &&
-                  "bg-surface-active text-accent-text",
+                "truncate text-[11px] font-semibold tracking-[-0.01em] text-text-primary",
+                isApprovedUser && !compactMode && "hidden lg:inline",
               )}
-              onClick={() => {
-                if (compactMode) {
-                  setCompactMode(false);
-                  setActiveTab("settings");
-                } else {
-                  toggleSettings();
-                }
-              }}
-              title="Settings (⌥S / Alt+S)"
-              aria-label="Open Settings"
             >
-              <Settings className="h-3.5 w-3.5" />
-              {(updateStateType === "available" ||
-                updateStateType === "downloading" ||
-                updateStateType === "downloaded") && (
-                <span
-                  aria-hidden
-                  className={cn(
-                    "absolute right-1 top-1 h-1.5 w-1.5 rounded-full",
-                    updateStateType === "downloaded" ? "bg-accent" : "bg-info",
-                  )}
+              {APP_DISPLAY_NAME}
+            </span>
+
+            {isApprovedUser && !compactMode && (
+              <nav aria-label="Primary navigation" className="ml-0.5 flex">
+                <WorkspaceTabs
+                  activeTab={activeTab}
+                  onTabChange={setActiveTab}
+                  variant="titlebar"
+                  style={noDragStyle}
+                  className="flex flex-wrap"
                 />
-              )}
-            </Button>
-          )}
+              </nav>
+            )}
+          </div>
 
           <div
-            className="flex items-center gap-0.5 rounded-md border border-border-default px-1 py-0.5"
-            style={{
-              backgroundColor: `color-mix(in srgb, var(--surface-raised) ${Math.round(backdropOpacity * 100)}%, transparent)`,
-            }}
+            className="ml-auto flex flex-wrap items-center gap-1"
+            style={noDragStyle}
+            data-no-drag
           >
-            <Button
-              size="icon"
-              variant="ghost"
-              className="h-5 w-5"
-              onClick={() => handleBackdropChange(-0.1)}
-              title="More see-through (background only)"
-            >
-              <Minus className="h-3 w-3" />
-            </Button>
-            <span className="hidden min-w-[26px] text-center text-[10px] font-medium tabular-nums text-text-secondary sm:inline">
-              {Math.round(backdropOpacity * 100)}%
-            </span>
-            <Button
-              size="icon"
-              variant="ghost"
-              className="h-5 w-5"
-              onClick={() => handleBackdropChange(0.1)}
-              title="Darker background (UI stays sharp)"
-            >
-              <Plus className="h-3 w-3" />
-            </Button>
-            <span className="mx-0.5 h-3 w-px bg-border-subtle" aria-hidden />
-            <Button
-              size="icon"
-              variant="ghost"
-              className={cn(
-                "h-5 w-5",
-                isStealth && "bg-accent-muted text-accent-text",
-              )}
-              onClick={() => void handleToggleStealth()}
-              title={
-                isStealth
-                  ? `Stealth lock ON — clicks pass through to webpage (press ${stealthShortcutLabel} to unlock)`
-                  : `Enable stealth lock — clicks pass through to webpage, use shortcuts (${stealthShortcutLabel})`
-              }
-            >
-              {isStealth ? (
-                <EyeOff className="h-3 w-3" />
-              ) : (
-                <Eye className="h-3 w-3" />
-              )}
-            </Button>
-            {isStealth && (
-              <span className="rounded bg-accent-muted px-1.5 py-0.5 font-mono text-[9px] font-semibold text-accent-text whitespace-nowrap">
-                {stealthShortcutLabel} unlock
-              </span>
+            {isApprovedUser && session?.user && (
+              <UserMenu
+                user={session.user}
+                onLogout={() => void handleLogout()}
+                variant="titlebar"
+                className="mr-0.5"
+              />
             )}
-            <Button
-              size="icon"
-              variant="ghost"
-              className={cn("h-5 w-5", isAlwaysOnTop && "text-info")}
-              onClick={handleToggleAlwaysOnTop}
-              title={
-                isAlwaysOnTop
-                  ? "Pinned on top (follows across screens & fullscreen — click to unpin)"
-                  : "Pin on top (follows across screens & fullscreen)"
-              }
-            >
-              {isAlwaysOnTop ? (
-                <Pin className="h-3 w-3" />
-              ) : (
-                <PinOff className="h-3 w-3" />
-              )}
-            </Button>
-          </div>
 
-          {isApprovedUser && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className={cn(
-                "h-6 gap-1 px-1.5",
-                compactMode && "text-accent-text",
-              )}
-              onClick={toggleCompactMode}
-              title={
-                compactMode
-                  ? "Exit compact mode (full layout)"
-                  : "Enter compact mode"
-              }
-            >
-              {compactMode ? (
-                <>
-                  <Maximize2 className="h-3 w-3" />
-                  <span className="text-[10px] font-medium">Full</span>
-                </>
-              ) : (
-                <Rows3 className="h-3 w-3" />
-              )}
-            </Button>
-          )}
-
-          <div className="ml-0.5 flex items-center gap-0.5 border-l border-border-subtle pl-1">
-            <Button
-              size="icon"
-              variant="ghost"
-              className="h-5 w-5"
-              onClick={handleMinimize}
-              title="Minimize"
-            >
-              <Minimize2 className="h-3 w-3" />
-            </Button>
-            <Button
-              size="icon"
-              variant="ghost"
-              className="h-5 w-5"
-              onClick={handleMaximize}
-              title={isMaximized ? "Restore" : "Maximize"}
-            >
-              <Maximize2 className="h-3 w-3" />
-            </Button>
-            <Button
-              size="icon"
-              variant="ghost"
-              className="h-5 w-5 hover:bg-destructive hover:text-accent-foreground"
-              onClick={handleClose}
-              title="Close"
-            >
-              <X className="h-3 w-3" />
-            </Button>
-          </div>
-        </div>
-      </div>
-
-      {updateToast && (
-        <div
-          data-clickable
-          className="fixed bottom-14 right-4 z-[95] flex max-w-xs items-center gap-2 rounded-lg border border-border-subtle bg-surface-raised px-3 py-2 shadow-lg animate-fade-in-scale"
-          role="status"
-        >
-          <span className="text-[11px] leading-snug text-text-secondary">
-            {updateToast}
-          </span>
-          {updateStateType === "downloaded" && (
-            <button
-              type="button"
-              className="shrink-0 rounded-md bg-accent px-2 py-1 text-[10px] font-semibold text-accent-foreground hover:opacity-90"
-              onClick={() => {
-                setUpdateToast(null);
-                if (window.electronAPI?.updaterInstall) {
-                  void window.electronAPI.updaterInstall();
-                } else {
-                  void window.electronAPI?.appRelaunch();
+            {isApprovedUser && !compactMode && (
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                className="relative inline-flex text-text-secondary hover:text-text-primary"
+                onClick={() =>
+                  window.dispatchEvent(new CustomEvent(PREFLIGHT_OPEN_EVENT))
                 }
+                title="Preflight Check (verify keys & system audio)"
+                aria-label="Open Preflight Check"
+              >
+                <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
+            )}
+
+            {isApprovedUser && (
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                className={cn(
+                  "relative inline-flex",
+                  activeTab === "settings" &&
+                    !compactMode &&
+                    "bg-surface-active text-accent-text",
+                )}
+                onClick={() => {
+                  if (compactMode) {
+                    setCompactMode(false);
+                    setActiveTab("settings");
+                  } else {
+                    toggleSettings();
+                  }
+                }}
+                title="Settings (⌥S / Alt+S)"
+                aria-label="Open Settings"
+                aria-pressed={activeTab === "settings" && !compactMode}
+              >
+                <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+                {(updateStateType === "available" ||
+                  updateStateType === "downloading" ||
+                  updateStateType === "downloaded") && (
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "absolute right-1 top-1 h-1.5 w-1.5 rounded-full",
+                      updateStateType === "downloaded"
+                        ? "bg-accent"
+                        : "bg-info",
+                    )}
+                  />
+                )}
+              </Button>
+            )}
+
+            <div
+              className="flex items-center gap-0.5 rounded-md border border-border-default px-1 py-px"
+              style={{
+                backgroundColor: `color-mix(in srgb, var(--surface-raised) ${Math.round(backdropOpacity * 100)}%, transparent)`,
               }}
             >
-              Restart
-            </button>
-          )}
-          <button
-            type="button"
-            aria-label="Dismiss update notification"
-            className="shrink-0 rounded p-0.5 text-text-tertiary hover:text-text-primary"
-            onClick={() => setUpdateToast(null)}
-          >
-            <X className="h-3 w-3" />
-          </button>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                onClick={() => handleBackdropChange(-0.1)}
+                title="More see-through (background only)"
+                aria-label="Decrease background opacity"
+              >
+                <Minus className="h-3 w-3" aria-hidden="true" />
+              </Button>
+              <span className="hidden min-w-[26px] text-center text-[10px] font-medium tabular-nums text-text-secondary sm:inline">
+                {Math.round(backdropOpacity * 100)}%
+              </span>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                onClick={() => handleBackdropChange(0.1)}
+                title="Darker background (UI stays sharp)"
+                aria-label="Increase background opacity"
+              >
+                <Plus className="h-3 w-3" aria-hidden="true" />
+              </Button>
+              <span
+                className="mx-0.5 h-3 w-px bg-border-subtle"
+                aria-hidden="true"
+              />
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                className={cn(isStealth && "bg-accent-muted text-accent-text")}
+                onClick={() => void handleToggleStealth()}
+                title={
+                  isStealth
+                    ? `Stealth Lock ON — top bar stays clickable, body passes clicks through (click or press ${stealthShortcutLabel} to unlock)`
+                    : `Enable Stealth Lock — top bar stays clickable, body passes clicks through (${stealthShortcutLabel})`
+                }
+                aria-label={
+                  isStealth ? "Disable Stealth Lock" : "Enable Stealth Lock"
+                }
+                aria-pressed={isStealth}
+              >
+                {isStealth ? (
+                  <EyeOff className="h-3 w-3" aria-hidden="true" />
+                ) : (
+                  <Eye className="h-3 w-3" aria-hidden="true" />
+                )}
+              </Button>
+              {isStealth && (
+                <button
+                  type="button"
+                  onClick={() => void handleToggleStealth()}
+                  title={`Stealth Lock ON · Top bar stays clickable (click or press ${stealthShortcutLabel} to unlock)`}
+                  className="inline-flex min-h-6 cursor-pointer items-center gap-1 rounded bg-accent-muted px-1.5 py-0.5 font-mono text-[9px] font-semibold text-accent-text whitespace-nowrap transition-colors hover:bg-accent/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse"
+                  />
+                  {stealthShortcutLabel} unlock
+                </button>
+              )}
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                className={cn(isAlwaysOnTop && "text-info")}
+                onClick={handleToggleAlwaysOnTop}
+                title={
+                  isAlwaysOnTop
+                    ? "Pinned on top (follows across screens & fullscreen — click to unpin)"
+                    : "Pin on top (follows across screens & fullscreen)"
+                }
+                aria-label={
+                  isAlwaysOnTop ? "Unpin window from top" : "Pin window on top"
+                }
+                aria-pressed={isAlwaysOnTop}
+              >
+                {isAlwaysOnTop ? (
+                  <Pin className="h-3 w-3" aria-hidden="true" />
+                ) : (
+                  <PinOff className="h-3 w-3" aria-hidden="true" />
+                )}
+              </Button>
+            </div>
+
+            {isApprovedUser && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className={cn(
+                  "h-6 gap-1 px-1.5",
+                  compactMode && "text-accent-text",
+                )}
+                onClick={toggleCompactMode}
+                title={
+                  compactMode
+                    ? "Exit compact mode (full layout)"
+                    : "Enter compact mode"
+                }
+                aria-label={
+                  compactMode ? "Exit compact mode" : "Enter compact mode"
+                }
+                aria-pressed={compactMode}
+              >
+                {compactMode ? (
+                  <>
+                    <PanelTopOpen className="h-3 w-3" aria-hidden="true" />
+                    <span className="text-[10px] font-medium">Full</span>
+                  </>
+                ) : (
+                  <PictureInPicture2 className="h-3 w-3" aria-hidden="true" />
+                )}
+              </Button>
+            )}
+
+            <div className="ml-0.5 flex items-center gap-0.5 border-l border-border-subtle pl-1">
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                onClick={handleMinimize}
+                title="Minimize"
+                aria-label="Minimize window"
+              >
+                <Minus className="h-3 w-3" aria-hidden="true" />
+              </Button>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                onClick={handleMaximize}
+                title={isMaximized ? "Restore" : "Maximize"}
+                aria-label={isMaximized ? "Restore window" : "Maximize window"}
+              >
+                <Square className="h-3 w-3" aria-hidden="true" />
+              </Button>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                className="hover:bg-destructive hover:text-accent-foreground"
+                onClick={handleClose}
+                title="Close"
+                aria-label="Close window"
+              >
+                <X className="h-3 w-3" aria-hidden="true" />
+              </Button>
+            </div>
+          </div>
         </div>
+      </header>
+
+      {updateToast && !compactMode && (
+        <BottomRightOverlayPortal>
+          <div
+            data-clickable
+            className="pointer-events-auto order-1 flex w-full items-center justify-between gap-3 rounded-xl border border-border-default bg-surface-elevated px-3.5 py-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.45)] animate-fade-in-scale"
+            role="status"
+          >
+            <span className="text-xs leading-snug text-text-primary">
+              {updateToast}
+            </span>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {updateStateType === "downloaded" && (
+                <button
+                  type="button"
+                  className="shrink-0 cursor-pointer rounded-lg bg-accent px-2.5 py-1 text-xs font-medium text-accent-foreground transition-colors hover:bg-accent-hover"
+                  onClick={() => {
+                    setUpdateToast(null);
+                    if (window.electronAPI?.updaterInstall) {
+                      void window.electronAPI.updaterInstall();
+                    } else {
+                      void window.electronAPI?.appRelaunch();
+                    }
+                  }}
+                >
+                  Restart
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="Dismiss update notification"
+                className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-lg text-text-tertiary transition-colors hover:bg-surface-overlay hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => setUpdateToast(null)}
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </BottomRightOverlayPortal>
       )}
-    </div>
+    </>
   );
 }

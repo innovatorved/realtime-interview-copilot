@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
+import type { Env } from "./env";
 import worker from "./index";
-import { handleCompletion } from "./routes/completion";
 import {
   CLIENT_TRACKED_ACTIONS,
   IMPORTANT_EVENT_ACTIONS,
 } from "./plugins/self-hosted-admin/constants";
-import type { Env } from "./env";
+import { handleCompletion } from "./routes/completion";
 
 function createSqliteD1(): { sqlite: DatabaseSync; d1: D1Database } {
   const sqlite = new DatabaseSync(":memory:");
@@ -109,12 +110,20 @@ function createSqliteD1(): { sqlite: DatabaseSync; d1: D1Database } {
 
   const wrapStmt = (sqlStr: string, boundArgs: unknown[] = []) => {
     const normalize = (v: unknown) => (v === undefined ? null : v);
-    const params = boundArgs.map(normalize) as (string | number | bigint | Uint8Array | null)[];
+    const params = boundArgs.map(normalize) as (
+      | string
+      | number
+      | bigint
+      | Uint8Array
+      | null
+    )[];
     return {
       bind(...args: unknown[]) {
         return wrapStmt(sqlStr, args);
       },
-      async first<T = Record<string, unknown>>(col?: string): Promise<T | null> {
+      async first<T = Record<string, unknown>>(
+        col?: string,
+      ): Promise<T | null> {
         const stmt = sqlite.prepare(sqlStr);
         const row = stmt.get(...params) as Record<string, unknown> | undefined;
         if (!row) return null;
@@ -186,6 +195,7 @@ function seedUserAndSession(
     role: "admin" | "user";
     isApproved: boolean;
     isBanned?: boolean;
+    banReason?: string | null;
     token?: string;
     sessionId?: string;
   },
@@ -194,8 +204,8 @@ function seedUserAndSession(
   const expSec = nowSec + 3600;
   sqlite
     .prepare(
-      `INSERT INTO user (id, name, email, emailVerified, role, isApproved, isBanned, createdAt, updatedAt)
-       VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+      `INSERT INTO user (id, name, email, emailVerified, role, isApproved, isBanned, banReason, createdAt, updatedAt)
+       VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       opts.userId,
@@ -204,6 +214,7 @@ function seedUserAndSession(
       opts.role,
       opts.isApproved ? 1 : 0,
       opts.isBanned ? 1 : 0,
+      opts.banReason ?? null,
       nowSec,
       nowSec,
     );
@@ -217,10 +228,7 @@ function seedUserAndSession(
   }
 }
 
-function createTestEnv(
-  d1: D1Database,
-  overrides: Partial<Env> = {},
-): Env {
+function createTestEnv(d1: D1Database, overrides: Partial<Env> = {}): Env {
   return {
     DB: d1,
     BETTER_AUTH_SECRET: "test-secret-with-at-least-thirty-two-chars!!",
@@ -252,9 +260,12 @@ describe("retired server-paid AI endpoints (410 BYOK_REQUIRED)", () => {
       };
 
       const compRes = await handleCompletion(
-        new Request("https://realtime-worker-api-prod.vedgupta.in/api/completion", {
-          method: "POST",
-        }),
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/completion",
+          {
+            method: "POST",
+          },
+        ),
         env,
         ctx,
       );
@@ -262,9 +273,12 @@ describe("retired server-paid AI endpoints (410 BYOK_REQUIRED)", () => {
       assert.deepEqual(await compRes.json(), expected);
 
       const dgRes = await worker.fetch(
-        new Request("https://realtime-worker-api-prod.vedgupta.in/api/deepgram", {
-          method: "POST",
-        }),
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/deepgram",
+          {
+            method: "POST",
+          },
+        ),
         env,
         ctx,
       );
@@ -272,9 +286,12 @@ describe("retired server-paid AI endpoints (410 BYOK_REQUIRED)", () => {
       assert.deepEqual(await dgRes.json(), expected);
 
       const dgAskRes = await worker.fetch(
-        new Request("https://realtime-worker-api-prod.vedgupta.in/api/deepgram/ask", {
-          method: "GET",
-        }),
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/deepgram/ask",
+          {
+            method: "GET",
+          },
+        ),
         env,
         ctx,
       );
@@ -351,19 +368,22 @@ describe("POST /api/usage/report & GET /api/usage/me (quota-free)", () => {
     {
       const { ctx } = createExecCtx();
       const res = await worker.fetch(
-        new Request("https://realtime-worker-api-prod.vedgupta.in/api/usage/report", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Origin: "https://copilot.vedgupta.in",
-            "X-Requested-With": "RIC-Desktop",
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/usage/report",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Origin: "https://copilot.vedgupta.in",
+              "X-Requested-With": "RIC-Desktop",
+            },
+            body: JSON.stringify({
+              action: "completion",
+              provider: "openai",
+              model: "gpt-4o-mini",
+            }),
           },
-          body: JSON.stringify({
-            action: "completion",
-            provider: "openai",
-            model: "gpt-4o-mini",
-          }),
-        }),
+        ),
         env,
         ctx,
       );
@@ -381,16 +401,19 @@ describe("POST /api/usage/report & GET /api/usage/me (quota-free)", () => {
     ]) {
       const { ctx } = createExecCtx();
       const res = await worker.fetch(
-        new Request("https://realtime-worker-api-prod.vedgupta.in/api/usage/report", {
-          method: "POST",
-          headers: authedHeaders,
-          body: JSON.stringify({
-            action: "completion",
-            provider: "openai",
-            model: "gpt-4o-mini",
-            ...badPatch,
-          }),
-        }),
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/usage/report",
+          {
+            method: "POST",
+            headers: authedHeaders,
+            body: JSON.stringify({
+              action: "completion",
+              provider: "openai",
+              model: "gpt-4o-mini",
+              ...badPatch,
+            }),
+          },
+        ),
         env,
         ctx,
       );
@@ -401,24 +424,27 @@ describe("POST /api/usage/report & GET /api/usage/me (quota-free)", () => {
     {
       const { ctx, flush } = createExecCtx();
       const res = await worker.fetch(
-        new Request("https://realtime-worker-api-prod.vedgupta.in/api/usage/report", {
-          method: "POST",
-          headers: authedHeaders,
-          body: JSON.stringify({
-            action: "completion",
-            flag: "COPILOT",
-            provider: "openai",
-            model: "gpt-4o-mini",
-            host: "api.openai.com",
-            promptChars: 512,
-            responseChars: 240,
-            durationMs: 1450,
-            status: "ok",
-            hasImage: true,
-            imageCount: 1,
-            surface: "compact",
-          }),
-        }),
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/usage/report",
+          {
+            method: "POST",
+            headers: authedHeaders,
+            body: JSON.stringify({
+              action: "completion",
+              flag: "COPILOT",
+              provider: "openai",
+              model: "gpt-4o-mini",
+              host: "api.openai.com",
+              promptChars: 512,
+              responseChars: 240,
+              durationMs: 1450,
+              status: "ok",
+              hasImage: true,
+              imageCount: 1,
+              surface: "compact",
+            }),
+          },
+        ),
         env,
         ctx,
       );
@@ -431,21 +457,24 @@ describe("POST /api/usage/report & GET /api/usage/me (quota-free)", () => {
     {
       const { ctx, flush } = createExecCtx();
       const res = await worker.fetch(
-        new Request("https://realtime-worker-api-prod.vedgupta.in/api/usage/report", {
-          method: "POST",
-          headers: authedHeaders,
-          body: JSON.stringify({
-            action: "stt_session",
-            provider: "deepgram",
-            model: "nova-3",
-            host: "api.deepgram.com",
-            audioSeconds: 45,
-            durationMs: 45_000,
-            status: "ok",
-            sessionId: liveSessId,
-            surface: "electron",
-          }),
-        }),
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/usage/report",
+          {
+            method: "POST",
+            headers: authedHeaders,
+            body: JSON.stringify({
+              action: "stt_session",
+              provider: "deepgram",
+              model: "nova-3",
+              host: "api.deepgram.com",
+              audioSeconds: 45,
+              durationMs: 45_000,
+              status: "ok",
+              sessionId: liveSessId,
+              surface: "electron",
+            }),
+          },
+        ),
         env,
         ctx,
       );
@@ -456,7 +485,9 @@ describe("POST /api/usage/report & GET /api/usage/me (quota-free)", () => {
     assert.ok(limiterKeys.every((k) => k === `usage_report:${userId}`));
 
     const usageRows = sqlite
-      .prepare(`SELECT action, model, durationMs, status, metadata FROM usage_event ORDER BY rowid ASC`)
+      .prepare(
+        `SELECT action, model, durationMs, status, metadata FROM usage_event ORDER BY rowid ASC`,
+      )
       .all() as Array<{
       action: string;
       model: string;
@@ -483,10 +514,13 @@ describe("POST /api/usage/report & GET /api/usage/me (quota-free)", () => {
     {
       const { ctx } = createExecCtx();
       const res = await worker.fetch(
-        new Request("https://realtime-worker-api-prod.vedgupta.in/api/usage/me?window=30d", {
-          method: "GET",
-          headers: authedHeaders,
-        }),
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/usage/me?window=30d",
+          {
+            method: "GET",
+            headers: authedHeaders,
+          },
+        ),
         env,
         ctx,
       );
@@ -549,16 +583,34 @@ describe("self-hosted-admin BYOK control plane", () => {
       )
       .run(
         userId,
-        JSON.stringify({ keyMode: "byok_local", provider: "openai", host: "api.openai.com", audioSeconds: 30 }),
+        JSON.stringify({
+          keyMode: "byok_local",
+          provider: "openai",
+          host: "api.openai.com",
+          audioSeconds: 30,
+        }),
         nowSec - 10,
         userId,
-        JSON.stringify({ keyMode: "byok_local", provider: "deepgram", host: "api.deepgram.com", audioSeconds: 20 }),
+        JSON.stringify({
+          keyMode: "byok_local",
+          provider: "deepgram",
+          host: "api.deepgram.com",
+          audioSeconds: 20,
+        }),
         nowSec - 5,
         userId,
-        JSON.stringify({ keyMode: "byok_local", provider: "openai", host: "api.openai.com" }),
+        JSON.stringify({
+          keyMode: "byok_local",
+          provider: "openai",
+          host: "api.openai.com",
+        }),
         nowSec - 3,
         userId,
-        JSON.stringify({ keyMode: "byok_local", provider: "openai_compatible", host: "api.groq.com" }),
+        JSON.stringify({
+          keyMode: "byok_local",
+          provider: "openai_compatible",
+          host: "api.groq.com",
+        }),
         nowSec - 2,
       );
 
@@ -798,12 +850,10 @@ describe("self-hosted-admin BYOK control plane", () => {
 
   it("exposes only major actions in constants and drops legacy UI events + 404 probes without D1 writes", async () => {
     assert.deepEqual([...CLIENT_TRACKED_ACTIONS], ["terms_accepted"]);
-    assert.deepEqual([...IMPORTANT_EVENT_ACTIONS], [
-      "terms_accepted",
-      "completion",
-      "stt_session",
-      "ask_mic",
-    ]);
+    assert.deepEqual(
+      [...IMPORTANT_EVENT_ACTIONS],
+      ["terms_accepted", "completion", "stt_session", "ask_mic"],
+    );
 
     const { sqlite, d1 } = createSqliteD1();
     const userId = "user-events-1";
@@ -829,14 +879,17 @@ describe("self-hosted-admin BYOK control plane", () => {
     {
       const { ctx, flush } = createExecCtx();
       const res = await worker.fetch(
-        new Request("https://realtime-worker-api-prod.vedgupta.in/api/events/track", {
-          method: "POST",
-          headers,
-          body: JSON.stringify({
-            action: "mode_switched",
-            metadata: { mode: "summarizer" },
-          }),
-        }),
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/events/track",
+          {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              action: "mode_switched",
+              metadata: { mode: "summarizer" },
+            }),
+          },
+        ),
         env,
         ctx,
       );
@@ -851,14 +904,17 @@ describe("self-hosted-admin BYOK control plane", () => {
     {
       const { ctx, flush } = createExecCtx();
       const res = await worker.fetch(
-        new Request("https://realtime-worker-api-prod.vedgupta.in/api/events/track", {
-          method: "POST",
-          headers,
-          body: JSON.stringify({
-            action: "terms_accepted",
-            metadata: { termsVersion: "2026-04-20" },
-          }),
-        }),
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/events/track",
+          {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              action: "terms_accepted",
+              metadata: { termsVersion: "2026-04-20" },
+            }),
+          },
+        ),
         env,
         ctx,
       );
@@ -878,9 +934,12 @@ describe("self-hosted-admin BYOK control plane", () => {
     {
       const { ctx, flush } = createExecCtx();
       const res = await worker.fetch(
-        new Request("https://realtime-worker-api-prod.vedgupta.in/api/wp-admin/probe", {
-          method: "GET",
-        }),
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/wp-admin/probe",
+          {
+            method: "GET",
+          },
+        ),
         env,
         ctx,
       );
@@ -893,9 +952,12 @@ describe("self-hosted-admin BYOK control plane", () => {
     {
       const { ctx, flush } = createExecCtx();
       const res = await worker.fetch(
-        new Request("https://realtime-worker-api-prod.vedgupta.in/api/support/messages", {
-          method: "GET",
-        }),
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/support/messages",
+          {
+            method: "GET",
+          },
+        ),
         env,
         ctx,
       );
@@ -982,29 +1044,61 @@ describe("SSO auto_approve_signups end-to-end", () => {
       } as unknown as Fetcher,
     });
 
+    const desktopState = `desktop_state_${opts.code}_1234567890`;
+    const codeVerifier = `pkce_verifier_${opts.code}_${"x".repeat(32)}`;
+    const codeChallenge = createHash("sha256")
+      .update(codeVerifier)
+      .digest("base64")
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+
+    const startParams = new URLSearchParams({
+      state: desktopState,
+      code_challenge: codeChallenge,
+      code_challenge_method: "S256",
+    });
     const startRes = await worker.fetch(
-      new Request("https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/start"),
+      new Request(
+        `https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/start?${startParams.toString()}`,
+      ),
       env,
       ctx,
     );
     assert.equal(startRes.status, 302);
-    const authUrl = new URL(startRes.headers.get("Location")!);
+    const location = startRes.headers.get("Location");
+    assert.ok(location, "Expected Location header in redirect response");
+    const authUrl = new URL(location);
     const state = authUrl.searchParams.get("state");
     const redirectUri = authUrl.searchParams.get("redirect_uri");
     assert.ok(state, "Expected OAuth state in redirect URL");
     assert.ok(redirectUri, "Expected OAuth redirect_uri in redirect URL");
+
+    const stateCookie = extractCookieHeader(startRes.headers);
+    assert.ok(
+      stateCookie,
+      "Expected OAuth state Set-Cookie header from start endpoint",
+    );
 
     const callbackUrl = new URL(redirectUri);
     callbackUrl.searchParams.set("code", opts.code);
     callbackUrl.searchParams.set("state", state);
 
     const callbackRes = await worker.fetch(
-      new Request(callbackUrl.toString()),
+      new Request(callbackUrl.toString(), {
+        headers: { Cookie: stateCookie },
+      }),
       env,
       ctx,
     );
     await flush();
-    return { env, callbackRes, cookie: extractCookieHeader(callbackRes.headers) };
+    return {
+      env,
+      callbackRes,
+      cookie: extractCookieHeader(callbackRes.headers),
+      desktopState,
+      codeVerifier,
+    };
   }
 
   it("auto-approves new and existing non-banned users when enabled, skips banned users, and keeps new users pending when disabled", async () => {
@@ -1036,16 +1130,17 @@ describe("SSO auto_approve_signups end-to-end", () => {
 
     // 1. New user with auto_approve_signups = true -> persisted isApproved = 1 and complete page shows Authenticated
     {
-      const { env, callbackRes, cookie } = await runSsoLogin(d1, {
-        code: "code_new_1",
-        sub: "sub_new_1",
-        email: "new@example.com",
-        name: "New User",
-      });
+      const { env, callbackRes, cookie, desktopState, codeVerifier } =
+        await runSsoLogin(d1, {
+          code: "code_new_1",
+          sub: "sub_new_1",
+          email: "new@example.com",
+          name: "New User",
+        });
       assert.equal(callbackRes.status, 302);
       assert.equal(
         callbackRes.headers.get("Location"),
-        "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/complete",
+        `https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/complete?state=${encodeURIComponent(desktopState)}`,
       );
 
       const row = sqlite
@@ -1056,16 +1151,77 @@ describe("SSO auto_approve_signups end-to-end", () => {
       const { ctx } = createExecCtx();
       const completeRes = await worker.fetch(
         new Request(
-          "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/complete",
+          `https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/complete?state=${encodeURIComponent(desktopState)}`,
           { headers: { Cookie: cookie } },
         ),
         env,
         ctx,
       );
       assert.equal(completeRes.status, 200);
+      assert.equal(completeRes.headers.get("X-Frame-Options"), "DENY");
+      assert.equal(
+        completeRes.headers.get("Content-Security-Policy"),
+        "frame-ancestors 'none'",
+      );
       const html = await completeRes.text();
       assert.ok(html.includes("Signed in to Realtime Interview Copilot"));
       assert.ok(!html.includes("Account Pending Approval"));
+      assert.ok(html.includes(`&state=${encodeURIComponent(desktopState)}`));
+
+      const ticketMatch = html.match(/var rawTicket = "([^"]+)"/);
+      assert.ok(ticketMatch?.[1], "Expected ticket in complete HTML");
+
+      // Bound exchange with valid code_verifier + state succeeds
+      const validExchangeRes = await worker.fetch(
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/exchange",
+          {
+            method: "POST",
+            headers: {
+              Origin: "null",
+              "Content-Type": "application/json",
+              "X-Requested-With": "RIC-Desktop",
+            },
+            body: JSON.stringify({
+              ticket: ticketMatch[1],
+              code_verifier: codeVerifier,
+              state: desktopState,
+            }),
+          },
+        ),
+        env,
+        ctx,
+      );
+      assert.equal(validExchangeRes.status, 200);
+      const exchangeBody = (await validExchangeRes.json()) as {
+        token: string;
+        userId: string;
+      };
+      assert.ok(exchangeBody.token);
+      assert.ok(exchangeBody.userId);
+
+      // Replaying the same ticket is rejected
+      const replayExchangeRes = await worker.fetch(
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/exchange",
+          {
+            method: "POST",
+            headers: {
+              Origin: "null",
+              "Content-Type": "application/json",
+              "X-Requested-With": "RIC-Desktop",
+            },
+            body: JSON.stringify({
+              ticket: ticketMatch[1],
+              code_verifier: codeVerifier,
+              state: desktopState,
+            }),
+          },
+        ),
+        env,
+        ctx,
+      );
+      assert.equal(replayExchangeRes.status, 401);
     }
 
     // 2. Existing unapproved non-banned user with auto_approve_signups = true -> updated to isApproved = 1
@@ -1280,5 +1436,485 @@ describe("POST /api/auth/self-hosted-admin/announcements/reset", () => {
     assert.equal(activeAfterReset.announcements.length, 1);
     assert.equal(activeAfterReset.announcements[0].id, resetBody.id);
     assert.equal(activeAfterReset.announcements[0].title, "Star us");
+  });
+});
+
+describe("POST /api/auth/update-user privileged field mass-assignment protection", () => {
+  it("blocks pending self-approval/admin escalation and banned self-unban while preserving legitimate profile updates and admin controls", async () => {
+    const { sqlite, d1 } = createSqliteD1();
+    sqlite.exec(`
+      CREATE TABLE saved_note (
+        id TEXT PRIMARY KEY,
+        userId TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+        body TEXT NOT NULL,
+        tag TEXT NOT NULL DEFAULT 'Copilot',
+        createdAt INTEGER NOT NULL
+      );
+    `);
+
+    const baseUrl = "https://realtime-worker-api-prod.vedgupta.in";
+    const env = createTestEnv(d1);
+
+    seedUserAndSession(sqlite, {
+      userId: "pending-user-1",
+      email: "pending-user-1@example.com",
+      name: "Pending User",
+      role: "user",
+      isApproved: false,
+      isBanned: false,
+      token: "token-pending-1",
+      sessionId: "sess-pending-1",
+    });
+
+    seedUserAndSession(sqlite, {
+      userId: "banned-user-1",
+      email: "banned-user-1@example.com",
+      name: "Banned User",
+      role: "user",
+      isApproved: true,
+      isBanned: true,
+      banReason: "Terms violation",
+      token: "token-banned-1",
+      sessionId: "sess-banned-1",
+    });
+
+    seedUserAndSession(sqlite, {
+      userId: "approved-user-1",
+      email: "approved-user-1@example.com",
+      name: "Approved User",
+      role: "user",
+      isApproved: true,
+      isBanned: false,
+      token: "token-approved-1",
+      sessionId: "sess-approved-1",
+    });
+
+    seedUserAndSession(sqlite, {
+      userId: "admin-user-1",
+      email: "admin@vedgupta.in",
+      name: "Admin User",
+      role: "admin",
+      isApproved: true,
+      isBanned: false,
+      token: "token-admin-1",
+      sessionId: "sess-admin-1",
+    });
+
+    // 1. Pending user attempts self-approval and admin escalation
+    const { ctx: c1, flush: f1 } = createExecCtx();
+    const pendingUpdateRes = await worker.fetch(
+      new Request(`${baseUrl}/api/auth/update-user`, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer token-pending-1",
+          Origin: "https://copilot.vedgupta.in",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          name: "Pending User",
+          isApproved: true,
+          role: "admin",
+        }),
+      }),
+      env,
+      c1,
+    );
+    await f1();
+    assert.equal(pendingUpdateRes.status, 400);
+
+    const pendingRow = sqlite
+      .prepare(`SELECT isApproved, role FROM user WHERE id = ?`)
+      .get("pending-user-1") as
+      | { isApproved: number; role: string }
+      | undefined;
+    assert.equal(pendingRow?.isApproved, 0);
+    assert.equal(pendingRow?.role, "user");
+
+    const { ctx: c2 } = createExecCtx();
+    const pendingNotesRes = await worker.fetch(
+      new Request(`${baseUrl}/api/notes`, {
+        headers: {
+          Authorization: "Bearer token-pending-1",
+          Origin: "https://copilot.vedgupta.in",
+        },
+      }),
+      env,
+      c2,
+    );
+    assert.equal(pendingNotesRes.status, 403);
+    const pendingNotesBody = (await pendingNotesRes.json()) as {
+      code?: string;
+    };
+    assert.equal(pendingNotesBody.code, "PENDING_APPROVAL");
+
+    // 2. Banned user attempts self-unban
+    const { ctx: c3, flush: f3 } = createExecCtx();
+    const bannedUpdateRes = await worker.fetch(
+      new Request(`${baseUrl}/api/auth/update-user`, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer token-banned-1",
+          Origin: "https://copilot.vedgupta.in",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          name: "Banned User",
+          isBanned: false,
+          banReason: "",
+        }),
+      }),
+      env,
+      c3,
+    );
+    await f3();
+    assert.equal(bannedUpdateRes.status, 400);
+
+    const bannedRow = sqlite
+      .prepare(`SELECT isBanned, banReason FROM user WHERE id = ?`)
+      .get("banned-user-1") as
+      | { isBanned: number; banReason: string | null }
+      | undefined;
+    assert.equal(bannedRow?.isBanned, 1);
+    assert.equal(bannedRow?.banReason, "Terms violation");
+
+    const { ctx: c4 } = createExecCtx();
+    const bannedNotesRes = await worker.fetch(
+      new Request(`${baseUrl}/api/notes`, {
+        headers: {
+          Authorization: "Bearer token-banned-1",
+          Origin: "https://copilot.vedgupta.in",
+        },
+      }),
+      env,
+      c4,
+    );
+    assert.equal(bannedNotesRes.status, 403);
+    const bannedNotesBody = (await bannedNotesRes.json()) as { code?: string };
+    assert.equal(bannedNotesBody.code, "BANNED_USER");
+
+    // 3. Legitimate non-privileged profile update still works
+    const { ctx: c5, flush: f5 } = createExecCtx();
+    const legitUpdateRes = await worker.fetch(
+      new Request(`${baseUrl}/api/auth/update-user`, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer token-approved-1",
+          Origin: "https://copilot.vedgupta.in",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ name: "Renamed Approved User" }),
+      }),
+      env,
+      c5,
+    );
+    await f5();
+    assert.equal(legitUpdateRes.status, 200);
+    const approvedRow = sqlite
+      .prepare(`SELECT name, role, isApproved, isBanned FROM user WHERE id = ?`)
+      .get("approved-user-1") as
+      | { name: string; role: string; isApproved: number; isBanned: number }
+      | undefined;
+    assert.equal(approvedRow?.name, "Renamed Approved User");
+    assert.equal(approvedRow?.role, "user");
+    assert.equal(approvedRow?.isApproved, 1);
+    assert.equal(approvedRow?.isBanned, 0);
+
+    // 4. Admin can still approve pending user via /api/auth/self-hosted-admin/update-user
+    const { ctx: c6, flush: f6 } = createExecCtx();
+    const adminApproveRes = await worker.fetch(
+      new Request(`${baseUrl}/api/auth/self-hosted-admin/update-user`, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer token-admin-1",
+          Origin: "https://admin.copilot.vedgupta.in",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ userId: "pending-user-1", isApproved: true }),
+      }),
+      env,
+      c6,
+    );
+    await f6();
+    assert.equal(adminApproveRes.status, 200);
+
+    const approvedPendingRow = sqlite
+      .prepare(`SELECT isApproved FROM user WHERE id = ?`)
+      .get("pending-user-1") as { isApproved: number } | undefined;
+    assert.equal(approvedPendingRow?.isApproved, 1);
+  });
+});
+
+describe("GET /api/announcements/active", () => {
+  it("excludes dismissed rows per user in a single joined query using app_announcement_status_created_idx without temp sort", async () => {
+    const { sqlite, d1 } = createSqliteD1();
+    sqlite.exec(`
+      CREATE TABLE app_announcement (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL DEFAULT 'banner',
+        severity TEXT NOT NULL DEFAULT 'info',
+        title TEXT,
+        body TEXT NOT NULL,
+        ctaLabel TEXT,
+        ctaUrl TEXT,
+        audience TEXT NOT NULL DEFAULT 'all',
+        targetUserIds TEXT,
+        status TEXT NOT NULL DEFAULT 'active',
+        dismissable INTEGER NOT NULL DEFAULT 1,
+        belowAppVersion TEXT,
+        targetPlatform TEXT,
+        startsAt INTEGER,
+        expiresAt INTEGER,
+        createdBy TEXT,
+        createdAt INTEGER NOT NULL,
+        updatedAt INTEGER NOT NULL
+      );
+      CREATE INDEX app_announcement_status_idx ON app_announcement (status);
+      CREATE INDEX app_announcement_status_created_idx ON app_announcement (status, createdAt);
+      CREATE INDEX app_announcement_kind_idx ON app_announcement (kind);
+      CREATE INDEX app_announcement_audience_idx ON app_announcement (audience);
+      CREATE INDEX app_announcement_window_idx ON app_announcement (startsAt, expiresAt);
+      CREATE TABLE app_announcement_dismissal (
+        announcementId TEXT NOT NULL REFERENCES app_announcement(id) ON DELETE CASCADE,
+        userId TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+        dismissedAt INTEGER NOT NULL,
+        PRIMARY KEY (announcementId, userId)
+      );
+      CREATE INDEX app_announcement_dismissal_user_idx ON app_announcement_dismissal (userId);
+    `);
+
+    const userAToken = "tok_ann_user_a";
+    seedUserAndSession(sqlite, {
+      userId: "user_ann_a",
+      email: "usera@example.com",
+      name: "User A",
+      role: "user",
+      isApproved: true,
+      token: userAToken,
+      sessionId: "sess_ann_a",
+    });
+    const userBToken = "tok_ann_user_b";
+    seedUserAndSession(sqlite, {
+      userId: "user_ann_b",
+      email: "userb@example.com",
+      name: "User B",
+      role: "user",
+      isApproved: true,
+      token: userBToken,
+      sessionId: "sess_ann_b",
+    });
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    sqlite
+      .prepare(
+        `INSERT INTO app_announcement
+          (id, kind, severity, title, body, audience, status, dismissable, createdBy, createdAt, updatedAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        "ann_banner_1",
+        "banner",
+        "info",
+        "Banner 1",
+        "First banner body",
+        "all",
+        "active",
+        1,
+        "admin_secret_id",
+        nowSec - 120,
+        nowSec - 120,
+      );
+    sqlite
+      .prepare(
+        `INSERT INTO app_announcement
+          (id, kind, severity, title, body, audience, status, dismissable, createdBy, createdAt, updatedAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        "ann_popup_2",
+        "popup",
+        "announcement",
+        "Popup 2",
+        "Second popup body",
+        "all",
+        "active",
+        1,
+        "admin_secret_id",
+        nowSec - 60,
+        nowSec - 60,
+      );
+    // User A dismisses ann_banner_1; User B does not.
+    sqlite
+      .prepare(
+        `INSERT INTO app_announcement_dismissal (announcementId, userId, dismissedAt)
+         VALUES (?, ?, ?)`,
+      )
+      .run("ann_banner_1", "user_ann_a", nowSec - 10);
+
+    // Wrap d1.prepare to capture prepared SQL statements and bound arguments.
+    const capturedQueries: Array<{ sql: string; args: unknown[] }> = [];
+    const origPrepare = d1.prepare.bind(d1);
+    const instrumentedD1 = {
+      ...d1,
+      prepare(sqlStr: string) {
+        const stmt = origPrepare(sqlStr);
+        const origBind = stmt.bind.bind(stmt);
+        return {
+          ...stmt,
+          bind(...args: unknown[]) {
+            capturedQueries.push({ sql: sqlStr, args });
+            return origBind(...args);
+          },
+        };
+      },
+    } as unknown as D1Database;
+
+    const env = createTestEnv(instrumentedD1);
+    const userAHeaders = {
+      Origin: "https://copilot.vedgupta.in",
+      "X-Requested-With": "RIC-Desktop",
+      Authorization: `Bearer ${userAToken}`,
+    };
+    const userBHeaders = {
+      Origin: "https://copilot.vedgupta.in",
+      "X-Requested-With": "RIC-Desktop",
+      Authorization: `Bearer ${userBToken}`,
+    };
+
+    // 1. User A only sees ann_popup_2 (ann_banner_1 is dismissed for User A)
+    capturedQueries.length = 0;
+    const { ctx: cA } = createExecCtx();
+    const resA = await worker.fetch(
+      new Request(
+        "https://realtime-worker-api-prod.vedgupta.in/api/announcements/active",
+        { headers: userAHeaders },
+      ),
+      env,
+      cA,
+    );
+    assert.equal(resA.status, 200);
+    const bodyA = (await resA.json()) as {
+      announcements: Array<{ id: string; title: string; createdBy?: unknown }>;
+    };
+    assert.deepEqual(
+      bodyA.announcements.map((a) => a.id),
+      ["ann_popup_2"],
+    );
+    assert.equal("createdBy" in bodyA.announcements[0], false);
+
+    // Assert exactly 1 announcement query after authentication (no second dismissal query).
+    const annQueriesA = capturedQueries.filter((q) =>
+      /\bapp_announcement\b|\bapp_announcement_dismissal\b/i.test(q.sql),
+    );
+    assert.equal(
+      annQueriesA.length,
+      1,
+      `Expected 1 announcement query, got ${annQueriesA.length}: ${annQueriesA.map((q) => q.sql).join(" | ")}`,
+    );
+    assert.equal(
+      annQueriesA[0].sql.includes("createdBy"),
+      false,
+      "Query should omit unused createdBy column",
+    );
+
+    // Verify EXPLAIN QUERY PLAN for unfiltered active announcements query.
+    const planUnfiltered = sqlite
+      .prepare(`EXPLAIN QUERY PLAN ${annQueriesA[0].sql}`)
+      .all(
+        ...(annQueriesA[0].args.map((v) => (v === undefined ? null : v)) as (
+          | string
+          | number
+          | bigint
+          | Uint8Array
+          | null
+        )[]),
+      ) as Array<{ detail: string }>;
+    const planUnfilteredText = planUnfiltered.map((r) => r.detail).join("\n");
+    assert.match(
+      planUnfilteredText,
+      /app_announcement_status_created_idx/,
+      `Expected composite index in plan:\n${planUnfilteredText}`,
+    );
+    assert.doesNotMatch(
+      planUnfilteredText,
+      /USE TEMP B-TREE FOR ORDER BY/i,
+      `Expected no temp B-tree sort in plan:\n${planUnfilteredText}`,
+    );
+    assert.match(
+      planUnfilteredText,
+      /app_announcement_dismissal USING COVERING INDEX/i,
+      `Expected covering primary key index probe on app_announcement_dismissal:\n${planUnfilteredText}`,
+    );
+
+    // 2. User B still sees both announcements in createdAt DESC order
+    capturedQueries.length = 0;
+    const { ctx: cB } = createExecCtx();
+    const resB = await worker.fetch(
+      new Request(
+        "https://realtime-worker-api-prod.vedgupta.in/api/announcements/active",
+        { headers: userBHeaders },
+      ),
+      env,
+      cB,
+    );
+    assert.equal(resB.status, 200);
+    const bodyB = (await resB.json()) as {
+      announcements: Array<{ id: string }>;
+    };
+    assert.deepEqual(
+      bodyB.announcements.map((a) => a.id),
+      ["ann_popup_2", "ann_banner_1"],
+    );
+
+    // 3. With kind=banner filter, SQLite still uses app_announcement_status_created_idx without temp sort
+    capturedQueries.length = 0;
+    const { ctx: cKind } = createExecCtx();
+    const resKind = await worker.fetch(
+      new Request(
+        "https://realtime-worker-api-prod.vedgupta.in/api/announcements/active?kind=banner",
+        { headers: userBHeaders },
+      ),
+      env,
+      cKind,
+    );
+    assert.equal(resKind.status, 200);
+    const bodyKind = (await resKind.json()) as {
+      announcements: Array<{ id: string }>;
+    };
+    assert.deepEqual(
+      bodyKind.announcements.map((a) => a.id),
+      ["ann_banner_1"],
+    );
+
+    const annQueriesKind = capturedQueries.filter((q) =>
+      /\bapp_announcement\b|\bapp_announcement_dismissal\b/i.test(q.sql),
+    );
+    assert.equal(annQueriesKind.length, 1);
+    const planKind = sqlite
+      .prepare(`EXPLAIN QUERY PLAN ${annQueriesKind[0].sql}`)
+      .all(
+        ...(annQueriesKind[0].args.map((v) => (v === undefined ? null : v)) as (
+          | string
+          | number
+          | bigint
+          | Uint8Array
+          | null
+        )[]),
+      ) as Array<{ detail: string }>;
+    const planKindText = planKind.map((r) => r.detail).join("\n");
+    assert.match(
+      planKindText,
+      /app_announcement_status_created_idx/,
+      `Expected composite index in kind-filtered plan:\n${planKindText}`,
+    );
+    assert.doesNotMatch(
+      planKindText,
+      /USE TEMP B-TREE FOR ORDER BY/i,
+      `Expected no temp B-tree sort in kind-filtered plan:\n${planKindText}`,
+    );
+    assert.match(
+      planKindText,
+      /app_announcement_dismissal USING COVERING INDEX/i,
+      `Expected covering primary key index probe on app_announcement_dismissal in kind-filtered plan:\n${planKindText}`,
+    );
   });
 });
