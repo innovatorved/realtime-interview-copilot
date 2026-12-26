@@ -27,6 +27,31 @@ import { APP_DISPLAY_NAME, BACKEND_API_URL } from "@/lib/constant";
 import { RIC_CLIENT_HEADER } from "@/lib/ric-fetch";
 import { trackEvent } from "@/lib/session-tracking";
 
+function toBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary)
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+}
+
+function generateRandomBase64Url(byteLength = 32): string {
+  const bytes = new Uint8Array(byteLength);
+  crypto.getRandomValues(bytes);
+  return toBase64Url(bytes);
+}
+
+async function computePkceChallenge(verifier: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(verifier),
+  );
+  return toBase64Url(new Uint8Array(digest));
+}
+
 interface AuthWizardProps {
   onSuccess?: () => void;
 }
@@ -40,6 +65,9 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
   const [termsModalOpen, setTermsModalOpen] = useState(false);
   const termsAcceptedRef = useRef(false);
   const exchangingRef = useRef(false);
+  const awaitingBrowserRef = useRef(false);
+  const pkceVerifierRef = useRef<string | null>(null);
+  const ssoStateRef = useRef<string | null>(null);
 
   useEffect(() => {
     const accepted = hasAcceptedCurrentTerms();
@@ -86,8 +114,15 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
     }
   }, []);
 
+  const clearPendingSsoAttempt = useCallback(() => {
+    pkceVerifierRef.current = null;
+    ssoStateRef.current = null;
+    awaitingBrowserRef.current = false;
+    setAwaitingBrowser(false);
+  }, []);
+
   const exchangeTicket = useCallback(
-    async (rawTicket: string) => {
+    async (rawTicket: string, callbackState?: string | null) => {
       const cleaned = rawTicket.trim();
       if (!cleaned || exchangingRef.current) return;
       if (!termsAcceptedRef.current && !hasAcceptedCurrentTerms()) {
@@ -96,6 +131,19 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
           "Please accept the Terms & Data Policy before completing sign-in.",
           "error",
         );
+        return;
+      }
+      const codeVerifier = pkceVerifierRef.current;
+      const expectedState = ssoStateRef.current;
+      if (!codeVerifier || !expectedState) {
+        showModal(
+          "Start sign-in again",
+          'No active sign-in attempt was found. If you restarted the app during sign-in, please click "Sign in with VedGupta SSO" to start again.',
+          "error",
+        );
+        return;
+      }
+      if (callbackState !== undefined && callbackState !== expectedState) {
         return;
       }
       exchangingRef.current = true;
@@ -108,7 +156,11 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
             "Content-Type": "application/json",
             "X-Requested-With": RIC_CLIENT_HEADER,
           },
-          body: JSON.stringify({ ticket: cleaned }),
+          body: JSON.stringify({
+            ticket: cleaned,
+            code_verifier: codeVerifier,
+            state: expectedState,
+          }),
         });
         const data = (await res.json().catch(() => null)) as {
           ok?: boolean;
@@ -126,7 +178,7 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
           trackAnalyticsEvent("sso_signin_error", { error_message: errMsg });
           showModal("Sign in failed", errMsg, "error");
           setLoading(false);
-          setAwaitingBrowser(false);
+          clearPendingSsoAttempt();
           exchangingRef.current = false;
           return;
         }
@@ -150,7 +202,7 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
           metadata: { termsVersion: CURRENT_TERMS_VERSION },
         });
         markCurrentTermsTracked();
-        setAwaitingBrowser(false);
+        clearPendingSsoAttempt();
         setLoading(false);
         exchangingRef.current = false;
         handleSuccess();
@@ -159,11 +211,11 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
           e instanceof Error ? e.message : "An unexpected error occurred";
         showModal("Something went wrong", msg, "error");
         setLoading(false);
-        setAwaitingBrowser(false);
+        clearPendingSsoAttempt();
         exchangingRef.current = false;
       }
     },
-    [handleSuccess, showModal],
+    [clearPendingSsoAttempt, handleSuccess, showModal],
   );
 
   useEffect(() => {
@@ -171,8 +223,15 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
       return;
     }
     return window.electronAPI.onAuthCallback((payload) => {
+      if (!awaitingBrowserRef.current) {
+        return;
+      }
+      const expectedState = ssoStateRef.current;
+      if (!expectedState || !payload.state || payload.state !== expectedState) {
+        return;
+      }
       if (payload.error) {
-        setAwaitingBrowser(false);
+        clearPendingSsoAttempt();
         setLoading(false);
         showModal(
           "SSO Authentication Failed",
@@ -184,10 +243,10 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
         return;
       }
       if (payload.ticket) {
-        void exchangeTicket(payload.ticket);
+        void exchangeTicket(payload.ticket, payload.state);
       }
     });
-  }, [exchangeTicket, showModal]);
+  }, [clearPendingSsoAttempt, exchangeTicket, showModal]);
 
   const handleStartSso = async () => {
     if (!termsAcceptedRef.current) {
@@ -199,8 +258,19 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
       return;
     }
     acceptCurrentTerms();
+    const codeVerifier = generateRandomBase64Url(32);
+    const state = generateRandomBase64Url(32);
+    const codeChallenge = await computePkceChallenge(codeVerifier);
+    pkceVerifierRef.current = codeVerifier;
+    ssoStateRef.current = state;
+    awaitingBrowserRef.current = true;
     setAwaitingBrowser(true);
-    const startUrl = `${BACKEND_API_URL}/api/sso/desktop/start`;
+    const startParams = new URLSearchParams({
+      state,
+      code_challenge: codeChallenge,
+      code_challenge_method: "S256",
+    });
+    const startUrl = `${BACKEND_API_URL}/api/sso/desktop/start?${startParams.toString()}`;
     await openExternalUrl(startUrl);
   };
 

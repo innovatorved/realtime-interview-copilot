@@ -74,12 +74,17 @@ contextBridge.exposeInMainWorld("electronAPI", {
   onAuthCallback: (
     callback: (payload: {
       ticket?: string | null;
+      state?: string | null;
       error?: string | null;
     }) => void,
   ) => {
     const handler = (
       _event: Electron.IpcRendererEvent,
-      payload: { ticket?: string | null; error?: string | null },
+      payload: {
+        ticket?: string | null;
+        state?: string | null;
+        error?: string | null;
+      },
     ) => callback(payload);
     ipcRenderer.on("auth:deep-link-callback", handler);
     return () => ipcRenderer.removeListener("auth:deep-link-callback", handler);

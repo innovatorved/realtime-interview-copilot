@@ -12,10 +12,15 @@ function dispatchDeepLinkToWindow(parsed: URL, w: BrowserWindow): void {
   w.focus();
   if (parsed.hostname.toLowerCase() === "auth-callback") {
     const ticket = parsed.searchParams.get("ticket");
+    const state = parsed.searchParams.get("state");
     const error = parsed.searchParams.get("error");
     w.webContents.send("auth:deep-link-callback", {
-      ticket: ticket && /^[A-Za-z0-9_-]{16,128}$/.test(ticket) ? ticket : null,
-      error: error && /^[A-Za-z0-9_-]{1,64}$/.test(error) ? error : null,
+      ticket:
+        ticket && /^[A-Za-z0-9_-]{16,128}$/.test(ticket) ? ticket : null,
+      state:
+        state && /^[A-Za-z0-9_-]{16,128}$/.test(state) ? state : null,
+      error:
+        error && /^[A-Za-z0-9_-]{1,64}$/.test(error) ? error : null,
     });
   }
 }

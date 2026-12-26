@@ -9,6 +9,41 @@ import { jsonResponse } from "../lib/http";
 
 const TICKET_PREFIX = "sso_desktop_ticket:";
 const TICKET_TTL_SECONDS = 180;
+const PKCE_STATE_PREFIX = "sso_desktop_pkce:";
+const PKCE_STATE_TTL_SECONDS = 600;
+
+const STATE_RE = /^[A-Za-z0-9_-]{16,128}$/;
+const CODE_CHALLENGE_RE = /^[A-Za-z0-9_-]{43,128}$/;
+const CODE_VERIFIER_RE = /^[A-Za-z0-9._~-]{43,128}$/;
+
+async function computeS256Challenge(verifier: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(verifier),
+  );
+  const bytes = new Uint8Array(digest);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary)
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+}
+
+function timingSafeEqualString(a: string, b: string): boolean {
+  const aBytes = new TextEncoder().encode(a);
+  const bBytes = new TextEncoder().encode(b);
+  if (aBytes.length !== bBytes.length) {
+    return false;
+  }
+  let diff = 0;
+  for (let i = 0; i < aBytes.length; i++) {
+    diff |= aBytes[i] ^ bBytes[i];
+  }
+  return diff === 0;
+}
 
 const ALLOWED_WEB_CALLBACK_ORIGINS = new Set([
   "https://admin.copilot.vedgupta.in",
@@ -21,8 +56,11 @@ export function resolveDesktopSsoCallbackUrl(
   mode: string | null,
   webCallback: string | null,
   baseURL: string,
+  state?: string | null,
 ): string {
-  const defaultCallback = `${baseURL}/api/sso/desktop/complete`;
+  const defaultCallback = state
+    ? `${baseURL}/api/sso/desktop/complete?state=${encodeURIComponent(state)}`
+    : `${baseURL}/api/sso/desktop/complete`;
   if (mode !== "web" || !webCallback) {
     return defaultCallback;
   }
@@ -486,6 +524,8 @@ export function renderHtml(
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",
+      "X-Frame-Options": "DENY",
+      "Content-Security-Policy": "frame-ancestors 'none'",
     },
   });
 }
@@ -500,8 +540,46 @@ export async function handleDesktopSsoStart(
   const reqUrl = new URL(request.url);
   const mode = reqUrl.searchParams.get("mode");
   const webCallback = reqUrl.searchParams.get("callbackURL");
+  const isWebMode = mode === "web";
 
-  const callbackURL = resolveDesktopSsoCallbackUrl(mode, webCallback, baseURL);
+  let desktopState: string | null = null;
+  let codeChallenge: string | null = null;
+
+  if (!isWebMode) {
+    const rawState = reqUrl.searchParams.get("state")?.trim() ?? "";
+    const rawChallenge =
+      reqUrl.searchParams.get("code_challenge")?.trim() ?? "";
+    const challengeMethod =
+      reqUrl.searchParams.get("code_challenge_method")?.trim() ?? "";
+
+    if (
+      !STATE_RE.test(rawState) ||
+      !CODE_CHALLENGE_RE.test(rawChallenge) ||
+      challengeMethod !== "S256"
+    ) {
+      return renderHtml(
+        "Invalid Sign-in Request",
+        `<div class="card-header">
+           <div class="card-badge-row">
+             <span class="eco-pill eco-pill--red"><span class="eco-dot"></span>Invalid request</span>
+           </div>
+           <h1>Start sign-in from the desktop app</h1>
+           <p style="margin-bottom:0">This sign-in link is missing required security parameters. Please open Realtime Interview Copilot and click Sign in again.</p>
+         </div>`,
+        400,
+      );
+    }
+
+    desktopState = rawState;
+    codeChallenge = rawChallenge;
+  }
+
+  const callbackURL = resolveDesktopSsoCallbackUrl(
+    mode,
+    webCallback,
+    baseURL,
+    desktopState,
+  );
 
   const internalReq = new Request(`${baseURL}/api/auth/sign-in/social`, {
     method: "POST",
@@ -547,6 +625,24 @@ export async function handleDesktopSsoStart(
        </div>`,
       500,
     );
+  }
+
+  if (desktopState && codeChallenge) {
+    const db = getDb(env);
+    const now = new Date();
+    const pkceKey = `${PKCE_STATE_PREFIX}${desktopState}`;
+    await db.delete(verification).where(eq(verification.identifier, pkceKey));
+    await db.insert(verification).values({
+      id: crypto.randomUUID(),
+      identifier: pkceKey,
+      value: JSON.stringify({
+        codeChallenge,
+        state: desktopState,
+      }),
+      expiresAt: new Date(now.getTime() + PKCE_STATE_TTL_SECONDS * 1000),
+      createdAt: now,
+      updatedAt: now,
+    });
   }
 
   const headers = new Headers();
@@ -677,15 +773,74 @@ export async function handleDesktopSsoComplete(
     );
   }
 
+  const state = reqUrl.searchParams.get("state")?.trim() ?? "";
+  if (!STATE_RE.test(state)) {
+    return renderHtml(
+      "Invalid Sign-in Request",
+      `<div class="card-header">
+         <div class="card-badge-row">
+           <span class="eco-pill eco-pill--red"><span class="eco-dot"></span>Invalid request</span>
+         </div>
+         <h1>Sign-in state missing or invalid</h1>
+         <p style="margin-bottom:0">Please return to the Realtime Interview Copilot desktop app and click Sign in again.</p>
+       </div>`,
+      400,
+    );
+  }
+
+  const db = getDb(env);
+  const pkceKey = `${PKCE_STATE_PREFIX}${state}`;
+  const deletedPkceRows = await db
+    .delete(verification)
+    .where(eq(verification.identifier, pkceKey))
+    .returning({
+      value: verification.value,
+      expiresAt: verification.expiresAt,
+    });
+  const pkceRow = deletedPkceRows[0];
+  let codeChallenge = "";
+  if (pkceRow && pkceRow.expiresAt.getTime() > Date.now()) {
+    try {
+      const parsedPkce = JSON.parse(pkceRow.value) as {
+        codeChallenge?: unknown;
+        state?: unknown;
+      };
+      if (
+        typeof parsedPkce.codeChallenge === "string" &&
+        CODE_CHALLENGE_RE.test(parsedPkce.codeChallenge) &&
+        parsedPkce.state === state
+      ) {
+        codeChallenge = parsedPkce.codeChallenge;
+      }
+    } catch {
+      // malformed pending PKCE record
+    }
+  }
+
+  if (!codeChallenge) {
+    return renderHtml(
+      "Sign-in Expired",
+      `<div class="card-header">
+         <div class="card-badge-row">
+           <span class="eco-pill eco-pill--amber"><span class="eco-dot"></span>Sign-in expired</span>
+         </div>
+         <h1>Sign-in request expired or invalid</h1>
+         <p style="margin-bottom:0">Please return to the Realtime Interview Copilot desktop app and click Sign in again.</p>
+       </div>`,
+      400,
+    );
+  }
+
   const ticket = crypto.randomUUID();
   const payload = JSON.stringify({
     token: session.session.token,
     userId: session.user.id,
+    codeChallenge,
+    state,
   });
 
   // Always store in strongly-consistent D1 so atomic DELETE ... RETURNING
   // guarantees strict single-use consumption across all edge locations.
-  const db = getDb(env);
   const now = new Date();
   await db.insert(verification).values({
     id: crypto.randomUUID(),
@@ -696,7 +851,7 @@ export async function handleDesktopSsoComplete(
     updatedAt: now,
   });
 
-  const deepLink = `realtime-copilot://auth-callback?ticket=${encodeURIComponent(ticket)}`;
+  const deepLink = `realtime-copilot://auth-callback?ticket=${encodeURIComponent(ticket)}&state=${encodeURIComponent(state)}`;
   const safeEmail = escapeHtml(session.user.email);
 
   const statusPillClass = isApproved ? "eco-pill--green" : "eco-pill--amber";
@@ -849,9 +1004,29 @@ export async function handleDesktopSsoExchange(
     body && typeof body === "object"
       ? (body as { ticket?: unknown }).ticket
       : undefined;
+  const rawCodeVerifier =
+    body && typeof body === "object"
+      ? (body as { code_verifier?: unknown }).code_verifier
+      : undefined;
+  const rawState =
+    body && typeof body === "object"
+      ? (body as { state?: unknown }).state
+      : undefined;
+
   const ticket = typeof rawTicket === "string" ? rawTicket.trim() : "";
   if (!ticket || ticket.length < 10) {
     return jsonResponse({ error: "Missing or invalid ticket" }, 400);
+  }
+
+  const codeVerifier =
+    typeof rawCodeVerifier === "string" ? rawCodeVerifier.trim() : "";
+  if (!codeVerifier || !CODE_VERIFIER_RE.test(codeVerifier)) {
+    return jsonResponse({ error: "Missing or invalid code_verifier" }, 400);
+  }
+
+  const state = typeof rawState === "string" ? rawState.trim() : "";
+  if (!state || !STATE_RE.test(state)) {
+    return jsonResponse({ error: "Missing or invalid state" }, 400);
   }
 
   const key = `${TICKET_PREFIX}${ticket}`;
@@ -877,6 +1052,30 @@ export async function handleDesktopSsoExchange(
     );
   }
 
-  const parsed = JSON.parse(rawPayload) as { token: string; userId: string };
+  const parsed = JSON.parse(rawPayload) as {
+    token: string;
+    userId: string;
+    codeChallenge?: string;
+    state?: string;
+  };
+  if (
+    typeof parsed.codeChallenge !== "string" ||
+    !CODE_CHALLENGE_RE.test(parsed.codeChallenge) ||
+    typeof parsed.state !== "string" ||
+    !STATE_RE.test(parsed.state)
+  ) {
+    return jsonResponse({ error: "Invalid sign-in ticket" }, 401);
+  }
+
+  const computedChallenge = await computeS256Challenge(codeVerifier);
+  const stateMatches = timingSafeEqualString(parsed.state, state);
+  const challengeMatches = timingSafeEqualString(
+    parsed.codeChallenge,
+    computedChallenge,
+  );
+  if (!stateMatches || !challengeMatches) {
+    return jsonResponse({ error: "Invalid PKCE verifier or state" }, 401);
+  }
+
   return jsonResponse({ token: parsed.token, userId: parsed.userId }, 200);
 }

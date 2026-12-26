@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 import type { Env } from "./env";
@@ -1041,9 +1042,23 @@ describe("SSO auto_approve_signups end-to-end", () => {
       } as unknown as Fetcher,
     });
 
+    const desktopState = `desktop_state_${opts.code}_1234567890`;
+    const codeVerifier = `pkce_verifier_${opts.code}_${"x".repeat(32)}`;
+    const codeChallenge = createHash("sha256")
+      .update(codeVerifier)
+      .digest("base64")
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+
+    const startParams = new URLSearchParams({
+      state: desktopState,
+      code_challenge: codeChallenge,
+      code_challenge_method: "S256",
+    });
     const startRes = await worker.fetch(
       new Request(
-        "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/start",
+        `https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/start?${startParams.toString()}`,
       ),
       env,
       ctx,
@@ -1076,6 +1091,8 @@ describe("SSO auto_approve_signups end-to-end", () => {
       env,
       callbackRes,
       cookie: extractCookieHeader(callbackRes.headers),
+      desktopState,
+      codeVerifier,
     };
   }
 
@@ -1108,7 +1125,8 @@ describe("SSO auto_approve_signups end-to-end", () => {
 
     // 1. New user with auto_approve_signups = true -> persisted isApproved = 1 and complete page shows Authenticated
     {
-      const { env, callbackRes, cookie } = await runSsoLogin(d1, {
+      const { env, callbackRes, cookie, desktopState, codeVerifier } =
+        await runSsoLogin(d1, {
         code: "code_new_1",
         sub: "sub_new_1",
         email: "new@example.com",
@@ -1117,7 +1135,7 @@ describe("SSO auto_approve_signups end-to-end", () => {
       assert.equal(callbackRes.status, 302);
       assert.equal(
         callbackRes.headers.get("Location"),
-        "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/complete",
+        `https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/complete?state=${encodeURIComponent(desktopState)}`,
       );
 
       const row = sqlite
@@ -1128,16 +1146,73 @@ describe("SSO auto_approve_signups end-to-end", () => {
       const { ctx } = createExecCtx();
       const completeRes = await worker.fetch(
         new Request(
-          "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/complete",
+          `https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/complete?state=${encodeURIComponent(desktopState)}`,
           { headers: { Cookie: cookie } },
         ),
         env,
         ctx,
       );
       assert.equal(completeRes.status, 200);
+      assert.equal(completeRes.headers.get("X-Frame-Options"), "DENY");
+      assert.equal(
+        completeRes.headers.get("Content-Security-Policy"),
+        "frame-ancestors 'none'",
+      );
       const html = await completeRes.text();
       assert.ok(html.includes("Signed in to Realtime Interview Copilot"));
       assert.ok(!html.includes("Account Pending Approval"));
+      assert.ok(html.includes(`&state=${encodeURIComponent(desktopState)}`));
+
+      const ticketMatch = html.match(/var rawTicket = "([^"]+)"/);
+      assert.ok(ticketMatch?.[1], "Expected ticket in complete HTML");
+
+      // Unbound exchange without code_verifier/state is rejected
+      const unboundExchangeRes = await worker.fetch(
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/exchange",
+          {
+            method: "POST",
+            headers: {
+              Origin: "null",
+              "Content-Type": "application/json",
+              "X-Requested-With": "RIC-Desktop",
+            },
+            body: JSON.stringify({ ticket: ticketMatch[1] }),
+          },
+        ),
+        env,
+        ctx,
+      );
+      assert.equal(unboundExchangeRes.status, 400);
+
+      // Bound exchange with valid code_verifier + state succeeds
+      const validExchangeRes = await worker.fetch(
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/exchange",
+          {
+            method: "POST",
+            headers: {
+              Origin: "null",
+              "Content-Type": "application/json",
+              "X-Requested-With": "RIC-Desktop",
+            },
+            body: JSON.stringify({
+              ticket: ticketMatch[1],
+              code_verifier: codeVerifier,
+              state: desktopState,
+            }),
+          },
+        ),
+        env,
+        ctx,
+      );
+      assert.equal(validExchangeRes.status, 200);
+      const exchangeBody = (await validExchangeRes.json()) as {
+        token: string;
+        userId: string;
+      };
+      assert.ok(exchangeBody.token);
+      assert.ok(exchangeBody.userId);
     }
 
     // 2. Existing unapproved non-banned user with auto_approve_signups = true -> updated to isApproved = 1
