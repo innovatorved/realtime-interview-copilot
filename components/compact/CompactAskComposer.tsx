@@ -12,7 +12,7 @@ import type { useAskChat } from "@/hooks/useAskChat";
 import type { useAskMic } from "@/hooks/useAskMic";
 import type { useMicPushToTalk } from "@/hooks/useMicPushToTalk";
 import { Button } from "@/components/ui/button";
-import { formatShortcut } from "@/components/ui/Kbd";
+import { formatShortcut, Kbd } from "@/components/ui/Kbd";
 import { cn } from "@/lib/utils";
 import type { CompactOutputMode } from "./OutputPanel";
 
@@ -28,6 +28,8 @@ interface CompactAskComposerProps {
   askMic: ReturnType<typeof useAskMic>;
   ptt: ReturnType<typeof useMicPushToTalk>;
   isLoading: boolean;
+  isElectron?: boolean;
+  isStealth?: boolean;
   setOutputMode: (mode: CompactOutputMode) => void;
   submitAskInput: (textOverride?: string) => void | Promise<void>;
 }
@@ -44,6 +46,8 @@ export function CompactAskComposer({
   askMic,
   ptt,
   isLoading,
+  isElectron = false,
+  isStealth = false,
   setOutputMode,
   submitAskInput,
 }: CompactAskComposerProps) {
@@ -86,7 +90,8 @@ export function CompactAskComposer({
       )}
 
       {attachedImages.length > 0 && (
-        <div className="flex items-center gap-2 overflow-x-auto custom-scrollbar">
+        <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto custom-scrollbar">
           {attachedImages.map((src, idx) => (
             <div
               key={`${src.length}-${src.slice(-32)}`}
@@ -108,10 +113,45 @@ export function CompactAskComposer({
               </button>
             </div>
           ))}
-          <span className="inline-flex shrink-0 items-center gap-1 text-[10px] text-accent-text">
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 text-[10px] tabular-nums text-accent-text">
             <ImageIcon className="h-3 w-3" />
             {attachedImages.length}/{maxImages}
           </span>
+            {isElectron && (
+              <>
+                <button
+                  type="button"
+                  disabled={isLoading || chat.isStreaming}
+                  onClick={() => void submitAskInput()}
+                  title={`Solve queued screenshots (${formatShortcut(["Mod", "Shift", "Enter"])})`}
+                  className="inline-flex items-center gap-1 rounded border border-accent/30 bg-accent-muted/70 px-1.5 py-0.5 text-[10px] font-medium text-accent-text transition-colors hover:bg-accent-muted disabled:opacity-50"
+                >
+                  <span>Solve</span>
+                  <Kbd
+                    keys={["Mod", "Shift", "Enter"]}
+                    size="xs"
+                    className="text-accent-text"
+                  />
+                </button>
+                <button
+                  type="button"
+                  disabled={isLoading || chat.isStreaming}
+                  onClick={clearAttachedImages}
+                  title={`Clear queued screenshots (${formatShortcut(["Mod", "Shift", "Backspace"])})`}
+                  className="inline-flex items-center gap-1 rounded border border-border-subtle bg-surface-elevated/80 px-1.5 py-0.5 text-[10px] font-medium text-text-secondary transition-colors hover:text-text-primary disabled:opacity-50"
+                >
+                  <span>Clear</span>
+                  <Kbd
+                    keys={["Mod", "Shift", "Backspace"]}
+                    size="xs"
+                    className="text-text-secondary"
+                  />
+                </button>
+              </>
+            )}
+          </div>
         </div>
       )}
 
@@ -137,7 +177,7 @@ export function CompactAskComposer({
                 ? "Add a question (optional) or Enter…"
                 : "Ask the AI anything…"
           }
-          autoFocus
+          autoFocus={!isStealth}
           className={cn(
             "h-7 min-w-0 flex-1 rounded-md border px-2.5 py-1.5 text-xs text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-1 focus:ring-ring",
             overlayInput,

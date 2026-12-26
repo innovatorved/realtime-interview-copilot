@@ -126,7 +126,11 @@ export function useGlobalShortcuts({
         return;
       }
 
-      if (action === "toggle-ask-mic") {
+      if (
+        action === "toggle-ask-mic" ||
+        action === "solve-ask" ||
+        action === "clear-ask-screenshots"
+      ) {
         const needsTabSwitch =
           !state.compactMode && state.activeTab !== "ask-ai";
         if (needsTabSwitch) {

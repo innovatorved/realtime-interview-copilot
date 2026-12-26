@@ -67,8 +67,26 @@ const SHORTCUT_SPECS: ShortcutSpec[] = [
     accelerator: "CommandOrControl+Shift+1",
     label: "Screenshot & Ask AI",
     description:
-      "Capture your screen and attach it to Ask AI (keeps browser focus in no-focus mode).",
+      "Capture the selected display and attach it to Ask AI (keeps browser focus in no-focus mode).",
     run: (getWindow) => triggerCaptureAndAsk(getWindow),
+  },
+  {
+    action: "solve-ask",
+    accelerator: "CommandOrControl+Shift+Enter",
+    label: "Solve Screenshots",
+    description:
+      "Submit queued screenshots to Ask AI (or stop streaming) without unlocking Stealth Lock.",
+    run: (getWindow) =>
+      dispatchToRenderer(getWindow, "solve-ask", { reveal: true }),
+  },
+  {
+    action: "clear-ask-screenshots",
+    accelerator: "CommandOrControl+Shift+Backspace",
+    label: "Clear Screenshots",
+    description:
+      "Clear queued screenshots, or reset the Ask AI thread when no screenshots are queued.",
+    run: (getWindow) =>
+      dispatchToRenderer(getWindow, "clear-ask-screenshots", { reveal: true }),
   },
   {
     action: "toggle-ask-mic",

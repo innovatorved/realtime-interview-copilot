@@ -31,6 +31,7 @@ import type { GlobalShortcutAction } from "@/electron";
 import { useAskMic } from "@/hooks/useAskMic";
 import { GLOBAL_SHORTCUT_DOM_EVENT } from "@/hooks/useGlobalShortcuts";
 import { useMicPushToTalk } from "@/hooks/useMicPushToTalk";
+import { useStealthLock } from "@/hooks/useStealthLock";
 import { hasAttachedContext } from "@/lib/prompt-context";
 import { sessionDisplayName } from "@/lib/session-display";
 import { authClient } from "@/lib/auth-client";
@@ -57,6 +58,7 @@ export function QuestionAssistant({
 }: QuestionAssistantProps) {
   const { data: session } = authClient.useSession();
   const { isElectron } = useAppBackdrop();
+  const { isStealthRef } = useStealthLock();
   const { compactMode, setActiveTab } = useTab();
   const [question, setQuestion] = useState("");
   const [copiedThread, setCopiedThread] = useState(false);
@@ -196,6 +198,28 @@ export function QuestionAssistant({
     if (compactMode) return;
     const onGlobalAction = (event: Event) => {
       const action = (event as CustomEvent<GlobalShortcutAction>).detail;
+      if (action === "solve-ask") {
+        if (isLoading) {
+          abort();
+        } else if (question.trim() || attachedImages.length > 0) {
+          void submitQuestion();
+        }
+        return;
+      }
+      if (action === "clear-ask-screenshots") {
+        setCaptureError(null);
+        if (attachedImages.length > 0) {
+          clearAttachedImages();
+        } else {
+          reset();
+          setQuestion("");
+          clearAttachedImages();
+          micPrefixRef.current = "";
+          setShowScrollTop(false);
+          stickToTopRef.current = true;
+        }
+        return;
+      }
       if (action !== "toggle-ask-mic") return;
       if (askMic.isActive) {
         askMic.stop();
@@ -207,7 +231,18 @@ export function QuestionAssistant({
     window.addEventListener(GLOBAL_SHORTCUT_DOM_EVENT, onGlobalAction);
     return () =>
       window.removeEventListener(GLOBAL_SHORTCUT_DOM_EVENT, onGlobalAction);
-  }, [askMic, compactMode, isLoading, onMicArm]);
+  }, [
+    abort,
+    askMic,
+    attachedImages.length,
+    clearAttachedImages,
+    compactMode,
+    isLoading,
+    onMicArm,
+    question,
+    reset,
+    submitQuestion,
+  ]);
 
   // Declared up here (above the keydown effect) so the effect's dep
   // array can reference these without hitting a temporal-dead-zone
@@ -309,12 +344,15 @@ export function QuestionAssistant({
   }, [isActive]);
 
   useEffect(() => {
-    if (isActive) {
-      setTimeout(() => {
+    if (isActive && !isStealthRef.current) {
+      const timer = window.setTimeout(() => {
+        if (!isStealthRef.current) {
         inputRef.current?.focus();
-      }, 10);
     }
-  }, [isActive]);
+      }, 10);
+      return () => window.clearTimeout(timer);
+    }
+  }, [isActive, isStealthRef]);
 
   const handleSubmit = useCallback(
     (e: React.FormEvent<HTMLFormElement>) => {
@@ -434,10 +472,44 @@ export function QuestionAssistant({
                   </div>
                 ))}
               </div>
-              <p className="flex shrink-0 items-center gap-1 pr-1 text-[10px] font-medium text-accent-text">
+              <div className="flex shrink-0 items-center gap-1.5 pr-0.5">
+                <p className="flex items-center gap-1 text-[10px] font-medium tabular-nums text-accent-text">
                 <ImageIcon className="w-3 h-3" />
                 {attachedImages.length}/{MAX_IMAGES}
               </p>
+                {isElectron && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={isLoading}
+                      onClick={() => void submitQuestion()}
+                      title={`Solve queued screenshots (${formatShortcut(["Mod", "Shift", "Enter"])})`}
+                      className="inline-flex items-center gap-1 rounded border border-accent/30 bg-accent-muted/80 px-1.5 py-0.5 text-[10px] font-medium text-accent-text transition-colors hover:bg-accent-muted disabled:opacity-50 cursor-pointer"
+                    >
+                      <span>Solve</span>
+                      <Kbd
+                        keys={["Mod", "Shift", "Enter"]}
+                        size="xs"
+                        className="text-accent-text"
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isLoading}
+                      onClick={clearAttachedImages}
+                      title={`Clear queued screenshots (${formatShortcut(["Mod", "Shift", "Backspace"])})`}
+                      className="inline-flex items-center gap-1 rounded border border-border-default bg-surface-elevated/80 px-1.5 py-0.5 text-[10px] font-medium text-text-secondary transition-colors hover:text-text-primary disabled:opacity-50 cursor-pointer"
+                    >
+                      <span>Clear</span>
+                      <Kbd
+                        keys={["Mod", "Shift", "Backspace"]}
+                        size="xs"
+                        className="text-text-secondary"
+                      />
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           )}
 

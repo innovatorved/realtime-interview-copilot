@@ -11,10 +11,12 @@ import type {
   ByokWsEvent,
   ByokWsOpenArgs,
   ByokWsSendArgs,
+  CaptureDisplayPreference,
   GlobalShortcutAction,
   GlobalShortcutsStatus,
   ScreenAccessStatus,
   ScreenCaptureResult,
+  ScreenDisplaysState,
   UpdaterStatusPayload,
 } from "./types";
 
@@ -102,6 +104,21 @@ contextBridge.exposeInMainWorld("electronAPI", {
       ipcRenderer.on("screen:capture-and-ask", handler);
       return () =>
         ipcRenderer.removeListener("screen:capture-and-ask", handler);
+    },
+    getDisplays: (): Promise<ScreenDisplaysState> =>
+      ipcRenderer.invoke("screen:get-displays"),
+    setCaptureDisplay: (
+      preference: CaptureDisplayPreference,
+    ): Promise<ScreenDisplaysState> =>
+      ipcRenderer.invoke("screen:set-capture-display", preference),
+    onDisplaysChanged: (callback: (state: ScreenDisplaysState) => void) => {
+      const handler = (
+        _event: Electron.IpcRendererEvent,
+        state: ScreenDisplaysState,
+      ) => callback(state);
+      ipcRenderer.on("screen:displays-changed", handler);
+      return () =>
+        ipcRenderer.removeListener("screen:displays-changed", handler);
     },
   },
   shortcuts: {

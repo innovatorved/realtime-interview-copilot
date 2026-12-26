@@ -4,7 +4,12 @@ import { AlertTriangle, CheckCircle2, Keyboard, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/Kbd";
-import type { GlobalShortcutsStatus } from "@/electron";
+import type {
+  CaptureDisplayPreference,
+  GlobalShortcutAction,
+  GlobalShortcutsStatus,
+  ScreenDisplaysState,
+} from "@/electron";
 import { cn } from "@/lib/utils";
 
 interface ShortcutsSettingsSectionProps {
@@ -78,6 +83,11 @@ const IN_APP_SHORTCUTS: InAppShortcutItem[] = [
   },
 ];
 
+const NEW_SHORTCUT_ACTIONS = new Set<GlobalShortcutAction>([
+  "solve-ask",
+  "clear-ask-screenshots",
+]);
+
 function acceleratorToKbdKeys(accelerator: string): string[] {
   return accelerator.split("+").map((part) => {
     if (part === "CommandOrControl") return "Mod";
@@ -91,16 +101,48 @@ export function ShortcutsSettingsSection({
   onInfo,
 }: ShortcutsSettingsSectionProps) {
   const [status, setStatus] = useState<GlobalShortcutsStatus | null>(null);
+  const [displaysState, setDisplaysState] =
+    useState<ScreenDisplaysState | null>(null);
+  const [savingDisplay, setSavingDisplay] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!isElectron || typeof window === "undefined") return;
-    const api = window.electronAPI?.shortcuts;
-    if (!api) return;
+    const shortcutsApi = window.electronAPI?.shortcuts;
+    const screenApi = window.electronAPI?.screen;
 
-    void api.getStatus().then(setStatus);
-    return api.onStatusChanged(setStatus);
+    if (shortcutsApi) {
+      void shortcutsApi.getStatus().then(setStatus);
+    }
+    if (screenApi?.getDisplays) {
+      void screenApi.getDisplays().then(setDisplaysState);
+    }
+
+    const unsubShortcuts = shortcutsApi?.onStatusChanged(setStatus);
+    const unsubDisplays = screenApi?.onDisplaysChanged?.(setDisplaysState);
+    return () => {
+      unsubShortcuts?.();
+      unsubDisplays?.();
+    };
   }, [isElectron]);
+
+  const handleSelectCaptureDisplay = async (
+    preference: CaptureDisplayPreference,
+  ) => {
+    const api = window.electronAPI?.screen;
+    if (!api?.setCaptureDisplay || savingDisplay) return;
+    onError(null);
+    onInfo(null);
+    setSavingDisplay(true);
+    try {
+      const next = await api.setCaptureDisplay(preference);
+      setDisplaysState(next);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingDisplay(false);
+    }
+  };
 
   const handleToggleEnabled = async () => {
     const api = window.electronAPI?.shortcuts;
@@ -154,6 +196,13 @@ export function ShortcutsSettingsSection({
   const totalCount = status?.shortcuts.length ?? 0;
   const hasConflicts =
     Boolean(status?.enabled) && totalCount > 0 && registeredCount < totalCount;
+  const effectiveDisplayPref: CaptureDisplayPreference =
+    displaysState?.effectivePreference ?? "cursor";
+  const pinnedDisplayDisconnected = Boolean(
+    displaysState &&
+      displaysState.preference.startsWith("display:") &&
+      displaysState.effectivePreference === "cursor",
+  );
 
   return (
     <section className="w-full space-y-6">
@@ -186,6 +235,109 @@ export function ShortcutsSettingsSection({
           </span>
         )}
       </header>
+
+      {/* Screen Capture Target */}
+      {isElectron && displaysState && (
+        <div className="space-y-3">
+          <div>
+            <h3 className="text-xs font-semibold uppercase tracking-[0.06em] text-text-secondary">
+              Screen Capture Target
+            </h3>
+          </div>
+
+          <div className="overflow-hidden rounded-md border border-border-default bg-surface-elevated">
+            <div className="border-b border-border-subtle px-4 py-3">
+              <p className="text-xs font-medium text-text-primary">
+                Capture Display
+              </p>
+              <p className="mt-0.5 text-[11px] text-text-tertiary">
+                Choose which monitor screenshots capture when your overlay rests
+                on another screen.
+              </p>
+              {pinnedDisplayDisconnected && (
+                <p className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-warning">
+                  <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden />
+                  Previously pinned monitor disconnected — falling back to
+                  Cursor display.
+                </p>
+              )}
+            </div>
+
+            <div
+              role="radiogroup"
+              aria-label="Capture Display"
+              className="divide-y divide-border-subtle"
+            >
+              {(
+                [
+                  {
+                    value: "cursor" as CaptureDisplayPreference,
+                    title: "Follow Cursor Display (Recommended)",
+                    subtitle:
+                      "Captures whichever monitor your pointer is currently on.",
+                  },
+                  {
+                    value: "overlay" as CaptureDisplayPreference,
+                    title: "Overlay Display",
+                    subtitle:
+                      "Always captures whichever monitor the copilot window is on.",
+                  },
+                  ...displaysState.displays.map((d) => ({
+                    value: `display:${d.id}` as CaptureDisplayPreference,
+                    title: d.isPrimary ? `${d.label} (Primary)` : d.label,
+                    subtitle: `${d.width} × ${d.height} · ${
+                      d.isOverlayDisplay ? "Overlay display" : "Pinned monitor"
+                    }`,
+                  })),
+                ] as const
+              ).map((option) => {
+                const selected = effectiveDisplayPref === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    disabled={savingDisplay}
+                    onClick={() => void handleSelectCaptureDisplay(option.value)}
+                    className={cn(
+                      "flex w-full items-start gap-3 px-4 py-3 text-left transition-colors cursor-pointer disabled:opacity-60",
+                      selected
+                        ? "bg-accent-muted/40"
+                        : "hover:bg-surface-overlay/50",
+                    )}
+                  >
+                    <span
+                      aria-hidden
+                      className={cn(
+                        "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full",
+                        selected
+                          ? "border-2 border-accent"
+                          : "border border-border-strong bg-surface-overlay",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "h-2 w-2 rounded-full",
+                          selected ? "bg-accent" : "bg-transparent",
+                        )}
+                      />
+                    </span>
+                    <span className="flex min-w-0 flex-col gap-0.5">
+                      <span className="text-xs font-medium text-text-primary">
+                        {option.title}
+                      </span>
+                      <span className="text-[11px] text-text-tertiary">
+                        {option.subtitle}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Global OS-Level Shortcuts */}
       <div className="space-y-3">
@@ -259,16 +411,26 @@ export function ShortcutsSettingsSection({
 
             <div className="overflow-hidden rounded-md border border-border-default bg-surface-elevated">
               <div className="divide-y divide-border-subtle">
-                {(status?.shortcuts ?? []).map((entry) => (
+                {(status?.shortcuts ?? []).map((entry) => {
+                  const isNew = NEW_SHORTCUT_ACTIONS.has(entry.action);
+                  return (
                   <div
                     key={entry.action}
-                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5"
+                      className={cn(
+                        "flex flex-wrap items-center justify-between gap-3 px-4 py-2.5",
+                        isNew && "bg-accent-muted/20",
+                      )}
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <span className="text-xs font-medium text-text-primary">
                           {entry.label}
                         </span>
+                          {isNew && (
+                            <span className="rounded bg-accent-muted px-1.5 py-0.5 font-mono text-[10px] font-medium text-accent-text">
+                              New
+                            </span>
+                          )}
                         {status?.enabled &&
                           (entry.registered ? (
                             <span className="inline-flex items-center gap-1 font-mono text-[10px] text-accent-text">
@@ -295,7 +457,8 @@ export function ShortcutsSettingsSection({
                       className="shrink-0 text-text-primary"
                     />
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           </>
