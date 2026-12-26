@@ -585,232 +585,232 @@ export function SttSettingsSection({
                   void handleSaveOpenAiStt();
                 }}
               >
-            <label
-              htmlFor="oai-stt-reuse-llm"
-              className="flex items-start gap-2.5 rounded-md border border-border-default bg-surface-elevated px-3 py-2.5 text-xs cursor-pointer"
-            >
-              <input
-                id="oai-stt-reuse-llm"
-                name="useLlmKey"
-                type="checkbox"
-                checked={useLlmKey}
-                onChange={(e) => {
-                  setUseLlmKey(e.target.checked);
-                  if (e.target.checked) {
-                    clearFieldError("oaiSttBase");
-                    clearFieldError("oaiSttKey");
-                  }
-                }}
-                className="mt-0.5 h-3.5 w-3.5 rounded border-border-strong accent-accent cursor-pointer"
-              />
-              <span className="space-y-0.5">
-                <span className="block font-medium text-text-primary">
-                  Use same OpenAI API key &amp; Base URL as AI Provider
-                </span>
-                <span className="block text-[11px] text-text-tertiary">
-                  {status?.openai
-                    ? `Currently linked to ${status.openai.host} (••••${status.openai.tokenLast4}).`
-                    : "Configure your AI Provider key to share it automatically."}
-                </span>
-              </span>
-            </label>
-
-            {!useLlmKey && (
-              <div className="space-y-3 rounded-md border border-border-subtle bg-surface-inset p-3.5">
-                <FormField
-                  id="oai-stt-base"
-                  label="OpenAI Speech-to-Text Base URL"
-                  error={fieldErrors.oaiSttBase}
+                <label
+                  htmlFor="oai-stt-reuse-llm"
+                  className="flex items-start gap-2.5 rounded-md border border-border-default bg-surface-elevated px-3 py-2.5 text-xs cursor-pointer"
                 >
-                  {(fieldProps) => (
-                    <Input
-                      {...fieldProps}
-                      value={oaiSttBase}
-                      onChange={(e) => {
-                        setOaiSttBase(e.target.value);
+                  <input
+                    id="oai-stt-reuse-llm"
+                    name="useLlmKey"
+                    type="checkbox"
+                    checked={useLlmKey}
+                    onChange={(e) => {
+                      setUseLlmKey(e.target.checked);
+                      if (e.target.checked) {
                         clearFieldError("oaiSttBase");
-                      }}
-                      placeholder={OAI_DEFAULT_BASE}
-                    />
-                  )}
-                </FormField>
-                <FormField
-                  id="oai-stt-key"
-                  label="OpenAI Speech-to-Text API Key"
-                  error={fieldErrors.oaiSttKey}
-                >
-                  {(fieldProps) => (
-                    <Input
-                      {...fieldProps}
-                      type="password"
-                      value={oaiSttToken}
-                      onChange={(e) => {
-                        setOaiSttToken(e.target.value);
                         clearFieldError("oaiSttKey");
-                      }}
-                      placeholder={
-                        hasSavedSeparateSttKey
-                          ? `Saved (••••${status?.openaiStt?.tokenLast4}) — leave blank to keep`
-                          : "sk-..."
                       }
-                      autoComplete="off"
-                      spellCheck={false}
-                    />
-                  )}
-                </FormField>
-              </div>
-            )}
+                    }}
+                    className="mt-0.5 h-3.5 w-3.5 rounded border-border-strong accent-accent cursor-pointer"
+                  />
+                  <span className="space-y-0.5">
+                    <span className="block font-medium text-text-primary">
+                      Use same OpenAI API key &amp; Base URL as AI Provider
+                    </span>
+                    <span className="block text-[11px] text-text-tertiary">
+                      {status?.openai
+                        ? `Currently linked to ${status.openai.host} (••••${status.openai.tokenLast4}).`
+                        : "Configure your AI Provider key to share it automatically."}
+                    </span>
+                  </span>
+                </label>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <FormField id="oai-stt-model" label="Speech-to-Text Model">
-                  {(fieldProps) => (
-                    <select
-                      {...fieldProps}
-                      value={oaiModelSelect}
-                      onChange={(e) => {
-                        setOaiModelSelect(e.target.value);
-                        if (e.target.value !== "__custom__") {
-                          clearFieldError("oaiModelCustom");
-                        }
-                      }}
-                      className="flex h-9 w-full rounded-md border border-border-default bg-surface-elevated px-3 text-[13px] text-text-primary focus-visible:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                {!useLlmKey && (
+                  <div className="space-y-3 rounded-md border border-border-subtle bg-surface-inset p-3.5">
+                    <FormField
+                      id="oai-stt-base"
+                      label="OpenAI Speech-to-Text Base URL"
+                      error={fieldErrors.oaiSttBase}
                     >
-                      {OAI_STT_MODEL_OPTIONS.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </FormField>
-                {oaiModelSelect === "__custom__" && (
-                  <FormField
-                    id="oai-stt-model-custom"
-                    label="Custom OpenAI Speech-to-Text model name"
-                    hideLabel
-                    error={fieldErrors.oaiModelCustom}
-                    className="space-y-1"
-                  >
+                      {(fieldProps) => (
+                        <Input
+                          {...fieldProps}
+                          value={oaiSttBase}
+                          onChange={(e) => {
+                            setOaiSttBase(e.target.value);
+                            clearFieldError("oaiSttBase");
+                          }}
+                          placeholder={OAI_DEFAULT_BASE}
+                        />
+                      )}
+                    </FormField>
+                    <FormField
+                      id="oai-stt-key"
+                      label="OpenAI Speech-to-Text API Key"
+                      error={fieldErrors.oaiSttKey}
+                    >
+                      {(fieldProps) => (
+                        <Input
+                          {...fieldProps}
+                          type="password"
+                          value={oaiSttToken}
+                          onChange={(e) => {
+                            setOaiSttToken(e.target.value);
+                            clearFieldError("oaiSttKey");
+                          }}
+                          placeholder={
+                            hasSavedSeparateSttKey
+                              ? `Saved (••••${status?.openaiStt?.tokenLast4}) — leave blank to keep`
+                              : "sk-..."
+                          }
+                          autoComplete="off"
+                          spellCheck={false}
+                        />
+                      )}
+                    </FormField>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <FormField id="oai-stt-model" label="Speech-to-Text Model">
+                      {(fieldProps) => (
+                        <select
+                          {...fieldProps}
+                          value={oaiModelSelect}
+                          onChange={(e) => {
+                            setOaiModelSelect(e.target.value);
+                            if (e.target.value !== "__custom__") {
+                              clearFieldError("oaiModelCustom");
+                            }
+                          }}
+                          className="flex h-9 w-full rounded-md border border-border-default bg-surface-elevated px-3 text-[13px] text-text-primary focus-visible:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          {OAI_STT_MODEL_OPTIONS.map((o) => (
+                            <option key={o.value} value={o.value}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </FormField>
+                    {oaiModelSelect === "__custom__" && (
+                      <FormField
+                        id="oai-stt-model-custom"
+                        label="Custom OpenAI Speech-to-Text model name"
+                        hideLabel
+                        error={fieldErrors.oaiModelCustom}
+                        className="space-y-1"
+                      >
+                        {(fieldProps) => (
+                          <Input
+                            {...fieldProps}
+                            name="oaiModelCustom"
+                            value={oaiModelCustom}
+                            onChange={(e) => {
+                              setOaiModelCustom(e.target.value);
+                              clearFieldError("oaiModelCustom");
+                            }}
+                            placeholder="e.g. whisper-large-v3-turbo"
+                          />
+                        )}
+                      </FormField>
+                    )}
+                  </div>
+
+                  <FormField id="oai-stt-lang" label="Language (optional)">
                     {(fieldProps) => (
                       <Input
                         {...fieldProps}
-                        name="oaiModelCustom"
-                        value={oaiModelCustom}
-                        onChange={(e) => {
-                          setOaiModelCustom(e.target.value);
-                          clearFieldError("oaiModelCustom");
-                        }}
-                        placeholder="e.g. whisper-large-v3-turbo"
+                        value={oaiLanguage}
+                        onChange={(e) => setOaiLanguage(e.target.value)}
+                        placeholder="en (leave blank for auto)"
                       />
                     )}
                   </FormField>
-                )}
-              </div>
+                </div>
 
-              <FormField id="oai-stt-lang" label="Language (optional)">
-                {(fieldProps) => (
-                  <Input
-                    {...fieldProps}
-                    value={oaiLanguage}
-                    onChange={(e) => setOaiLanguage(e.target.value)}
-                    placeholder="en (leave blank for auto)"
-                  />
-                )}
-              </FormField>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-4">
-              <Button type="submit" size="sm" disabled={saving}>
-                {saving ? (
-                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Save className="mr-1.5 h-3.5 w-3.5" />
-                )}
-                Save
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={testing || saving}
-                onClick={() => void handleTestOpenAiStt()}
-              >
-                {testing ? (
-                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <PlugZap className="mr-1.5 h-3.5 w-3.5" />
-                )}
-                Test Connection
-              </Button>
-              {isOpenAiConfigured && status?.sttProvider !== "openai" && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  disabled={switchingProvider === "openai"}
-                  onClick={() => void handleSetActiveStt("openai")}
-                >
-                  {switchingProvider === "openai" ? (
-                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Check className="mr-1.5 h-3.5 w-3.5" />
-                  )}
-                  Set Active
-                </Button>
-              )}
-              {status?.openaiStt &&
-                !status.openaiStt.useLlmKey &&
-                (!confirmRemoveOpenAi ? (
+                <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-4">
+                  <Button type="submit" size="sm" disabled={saving}>
+                    {saving ? (
+                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Save className="mr-1.5 h-3.5 w-3.5" />
+                    )}
+                    Save
+                  </Button>
                   <Button
                     type="button"
                     size="sm"
                     variant="outline"
-                    className="ml-auto"
-                    onClick={() => setConfirmRemoveOpenAi(true)}
+                    disabled={testing || saving}
+                    onClick={() => void handleTestOpenAiStt()}
                   >
-                    <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-                    Remove separate key
+                    {testing ? (
+                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <PlugZap className="mr-1.5 h-3.5 w-3.5" />
+                    )}
+                    Test Connection
                   </Button>
-                ) : (
-                  <div className="ml-auto flex items-center gap-1.5">
+                  {isOpenAiConfigured && status?.sttProvider !== "openai" && (
                     <Button
                       type="button"
                       size="sm"
-                      variant="destructive"
-                      onClick={() => void handleRemoveOpenAiStt()}
+                      variant="secondary"
+                      disabled={switchingProvider === "openai"}
+                      onClick={() => void handleSetActiveStt("openai")}
                     >
-                      Confirm remove
+                      {switchingProvider === "openai" ? (
+                        <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Check className="mr-1.5 h-3.5 w-3.5" />
+                      )}
+                      Set Active
                     </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => setConfirmRemoveOpenAi(false)}
-                    >
-                      Cancel
-                    </Button>
+                  )}
+                  {status?.openaiStt &&
+                    !status.openaiStt.useLlmKey &&
+                    (!confirmRemoveOpenAi ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="ml-auto"
+                        onClick={() => setConfirmRemoveOpenAi(true)}
+                      >
+                        <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                        Remove separate key
+                      </Button>
+                    ) : (
+                      <div className="ml-auto flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="destructive"
+                          onClick={() => void handleRemoveOpenAiStt()}
+                        >
+                          Confirm remove
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setConfirmRemoveOpenAi(false)}
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    ))}
+                </div>
+                {testResult && (
+                  <div
+                    role={testResult.ok ? "status" : "alert"}
+                    className={cn(
+                      "flex items-center gap-2 rounded-lg border px-3 py-2 text-xs",
+                      testResult.ok
+                        ? "border-accent/30 bg-accent-muted text-accent-text"
+                        : "border-destructive/30 bg-destructive-muted text-destructive",
+                    )}
+                  >
+                    {testResult.ok ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <XCircle className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    <span>{testResult.message}</span>
                   </div>
-                ))}
-            </div>
-            {testResult && (
-              <div
-                role={testResult.ok ? "status" : "alert"}
-                className={cn(
-                  "flex items-center gap-2 rounded-lg border px-3 py-2 text-xs",
-                  testResult.ok
-                    ? "border-accent/30 bg-accent-muted text-accent-text"
-                    : "border-destructive/30 bg-destructive-muted text-destructive",
                 )}
-              >
-                {testResult.ok ? (
-                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                ) : (
-                  <XCircle className="h-3.5 w-3.5 shrink-0" />
-                )}
-                <span>{testResult.message}</span>
-              </div>
-            )}
               </form>
             )}
           </TabsContent>
@@ -825,207 +825,212 @@ export function SttSettingsSection({
                   void handleSaveDeepgram();
                 }}
               >
-            <FormField id="dg-base" label="Base URL" error={fieldErrors.dgBase}>
-              {(fieldProps) => (
-                <Input
-                  {...fieldProps}
-                  name="dgBase"
-                  value={dgBase}
-                  onChange={(e) => {
-                    setDgBase(e.target.value);
-                    clearFieldError("dgBase");
-                  }}
-                  placeholder={DG_DEFAULT_BASE}
-                />
-              )}
-            </FormField>
-
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <FormField id="dg-model" label="Model">
+                <FormField
+                  id="dg-base"
+                  label="Base URL"
+                  error={fieldErrors.dgBase}
+                >
                   {(fieldProps) => (
-                    <select
+                    <Input
                       {...fieldProps}
-                      name="dgModel"
-                      value={dgModelSelect}
+                      name="dgBase"
+                      value={dgBase}
                       onChange={(e) => {
-                        setDgModelSelect(e.target.value);
-                        if (e.target.value !== "__custom__") {
-                          clearFieldError("dgModelCustom");
-                        }
+                        setDgBase(e.target.value);
+                        clearFieldError("dgBase");
                       }}
-                      className="flex h-9 w-full rounded-md border border-border-default bg-surface-elevated px-3 text-[13px] text-text-primary focus-visible:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      {DG_MODEL_OPTIONS.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
+                      placeholder={DG_DEFAULT_BASE}
+                    />
                   )}
                 </FormField>
-                {dgModelSelect === "__custom__" && (
-                  <FormField
-                    id="dg-model-custom"
-                    label="Custom Deepgram model name"
-                    hideLabel
-                    error={fieldErrors.dgModelCustom}
-                    className="space-y-1"
-                  >
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <FormField id="dg-model" label="Model">
+                      {(fieldProps) => (
+                        <select
+                          {...fieldProps}
+                          name="dgModel"
+                          value={dgModelSelect}
+                          onChange={(e) => {
+                            setDgModelSelect(e.target.value);
+                            if (e.target.value !== "__custom__") {
+                              clearFieldError("dgModelCustom");
+                            }
+                          }}
+                          className="flex h-9 w-full rounded-md border border-border-default bg-surface-elevated px-3 text-[13px] text-text-primary focus-visible:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          {DG_MODEL_OPTIONS.map((o) => (
+                            <option key={o.value} value={o.value}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </FormField>
+                    {dgModelSelect === "__custom__" && (
+                      <FormField
+                        id="dg-model-custom"
+                        label="Custom Deepgram model name"
+                        hideLabel
+                        error={fieldErrors.dgModelCustom}
+                        className="space-y-1"
+                      >
+                        {(fieldProps) => (
+                          <Input
+                            {...fieldProps}
+                            name="dgModelCustom"
+                            value={dgModelCustom}
+                            onChange={(e) => {
+                              setDgModelCustom(e.target.value);
+                              clearFieldError("dgModelCustom");
+                            }}
+                            placeholder="e.g. nova-3-medical"
+                          />
+                        )}
+                      </FormField>
+                    )}
+                  </div>
+
+                  <FormField id="dg-language" label="Language">
                     {(fieldProps) => (
-                      <Input
+                      <select
                         {...fieldProps}
-                        name="dgModelCustom"
-                        value={dgModelCustom}
-                        onChange={(e) => {
-                          setDgModelCustom(e.target.value);
-                          clearFieldError("dgModelCustom");
-                        }}
-                        placeholder="e.g. nova-3-medical"
-                      />
+                        name="dgLanguage"
+                        value={dgLanguage}
+                        onChange={(e) => setDgLanguage(e.target.value)}
+                        className="flex h-9 w-full rounded-md border border-border-default bg-surface-elevated px-3 text-[13px] text-text-primary focus-visible:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        {DG_LANGUAGE_OPTIONS.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                        {!DG_LANGUAGE_OPTIONS.some(
+                          (o) => o.value === dgLanguage,
+                        ) && <option value={dgLanguage}>{dgLanguage}</option>}
+                      </select>
                     )}
                   </FormField>
-                )}
-              </div>
+                </div>
 
-              <FormField id="dg-language" label="Language">
-                {(fieldProps) => (
-                  <select
-                    {...fieldProps}
-                    name="dgLanguage"
-                    value={dgLanguage}
-                    onChange={(e) => setDgLanguage(e.target.value)}
-                    className="flex h-9 w-full rounded-md border border-border-default bg-surface-elevated px-3 text-[13px] text-text-primary focus-visible:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    {DG_LANGUAGE_OPTIONS.map((o) => (
-                      <option key={o.value} value={o.value}>
-                        {o.label}
-                      </option>
-                    ))}
-                    {!DG_LANGUAGE_OPTIONS.some(
-                      (o) => o.value === dgLanguage,
-                    ) && <option value={dgLanguage}>{dgLanguage}</option>}
-                  </select>
-                )}
-              </FormField>
-            </div>
-
-            <FormField
-              id="dg-key"
-              label="Deepgram API Key"
-              error={fieldErrors.dgKey}
-            >
-              {(fieldProps) => (
-                <Input
-                  {...fieldProps}
-                  name="dgKey"
-                  type="password"
-                  value={dgToken}
-                  onChange={(e) => {
-                    setDgToken(e.target.value);
-                    clearFieldError("dgKey");
-                  }}
-                  placeholder={
-                    status?.deepgram
-                      ? `Saved (••••${status.deepgram.tokenLast4}) — leave blank to keep`
-                      : "Paste your Deepgram API key"
-                  }
-                  autoComplete="off"
-                  spellCheck={false}
-                />
-              )}
-            </FormField>
-
-            <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-4">
-              <Button type="submit" size="sm" disabled={saving}>
-                {saving ? (
-                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Save className="mr-1.5 h-3.5 w-3.5" />
-                )}
-                Save
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={testing || saving}
-                onClick={() => void handleTestDeepgram()}
-              >
-                {testing ? (
-                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <PlugZap className="mr-1.5 h-3.5 w-3.5" />
-                )}
-                Test Connection
-              </Button>
-              {isDeepgramConfigured && status?.sttProvider !== "deepgram" && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  disabled={switchingProvider === "deepgram"}
-                  onClick={() => void handleSetActiveStt("deepgram")}
+                <FormField
+                  id="dg-key"
+                  label="Deepgram API Key"
+                  error={fieldErrors.dgKey}
                 >
-                  {switchingProvider === "deepgram" ? (
-                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Check className="mr-1.5 h-3.5 w-3.5" />
+                  {(fieldProps) => (
+                    <Input
+                      {...fieldProps}
+                      name="dgKey"
+                      type="password"
+                      value={dgToken}
+                      onChange={(e) => {
+                        setDgToken(e.target.value);
+                        clearFieldError("dgKey");
+                      }}
+                      placeholder={
+                        status?.deepgram
+                          ? `Saved (••••${status.deepgram.tokenLast4}) — leave blank to keep`
+                          : "Paste your Deepgram API key"
+                      }
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
                   )}
-                  Set Active
-                </Button>
-              )}
-              {status?.deepgram &&
-                (!confirmRemoveDeepgram ? (
+                </FormField>
+
+                <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-4">
+                  <Button type="submit" size="sm" disabled={saving}>
+                    {saving ? (
+                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Save className="mr-1.5 h-3.5 w-3.5" />
+                    )}
+                    Save
+                  </Button>
                   <Button
                     type="button"
                     size="sm"
                     variant="outline"
-                    className="ml-auto"
-                    onClick={() => setConfirmRemoveDeepgram(true)}
+                    disabled={testing || saving}
+                    onClick={() => void handleTestDeepgram()}
                   >
-                    <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-                    Remove
+                    {testing ? (
+                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <PlugZap className="mr-1.5 h-3.5 w-3.5" />
+                    )}
+                    Test Connection
                   </Button>
-                ) : (
-                  <div className="ml-auto flex items-center gap-1.5">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="destructive"
-                      onClick={() => void handleRemoveDeepgram()}
-                    >
-                      Confirm remove
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => setConfirmRemoveDeepgram(false)}
-                    >
-                      Cancel
-                    </Button>
+                  {isDeepgramConfigured &&
+                    status?.sttProvider !== "deepgram" && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        disabled={switchingProvider === "deepgram"}
+                        onClick={() => void handleSetActiveStt("deepgram")}
+                      >
+                        {switchingProvider === "deepgram" ? (
+                          <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Check className="mr-1.5 h-3.5 w-3.5" />
+                        )}
+                        Set Active
+                      </Button>
+                    )}
+                  {status?.deepgram &&
+                    (!confirmRemoveDeepgram ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="ml-auto"
+                        onClick={() => setConfirmRemoveDeepgram(true)}
+                      >
+                        <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                        Remove
+                      </Button>
+                    ) : (
+                      <div className="ml-auto flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="destructive"
+                          onClick={() => void handleRemoveDeepgram()}
+                        >
+                          Confirm remove
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setConfirmRemoveDeepgram(false)}
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    ))}
+                </div>
+                {testResult && (
+                  <div
+                    role={testResult.ok ? "status" : "alert"}
+                    className={cn(
+                      "flex items-center gap-2 rounded-lg border px-3 py-2 text-xs",
+                      testResult.ok
+                        ? "border-accent/30 bg-accent-muted text-accent-text"
+                        : "border-destructive/30 bg-destructive-muted text-destructive",
+                    )}
+                  >
+                    {testResult.ok ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <XCircle className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    <span>{testResult.message}</span>
                   </div>
-                ))}
-            </div>
-            {testResult && (
-              <div
-                role={testResult.ok ? "status" : "alert"}
-                className={cn(
-                  "flex items-center gap-2 rounded-lg border px-3 py-2 text-xs",
-                  testResult.ok
-                    ? "border-accent/30 bg-accent-muted text-accent-text"
-                    : "border-destructive/30 bg-destructive-muted text-destructive",
                 )}
-              >
-                {testResult.ok ? (
-                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                ) : (
-                  <XCircle className="h-3.5 w-3.5 shrink-0" />
-                )}
-                <span>{testResult.message}</span>
-              </div>
-            )}
               </form>
             )}
           </TabsContent>

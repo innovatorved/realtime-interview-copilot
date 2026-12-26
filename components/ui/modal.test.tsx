@@ -67,15 +67,7 @@ let savedGlobals: Map<string, PropertyDescriptor | undefined>;
 let root: Root | null = null;
 let container: HTMLDivElement;
 
-function installHappyDom() {
-  savedGlobals = new Map();
-  for (const key of GLOBAL_KEYS) {
-    savedGlobals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
-  }
-
-  domWindow = new Window({ url: "http://localhost:3000/" });
-  domDoc = domWindow.document as unknown as Document;
-
+function applyHappyDomGlobals() {
   const assignGlobal = (key: string, value: unknown) => {
     Object.defineProperty(globalThis, key, {
       configurable: true,
@@ -113,6 +105,18 @@ function installHappyDom() {
     domWindow.cancelAnimationFrame.bind(domWindow),
   );
   assignGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+}
+
+function installHappyDom() {
+  savedGlobals = new Map();
+  for (const key of GLOBAL_KEYS) {
+    savedGlobals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+  }
+
+  domWindow = new Window({ url: "http://localhost:3000/" });
+  domDoc = domWindow.document as unknown as Document;
+
+  applyHappyDomGlobals();
 }
 
 async function teardownHappyDom() {
@@ -186,6 +190,7 @@ describe("Radix Dialog modal accessibility across all dialog surfaces", () => {
   });
 
   beforeEach(() => {
+    applyHappyDomGlobals();
     domDoc.body.innerHTML = "";
     domWindow.localStorage.clear();
     domWindow.sessionStorage.clear();
