@@ -1630,3 +1630,274 @@ describe("POST /api/auth/update-user privileged field mass-assignment protection
     assert.equal(approvedPendingRow?.isApproved, 1);
   });
 });
+
+describe("GET /api/announcements/active", () => {
+  it("excludes dismissed rows per user in a single joined query using app_announcement_status_created_idx without temp sort", async () => {
+    const { sqlite, d1 } = createSqliteD1();
+    sqlite.exec(`
+      CREATE TABLE app_announcement (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL DEFAULT 'banner',
+        severity TEXT NOT NULL DEFAULT 'info',
+        title TEXT,
+        body TEXT NOT NULL,
+        ctaLabel TEXT,
+        ctaUrl TEXT,
+        audience TEXT NOT NULL DEFAULT 'all',
+        targetUserIds TEXT,
+        status TEXT NOT NULL DEFAULT 'active',
+        dismissable INTEGER NOT NULL DEFAULT 1,
+        belowAppVersion TEXT,
+        targetPlatform TEXT,
+        startsAt INTEGER,
+        expiresAt INTEGER,
+        createdBy TEXT,
+        createdAt INTEGER NOT NULL,
+        updatedAt INTEGER NOT NULL
+      );
+      CREATE INDEX app_announcement_status_idx ON app_announcement (status);
+      CREATE INDEX app_announcement_status_created_idx ON app_announcement (status, createdAt);
+      CREATE INDEX app_announcement_kind_idx ON app_announcement (kind);
+      CREATE INDEX app_announcement_audience_idx ON app_announcement (audience);
+      CREATE INDEX app_announcement_window_idx ON app_announcement (startsAt, expiresAt);
+      CREATE TABLE app_announcement_dismissal (
+        announcementId TEXT NOT NULL REFERENCES app_announcement(id) ON DELETE CASCADE,
+        userId TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+        dismissedAt INTEGER NOT NULL,
+        PRIMARY KEY (announcementId, userId)
+      );
+      CREATE INDEX app_announcement_dismissal_user_idx ON app_announcement_dismissal (userId);
+    `);
+
+    const userAToken = "tok_ann_user_a";
+    seedUserAndSession(sqlite, {
+      userId: "user_ann_a",
+      email: "usera@example.com",
+      name: "User A",
+      role: "user",
+      isApproved: true,
+      token: userAToken,
+      sessionId: "sess_ann_a",
+    });
+    const userBToken = "tok_ann_user_b";
+    seedUserAndSession(sqlite, {
+      userId: "user_ann_b",
+      email: "userb@example.com",
+      name: "User B",
+      role: "user",
+      isApproved: true,
+      token: userBToken,
+      sessionId: "sess_ann_b",
+    });
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    sqlite
+      .prepare(
+        `INSERT INTO app_announcement
+          (id, kind, severity, title, body, audience, status, dismissable, createdBy, createdAt, updatedAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        "ann_banner_1",
+        "banner",
+        "info",
+        "Banner 1",
+        "First banner body",
+        "all",
+        "active",
+        1,
+        "admin_secret_id",
+        nowSec - 120,
+        nowSec - 120,
+      );
+    sqlite
+      .prepare(
+        `INSERT INTO app_announcement
+          (id, kind, severity, title, body, audience, status, dismissable, createdBy, createdAt, updatedAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        "ann_popup_2",
+        "popup",
+        "announcement",
+        "Popup 2",
+        "Second popup body",
+        "all",
+        "active",
+        1,
+        "admin_secret_id",
+        nowSec - 60,
+        nowSec - 60,
+      );
+    // User A dismisses ann_banner_1; User B does not.
+    sqlite
+      .prepare(
+        `INSERT INTO app_announcement_dismissal (announcementId, userId, dismissedAt)
+         VALUES (?, ?, ?)`,
+      )
+      .run("ann_banner_1", "user_ann_a", nowSec - 10);
+
+    // Wrap d1.prepare to capture prepared SQL statements and bound arguments.
+    const capturedQueries: Array<{ sql: string; args: unknown[] }> = [];
+    const origPrepare = d1.prepare.bind(d1);
+    const instrumentedD1 = {
+      ...d1,
+      prepare(sqlStr: string) {
+        const stmt = origPrepare(sqlStr);
+        const origBind = stmt.bind.bind(stmt);
+        return {
+          ...stmt,
+          bind(...args: unknown[]) {
+            capturedQueries.push({ sql: sqlStr, args });
+            return origBind(...args);
+          },
+        };
+      },
+    } as unknown as D1Database;
+
+    const env = createTestEnv(instrumentedD1);
+    const userAHeaders = {
+      Origin: "https://copilot.vedgupta.in",
+      "X-Requested-With": "RIC-Desktop",
+      Authorization: `Bearer ${userAToken}`,
+    };
+    const userBHeaders = {
+      Origin: "https://copilot.vedgupta.in",
+      "X-Requested-With": "RIC-Desktop",
+      Authorization: `Bearer ${userBToken}`,
+    };
+
+    // 1. User A only sees ann_popup_2 (ann_banner_1 is dismissed for User A)
+    capturedQueries.length = 0;
+    const { ctx: cA } = createExecCtx();
+    const resA = await worker.fetch(
+      new Request(
+        "https://realtime-worker-api-prod.vedgupta.in/api/announcements/active",
+        { headers: userAHeaders },
+      ),
+      env,
+      cA,
+    );
+    assert.equal(resA.status, 200);
+    const bodyA = (await resA.json()) as {
+      announcements: Array<{ id: string; title: string; createdBy?: unknown }>;
+    };
+    assert.deepEqual(
+      bodyA.announcements.map((a) => a.id),
+      ["ann_popup_2"],
+    );
+    assert.equal("createdBy" in bodyA.announcements[0], false);
+
+    // Assert exactly 1 announcement query after authentication (no second dismissal query).
+    const annQueriesA = capturedQueries.filter((q) =>
+      /\bapp_announcement\b|\bapp_announcement_dismissal\b/i.test(q.sql),
+    );
+    assert.equal(
+      annQueriesA.length,
+      1,
+      `Expected 1 announcement query, got ${annQueriesA.length}: ${annQueriesA.map((q) => q.sql).join(" | ")}`,
+    );
+    assert.equal(
+      annQueriesA[0].sql.includes("createdBy"),
+      false,
+      "Query should omit unused createdBy column",
+    );
+
+    // Verify EXPLAIN QUERY PLAN for unfiltered active announcements query.
+    const planUnfiltered = sqlite
+      .prepare(`EXPLAIN QUERY PLAN ${annQueriesA[0].sql}`)
+      .all(
+        ...(annQueriesA[0].args.map((v) => (v === undefined ? null : v)) as (
+          | string
+          | number
+          | bigint
+          | Uint8Array
+          | null
+        )[]),
+      ) as Array<{ detail: string }>;
+    const planUnfilteredText = planUnfiltered.map((r) => r.detail).join("\n");
+    assert.match(
+      planUnfilteredText,
+      /app_announcement_status_created_idx/,
+      `Expected composite index in plan:\n${planUnfilteredText}`,
+    );
+    assert.doesNotMatch(
+      planUnfilteredText,
+      /USE TEMP B-TREE FOR ORDER BY/i,
+      `Expected no temp B-tree sort in plan:\n${planUnfilteredText}`,
+    );
+    assert.match(
+      planUnfilteredText,
+      /app_announcement_dismissal USING COVERING INDEX/i,
+      `Expected covering primary key index probe on app_announcement_dismissal:\n${planUnfilteredText}`,
+    );
+
+    // 2. User B still sees both announcements in createdAt DESC order
+    capturedQueries.length = 0;
+    const { ctx: cB } = createExecCtx();
+    const resB = await worker.fetch(
+      new Request(
+        "https://realtime-worker-api-prod.vedgupta.in/api/announcements/active",
+        { headers: userBHeaders },
+      ),
+      env,
+      cB,
+    );
+    assert.equal(resB.status, 200);
+    const bodyB = (await resB.json()) as {
+      announcements: Array<{ id: string }>;
+    };
+    assert.deepEqual(
+      bodyB.announcements.map((a) => a.id),
+      ["ann_popup_2", "ann_banner_1"],
+    );
+
+    // 3. With kind=banner filter, SQLite still uses app_announcement_status_created_idx without temp sort
+    capturedQueries.length = 0;
+    const { ctx: cKind } = createExecCtx();
+    const resKind = await worker.fetch(
+      new Request(
+        "https://realtime-worker-api-prod.vedgupta.in/api/announcements/active?kind=banner",
+        { headers: userBHeaders },
+      ),
+      env,
+      cKind,
+    );
+    assert.equal(resKind.status, 200);
+    const bodyKind = (await resKind.json()) as {
+      announcements: Array<{ id: string }>;
+    };
+    assert.deepEqual(
+      bodyKind.announcements.map((a) => a.id),
+      ["ann_banner_1"],
+    );
+
+    const annQueriesKind = capturedQueries.filter((q) =>
+      /\bapp_announcement\b|\bapp_announcement_dismissal\b/i.test(q.sql),
+    );
+    assert.equal(annQueriesKind.length, 1);
+    const planKind = sqlite
+      .prepare(`EXPLAIN QUERY PLAN ${annQueriesKind[0].sql}`)
+      .all(
+        ...(annQueriesKind[0].args.map((v) =>
+          v === undefined ? null : v,
+        ) as (string | number | bigint | Uint8Array | null)[]),
+      ) as Array<{ detail: string }>;
+    const planKindText = planKind.map((r) => r.detail).join("\n");
+    assert.match(
+      planKindText,
+      /app_announcement_status_created_idx/,
+      `Expected composite index in kind-filtered plan:\n${planKindText}`,
+    );
+    assert.doesNotMatch(
+      planKindText,
+      /USE TEMP B-TREE FOR ORDER BY/i,
+      `Expected no temp B-tree sort in kind-filtered plan:\n${planKindText}`,
+    );
+    assert.match(
+      planKindText,
+      /app_announcement_dismissal USING COVERING INDEX/i,
+      `Expected covering primary key index probe on app_announcement_dismissal in kind-filtered plan:\n${planKindText}`,
+    );
+  });
+});
