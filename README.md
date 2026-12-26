@@ -61,6 +61,17 @@ Verify build provenance with the [GitHub CLI](https://cli.github.com/):
 gh attestation verify <downloaded-installer> --repo innovatorved/realtime-interview-copilot
 ```
 
+## First-Run Setup
+
+Complete these four steps in order before your first live session:
+
+1. **Sign in & account approval** — Accept the **Terms & Data Policy**, sign in with **VedGupta SSO**, and wait for manual admin approval (click **Check status** in-app or email [contact@vedgupta.in](mailto:contact@vedgupta.in)).
+2. **OS audio permissions** — On macOS, enable **Screen & System Audio Recording** and relaunch the app; on Windows, verify your default WASAPI playback device is active and unmuted.
+3. **Configure BYOK providers** — Open **Settings** (`⌥S` / `Alt+S`) to add your **AI Provider** and **Speech-to-Text** keys, then verify with **Preflight Check**.
+4. **Start Live Listen for Copilot** — Press `⌘⇧L` (macOS) or `Ctrl+Shift+L` (Windows) before using **Copilot** mode, or use **Ask AI** standalone without live audio.
+
+Follow the full [Getting Started Guide](./docs/getting-started.md) for step-by-step instructions and troubleshooting.
+
 ## Quick Setup
 
 Open Settings (⌥S on macOS or Alt+S on Windows) and configure:
@@ -98,6 +109,8 @@ These shortcuts are registered with macOS/Windows directly, so they fire even wh
 
 ## Links
 
+- [Getting Started](./docs/getting-started.md)
+- [Provider Setup Guide](./docs/providers.md)
 - [Releases](https://github.com/innovatorved/realtime-interview-copilot/releases/latest)
 - [Contributing](./CONTRIBUTING.md)
 - [Terms of Service](./TERMS.md)
