@@ -77,7 +77,9 @@ export default function RecorderTranscriber({
             ? "bg-destructive-muted text-destructive border-destructive/30 hover:bg-destructive/20"
             : isBusy
               ? "bg-info/10 text-info border-info/25"
-              : "bg-accent-muted text-accent-text border-accent/30 hover:bg-accent/20",
+              : errorMessage
+                ? "bg-destructive-muted/60 text-destructive border-destructive/40 hover:bg-destructive/20"
+                : "bg-accent-muted text-accent-text border-accent/30 hover:bg-accent/20",
         )}
       >
         {isBusy ? (

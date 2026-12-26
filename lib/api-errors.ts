@@ -55,6 +55,19 @@ export function classifyErrorCode(err: unknown): string {
   return "unknown_error";
 }
 
+export type ErrorScope = "app" | "byok";
+
+/**
+ * Returns true when an error message indicates an API key, endpoint, Base URL,
+ * or model configuration problem that the user can fix in Settings.
+ */
+export function isSettingsRelatedError(message: string): boolean {
+  if (!message) return false;
+  return /API key|Base URL|model|endpoint|Settings|HTTP\s*(401|403|404)|Configure your|rejected your (?:key|request)|Deepgram key/i.test(
+    message,
+  );
+}
+
 /**
  * Map an HTTP `Response` (or just a status code) to a friendly message.
  *
@@ -62,12 +75,16 @@ export function classifyErrorCode(err: unknown): string {
  * transcription / question — we substitute a clearer "no data to work on"
  * message in that case so the user knows the fix is to add input rather
  * than retry the request as-is.
+ *
+ * Pass `scope: "byok"` for direct user-configured AI provider calls so HTTP
+ * 401, 403, and 404 map to API key / Base URL / Model guidance instead of
+ * app-session sign-out messages.
  */
 export function humanizeHttpStatus(
   status: number,
-  opts: { kind?: "no-input" | "generic" } = {},
+  opts: { kind?: "no-input" | "generic"; scope?: ErrorScope } = {},
 ): string {
-  const { kind = "generic" } = opts;
+  const { kind = "generic", scope = "app" } = opts;
   if (kind === "no-input") {
     return "No data to work on yet — start transcription or type a question first.";
   }
@@ -75,13 +92,19 @@ export function humanizeHttpStatus(
     return "Nothing to send — start transcription or type a question first.";
   }
   if (status === 401) {
-    return "You're signed out. Please sign in again.";
+    return scope === "byok"
+      ? "AI provider rejected your API key (HTTP 401). Check your API key in Settings."
+      : "You're signed out. Please sign in again.";
   }
   if (status === 403) {
-    return "You don't have access. Please sign in again.";
+    return scope === "byok"
+      ? "AI provider denied access (HTTP 403). Check your API key and model permissions in Settings."
+      : "You don't have access. Please sign in again.";
   }
   if (status === 404) {
-    return "AI service not available right now. Please try again.";
+    return scope === "byok"
+      ? "AI endpoint or model not found (HTTP 404). Check your Base URL and Model in Settings."
+      : "AI service not available right now. Please try again.";
   }
   if (status === 408 || status === 504) {
     return "The AI took too long to respond. Please try again.";
@@ -99,14 +122,18 @@ export function humanizeHttpStatus(
  * Translate any thrown value (including `Error`, `Response`, or random
  * objects) into a friendly, secret-scrubbed message.
  */
-export function humanizeError(err: unknown): string {
+export function humanizeError(
+  err: unknown,
+  opts: { scope?: ErrorScope } = {},
+): string {
+  const { scope = "app" } = opts;
   if (err instanceof Error) {
     if (err.name === "AbortError") return "";
     const msg = scrubSecrets(err.message);
     const match = msg.match(/(?:status:\s*|^HTTP\s+)(\d{3})/i);
     if (match) {
       const status = Number.parseInt(match[1], 10);
-      if (Number.isFinite(status)) return humanizeHttpStatus(status);
+      if (Number.isFinite(status)) return humanizeHttpStatus(status, { scope });
     }
     if (/^Failed to fetch$|NetworkError|net::/i.test(msg)) {
       return "Network error — check your connection and try again.";
