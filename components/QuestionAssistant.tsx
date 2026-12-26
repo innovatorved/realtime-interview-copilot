@@ -5,7 +5,7 @@ import {
   Camera,
   Check,
   Copy,
-  Download,
+  FileDown,
   Image as ImageIcon,
   Mic,
   Plus,
@@ -379,16 +379,18 @@ export function QuestionAssistant({
                     {copiedThread ? "Copied" : "Copy"}
                   </span>
                 </button>
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="sm"
                   onClick={handleExportThread}
                   aria-label="Export thread as Markdown"
                   title="Export thread as Markdown (.md)"
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border-subtle px-2 py-1 text-[10px] text-text-tertiary transition-colors hover:border-accent/30 hover:bg-accent-muted hover:text-accent-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="h-7 shrink-0 gap-1 px-2 text-[11px] text-text-secondary hover:text-text-primary"
                 >
-                  <Download className="w-2.5 h-2.5" />
-                  <span className="hidden sm:inline">Export</span>
-                </button>
+                  <FileDown className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden sm:inline">Export .md</span>
+                </Button>
                 <button
                   type="button"
                   onClick={handleNewChat}

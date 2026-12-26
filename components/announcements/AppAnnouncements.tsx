@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Modal } from "@/components/ui/modal";
 import { trackAnalyticsEvent } from "@/lib/analytics";
 import { useAnnouncements } from "@/hooks/useAnnouncements";
 import type { AppAnnouncement, AnnouncementSeverity } from "@/lib/types";
@@ -257,77 +259,63 @@ function PopupQueue({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      className="fixed inset-0 z-[120] flex items-center justify-center bg-surface-base/75 backdrop-blur-sm p-4"
-      data-clickable
+    <Modal
+      isOpen
+      onClose={handleDismiss}
+      size="md"
+      dismissible={visible.dismissable}
+      className={styles.ring}
     >
-      <div
-        className={cn(
-          "relative w-full max-w-md rounded-xl border border-border-default bg-surface-elevated/95 backdrop-blur-md shadow-2xl",
-          styles.ring,
-        )}
-      >
-        <div className="flex items-start gap-3 p-5">
-          <div
-            className={cn(
-              "h-10 w-10 shrink-0 rounded-full flex items-center justify-center",
-              styles.wrap,
-            )}
-          >
-            <Icon className={cn("h-5 w-5", styles.icon)} />
-          </div>
-          <div className="flex-1 min-w-0">
-            {visible.title && (
-              <h2 className="text-base font-semibold text-text-primary leading-tight mb-1">
-                {visible.title}
-              </h2>
-            )}
-            <p className="text-sm text-text-secondary whitespace-pre-wrap break-words leading-relaxed">
-              {visible.body}
-            </p>
-            {visible.ctaLabel && isSafeUrl(visible.ctaUrl) && (
-              <button
-                type="button"
-                className="mt-3 inline-flex items-center justify-center text-sm font-medium px-3 py-1.5 rounded-md bg-accent hover:bg-accent-hover text-accent-foreground"
-                onClick={() => {
-                  trackAnalyticsEvent("announcement_cta_clicked", {
-                    id: visible.id,
-                    kind: visible.kind,
-                    cta_label: visible.ctaLabel,
-                  });
-                  void openExternalUrl(visible.ctaUrl!);
-                  markSeen(visible.id);
-                  onAck(visible.id);
-                }}
-              >
-                {visible.ctaLabel}
-              </button>
-            )}
-          </div>
-          {visible.dismissable && (
-            <button
+      <div className="flex items-start gap-3">
+        <div
+          className={cn(
+            "h-10 w-10 shrink-0 rounded-full flex items-center justify-center border",
+            styles.wrap,
+          )}
+        >
+          <Icon className={cn("h-5 w-5", styles.icon)} />
+        </div>
+        <div className="flex-1 min-w-0">
+          {visible.title && (
+            <h2 className="text-base font-semibold text-text-primary leading-tight mb-1">
+              {visible.title}
+            </h2>
+          )}
+          <p className="text-sm text-text-secondary whitespace-pre-wrap break-words leading-relaxed">
+            {visible.body}
+          </p>
+          {visible.ctaLabel && isSafeUrl(visible.ctaUrl) && (
+            <Button
               type="button"
-              aria-label="Close"
-              onClick={handleDismiss}
-              className="text-text-tertiary hover:text-text-primary"
-              data-clickable
+              variant="default"
+              size="sm"
+              className="mt-3"
+              onClick={() => {
+                trackAnalyticsEvent("announcement_cta_clicked", {
+                  id: visible.id,
+                  kind: visible.kind,
+                  cta_label: visible.ctaLabel,
+                });
+                void openExternalUrl(visible.ctaUrl!);
+                markSeen(visible.id);
+                onAck(visible.id);
+              }}
             >
-              <X className="h-4 w-4" />
-            </button>
+              {visible.ctaLabel}
+            </Button>
           )}
         </div>
-        <div className="px-5 pb-4 flex justify-end">
-          <button
-            type="button"
-            className="text-xs font-medium px-3 py-1.5 rounded-md bg-surface-overlay hover:bg-surface-raised text-text-primary border border-border-subtle"
-            onClick={visible.dismissable ? handleDismiss : handleAckOnly}
-          >
-            Got it
-          </button>
-        </div>
       </div>
-    </div>
+      <div className="mt-4 flex justify-end">
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={visible.dismissable ? handleDismiss : handleAckOnly}
+        >
+          Got it
+        </Button>
+      </div>
+    </Modal>
   );
 }

@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { trackAnalyticsEvent } from "@/lib/analytics";
 import { Button } from "@/components/ui/button";
+import { Modal } from "@/components/ui/modal";
 import { cn } from "@/lib/utils";
 import {
   ShieldCheck,
@@ -162,8 +163,8 @@ export function ScreenRecordingOnboard() {
     }
   }, []);
 
-  // Modal keyboard behavior: Esc dismisses, Tab cycles inside the dialog,
-  // and focus lands on the primary CTA when the modal opens.
+  // Modal focus management: Tab cycles inside the dialog and focus lands on
+  // the primary CTA when the modal opens (Escape is handled by shared Modal).
   useEffect(() => {
     if (!isElectron || !isMac || status === null) return;
     const isActive = status !== "granted" && !dismissedModal;
@@ -181,11 +182,6 @@ export function ScreenRecordingOnboard() {
     (getFocusable()[0] ?? dialogRef.current)?.focus();
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        dismiss();
-        return;
-      }
       if (e.key !== "Tab" || !dialogRef.current) return;
       const items = getFocusable();
       if (items.length === 0) return;
@@ -208,7 +204,7 @@ export function ScreenRecordingOnboard() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isElectron, isMac, status, dismissedModal, dismiss]);
+  }, [isElectron, isMac, status, dismissedModal]);
 
   // Only relevant on macOS Electron builds.
   if (!isElectron || !isMac) return null;
@@ -220,7 +216,7 @@ export function ScreenRecordingOnboard() {
   if (status === "granted" && justGranted) {
     return (
       <div className="fixed top-14 left-1/2 -translate-x-1/2 z-[100] animate-fade-in-scale">
-        <div className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 backdrop-blur-md shadow-lg shadow-emerald-950/20 text-emerald-300 text-xs font-medium">
+        <div className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-accent-muted border border-accent/35 backdrop-blur-md shadow-lg text-accent-text text-xs font-medium">
           <CheckCircle2 className="w-4 h-4" />
           Screen Recording enabled — you&apos;re all set
         </div>
@@ -243,140 +239,132 @@ export function ScreenRecordingOnboard() {
 
   if (needsAction && !dismissedModal) {
     return (
-      <div
-        className="fixed inset-0 z-[90] flex items-center justify-center px-4 py-8 animate-fade-in-scale"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="sro-title"
+      <Modal
+        isOpen
+        onClose={dismiss}
+        size="lg"
+        dismissible
+        ariaLabelledBy="sro-title"
+        panelRef={dialogRef}
+        className="p-6"
       >
-        <div className="absolute inset-0 bg-surface-base/80 backdrop-blur-lg" />
-
-        <div
-          ref={dialogRef}
-          className="relative w-full max-w-lg rounded-2xl overflow-hidden border border-border-default bg-surface-elevated/95 backdrop-blur-lg shadow-2xl"
-        >
-          <button
-            type="button"
-            onClick={dismiss}
-            aria-label="Close"
-            className="absolute top-3 right-3 p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-surface-overlay transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <X className="w-4 h-4" />
-          </button>
-
-          <div className="px-7 pt-8 pb-6">
-            <div className="flex items-center gap-3 mb-5">
-              <div className="w-11 h-11 rounded-2xl bg-accent-muted flex items-center justify-center border border-accent/25">
-                <ShieldCheck className="w-5 h-5 text-accent-text" />
-              </div>
-              <div>
-                <h2
-                  id="sro-title"
-                  className="text-base font-semibold text-text-primary leading-tight"
-                >
-                  Enable system audio capture
-                </h2>
-                <p className="text-[11px] text-text-secondary mt-0.5">
-                  One-time setup • stays invisible on screen share
-                </p>
-              </div>
-            </div>
-
-            <p className="text-sm text-text-secondary leading-relaxed mb-5">
-              To hear the interviewer&apos;s voice from your speakers, macOS
-              needs you to grant{" "}
-              <span className="text-text-primary font-medium">
-                Screen Recording
-              </span>{" "}
-              permission. We only use it to tap system audio — we never upload
-              or view your screen.
+        <div className="flex items-center gap-3 mb-5">
+          <div className="w-11 h-11 rounded-2xl bg-accent-muted flex items-center justify-center border border-accent/25">
+            <ShieldCheck className="w-5 h-5 text-accent-text" />
+          </div>
+          <div>
+            <h2
+              id="sro-title"
+              className="text-base font-semibold text-text-primary leading-tight"
+            >
+              Enable system audio capture
+            </h2>
+            <p className="text-[11px] text-text-secondary mt-0.5">
+              One-time setup • stays invisible on screen share
             </p>
-
-            <ol className="space-y-2.5 mb-6">
-              {[
-                {
-                  icon: Sparkles,
-                  title: "Click Enable below",
-                  body: "We open System Settings directly to the right page.",
-                },
-                {
-                  icon: MonitorSmartphone,
-                  title: "Toggle the switch next to this app",
-                  body: "macOS may ask to quit & reopen — say yes.",
-                },
-                {
-                  icon: RefreshCw,
-                  title: "Come back here",
-                  body: "This window auto-detects access and disappears.",
-                },
-              ].map((step, i) => {
-                const Icon = step.icon;
-                return (
-                  <li
-                    key={i}
-                    className="flex items-start gap-3 px-3 py-2.5 rounded-xl bg-surface-inset/70 border border-border-subtle"
-                  >
-                    <div className="shrink-0 w-7 h-7 rounded-lg bg-accent-muted border border-accent/20 flex items-center justify-center text-accent-text text-[11px] font-semibold">
-                      {i + 1}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 text-sm font-medium text-text-primary">
-                        <Icon className="w-3.5 h-3.5 text-text-secondary" />
-                        {step.title}
-                      </div>
-                      <p className="text-xs text-text-secondary mt-0.5 leading-snug">
-                        {step.body}
-                      </p>
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
-
-            <div className="flex items-center gap-2">
-              <Button
-                onClick={handleEnable}
-                className="flex-1 h-11 font-medium text-sm rounded-lg"
-                variant="default"
-              >
-                <ExternalLink className="w-3.5 h-3.5 mr-1.5" />
-                Enable Screen Recording
-              </Button>
-              <Button
-                variant="ghost"
-                onClick={dismiss}
-                className="h-11 px-4 text-neutral-400 hover:text-neutral-200 text-sm"
-              >
-                Later
-              </Button>
-            </div>
-
-            {showRelaunchHint && (
-              <div className="mt-4 p-3 rounded-xl bg-sky-500/[0.06] border border-sky-400/25 animate-fade-in-scale">
-                <p className="text-xs text-sky-200 leading-relaxed">
-                  <span className="font-medium">Already toggled it on?</span>{" "}
-                  macOS needs the app to relaunch to pick up the new permission.
-                </p>
-                <Button
-                  onClick={handleRelaunch}
-                  className="mt-2.5 h-9 px-3 bg-sky-500/15 hover:bg-sky-500/25 text-sky-100 border border-sky-400/30 text-xs rounded-lg"
-                >
-                  <RotateCcw className="w-3 h-3 mr-1.5" />
-                  Relaunch app
-                </Button>
-              </div>
-            )}
-
-            <div className="mt-4 flex items-center gap-2 text-[10px] text-text-secondary">
-              <StatusDot status={status} />
-              <span>
-                Current status:{" "}
-                <span className="text-text-primary font-mono">{status}</span>
-              </span>
-            </div>
           </div>
         </div>
-      </div>
+
+        <p className="text-sm text-text-secondary leading-relaxed mb-5">
+          To hear the interviewer&apos;s voice from your speakers, macOS needs
+          you to grant{" "}
+          <span className="text-text-primary font-medium">
+            Screen Recording
+          </span>{" "}
+          permission. We only use it to tap system audio — we never upload or
+          view your screen.
+        </p>
+
+        <ol className="space-y-2.5 mb-6">
+          {[
+            {
+              icon: Sparkles,
+              title: "Click Enable below",
+              body: "We open System Settings directly to the right page.",
+            },
+            {
+              icon: MonitorSmartphone,
+              title: "Toggle the switch next to this app",
+              body: "macOS may ask to quit & reopen — say yes.",
+            },
+            {
+              icon: RefreshCw,
+              title: "Come back here",
+              body: "This window auto-detects access and disappears.",
+            },
+          ].map((step, i) => {
+            const Icon = step.icon;
+            return (
+              <li
+                key={i}
+                className="flex items-start gap-3 px-3 py-2.5 rounded-xl bg-surface-inset/70 border border-border-subtle"
+              >
+                <div className="shrink-0 w-7 h-7 rounded-lg bg-accent-muted border border-accent/20 flex items-center justify-center text-accent-text text-[11px] font-semibold">
+                  {i + 1}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 text-sm font-medium text-text-primary">
+                    <Icon className="w-3.5 h-3.5 text-text-secondary" />
+                    {step.title}
+                  </div>
+                  <p className="text-xs text-text-secondary mt-0.5 leading-snug">
+                    {step.body}
+                  </p>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            onClick={handleEnable}
+            className="flex-1 h-11 font-medium text-sm rounded-lg"
+            variant="default"
+          >
+            <ExternalLink className="w-3.5 h-3.5 mr-1.5" />
+            Enable Screen Recording
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={dismiss}
+            className="h-11 px-4 text-sm"
+          >
+            Later
+          </Button>
+        </div>
+
+        {showRelaunchHint && (
+          <div className="mt-4 p-3 rounded-xl bg-info/10 border border-info/25 animate-fade-in-scale">
+            <p className="text-xs text-text-secondary leading-relaxed">
+              <span className="font-medium text-info">
+                Already toggled it on?
+              </span>{" "}
+              macOS needs the app to relaunch to pick up the new permission.
+            </p>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={handleRelaunch}
+              className="mt-2.5 h-9 px-3 border-info/30 bg-info/15 text-info hover:bg-info/25 text-xs rounded-lg"
+            >
+              <RotateCcw className="w-3 h-3 mr-1.5" />
+              Relaunch app
+            </Button>
+          </div>
+        )}
+
+        <div className="mt-4 flex items-center gap-2 text-[10px] text-text-secondary">
+          <StatusDot status={status} />
+          <span>
+            Current status:{" "}
+            <span className="text-text-primary font-mono">{status}</span>
+          </span>
+        </div>
+      </Modal>
     );
   }
 
@@ -388,8 +376,8 @@ export function ScreenRecordingOnboard() {
           onClick={() => setDismissedModal(false)}
           className={cn(
             "flex items-center gap-2 px-3.5 py-2 rounded-full text-xs",
-            "bg-sky-500/10 border border-sky-400/30 text-sky-200",
-            "backdrop-blur-md shadow-lg hover:bg-sky-500/15 transition-colors",
+            "bg-info/10 border border-info/30 text-info",
+            "backdrop-blur-md shadow-lg hover:bg-info/15 transition-colors",
           )}
         >
           <ShieldCheck className="w-3.5 h-3.5" />
@@ -419,8 +407,8 @@ function CompactScreenAccessChip({
 }) {
   const denied = status === "denied" || status === "restricted";
   const chipTone = denied
-    ? "bg-red-500/10 border-red-400/30 text-red-200 hover:bg-red-500/15"
-    : "bg-sky-500/10 border-sky-400/30 text-sky-200 hover:bg-sky-500/15";
+    ? "bg-destructive-muted border-destructive/30 text-destructive hover:bg-destructive/20"
+    : "bg-info/10 border-info/30 text-info hover:bg-info/15";
 
   const tooltip = showRelaunchHint
     ? `${COMPACT_CHIP_TOOLTIP} Already toggled on? Relaunch the app after granting access.`
@@ -474,7 +462,7 @@ function CompactScreenAccessChip({
           onClick={onRelaunch}
           title="Relaunch app to pick up Screen Recording permission"
           aria-label="Relaunch app"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-sky-400/30 bg-sky-500/10 text-sky-200 backdrop-blur-md shadow-lg transition-colors hover:bg-sky-500/15"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-info/30 bg-info/10 text-info backdrop-blur-md shadow-lg transition-colors hover:bg-info/15"
         >
           <RotateCcw className="w-3 h-3" />
         </button>
@@ -501,10 +489,10 @@ function StatusDot({
 }) {
   const color =
     status === "granted"
-      ? "bg-emerald-500"
+      ? "bg-accent"
       : status === "denied" || status === "restricted"
-        ? "bg-red-500"
-        : "bg-sky-500";
+        ? "bg-destructive"
+        : "bg-info";
   return (
     <span
       className={cn(
