@@ -26,6 +26,7 @@ import {
   inArray,
   isNotNull,
   ne,
+  type SQL,
   sql,
 } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
@@ -141,23 +142,34 @@ function sumPerAction(perAction: readonly PerActionRow[]) {
   );
 }
 
+const usageAggregateColumns = {
+  events: count(),
+  promptChars: sql<number>`COALESCE(SUM(${usageEvent.promptChars}), 0)`,
+  responseChars: sql<number>`COALESCE(SUM(${usageEvent.responseChars}), 0)`,
+  durationMs: sql<number>`COALESCE(SUM(${usageEvent.durationMs}), 0)`,
+  errors: sql<number>`COALESCE(SUM(CASE WHEN ${usageEvent.status} != 'ok' THEN 1 ELSE 0 END), 0)`,
+};
+
+function queryPerActionUsage(db: Db, where: SQL | undefined) {
+  return db
+    .select({
+      action: usageEvent.action,
+      ...usageAggregateColumns,
+    })
+    .from(usageEvent)
+    .where(where)
+    .groupBy(usageEvent.action);
+}
+
 /**
  * Aggregate counts + totals for a single user over a window. Returns overall
  * totals plus a per-action breakdown.
  */
 export async function getUserUsageSummary(db: Db, userId: string, since: Date) {
-  const perAction = await db
-    .select({
-      action: usageEvent.action,
-      events: count(),
-      promptChars: sql<number>`COALESCE(SUM(${usageEvent.promptChars}), 0)`,
-      responseChars: sql<number>`COALESCE(SUM(${usageEvent.responseChars}), 0)`,
-      durationMs: sql<number>`COALESCE(SUM(${usageEvent.durationMs}), 0)`,
-      errors: sql<number>`COALESCE(SUM(CASE WHEN ${usageEvent.status} != 'ok' THEN 1 ELSE 0 END), 0)`,
-    })
-    .from(usageEvent)
-    .where(and(eq(usageEvent.userId, userId), gte(usageEvent.createdAt, since)))
-    .groupBy(usageEvent.action);
+  const perAction = await queryPerActionUsage(
+    db,
+    and(eq(usageEvent.userId, userId), gte(usageEvent.createdAt, since)),
+  );
 
   return {
     totals: sumPerAction(perAction),
@@ -181,11 +193,7 @@ export async function getTopUsersByUsage(
       userId: usageEvent.userId,
       userEmail: userTable.email,
       userName: userTable.name,
-      events: count(),
-      promptChars: sql<number>`COALESCE(SUM(${usageEvent.promptChars}), 0)`,
-      responseChars: sql<number>`COALESCE(SUM(${usageEvent.responseChars}), 0)`,
-      durationMs: sql<number>`COALESCE(SUM(${usageEvent.durationMs}), 0)`,
-      errors: sql<number>`COALESCE(SUM(CASE WHEN ${usageEvent.status} != 'ok' THEN 1 ELSE 0 END), 0)`,
+      ...usageAggregateColumns,
       lastSeen: sql<number>`MAX(${usageEvent.createdAt})`,
     })
     .from(usageEvent)
@@ -211,18 +219,7 @@ export async function getSystemUsageSummary(db: Db, since: Date) {
       })
       .from(usageEvent)
       .where(gte(usageEvent.createdAt, since)),
-    db
-      .select({
-        action: usageEvent.action,
-        events: count(),
-        promptChars: sql<number>`COALESCE(SUM(${usageEvent.promptChars}), 0)`,
-        responseChars: sql<number>`COALESCE(SUM(${usageEvent.responseChars}), 0)`,
-        durationMs: sql<number>`COALESCE(SUM(${usageEvent.durationMs}), 0)`,
-        errors: sql<number>`COALESCE(SUM(CASE WHEN ${usageEvent.status} != 'ok' THEN 1 ELSE 0 END), 0)`,
-      })
-      .from(usageEvent)
-      .where(gte(usageEvent.createdAt, since))
-      .groupBy(usageEvent.action),
+    queryPerActionUsage(db, gte(usageEvent.createdAt, since)),
   ]);
 
   return {

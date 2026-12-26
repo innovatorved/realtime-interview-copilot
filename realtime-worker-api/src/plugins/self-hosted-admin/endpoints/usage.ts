@@ -16,7 +16,11 @@ import {
   getUserUsageSummary,
 } from "../../../usage";
 import { DEFAULT_LIMIT } from "../constants";
-import { parseAdminQuery, resolveUsageWindow } from "../helpers";
+import {
+  parseAdminQuery,
+  resolveUsageWindow,
+  USAGE_EVENT_BASE_SELECT,
+} from "../helpers";
 import {
   usageByUserQuerySchema,
   usageEventsQuerySchema,
@@ -144,33 +148,17 @@ export function usageEndpoints(deps: AdminDeps) {
         if (status) conditions.push(eq(usageEvent.status, status));
         const where = conditions.length > 0 ? and(...conditions) : undefined;
 
-        const baseSelect = {
-          id: usageEvent.id,
-          userId: usageEvent.userId,
-          userEmail: usageEvent.userEmail,
-          action: usageEvent.action,
-          flag: usageEvent.flag,
-          model: usageEvent.model,
-          promptChars: usageEvent.promptChars,
-          responseChars: usageEvent.responseChars,
-          durationMs: usageEvent.durationMs,
-          status: usageEvent.status,
-          errorCode: usageEvent.errorCode,
-          ipAddress: usageEvent.ipAddress,
-          createdAt: usageEvent.createdAt,
-        };
-
         const [rows, [{ total }]] = await Promise.all([
           where
             ? db
-                .select(baseSelect)
+                .select(USAGE_EVENT_BASE_SELECT)
                 .from(usageEvent)
                 .where(where)
                 .orderBy(desc(usageEvent.createdAt))
                 .limit(limit)
                 .offset(offset)
             : db
-                .select(baseSelect)
+                .select(USAGE_EVENT_BASE_SELECT)
                 .from(usageEvent)
                 .orderBy(desc(usageEvent.createdAt))
                 .limit(limit)

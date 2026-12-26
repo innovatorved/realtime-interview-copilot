@@ -1,7 +1,7 @@
 /** System-level stats export (CSV + JSON). */
 
 import { createAuthEndpoint, sessionMiddleware } from "better-auth/api";
-import { count, eq, gte, sql } from "drizzle-orm";
+import { count, gte, sql } from "drizzle-orm";
 import {
   savedNote,
   session,
@@ -9,6 +9,7 @@ import {
   userInterviewContext,
 } from "../../../db/schema";
 import { countPostHogAuditEvents } from "../../../lib/posthog-audit";
+import { buildUserStatsSelect } from "../helpers";
 import type { AdminDeps } from "../types";
 
 export function exportsEndpoints(deps: AdminDeps) {
@@ -33,12 +34,8 @@ export function exportsEndpoints(deps: AdminDeps) {
         ] = await Promise.all([
           db
             .select({
-              totalUsers: count(),
-              newUsers24h: sql<number>`COALESCE(SUM(CASE WHEN ${gte(user.createdAt, dayAgo)} THEN 1 ELSE 0 END), 0)`,
-              newUsersWeek: sql<number>`COALESCE(SUM(CASE WHEN ${gte(user.createdAt, weekAgo)} THEN 1 ELSE 0 END), 0)`,
+              ...buildUserStatsSelect(dayAgo, weekAgo),
               newUsersMonth: sql<number>`COALESCE(SUM(CASE WHEN ${gte(user.createdAt, monthAgo)} THEN 1 ELSE 0 END), 0)`,
-              pendingApproval: sql<number>`COALESCE(SUM(CASE WHEN COALESCE(${user.isApproved}, 0) = 0 AND COALESCE(${user.isBanned}, 0) = 0 THEN 1 ELSE 0 END), 0)`,
-              bannedUsers: sql<number>`COALESCE(SUM(CASE WHEN ${eq(user.isBanned, true)} THEN 1 ELSE 0 END), 0)`,
             })
             .from(user),
           db
