@@ -12,6 +12,7 @@ import type { useAskChat } from "@/hooks/useAskChat";
 import type { useAskMic } from "@/hooks/useAskMic";
 import type { useMicPushToTalk } from "@/hooks/useMicPushToTalk";
 import { Button } from "@/components/ui/button";
+import { FormField } from "@/components/ui/form-field";
 import { formatShortcut, Kbd } from "@/components/ui/Kbd";
 import { cn } from "@/lib/utils";
 import type { CompactOutputMode } from "./OutputPanel";
@@ -155,55 +156,61 @@ export function CompactAskComposer({
         </div>
       )}
 
-      <form
-        className="flex items-center gap-1.5"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void submitAskInput();
-        }}
+      <FormField
+        id="compact-ask-input"
+        label="Ask AI question"
+        hideLabel
+        error={askMic.error}
+        errorClassName="text-[10px]"
+        className="space-y-1.5"
       >
-        <input
-          ref={askInputRef}
-          id="compact-ask-input"
-          name="compactQuestion"
-          aria-label="Ask AI question"
-          type="text"
-          value={askInput}
-          onChange={(e) => setAskInput(e.target.value)}
-          placeholder={
-            askMic.state === "recording"
-              ? "Listening… speak your question"
-              : attachedImages.length > 0
-                ? "Add a question (optional) or Enter…"
-                : "Ask the AI anything…"
-          }
-          autoFocus={!isStealth}
-          className={cn(
-            "h-7 min-w-0 flex-1 rounded-md border px-2.5 py-1.5 text-xs text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-1 focus:ring-ring",
-            overlayInput,
-          )}
-        />
-        <Button
-          type="submit"
-          size="sm"
-          disabled={
-            (!askInput.trim() && attachedImages.length === 0) ||
-            isLoading ||
-            chat.isStreaming
-          }
-          title="Send (Enter)"
-          aria-label="Send"
-          variant="default"
-          className="h-7 shrink-0 gap-1 px-2.5 text-[11px] font-medium"
-        >
-          <Send className="h-3 w-3" aria-hidden="true" />
-          <span className="hidden sm:inline">Send</span>
-        </Button>
-      </form>
-
-      {askMic.error && (
-        <p className="text-[10px] text-destructive">{askMic.error}</p>
-      )}
+        {(fieldProps) => (
+          <form
+            className="flex items-center gap-1.5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submitAskInput();
+            }}
+          >
+            <input
+              ref={askInputRef}
+              {...fieldProps}
+              name="compactQuestion"
+              type="text"
+              value={askInput}
+              onChange={(e) => setAskInput(e.target.value)}
+              placeholder={
+                askMic.state === "recording"
+                  ? "Listening… speak your question"
+                  : attachedImages.length > 0
+                    ? "Add a question (optional) or Enter…"
+                    : "Ask the AI anything…"
+              }
+              autoFocus={!isStealth}
+              className={cn(
+                "h-7 min-w-0 flex-1 rounded-md border px-2.5 py-1.5 text-xs text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-1 focus:ring-ring",
+                overlayInput,
+              )}
+            />
+            <Button
+              type="submit"
+              size="sm"
+              disabled={
+                (!askInput.trim() && attachedImages.length === 0) ||
+                isLoading ||
+                chat.isStreaming
+              }
+              title="Send (Enter)"
+              aria-label="Send"
+              variant="default"
+              className="h-7 shrink-0 gap-1 px-2.5 text-[11px] font-medium"
+            >
+              <Send className="h-3 w-3" aria-hidden="true" />
+              <span className="hidden sm:inline">Send</span>
+            </Button>
+          </form>
+        )}
+      </FormField>
     </div>
   );
 }

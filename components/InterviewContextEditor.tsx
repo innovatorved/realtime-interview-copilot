@@ -19,7 +19,7 @@ import { type ChangeEvent, useId, useRef, useState } from "react";
 import { overlayInput } from "@/components/compact/compactTextStyles";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
+import { FormField } from "@/components/ui/form-field";
 import { Textarea } from "@/components/ui/textarea";
 import { parseResumeFile, RESUME_MAX_CHARS } from "@/lib/resume-parser";
 import type { InterviewProfile } from "@/lib/types";
@@ -67,8 +67,6 @@ export function InterviewContextEditor({
   const [isParsing, setIsParsing] = useState(false);
 
   const profileSelectId = useId();
-  const notesId = useId();
-  const jdId = useId();
 
   const isDrawer = variant === "drawer";
   const isCompact = variant === "compact";
@@ -131,6 +129,7 @@ export function InterviewContextEditor({
               </span>
             ) : error ? (
               <span
+                role="alert"
                 className="inline-flex max-w-[200px] items-center gap-1 truncate text-destructive"
                 title={error}
               >
@@ -189,29 +188,30 @@ export function InterviewContextEditor({
         </div>
       )}
 
-      <div>
-        <Label
-          htmlFor={notesId}
-          className="mb-1 block font-mono text-[10px] uppercase tracking-[0.04em] text-text-secondary"
-        >
-          Interview notes
-        </Label>
-        <Textarea
-          id={notesId}
-          placeholder="Role focus, talking points, or interview topic..."
-          className={cn(
-            "resize-none text-xs",
-            isCompact
-              ? cn("min-h-[48px] max-h-[80px] leading-relaxed", overlayInput)
-              : isDrawer
-                ? "min-h-[60px] max-h-[104px] border-border-default bg-surface-base/80 leading-relaxed"
-                : "min-h-[60px] max-h-[96px] border-border-default bg-surface-elevated/80 backdrop-blur-[2px]",
-          )}
-          value={interviewNotes}
-          onChange={(e) => setInterviewNotes(e.target.value)}
-          disabled={isBusy}
-        />
-      </div>
+      <FormField
+        label="Interview notes"
+        labelClassName="block font-mono text-[10px] uppercase tracking-[0.04em] text-text-secondary"
+        className="space-y-1"
+      >
+        {(fieldProps) => (
+          <Textarea
+            {...fieldProps}
+            name="interview_notes"
+            placeholder="Role focus, talking points, or interview topic..."
+            className={cn(
+              "resize-none text-xs",
+              isCompact
+                ? cn("min-h-[48px] max-h-[80px] leading-relaxed", overlayInput)
+                : isDrawer
+                  ? "min-h-[60px] max-h-[104px] border-border-default bg-surface-base/80 leading-relaxed"
+                  : "min-h-[60px] max-h-[96px] border-border-default bg-surface-elevated/80 backdrop-blur-[2px]",
+            )}
+            value={interviewNotes}
+            onChange={(e) => setInterviewNotes(e.target.value)}
+            disabled={isBusy}
+          />
+        )}
+      </FormField>
 
       <div className="flex flex-wrap items-center gap-2">
         <input
@@ -268,35 +268,40 @@ export function InterviewContextEditor({
       </div>
 
       {parseError && (
-        <p className="text-[10px] text-destructive">{parseError}</p>
+        <p role="alert" className="text-[10px] text-destructive">
+          {parseError}
+        </p>
       )}
       {parseNotice && !parseError && (
-        <p className="text-[10px] text-warning">{parseNotice}</p>
+        <p role="status" className="text-[10px] text-warning">
+          {parseNotice}
+        </p>
       )}
 
-      <div>
-        <Label
-          htmlFor={jdId}
-          className="mb-1 block font-mono text-[10px] uppercase tracking-[0.04em] text-text-secondary"
-        >
-          Job description
-        </Label>
-        <Textarea
-          id={jdId}
-          placeholder="Paste the job description..."
-          className={cn(
-            "resize-none text-xs",
-            isCompact
-              ? cn("min-h-[48px] max-h-[80px] leading-relaxed", overlayInput)
-              : isDrawer
-                ? "min-h-[76px] max-h-[120px] border-border-default bg-surface-base/80 leading-relaxed"
-                : "min-h-[56px] max-h-[84px] border-border-default bg-surface-elevated/80 backdrop-blur-[2px]",
-          )}
-          value={jobDescription}
-          onChange={(e) => setJobDescription(e.target.value)}
-          disabled={isBusy}
-        />
-      </div>
+      <FormField
+        label="Job description"
+        labelClassName="block font-mono text-[10px] uppercase tracking-[0.04em] text-text-secondary"
+        className="space-y-1"
+      >
+        {(fieldProps) => (
+          <Textarea
+            {...fieldProps}
+            name="job_description"
+            placeholder="Paste the job description..."
+            className={cn(
+              "resize-none text-xs",
+              isCompact
+                ? cn("min-h-[48px] max-h-[80px] leading-relaxed", overlayInput)
+                : isDrawer
+                  ? "min-h-[76px] max-h-[120px] border-border-default bg-surface-base/80 leading-relaxed"
+                  : "min-h-[56px] max-h-[84px] border-border-default bg-surface-elevated/80 backdrop-blur-[2px]",
+            )}
+            value={jobDescription}
+            onChange={(e) => setJobDescription(e.target.value)}
+            disabled={isBusy}
+          />
+        )}
+      </FormField>
     </div>
   );
 }

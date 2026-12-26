@@ -393,7 +393,10 @@ export function PrivacySettingsSection({
                     className="h-full w-full object-contain"
                   />
                 ) : captureError ? (
-                  <div className="flex max-w-[260px] flex-col items-center gap-2 px-4 text-center">
+                  <div
+                    role="alert"
+                    className="flex max-w-[260px] flex-col items-center gap-2 px-4 text-center"
+                  >
                     <AlertTriangle className="h-4 w-4 text-warning" />
                     <p className="text-[11px] leading-relaxed text-text-secondary">
                       {captureError}
