@@ -5,7 +5,10 @@ import { capturePostHogAuditEvent } from "../../../lib/posthog-audit";
 import type { Env } from "../../../env";
 import type { AuditEventType } from "../types";
 
-export function createRecordAudit(env?: Env) {
+export function createRecordAudit(
+  env?: Env,
+  waitUntil?: (promise: Promise<unknown>) => void,
+) {
   return async function recordAudit(params: {
     eventType: AuditEventType;
     userId?: string | null;
@@ -14,6 +17,11 @@ export function createRecordAudit(env?: Env) {
     userAgent?: string | null;
     metadata?: Record<string, unknown>;
   }) {
-    await capturePostHogAuditEvent(env, params);
+    const promise = capturePostHogAuditEvent(env, params);
+    if (waitUntil) {
+      waitUntil(promise);
+      return;
+    }
+    await promise;
   };
 }

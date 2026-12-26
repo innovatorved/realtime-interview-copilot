@@ -266,7 +266,7 @@ export default {
 
       if (isAuthRoute) {
         try {
-          return await auth(env).handler(request);
+          return await auth(env, ctx).handler(request);
         } catch (e) {
           console.error(
             "[Worker] Auth error:",
