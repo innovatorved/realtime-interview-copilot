@@ -40,6 +40,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     isLoading: contextLoading,
     isSaving,
     error: contextError,
+    fetchContext,
   } = useInterviewContext();
 
   const {
@@ -248,6 +249,15 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
                 type="button"
                 className="underline underline-offset-2"
                 onClick={() => void regenerate()}
+              >
+                Retry
+              </button>
+            ) : !error && contextError ? (
+              <button
+                type="button"
+                className="underline underline-offset-2 disabled:opacity-50"
+                disabled={contextLoading}
+                onClick={() => void fetchContext()}
               >
                 Retry
               </button>

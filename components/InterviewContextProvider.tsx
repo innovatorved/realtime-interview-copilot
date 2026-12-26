@@ -68,6 +68,38 @@ type InterviewContextValue = {
 
 const InterviewContext = createContext<InterviewContextValue | null>(null);
 
+interface DraftFields {
+  interviewNotes: string;
+  resumeText: string | null;
+  resumeFileName: string | null;
+  jobDescription: string;
+}
+
+const EMPTY_DRAFT: DraftFields = {
+  interviewNotes: "",
+  resumeText: null,
+  resumeFileName: null,
+  jobDescription: "",
+};
+
+function buildContextSnapshot(fields: DraftFields): string {
+  return JSON.stringify({
+    interviewNotes: fields.interviewNotes.trim(),
+    resumeText: fields.resumeText,
+    resumeFileName: fields.resumeFileName,
+    jobDescription: fields.jobDescription.trim(),
+  });
+}
+
+function hasDraftContent(fields: DraftFields): boolean {
+  return Boolean(
+    fields.interviewNotes.trim() ||
+      fields.resumeText?.trim() ||
+      fields.resumeFileName?.trim() ||
+      fields.jobDescription.trim(),
+  );
+}
+
 function applyServerContext(
   server: UserInterviewContext,
   setters: {
@@ -92,16 +124,19 @@ export function InterviewContextProvider({
 }) {
   const { data: session } = authClient.useSession();
   const [context, setContext] = useState<UserInterviewContext>(EMPTY);
-  const [interviewNotes, setInterviewNotes] = useState("");
+  const [interviewNotes, setInterviewNotesState] = useState("");
   const [resumeText, setResumeText] = useState<string | null>(null);
   const [resumeFileName, setResumeFileName] = useState<string | null>(null);
-  const [jobDescription, setJobDescription] = useState("");
+  const [jobDescription, setJobDescriptionState] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isHydrated, setIsHydrated] = useState(false);
+  const [isLocalDraftReady, setIsLocalDraftReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const lastSavedSnapshotRef = useRef<string | null>(null);
+  const hasDirtyLocalDraftRef = useRef(false);
+  const draftFieldsRef = useRef<DraftFields>(EMPTY_DRAFT);
 
   const extendedUser = asAppSessionUser(session?.user);
   const isApprovedUser = isApprovedSessionUser(session?.user);
@@ -109,12 +144,15 @@ export function InterviewContextProvider({
   const resetLocalState = useCallback(() => {
     abortRef.current?.abort();
     lastSavedSnapshotRef.current = null;
+    hasDirtyLocalDraftRef.current = false;
+    draftFieldsRef.current = EMPTY_DRAFT;
     setContext(EMPTY);
-    setInterviewNotes("");
+    setInterviewNotesState("");
     setResumeText(null);
     setResumeFileName(null);
-    setJobDescription("");
+    setJobDescriptionState("");
     setIsHydrated(false);
+    setIsLocalDraftReady(false);
     setError(null);
     writeAppSession(APP_SESSION_KEYS.interviewDraft, "");
   }, []);
@@ -125,11 +163,11 @@ export function InterviewContextProvider({
 
   const fieldsSnapshot = useCallback(
     () =>
-      JSON.stringify({
-        interviewNotes: interviewNotes.trim(),
+      buildContextSnapshot({
+        interviewNotes,
         resumeText,
         resumeFileName,
-        jobDescription: jobDescription.trim(),
+        jobDescription,
       }),
     [interviewNotes, resumeText, resumeFileName, jobDescription],
   );
@@ -141,12 +179,18 @@ export function InterviewContextProvider({
   }, []);
 
   const syncDraftFromServer = useCallback((server: UserInterviewContext) => {
+    draftFieldsRef.current = {
+      interviewNotes: server.interviewNotes ?? "",
+      resumeText: server.resumeText ?? null,
+      resumeFileName: server.resumeFileName ?? null,
+      jobDescription: server.jobDescription ?? "",
+    };
     applyServerContext(server, {
       setContext,
-      setInterviewNotes,
+      setInterviewNotes: setInterviewNotesState,
       setResumeText,
       setResumeFileName,
-      setJobDescription,
+      setJobDescription: setJobDescriptionState,
     });
   }, []);
 
@@ -162,14 +206,25 @@ export function InterviewContextProvider({
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as { context: UserInterviewContext };
-      syncDraftFromServer(data.context ?? EMPTY);
-      setIsHydrated(true);
-      lastSavedSnapshotRef.current = JSON.stringify({
-        interviewNotes: (data.context?.interviewNotes ?? "").trim(),
-        resumeText: data.context?.resumeText ?? null,
-        resumeFileName: data.context?.resumeFileName ?? null,
-        jobDescription: (data.context?.jobDescription ?? "").trim(),
+      const serverContext = data.context ?? EMPTY;
+      const serverSnapshot = buildContextSnapshot({
+        interviewNotes: serverContext.interviewNotes ?? "",
+        resumeText: serverContext.resumeText ?? null,
+        resumeFileName: serverContext.resumeFileName ?? null,
+        jobDescription: serverContext.jobDescription ?? "",
       });
+      setContext(serverContext);
+      lastSavedSnapshotRef.current = serverSnapshot;
+
+      if (!hasDirtyLocalDraftRef.current) {
+        syncDraftFromServer(serverContext);
+      } else if (
+        buildContextSnapshot(draftFieldsRef.current) === serverSnapshot
+      ) {
+        hasDirtyLocalDraftRef.current = false;
+      }
+
+      setIsHydrated(true);
     } catch (err: unknown) {
       if (err instanceof Error && err.name === "AbortError") return;
       setError(humanizeError(err));
@@ -181,7 +236,7 @@ export function InterviewContextProvider({
   }, [syncDraftFromServer]);
 
   useEffect(() => {
-    if (!isHydrated) return;
+    if (!isApprovedUser || !isLocalDraftReady) return;
     try {
       writeAppSession(
         APP_SESSION_KEYS.interviewDraft,
@@ -195,28 +250,45 @@ export function InterviewContextProvider({
     } catch {
       /* non-fatal */
     }
-  }, [interviewNotes, resumeText, resumeFileName, jobDescription, isHydrated]);
+  }, [
+    interviewNotes,
+    resumeText,
+    resumeFileName,
+    jobDescription,
+    isApprovedUser,
+    isLocalDraftReady,
+  ]);
 
   useEffect(() => {
     if (isApprovedUser) {
+      const restored: DraftFields = { ...EMPTY_DRAFT };
       const raw = readAppSession(APP_SESSION_KEYS.interviewDraft);
       if (raw) {
         try {
           const draft = JSON.parse(raw) as InterviewContextFields;
           if (typeof draft.interviewNotes === "string") {
-            setInterviewNotes(draft.interviewNotes);
+            restored.interviewNotes = draft.interviewNotes;
           }
-          if (draft.resumeText !== undefined) setResumeText(draft.resumeText);
+          if (draft.resumeText !== undefined) {
+            restored.resumeText = draft.resumeText;
+          }
           if (draft.resumeFileName !== undefined) {
-            setResumeFileName(draft.resumeFileName);
+            restored.resumeFileName = draft.resumeFileName;
           }
           if (typeof draft.jobDescription === "string") {
-            setJobDescription(draft.jobDescription);
+            restored.jobDescription = draft.jobDescription;
           }
         } catch {
           /* ignore corrupt draft */
         }
       }
+      draftFieldsRef.current = restored;
+      hasDirtyLocalDraftRef.current = hasDraftContent(restored);
+      setInterviewNotesState(restored.interviewNotes);
+      setResumeText(restored.resumeText);
+      setResumeFileName(restored.resumeFileName);
+      setJobDescriptionState(restored.jobDescription);
+      setIsLocalDraftReady(true);
       setIsHydrated(false);
       void fetchContext();
     } else {
@@ -246,13 +318,18 @@ export function InterviewContextProvider({
         const data = (await res.json()) as { context: UserInterviewContext };
         if (data.context) {
           setContext(data.context);
-          lastSavedSnapshotRef.current = JSON.stringify({
-            interviewNotes: (fields.interviewNotes ?? "").trim(),
-            resumeText: fields.resumeText,
-            resumeFileName: fields.resumeFileName,
-            jobDescription: (fields.jobDescription ?? "").trim(),
+          const savedSnapshot = buildContextSnapshot({
+            interviewNotes: fields.interviewNotes ?? "",
+            resumeText: fields.resumeText ?? null,
+            resumeFileName: fields.resumeFileName ?? null,
+            jobDescription: fields.jobDescription ?? "",
           });
+          lastSavedSnapshotRef.current = savedSnapshot;
+          if (buildContextSnapshot(draftFieldsRef.current) === savedSnapshot) {
+            hasDirtyLocalDraftRef.current = false;
+          }
         } else {
+          hasDirtyLocalDraftRef.current = false;
           await fetchContext();
         }
         setIsHydrated(true);
@@ -273,7 +350,9 @@ export function InterviewContextProvider({
   );
 
   const saveContext = useCallback(async () => {
-    if (!isApprovedUser || !isHydrated) return false;
+    if (!isApprovedUser || (!isHydrated && !hasDirtyLocalDraftRef.current)) {
+      return false;
+    }
     if (fieldsSnapshot() === lastSavedSnapshotRef.current) return true;
     return updateContext({
       interviewNotes: interviewNotes.trim() || null,
@@ -294,7 +373,13 @@ export function InterviewContextProvider({
 
   // Debounced server sync — drafts already persist to sessionStorage on change.
   useEffect(() => {
-    if (!isApprovedUser || !isHydrated || isLoading) return;
+    if (
+      !isApprovedUser ||
+      (!isHydrated && !hasDirtyLocalDraftRef.current) ||
+      isLoading
+    ) {
+      return;
+    }
 
     const snapshot = fieldsSnapshot();
     if (snapshot === lastSavedSnapshotRef.current) return;
@@ -312,12 +397,42 @@ export function InterviewContextProvider({
     isApprovedUser,
   ]);
 
+  const setInterviewNotes = useCallback((value: string) => {
+    hasDirtyLocalDraftRef.current = true;
+    draftFieldsRef.current = {
+      ...draftFieldsRef.current,
+      interviewNotes: value,
+    };
+    setInterviewNotesState(value);
+  }, []);
+
+  const setJobDescription = useCallback((value: string) => {
+    hasDirtyLocalDraftRef.current = true;
+    draftFieldsRef.current = {
+      ...draftFieldsRef.current,
+      jobDescription: value,
+    };
+    setJobDescriptionState(value);
+  }, []);
+
   const setResumeParsed = useCallback((text: string, fileName: string) => {
+    hasDirtyLocalDraftRef.current = true;
+    draftFieldsRef.current = {
+      ...draftFieldsRef.current,
+      resumeText: text,
+      resumeFileName: fileName,
+    };
     setResumeText(text);
     setResumeFileName(fileName);
   }, []);
 
   const clearResume = useCallback(() => {
+    hasDirtyLocalDraftRef.current = true;
+    draftFieldsRef.current = {
+      ...draftFieldsRef.current,
+      resumeText: null,
+      resumeFileName: null,
+    };
     setResumeText(null);
     setResumeFileName(null);
   }, []);
@@ -347,6 +462,8 @@ export function InterviewContextProvider({
       resumeText,
       resumeFileName,
       jobDescription,
+      setInterviewNotes,
+      setJobDescription,
       setResumeParsed,
       clearResume,
       isLoading,
