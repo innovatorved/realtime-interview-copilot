@@ -634,6 +634,19 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     };
   }, [flushTranscriptPersist]);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleUnloadFlush = () => {
+      flushTranscriptPersist();
+    };
+    window.addEventListener("pagehide", handleUnloadFlush);
+    window.addEventListener("beforeunload", handleUnloadFlush);
+    return () => {
+      window.removeEventListener("pagehide", handleUnloadFlush);
+      window.removeEventListener("beforeunload", handleUnloadFlush);
+    };
+  }, [flushTranscriptPersist]);
+
   const stopSession = useCallback(() => {
     sessionIdRef.current++;
     stopHandle();
@@ -735,10 +748,10 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     return () => {
       // eslint-disable-next-line react-hooks/exhaustive-deps -- invalidate in-flight async on unmount
       sessionIdRef.current++;
-      stopHandle();
       flushTranscriptPersist();
+      stopHandle();
     };
-  }, [stopHandle, flushTranscriptPersist]);
+  }, [flushTranscriptPersist, stopHandle]);
 
   const isActive = sessionState !== "idle";
   const isReconnecting = sessionState === "reconnecting";
