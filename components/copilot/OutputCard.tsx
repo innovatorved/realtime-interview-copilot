@@ -18,13 +18,16 @@ import { TurnStepper } from "@/components/copilot/TurnStepper";
 import SafeMarkdown from "@/components/SafeMarkdown";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/Kbd";
+import { useStickToBottom } from "@/hooks/useStickToBottom";
 import { copyToClipboard, downloadTextFile } from "@/lib/browser-utils";
+import { resolveOutputCardViewState } from "@/lib/output-view-state";
 
 interface OutputCardProps {
   completion: string;
   onSave: () => Promise<boolean> | boolean | void;
   focusedQuestion?: string;
   isSummary?: boolean;
+  isLoading?: boolean;
   turnsCount?: number;
   activeTurnIndex?: number;
   canGoPrevTurn?: boolean;
@@ -38,6 +41,7 @@ export const OutputCard = memo(function OutputCard({
   onSave,
   focusedQuestion,
   isSummary = false,
+  isLoading = false,
   turnsCount = 0,
   activeTurnIndex = 0,
   canGoPrevTurn = false,
@@ -47,6 +51,12 @@ export const OutputCard = memo(function OutputCard({
 }: OutputCardProps) {
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState(false);
+  const { ref: scrollRef, handleScroll } = useStickToBottom(completion);
+  const viewState = resolveOutputCardViewState({
+    completion,
+    isLoading,
+    isSummary,
+  });
 
   const handleSaveClick = useCallback(async () => {
     if (!completion.trim()) return;
@@ -168,10 +178,33 @@ export const OutputCard = memo(function OutputCard({
       )}
 
       <div
+        ref={scrollRef}
+        onScroll={handleScroll}
         data-copilot-scroll
         className="custom-scrollbar scroll-fade-y min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5 sm:py-5"
       >
-        {!completion ? (
+        {viewState.kind === "loading" ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex flex-col gap-3 px-1 py-1"
+          >
+            <div
+              className={`inline-flex items-center gap-2 text-xs font-medium text-text-secondary ${overlayTextShadow}`}
+            >
+              <span className="relative flex h-2 w-2" aria-hidden>
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-accent" />
+              </span>
+              {viewState.label}
+            </div>
+            <div className="space-y-2.5" aria-hidden>
+              <div className="h-3 w-3/4 animate-skeleton rounded" />
+              <div className="h-3 w-full animate-skeleton rounded" />
+              <div className="h-3 w-5/6 animate-skeleton rounded" />
+              <div className="h-3 w-2/3 animate-skeleton rounded" />
+            </div>
+          </div>
+        ) : viewState.kind === "empty" ? (
           <div
             className={`flex h-full min-h-[80px] flex-col items-start justify-center px-1 ${overlayTextShadow}`}
           >

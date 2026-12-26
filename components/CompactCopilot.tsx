@@ -524,6 +524,7 @@ export function CompactCopilot({
           completion={completion}
           error={error}
           activeFlag={activeFlag}
+          isLoading={isLoading}
           focusedQuestion={focusedQuestion}
           isSummary={
             (isLoading && activeFlag === FLAGS.SUMMARIZER) ||

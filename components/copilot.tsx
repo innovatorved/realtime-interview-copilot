@@ -304,6 +304,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
             onSave={handleSave}
             focusedQuestion={focusedQuestion}
             isSummary={isSummaryOutput}
+            isLoading={isLoading}
             turnsCount={turns.length}
             activeTurnIndex={activeTurnIndex}
             canGoPrevTurn={canGoPrevTurn}
