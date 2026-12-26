@@ -23,6 +23,7 @@ import { AskListeningBanner } from "@/components/ask/AskListeningBanner";
 import { useAskAttachments } from "@/components/ask/useAskAttachments";
 import { useAskKeyboard } from "@/components/ask/useAskKeyboard";
 import { InterviewContextEditor } from "@/components/InterviewContextEditor";
+import { PageHeading } from "@/components/shell/PageHeading";
 import { Button } from "@/components/ui/button";
 import { ChatThread } from "@/components/ui/ChatThread";
 import { Input } from "@/components/ui/input";
@@ -397,6 +398,7 @@ export function QuestionAssistant({
 
   return (
     <div className="w-full h-full flex flex-col overflow-hidden">
+      <PageHeading srOnly>Ask AI</PageHeading>
       <div className="shrink-0 app-toolbar">
         <div className="w-full max-w-3xl mx-auto px-3 pt-2 pb-2">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-2">

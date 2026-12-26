@@ -88,16 +88,16 @@ export const OutputCard = memo(function OutputCard({
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border-default px-4">
         <div className="flex min-w-0 items-center gap-2.5">
           {isSummary ? (
-            <span className="inline-flex shrink-0 items-center gap-1 rounded border border-info/30 bg-info/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-info">
+            <h2 className="m-0 inline-flex shrink-0 items-center gap-1 rounded border border-info/30 bg-info/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-info">
               <FileText className="h-3 w-3" aria-hidden />
               Call summary
-            </span>
+            </h2>
           ) : (
-            <span
-              className={`shrink-0 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-text-tertiary ${overlayTextShadow}`}
+            <h2
+              className={`m-0 shrink-0 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-text-tertiary ${overlayTextShadow}`}
             >
               Answer
-            </span>
+            </h2>
           )}
 
           {turnsCount > 0 && onPrevTurn && onNextTurn && (

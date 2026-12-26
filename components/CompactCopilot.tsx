@@ -17,6 +17,7 @@ import { useAskKeyboard } from "@/components/ask/useAskKeyboard";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
 import { AlertBanner } from "@/components/shell/AlertBanner";
+import { PageHeading } from "@/components/shell/PageHeading";
 import { useTab } from "@/components/TabContext";
 import {
   useTranscriptionActions,
@@ -713,6 +714,7 @@ export function CompactCopilot({
 
   return (
     <div className="flex flex-col h-full min-h-0 bg-transparent">
+      <PageHeading srOnly>Compact Copilot</PageHeading>
       <CompactToolbar
         askMic={askMic}
         ptt={ptt}

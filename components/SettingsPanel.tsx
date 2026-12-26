@@ -187,7 +187,10 @@ export default function SettingsPanel({
           </div>
         </div>
 
-        <nav className="flex-1 space-y-0.5 overflow-y-auto p-2.5 custom-scrollbar">
+        <nav
+          aria-label="Settings navigation"
+          className="flex-1 space-y-0.5 overflow-y-auto p-2.5 custom-scrollbar"
+        >
           {navSections.map((section) => {
             const Icon = section.icon;
             const selected = activeSection === section.id;

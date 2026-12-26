@@ -125,7 +125,7 @@ export default function TitleBar() {
   // On Windows, Electron's `-webkit-app-region: drag` stops working when
   // `setFocusable(false)` (Stealth Mode) is active. Fall back to pointer-based
   // window dragging via IPC so the user can always move the window.
-  const handleStealthDragMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleStealthDragMouseDown = (e: React.MouseEvent<HTMLElement>) => {
     if (!isStealth || e.button !== 0) return;
     const target = e.target as HTMLElement | null;
     if (
@@ -199,247 +199,255 @@ export default function TitleBar() {
   const stealthShortcutLabel = isMac ? "⌘⇧E" : "Ctrl+Shift+E";
 
   return (
-    <div
-      data-clickable
-      data-window-chrome
-      onMouseDown={handleStealthDragMouseDown}
-      className={cn(
-        "titlebar-chrome fixed left-0 right-0 top-0 z-50 flex h-8 select-none flex-col",
-        isStealth && "cursor-grab active:cursor-grabbing",
-      )}
-      style={
-        {
-          WebkitAppRegion: isStealth ? "no-drag" : "drag",
-        } as React.CSSProperties
-      }
-    >
-      {isApprovedUser && !compactMode && <SignalStrip activeTab={activeTab} />}
-      <div className="flex min-h-0 flex-1 items-center justify-between px-3">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <LogoMark size="xs" />
-          <span
-            className={cn(
-              "truncate text-[11px] font-semibold tracking-[-0.01em] text-text-primary",
-              isApprovedUser && !compactMode && "hidden lg:inline",
-            )}
-          >
-            {APP_DISPLAY_NAME}
-          </span>
-
-          {isApprovedUser && !compactMode && (
-            <WorkspaceTabs
-              activeTab={activeTab}
-              onTabChange={setActiveTab}
-              variant="titlebar"
-              style={noDragStyle}
-              className="ml-0.5 flex"
-            />
-          )}
-        </div>
-
-        <div
-          className="flex items-center gap-1"
-          style={noDragStyle}
-          data-no-drag
-        >
-          {isApprovedUser && session?.user && (
-            <UserMenu
-              user={session.user}
-              onLogout={() => void handleLogout()}
-              variant="titlebar"
-              className="mr-0.5 hidden sm:flex"
-            />
-          )}
-
-          {isApprovedUser && !compactMode && (
-            <Button
-              size="icon"
-              variant="ghost"
-              className="relative h-6 w-6 inline-flex text-text-secondary hover:text-text-primary"
-              onClick={() =>
-                window.dispatchEvent(new CustomEvent(PREFLIGHT_OPEN_EVENT))
-              }
-              title="Preflight Check (verify keys & system audio)"
-              aria-label="Open Preflight Check"
-            >
-              <ListChecks className="h-3.5 w-3.5" aria-hidden />
-            </Button>
-          )}
-
-          {isApprovedUser && (
-            <Button
-              size="icon"
-              variant="ghost"
+    <>
+      <header
+        data-clickable
+        data-window-chrome
+        onMouseDown={handleStealthDragMouseDown}
+        className={cn(
+          "titlebar-chrome fixed left-0 right-0 top-0 z-50 flex h-8 select-none flex-col",
+          isStealth && "cursor-grab active:cursor-grabbing",
+        )}
+        style={
+          {
+            WebkitAppRegion: isStealth ? "no-drag" : "drag",
+          } as React.CSSProperties
+        }
+      >
+        {isApprovedUser && !compactMode && (
+          <SignalStrip activeTab={activeTab} />
+        )}
+        <div className="flex min-h-0 flex-1 items-center justify-between px-3">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <LogoMark size="xs" />
+            <span
               className={cn(
-                "relative h-6 w-6 inline-flex",
-                activeTab === "settings" &&
-                  !compactMode &&
-                  "bg-surface-active text-accent-text",
+                "truncate text-[11px] font-semibold tracking-[-0.01em] text-text-primary",
+                isApprovedUser && !compactMode && "hidden lg:inline",
               )}
-              onClick={() => {
-                if (compactMode) {
-                  setCompactMode(false);
-                  setActiveTab("settings");
-                } else {
-                  toggleSettings();
-                }
-              }}
-              title="Settings (⌥S / Alt+S)"
-              aria-label="Open Settings"
             >
-              <Settings className="h-3.5 w-3.5" />
-              {(updateStateType === "available" ||
-                updateStateType === "downloading" ||
-                updateStateType === "downloaded") && (
-                <span
-                  aria-hidden
-                  className={cn(
-                    "absolute right-1 top-1 h-1.5 w-1.5 rounded-full",
-                    updateStateType === "downloaded" ? "bg-accent" : "bg-info",
-                  )}
+              {APP_DISPLAY_NAME}
+            </span>
+
+            {isApprovedUser && !compactMode && (
+              <nav aria-label="Primary navigation" className="ml-0.5 flex">
+                <WorkspaceTabs
+                  activeTab={activeTab}
+                  onTabChange={setActiveTab}
+                  variant="titlebar"
+                  style={noDragStyle}
+                  className="flex"
                 />
-              )}
-            </Button>
-          )}
+              </nav>
+            )}
+          </div>
 
           <div
-            className="flex items-center gap-0.5 rounded-md border border-border-default px-1 py-0.5"
-            style={{
-              backgroundColor: `color-mix(in srgb, var(--surface-raised) ${Math.round(backdropOpacity * 100)}%, transparent)`,
-            }}
+            className="flex items-center gap-1"
+            style={noDragStyle}
+            data-no-drag
           >
-            <Button
-              size="icon"
-              variant="ghost"
-              className="h-5 w-5"
-              onClick={() => handleBackdropChange(-0.1)}
-              title="More see-through (background only)"
-            >
-              <Minus className="h-3 w-3" />
-            </Button>
-            <span className="hidden min-w-[26px] text-center text-[10px] font-medium tabular-nums text-text-secondary sm:inline">
-              {Math.round(backdropOpacity * 100)}%
-            </span>
-            <Button
-              size="icon"
-              variant="ghost"
-              className="h-5 w-5"
-              onClick={() => handleBackdropChange(0.1)}
-              title="Darker background (UI stays sharp)"
-            >
-              <Plus className="h-3 w-3" />
-            </Button>
-            <span className="mx-0.5 h-3 w-px bg-border-subtle" aria-hidden />
-            <Button
-              size="icon"
-              variant="ghost"
-              className={cn(
-                "h-5 w-5",
-                isStealth && "bg-accent-muted text-accent-text",
-              )}
-              onClick={() => void handleToggleStealth()}
-              title={
-                isStealth
-                  ? `Stealth Lock ON — top bar stays clickable, body passes clicks through (click or press ${stealthShortcutLabel} to unlock)`
-                  : `Enable Stealth Lock — top bar stays clickable, body passes clicks through (${stealthShortcutLabel})`
-              }
-            >
-              {isStealth ? (
-                <EyeOff className="h-3 w-3" />
-              ) : (
-                <Eye className="h-3 w-3" />
-              )}
-            </Button>
-            {isStealth && (
-              <button
-                type="button"
-                onClick={() => void handleToggleStealth()}
-                title={`Stealth Lock ON · Top bar stays clickable (click or press ${stealthShortcutLabel} to unlock)`}
-                className="inline-flex cursor-pointer items-center gap-1 rounded bg-accent-muted px-1.5 py-0.5 font-mono text-[9px] font-semibold text-accent-text whitespace-nowrap transition-colors hover:bg-accent/25"
-              >
-                <span
-                  aria-hidden
-                  className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse"
-                />
-                {stealthShortcutLabel} unlock
-              </button>
+            {isApprovedUser && session?.user && (
+              <UserMenu
+                user={session.user}
+                onLogout={() => void handleLogout()}
+                variant="titlebar"
+                className="mr-0.5 hidden sm:flex"
+              />
             )}
-            <Button
-              size="icon"
-              variant="ghost"
-              className={cn("h-5 w-5", isAlwaysOnTop && "text-info")}
-              onClick={handleToggleAlwaysOnTop}
-              title={
-                isAlwaysOnTop
-                  ? "Pinned on top (follows across screens & fullscreen — click to unpin)"
-                  : "Pin on top (follows across screens & fullscreen)"
-              }
-            >
-              {isAlwaysOnTop ? (
-                <Pin className="h-3 w-3" />
-              ) : (
-                <PinOff className="h-3 w-3" />
-              )}
-            </Button>
-          </div>
 
-          {isApprovedUser && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className={cn(
-                "h-6 gap-1 px-1.5",
-                compactMode && "text-accent-text",
-              )}
-              onClick={toggleCompactMode}
-              title={
-                compactMode
-                  ? "Exit compact mode (full layout)"
-                  : "Enter compact mode"
-              }
-            >
-              {compactMode ? (
-                <>
-                  <PanelTopOpen className="h-3 w-3" />
-                  <span className="text-[10px] font-medium">Full</span>
-                </>
-              ) : (
-                <PictureInPicture2 className="h-3 w-3" />
-              )}
-            </Button>
-          )}
+            {isApprovedUser && !compactMode && (
+              <Button
+                size="icon"
+                variant="ghost"
+                className="relative h-6 w-6 inline-flex text-text-secondary hover:text-text-primary"
+                onClick={() =>
+                  window.dispatchEvent(new CustomEvent(PREFLIGHT_OPEN_EVENT))
+                }
+                title="Preflight Check (verify keys & system audio)"
+                aria-label="Open Preflight Check"
+              >
+                <ListChecks className="h-3.5 w-3.5" aria-hidden />
+              </Button>
+            )}
 
-          <div className="ml-0.5 flex items-center gap-0.5 border-l border-border-subtle pl-1">
-            <Button
-              size="icon"
-              variant="ghost"
-              className="h-5 w-5"
-              onClick={handleMinimize}
-              title="Minimize"
+            {isApprovedUser && (
+              <Button
+                size="icon"
+                variant="ghost"
+                className={cn(
+                  "relative h-6 w-6 inline-flex",
+                  activeTab === "settings" &&
+                    !compactMode &&
+                    "bg-surface-active text-accent-text",
+                )}
+                onClick={() => {
+                  if (compactMode) {
+                    setCompactMode(false);
+                    setActiveTab("settings");
+                  } else {
+                    toggleSettings();
+                  }
+                }}
+                title="Settings (⌥S / Alt+S)"
+                aria-label="Open Settings"
+              >
+                <Settings className="h-3.5 w-3.5" />
+                {(updateStateType === "available" ||
+                  updateStateType === "downloading" ||
+                  updateStateType === "downloaded") && (
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "absolute right-1 top-1 h-1.5 w-1.5 rounded-full",
+                      updateStateType === "downloaded"
+                        ? "bg-accent"
+                        : "bg-info",
+                    )}
+                  />
+                )}
+              </Button>
+            )}
+
+            <div
+              className="flex items-center gap-0.5 rounded-md border border-border-default px-1 py-0.5"
+              style={{
+                backgroundColor: `color-mix(in srgb, var(--surface-raised) ${Math.round(backdropOpacity * 100)}%, transparent)`,
+              }}
             >
-              <Minus className="h-3 w-3" />
-            </Button>
-            <Button
-              size="icon"
-              variant="ghost"
-              className="h-5 w-5"
-              onClick={handleMaximize}
-              title={isMaximized ? "Restore" : "Maximize"}
-            >
-              <Square className="h-3 w-3" />
-            </Button>
-            <Button
-              size="icon"
-              variant="ghost"
-              className="h-5 w-5 hover:bg-destructive hover:text-accent-foreground"
-              onClick={handleClose}
-              title="Close"
-            >
-              <X className="h-3 w-3" />
-            </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-5 w-5"
+                onClick={() => handleBackdropChange(-0.1)}
+                title="More see-through (background only)"
+              >
+                <Minus className="h-3 w-3" />
+              </Button>
+              <span className="hidden min-w-[26px] text-center text-[10px] font-medium tabular-nums text-text-secondary sm:inline">
+                {Math.round(backdropOpacity * 100)}%
+              </span>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-5 w-5"
+                onClick={() => handleBackdropChange(0.1)}
+                title="Darker background (UI stays sharp)"
+              >
+                <Plus className="h-3 w-3" />
+              </Button>
+              <span className="mx-0.5 h-3 w-px bg-border-subtle" aria-hidden />
+              <Button
+                size="icon"
+                variant="ghost"
+                className={cn(
+                  "h-5 w-5",
+                  isStealth && "bg-accent-muted text-accent-text",
+                )}
+                onClick={() => void handleToggleStealth()}
+                title={
+                  isStealth
+                    ? `Stealth Lock ON — top bar stays clickable, body passes clicks through (click or press ${stealthShortcutLabel} to unlock)`
+                    : `Enable Stealth Lock — top bar stays clickable, body passes clicks through (${stealthShortcutLabel})`
+                }
+              >
+                {isStealth ? (
+                  <EyeOff className="h-3 w-3" />
+                ) : (
+                  <Eye className="h-3 w-3" />
+                )}
+              </Button>
+              {isStealth && (
+                <button
+                  type="button"
+                  onClick={() => void handleToggleStealth()}
+                  title={`Stealth Lock ON · Top bar stays clickable (click or press ${stealthShortcutLabel} to unlock)`}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded bg-accent-muted px-1.5 py-0.5 font-mono text-[9px] font-semibold text-accent-text whitespace-nowrap transition-colors hover:bg-accent/25"
+                >
+                  <span
+                    aria-hidden
+                    className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse"
+                  />
+                  {stealthShortcutLabel} unlock
+                </button>
+              )}
+              <Button
+                size="icon"
+                variant="ghost"
+                className={cn("h-5 w-5", isAlwaysOnTop && "text-info")}
+                onClick={handleToggleAlwaysOnTop}
+                title={
+                  isAlwaysOnTop
+                    ? "Pinned on top (follows across screens & fullscreen — click to unpin)"
+                    : "Pin on top (follows across screens & fullscreen)"
+                }
+              >
+                {isAlwaysOnTop ? (
+                  <Pin className="h-3 w-3" />
+                ) : (
+                  <PinOff className="h-3 w-3" />
+                )}
+              </Button>
+            </div>
+
+            {isApprovedUser && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className={cn(
+                  "h-6 gap-1 px-1.5",
+                  compactMode && "text-accent-text",
+                )}
+                onClick={toggleCompactMode}
+                title={
+                  compactMode
+                    ? "Exit compact mode (full layout)"
+                    : "Enter compact mode"
+                }
+              >
+                {compactMode ? (
+                  <>
+                    <PanelTopOpen className="h-3 w-3" />
+                    <span className="text-[10px] font-medium">Full</span>
+                  </>
+                ) : (
+                  <PictureInPicture2 className="h-3 w-3" />
+                )}
+              </Button>
+            )}
+
+            <div className="ml-0.5 flex items-center gap-0.5 border-l border-border-subtle pl-1">
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-5 w-5"
+                onClick={handleMinimize}
+                title="Minimize"
+              >
+                <Minus className="h-3 w-3" />
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-5 w-5"
+                onClick={handleMaximize}
+                title={isMaximized ? "Restore" : "Maximize"}
+              >
+                <Square className="h-3 w-3" />
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-5 w-5 hover:bg-destructive hover:text-accent-foreground"
+                onClick={handleClose}
+                title="Close"
+              >
+                <X className="h-3 w-3" />
+              </Button>
+            </div>
           </div>
         </div>
-      </div>
+      </header>
 
       {updateToast && !compactMode && (
         <BottomRightOverlayPortal>
@@ -480,6 +488,6 @@ export default function TitleBar() {
           </div>
         </BottomRightOverlayPortal>
       )}
-    </div>
+    </>
   );
 }

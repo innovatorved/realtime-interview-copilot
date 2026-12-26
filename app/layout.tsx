@@ -21,6 +21,7 @@ import { CopilotSessionProvider } from "@/components/CopilotSessionProvider";
 import { InterviewContextProvider } from "@/components/InterviewContextProvider";
 import { PostHogProvider } from "@/components/PostHogProvider";
 import { BottomRightOverlayProvider } from "@/components/shell/BottomRightOverlayStack";
+import { SkipLink } from "@/components/shell/SkipLink";
 import { TabProvider } from "@/components/TabContext";
 import TitleBar from "@/components/TitleBar";
 import { TranscriptionProvider } from "@/components/TranscriptionContext";
@@ -92,6 +93,7 @@ export default function RootLayout({
                     <CopilotSessionProvider>
                       <AskChatProvider>
                         <BottomRightOverlayProvider>
+                          <SkipLink />
                           <TitleBar />
                           {children}
                         </BottomRightOverlayProvider>
