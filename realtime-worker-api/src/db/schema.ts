@@ -48,7 +48,7 @@ export const savedNote = sqliteTable(
   ],
 );
 
-/** Per-user interview prep: notes, resume text, and job description. */
+/** Per-user interview prep: notes, resume text, and job description (legacy singleton). */
 export const userInterviewContext = sqliteTable("user_interview_context", {
   userId: text("userId")
     .primaryKey()
@@ -59,6 +59,35 @@ export const userInterviewContext = sqliteTable("user_interview_context", {
   jobDescription: text("jobDescription"),
   updatedAt: integer("updatedAt", { mode: "timestamp" }).notNull(),
 });
+
+/** Cloud-synced multi-profile interview contexts per user. */
+export const interviewProfile = sqliteTable(
+  "interview_profile",
+  {
+    id: text("id").primaryKey(),
+    userId: text("userId")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    company: text("company"),
+    stage: text("stage"),
+    interviewNotes: text("interviewNotes"),
+    resumeText: text("resumeText"),
+    resumeFileName: text("resumeFileName"),
+    jobDescription: text("jobDescription"),
+    isActive: integer("isActive", { mode: "boolean" }).notNull().default(false),
+    createdAt: integer("createdAt", { mode: "timestamp" }).notNull(),
+    updatedAt: integer("updatedAt", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [
+    index("interview_profile_user_idx").on(table.userId),
+    index("interview_profile_user_active_idx").on(table.userId, table.isActive),
+    index("interview_profile_user_updated_idx").on(
+      table.userId,
+      table.updatedAt,
+    ),
+  ],
+);
 
 export const session = sqliteTable(
   "session",

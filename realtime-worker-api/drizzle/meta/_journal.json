@@ -141,6 +141,13 @@
       "when": 1765250000000,
       "tag": "0019_drop_legacy_tables_and_add_session_updated_idx",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1765300000000,
+      "tag": "0020_add_interview_profile",
+      "breakpoints": true
     }
   ]
 }

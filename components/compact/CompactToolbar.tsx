@@ -54,6 +54,7 @@ interface CompactToolbarProps {
   askMode: boolean;
   showContext: boolean;
   hasContextAttached?: boolean;
+  activeProfileName?: string;
   hasOutput: boolean;
   outputCollapsed: boolean;
   completion: string;
@@ -86,6 +87,7 @@ export function CompactToolbar({
   askMode,
   showContext,
   hasContextAttached = false,
+  activeProfileName,
   hasOutput,
   outputCollapsed,
   completion,
@@ -326,9 +328,11 @@ export function CompactToolbar({
         title={
           showContext
             ? "Hide context"
-            : hasContextAttached
-              ? "Edit context (resume/JD attached)"
-              : "Edit context"
+            : activeProfileName?.trim()
+              ? `Context: ${activeProfileName.trim()}${hasContextAttached ? " (resume/JD attached)" : ""}`
+              : hasContextAttached
+                ? "Edit context (resume/JD attached)"
+                : "Edit context"
         }
         className={cn(
           "relative h-7 w-7 rounded-md p-0",
