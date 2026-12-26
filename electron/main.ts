@@ -16,7 +16,10 @@ import {
 } from "./deepLink";
 import { openSafeExternalUrl, registerAppIpc } from "./ipc/app";
 import { initByokConfig, registerByokIpc } from "./ipc/byok";
-import { registerScreenIpc } from "./ipc/screen";
+import {
+  initScreenDisplayListeners,
+  registerScreenIpc,
+} from "./ipc/screen";
 import {
   initGlobalShortcuts,
   registerShortcutsIpc,
@@ -340,6 +343,7 @@ if (installSingleInstanceAndDeepLinks(getMainWindow)) {
     initAutoUpdater(getMainWindow);
 
     initGlobalShortcuts(getMainWindow);
+    initScreenDisplayListeners(getMainWindow);
 
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) {

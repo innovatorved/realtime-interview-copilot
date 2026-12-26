@@ -84,6 +84,11 @@ function translateKey(key: string, isMac: boolean): string {
     case "Ctrl":
     case "Control":
       return isMac ? "⌃" : "Ctrl";
+    case "Enter":
+    case "Return":
+      return "↵";
+    case "Backspace":
+      return isMac ? "⌫" : "Bksp";
     default:
       return key;
   }

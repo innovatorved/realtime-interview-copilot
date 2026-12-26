@@ -9,6 +9,26 @@ export type ScreenCaptureResult =
   | { success: true; dataUrl: string }
   | { success: false; error: string };
 
+export type CaptureDisplayPreference =
+  | "cursor"
+  | "overlay"
+  | `display:${number}`;
+
+export interface DisplayInfo {
+  id: number;
+  label: string;
+  width: number;
+  height: number;
+  isPrimary: boolean;
+  isOverlayDisplay: boolean;
+}
+
+export interface ScreenDisplaysState {
+  preference: CaptureDisplayPreference;
+  effectivePreference: CaptureDisplayPreference;
+  displays: DisplayInfo[];
+}
+
 export type UpdaterStatusPayload =
   | { type: "idle" }
   | { type: "checking" }
@@ -205,6 +225,8 @@ export type GlobalShortcutAction =
   | "generate-answer"
   | "generate-summary"
   | "capture-and-ask"
+  | "solve-ask"
+  | "clear-ask-screenshots"
   | "toggle-ask-mic"
   | "toggle-transcription"
   | "toggle-visibility"

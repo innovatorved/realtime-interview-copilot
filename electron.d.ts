@@ -12,7 +12,9 @@ import type {
   ByokWsEvent,
   ByokWsOpenArgs,
   ByokWsSendArgs,
+  CaptureDisplayPreference,
   DeepgramKeys,
+  DisplayInfo,
   GlobalShortcutAction,
   GlobalShortcutEntry,
   GlobalShortcutsStatus,
@@ -24,6 +26,7 @@ import type {
   SavedLlmProviderStatus,
   ScreenAccessStatus,
   ScreenCaptureResult,
+  ScreenDisplaysState,
   SttProvider,
   UpdaterStatusPayload,
 } from "./electron/types";
@@ -32,7 +35,9 @@ export type {
   ByokRuntime,
   ByokSetPayload,
   ByokStatus,
+  CaptureDisplayPreference,
   DeepgramKeys,
+  DisplayInfo,
   GlobalShortcutAction,
   GlobalShortcutEntry,
   GlobalShortcutsStatus,
@@ -44,6 +49,7 @@ export type {
   SavedLlmProviderStatus,
   ScreenAccessStatus,
   ScreenCaptureResult,
+  ScreenDisplaysState,
   SttProvider,
   UpdaterStatusPayload,
 };
@@ -99,6 +105,13 @@ export interface ElectronAPI {
     triggerPrompt: () => Promise<ScreenAccessStatus>;
     capture: () => Promise<ScreenCaptureResult>;
     onCaptureAndAsk: (callback: () => void) => () => void;
+    getDisplays?: () => Promise<ScreenDisplaysState>;
+    setCaptureDisplay?: (
+      preference: CaptureDisplayPreference,
+    ) => Promise<ScreenDisplaysState>;
+    onDisplaysChanged?: (
+      callback: (state: ScreenDisplaysState) => void,
+    ) => () => void;
   };
   shortcuts?: {
     getStatus: () => Promise<GlobalShortcutsStatus>;

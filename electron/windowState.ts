@@ -11,6 +11,8 @@ import * as path from "path";
  * resurrect the window off-screen.
  */
 
+import type { CaptureDisplayPreference } from "./types";
+
 interface WindowBounds {
   x: number;
   y: number;
@@ -24,6 +26,7 @@ interface PersistedWindowState {
   visibleOnAllWorkspaces?: boolean;
   micSettingsNudgeAt?: string;
   globalShortcutsEnabled?: boolean;
+  captureDisplay?: CaptureDisplayPreference;
 }
 
 /** Generic small-persist helper reused for other launch-once flags

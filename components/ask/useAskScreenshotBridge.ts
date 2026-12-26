@@ -15,6 +15,7 @@
  *       ask drawer open. */
 
 import { useEffect, useRef, type RefObject } from "react";
+import { useStealthLock } from "@/hooks/useStealthLock";
 import { isVisionScreenshotDataUrl } from "@/lib/vision-screenshot";
 
 interface UseAskScreenshotBridgeArgs {
@@ -35,9 +36,11 @@ export function useAskScreenshotBridge({
 }: UseAskScreenshotBridgeArgs) {
   const callbacksRef = useRef({ appendImage, onAttach });
   callbacksRef.current = { appendImage, onAttach };
+  const { isStealthRef } = useStealthLock();
 
   useEffect(() => {
     if (!enabled) return;
+    let focusTimer: number | null = null;
     const handler = (e: Event) => {
       const detail = (e as CustomEvent<string>).detail;
       if (!isVisionScreenshotDataUrl(detail)) {
@@ -45,10 +48,24 @@ export function useAskScreenshotBridge({
       }
       callbacksRef.current.appendImage(detail.trim());
       callbacksRef.current.onAttach?.();
-      setTimeout(() => inputRef.current?.focus(), 50);
+      if (!isStealthRef.current) {
+        if (focusTimer !== null) {
+          window.clearTimeout(focusTimer);
+        }
+        focusTimer = window.setTimeout(() => {
+          focusTimer = null;
+          if (!isStealthRef.current) {
+            inputRef.current?.focus();
+          }
+        }, 50);
+      }
     };
     window.addEventListener("ask-ai:attach-screenshot", handler);
-    return () =>
+    return () => {
       window.removeEventListener("ask-ai:attach-screenshot", handler);
-  }, [enabled, inputRef]);
+      if (focusTimer !== null) {
+        window.clearTimeout(focusTimer);
+      }
+    };
+  }, [enabled, inputRef, isStealthRef]);
 }

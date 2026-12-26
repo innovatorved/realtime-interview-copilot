@@ -20,6 +20,7 @@ import { useTranscription } from "@/components/TranscriptionContext";
 import { useAskMic } from "@/hooks/useAskMic";
 import { useAutoAnswer, useCopilotSubmit } from "@/hooks/useCopilotSubmit";
 import { GLOBAL_SHORTCUT_DOM_EVENT } from "@/hooks/useGlobalShortcuts";
+import { useStealthLock } from "@/hooks/useStealthLock";
 import type { GlobalShortcutAction } from "@/electron";
 import {
   type CompactLayoutState,
@@ -52,6 +53,7 @@ export function CompactCopilot({
 }: CompactCopilotProps) {
   const { compactMode } = useTab();
   const { isElectron } = useAppBackdrop();
+  const { isStealth, isStealthRef } = useStealthLock();
   const { interviewNotes, resumeText, jobDescription, setInterviewNotes } =
     useInterviewContext();
   const {
@@ -242,8 +244,14 @@ export function CompactCopilot({
   const onMicArm = useCallback(() => {
     if (!askMode) setAskMode(true);
     micPrefixRef.current = askInput ? `${askInput} ` : "";
-    setTimeout(() => askInputRef.current?.focus(), 50);
-  }, [askInput, askMode]);
+    if (!isStealthRef.current) {
+      setTimeout(() => {
+        if (!isStealthRef.current) {
+          askInputRef.current?.focus();
+        }
+      }, 50);
+    }
+  }, [askInput, askMode, isStealthRef]);
 
   // Push-to-talk: hold the mic button — or Space anywhere (Ctrl+Space
   // as an override when the input has content) — to record. Release
@@ -336,8 +344,8 @@ export function CompactCopilot({
     toggleAskComposer,
   ]);
 
-  // OS-level global shortcuts (Cmd/Ctrl+Shift+G/S/M) that fire even when a
-  // browser webpage has keyboard focus.
+  // OS-level global shortcuts (Cmd/Ctrl+Shift+G/S/M/Enter/Backspace) that fire
+  // even when a browser webpage has keyboard focus.
   useEffect(() => {
     if (!compactMode) return;
     const onGlobalAction = (event: Event) => {
@@ -358,6 +366,26 @@ export function CompactCopilot({
         }
         return;
       }
+      if (action === "solve-ask") {
+        if (chatIsStreaming) {
+          chatAbort();
+        } else if (!isLoading && (askInput.trim() || attachedImages.length > 0)) {
+          setAskMode(true);
+          void submitAskInput();
+        }
+        return;
+      }
+      if (action === "clear-ask-screenshots") {
+        setCaptureError(null);
+        if (attachedImages.length > 0) {
+          clearAttachedImages();
+        } else {
+          chatReset();
+          setAskInput("");
+          micPrefixRef.current = "";
+        }
+        return;
+      }
       if (action === "toggle-ask-mic") {
         if (askMic.isActive) {
           askMic.stop();
@@ -373,13 +401,20 @@ export function CompactCopilot({
   }, [
     abortGeneration,
     activeFlag,
+    askInput,
     askMic,
+    attachedImages.length,
+    chatAbort,
+    chatIsStreaming,
+    chatReset,
+    clearAttachedImages,
     compactMode,
     getTranscribedText,
     handleGenerate,
     isAnyStreaming,
     isLoading,
     onMicArm,
+    submitAskInput,
   ]);
 
   const handleSave = useCallback(async (): Promise<boolean> => {
@@ -510,6 +545,8 @@ export function CompactCopilot({
           askMic={askMic}
           ptt={ptt}
           isLoading={isLoading}
+          isElectron={isElectron}
+          isStealth={isStealth}
           setOutputMode={setOutputMode}
           submitAskInput={submitAskInput}
         />
