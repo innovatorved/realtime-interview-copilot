@@ -304,13 +304,7 @@ export function InterviewContextProvider({
     }, 900);
 
     return () => window.clearTimeout(timer);
-  }, [
-    fieldsSnapshot,
-    isHydrated,
-    isLoading,
-    saveContext,
-    isApprovedUser,
-  ]);
+  }, [fieldsSnapshot, isHydrated, isLoading, saveContext, isApprovedUser]);
 
   const setResumeParsed = useCallback((text: string, fileName: string) => {
     setResumeText(text);

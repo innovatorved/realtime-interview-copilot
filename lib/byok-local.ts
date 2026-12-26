@@ -92,10 +92,7 @@ function lsLoad(): ByokRuntime {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return {};
     const out: ByokRuntime = {};
-    if (
-      parsed.sttProvider === "openai" ||
-      parsed.sttProvider === "deepgram"
-    ) {
+    if (parsed.sttProvider === "openai" || parsed.sttProvider === "deepgram") {
       out.sttProvider = parsed.sttProvider;
     }
     if (parsed.deepgram && typeof parsed.deepgram === "object") {
@@ -282,7 +279,10 @@ export async function setByok(
     return res;
   }
   if (!isBrowser()) {
-    return { ok: false, error: "Settings only available in the browser or desktop app." };
+    return {
+      ok: false,
+      error: "Settings only available in the browser or desktop app.",
+    };
   }
 
   const merged = mergeByokPartial(lsLoad(), partial);

@@ -12,7 +12,9 @@ export default function GlobalError({
   reset: () => void;
 }) {
   useEffect(() => {
-    const sanitized = new Error(scrubSecrets(error.message || "Unexpected error"));
+    const sanitized = new Error(
+      scrubSecrets(error.message || "Unexpected error"),
+    );
     sanitized.name = error.name || "Error";
     if (error.stack) sanitized.stack = scrubSecrets(error.stack);
     posthog.captureException(sanitized);

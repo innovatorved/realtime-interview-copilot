@@ -191,11 +191,7 @@ export async function streamChatCompletion({
     // Prefer the modern field. Fall back to legacy `max_tokens` if the provider
     // rejects it, then drop the cap entirely as a last resort.
     let res = await post(buildBody("max_completion_tokens"));
-    if (
-      res.status === 400 &&
-      typeof maxTokens === "number" &&
-      maxTokens > 0
-    ) {
+    if (res.status === 400 && typeof maxTokens === "number" && maxTokens > 0) {
       let errText = "";
       try {
         errText = await res.text();
@@ -398,8 +394,7 @@ export function buildAskThreadOpenAiMessages(
       continue;
     }
 
-    const imgs =
-      m.images?.filter((u) => isVisionScreenshotDataUrl(u)) ?? [];
+    const imgs = m.images?.filter((u) => isVisionScreenshotDataUrl(u)) ?? [];
 
     let raw = m.text.trim();
     if (!raw && imgs.length > 0) {

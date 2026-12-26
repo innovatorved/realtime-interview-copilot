@@ -54,11 +54,8 @@ export function CompactCopilot({
   const { isElectron } = useAppBackdrop();
   const { interviewNotes, resumeText, jobDescription, setInterviewNotes } =
     useInterviewContext();
-  const {
-    transcribedText,
-    getTranscribedText,
-    clearTranscription,
-  } = useTranscription();
+  const { transcribedText, getTranscribedText, clearTranscription } =
+    useTranscription();
   const {
     completion,
     setCompletion,

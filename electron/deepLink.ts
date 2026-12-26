@@ -6,10 +6,7 @@ const DEEP_LINK_SCHEME = "realtime-copilot";
 
 let pendingDeepLinkUrl: string | null = null;
 
-function dispatchDeepLinkToWindow(
-  parsed: URL,
-  w: BrowserWindow,
-): void {
+function dispatchDeepLinkToWindow(parsed: URL, w: BrowserWindow): void {
   if (w.isMinimized()) w.restore();
   if (!w.isVisible()) w.show();
   w.focus();
@@ -17,10 +14,8 @@ function dispatchDeepLinkToWindow(
     const ticket = parsed.searchParams.get("ticket");
     const error = parsed.searchParams.get("error");
     w.webContents.send("auth:deep-link-callback", {
-      ticket:
-        ticket && /^[A-Za-z0-9_-]{16,128}$/.test(ticket) ? ticket : null,
-      error:
-        error && /^[A-Za-z0-9_-]{1,64}$/.test(error) ? error : null,
+      ticket: ticket && /^[A-Za-z0-9_-]{16,128}$/.test(ticket) ? ticket : null,
+      error: error && /^[A-Za-z0-9_-]{1,64}$/.test(error) ? error : null,
     });
   }
 }

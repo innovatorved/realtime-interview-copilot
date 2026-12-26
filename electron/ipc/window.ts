@@ -237,19 +237,16 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
     return loadWindowState().visibleOnAllWorkspaces !== false;
   });
 
-  ipcMain.handle(
-    "window-set-visible-on-all-workspaces",
-    (_, flag: boolean) => {
-      if (process.platform !== "darwin") return false;
-      const next = Boolean(flag);
-      writeStateValue("visibleOnAllWorkspaces", next);
-      const w = getWindow();
-      if (w && !w.isDestroyed()) {
-        applyOverlayPinBehavior(w, w.isAlwaysOnTop());
-      }
-      return next;
-    },
-  );
+  ipcMain.handle("window-set-visible-on-all-workspaces", (_, flag: boolean) => {
+    if (process.platform !== "darwin") return false;
+    const next = Boolean(flag);
+    writeStateValue("visibleOnAllWorkspaces", next);
+    const w = getWindow();
+    if (w && !w.isDestroyed()) {
+      applyOverlayPinBehavior(w, w.isAlwaysOnTop());
+    }
+    return next;
+  });
 
   ipcMain.handle("window-is-maximized", () => {
     const w = getWindow();

@@ -171,7 +171,9 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
   const [canRegenerate, setCanRegenerate] = useState(false);
 
   const controllerRef = useRef<AbortController | null>(null);
-  const aiSessionStorageKey = storageKey ? `${storageKey}:ai-session` : undefined;
+  const aiSessionStorageKey = storageKey
+    ? `${storageKey}:ai-session`
+    : undefined;
   const aiSessionIdRef = useRef(
     getOrCreateAiSessionId(aiSessionStorageKey, "ask"),
   );

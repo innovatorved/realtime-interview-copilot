@@ -46,11 +46,11 @@ You can run Meeting Copilot for free using Groq (LLM) + Deepgram (Speech-to-Text
 
 ## Troubleshooting
 
-| Error | Most Common Cause | Fix |
-| --- | --- | --- |
+| Error        | Most Common Cause                                                                                                       | Fix                                                                                 |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
 | **HTTP 401** | Wrong key, restricted OpenAI project key missing `model.request`, or using a Groq/OpenRouter key with OpenAI's Base URL | Verify the key matches the selected Base URL, or recreate with **All** permissions. |
-| **HTTP 404** | Model name doesn't exist on that Base URL (e.g. `gpt-6-luna` sent to Groq), or Base URL typo | Use a **Quick fill** preset so Base URL and Model match. |
-| **HTTP 429** | Rate limit hit or OpenAI account has `$0` API billing balance | Add API billing credits on OpenAI, or switch to **Groq (Free)**. |
+| **HTTP 404** | Model name doesn't exist on that Base URL (e.g. `gpt-6-luna` sent to Groq), or Base URL typo                            | Use a **Quick fill** preset so Base URL and Model match.                            |
+| **HTTP 429** | Rate limit hit or OpenAI account has `$0` API billing balance                                                           | Add API billing credits on OpenAI, or switch to **Groq (Free)**.                    |
 
 ---
 

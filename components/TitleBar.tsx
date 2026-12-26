@@ -39,8 +39,13 @@ export default function TitleBar() {
   const { backdropOpacity, adjustBackdropOpacity, isElectron } =
     useAppBackdrop();
   const { data: session } = authClient.useSession();
-  const { activeTab, setActiveTab, toggleSettings, compactMode, setCompactMode } =
-    useTab();
+  const {
+    activeTab,
+    setActiveTab,
+    toggleSettings,
+    compactMode,
+    setCompactMode,
+  } = useTab();
   const { saveContext } = useInterviewContext();
 
   useEffect(() => {
@@ -200,7 +205,9 @@ export default function TitleBar() {
         isStealth && "cursor-grab active:cursor-grabbing",
       )}
       style={
-        { WebkitAppRegion: isStealth ? "no-drag" : "drag" } as React.CSSProperties
+        {
+          WebkitAppRegion: isStealth ? "no-drag" : "drag",
+        } as React.CSSProperties
       }
     >
       {isApprovedUser && !compactMode && <SignalStrip activeTab={activeTab} />}

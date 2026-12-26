@@ -55,8 +55,7 @@ async function captureWindowDisplay(
         : screen.getPrimaryDisplay();
     const { width, height } = targetDisplay.size;
     const longEdge = Math.max(width, height, 1);
-    const scale =
-      longEdge > MAX_CAPTURE_EDGE ? MAX_CAPTURE_EDGE / longEdge : 1;
+    const scale = longEdge > MAX_CAPTURE_EDGE ? MAX_CAPTURE_EDGE / longEdge : 1;
     const targetW = Math.max(1, Math.round(width * scale));
     const targetH = Math.max(1, Math.round(height * scale));
     const sources = await desktopCapturer.getSources({

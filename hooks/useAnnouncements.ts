@@ -58,7 +58,10 @@ function readDismissedBanners(): Set<string> {
 function persistDismissedBanners(set: Set<string>) {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(DISMISSED_BANNERS_KEY, JSON.stringify([...set]));
+    window.localStorage.setItem(
+      DISMISSED_BANNERS_KEY,
+      JSON.stringify([...set]),
+    );
   } catch {
     /* ignore */
   }
@@ -92,7 +95,9 @@ export function useAnnouncements(
       const params = new URLSearchParams();
       if (appVersion) params.set("appVersion", appVersion);
       const platform =
-        typeof window !== "undefined" ? window.electronAPI?.platform : undefined;
+        typeof window !== "undefined"
+          ? window.electronAPI?.platform
+          : undefined;
       if (platform) params.set("platform", platform);
       const qs = params.toString();
       const res = await ricFetch(

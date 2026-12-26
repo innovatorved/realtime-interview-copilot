@@ -48,10 +48,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   windowSetPosition: (x: number, y: number): Promise<void> =>
     ipcRenderer.invoke("window-set-position", x, y),
   onWindowStealthChanged: (callback: (stealth: boolean) => void) => {
-    const handler = (
-      _event: Electron.IpcRendererEvent,
-      stealth: boolean,
-    ) => callback(stealth);
+    const handler = (_event: Electron.IpcRendererEvent, stealth: boolean) =>
+      callback(stealth);
     ipcRenderer.on("window:stealth-changed", handler);
     return () => ipcRenderer.removeListener("window:stealth-changed", handler);
   },
@@ -141,8 +139,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
     clear: (): Promise<{ ok: true }> => ipcRenderer.invoke("byok:clear"),
     chatStream: (
       args: ByokChatStreamArgs,
-    ): Promise<{ ok: true } | { ok: false; error: string; aborted?: boolean }> =>
-      ipcRenderer.invoke("byok:chat-stream", args),
+    ): Promise<
+      { ok: true } | { ok: false; error: string; aborted?: boolean }
+    > => ipcRenderer.invoke("byok:chat-stream", args),
     chatAbort: (streamId: string): Promise<{ ok: true }> =>
       ipcRenderer.invoke("byok:chat-abort", streamId),
     onChatChunk: (callback: (chunk: ByokChatChunk) => void) => {

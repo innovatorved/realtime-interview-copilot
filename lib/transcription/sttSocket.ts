@@ -35,12 +35,24 @@ function makeWsId(): string {
 }
 
 export function openSttSocket(options: SttSocketOptions): SttSocketHandle {
-  const { provider, url, browserProtocols, onOpen, onMessage, onError, onClose } =
-    options;
+  const {
+    provider,
+    url,
+    browserProtocols,
+    onOpen,
+    onMessage,
+    onError,
+    onClose,
+  } = options;
   const byokApi =
     typeof window !== "undefined" ? window.electronAPI?.byok : undefined;
 
-  if (byokApi?.wsOpen && byokApi.wsSend && byokApi.wsClose && byokApi.onWsEvent) {
+  if (
+    byokApi?.wsOpen &&
+    byokApi.wsSend &&
+    byokApi.wsClose &&
+    byokApi.onWsEvent
+  ) {
     const wsId = makeWsId();
     let open = false;
     let closed = false;
@@ -54,9 +66,7 @@ export function openSttSocket(options: SttSocketOptions): SttSocketHandle {
       } else if (ev.type === "message" && typeof ev.data === "string") {
         onMessage?.(ev.data);
       } else if (ev.type === "error") {
-        onError?.(
-          new Error(ev.error || "STT WebSocket connection failed."),
-        );
+        onError?.(new Error(ev.error || "STT WebSocket connection failed."));
       } else if (ev.type === "close") {
         open = false;
         closed = true;
@@ -79,9 +89,7 @@ export function openSttSocket(options: SttSocketOptions): SttSocketHandle {
         if (!closed) {
           closed = true;
           unsubscribe();
-          onError?.(
-            err instanceof Error ? err : new Error(String(err)),
-          );
+          onError?.(err instanceof Error ? err : new Error(String(err)));
           onClose?.({ code: 1006 });
         }
       });

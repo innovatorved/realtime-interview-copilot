@@ -85,8 +85,7 @@ const SHORTCUT_SPECS: ShortcutSpec[] = [
     label: "Live Listen (Start / Stop)",
     description:
       "Start or stop live interview audio transcription from anywhere.",
-    run: (getWindow) =>
-      dispatchToRenderer(getWindow, "toggle-transcription"),
+    run: (getWindow) => dispatchToRenderer(getWindow, "toggle-transcription"),
   },
   {
     action: "toggle-visibility",
@@ -141,7 +140,9 @@ function buildStatus(): GlobalShortcutsStatus {
     accelerator: spec.accelerator,
     label: spec.label,
     description: spec.description,
-    registered: shortcutsEnabled ? Boolean(registeredMap.get(spec.action)) : false,
+    registered: shortcutsEnabled
+      ? Boolean(registeredMap.get(spec.action))
+      : false,
   }));
   return {
     enabled: shortcutsEnabled,

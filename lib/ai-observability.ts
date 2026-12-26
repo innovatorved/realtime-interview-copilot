@@ -104,7 +104,11 @@ function sanitizeMessagesForPostHog(messages: unknown[]): {
     const nextContent = record.content.map((part) => {
       if (!part || typeof part !== "object") return part;
       const p = part as Record<string, unknown>;
-      if (p.type === "image_url" && p.image_url && typeof p.image_url === "object") {
+      if (
+        p.type === "image_url" &&
+        p.image_url &&
+        typeof p.image_url === "object"
+      ) {
         const url = (p.image_url as { url?: unknown }).url;
         if (typeof url === "string" && url.startsWith("data:image/")) {
           imageCount++;
@@ -142,32 +146,32 @@ export function captureAiGeneration({
   try {
     const { sanitized, imageCount } = sanitizeMessagesForPostHog(messages);
     const properties: Record<string, unknown> = {
-      "$ai_trace_id": traceId,
-      "$ai_session_id": sessionId,
-      "$ai_span_name": spanName,
-      "$ai_model": model,
-      "$ai_provider": providerForBaseUrl(baseUrl),
-      "$ai_base_url": safeBaseUrl(baseUrl),
-      "$ai_latency": latencySeconds,
-      "$ai_stream": true,
-      ...(imageCount > 0 ? { "$ai_image_count": imageCount } : {}),
-      ...(maxTokens ? { "$ai_max_tokens": maxTokens } : {}),
+      $ai_trace_id: traceId,
+      $ai_session_id: sessionId,
+      $ai_span_name: spanName,
+      $ai_model: model,
+      $ai_provider: providerForBaseUrl(baseUrl),
+      $ai_base_url: safeBaseUrl(baseUrl),
+      $ai_latency: latencySeconds,
+      $ai_stream: true,
+      ...(imageCount > 0 ? { $ai_image_count: imageCount } : {}),
+      ...(maxTokens ? { $ai_max_tokens: maxTokens } : {}),
       ...(timeToFirstTokenSeconds !== undefined
-        ? { "$ai_time_to_first_token": timeToFirstTokenSeconds }
+        ? { $ai_time_to_first_token: timeToFirstTokenSeconds }
         : {}),
       ...(error
         ? {
-            "$ai_is_error": true,
-            "$ai_error": AI_OBSERVABILITY_PRIVACY_MODE ? "AI request failed" : error,
+            $ai_is_error: true,
+            $ai_error: AI_OBSERVABILITY_PRIVACY_MODE
+              ? "AI request failed"
+              : error,
           }
         : {}),
       ...(AI_OBSERVABILITY_PRIVACY_MODE
         ? {}
         : {
-            "$ai_input": sanitized,
-            "$ai_output_choices": [
-              { role: "assistant", content: output },
-            ],
+            $ai_input: sanitized,
+            $ai_output_choices: [{ role: "assistant", content: output }],
           }),
     };
     posthog.capture("$ai_generation", properties);

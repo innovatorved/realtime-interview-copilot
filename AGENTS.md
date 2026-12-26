@@ -3,28 +3,23 @@
 ## Commands
 
 - Package manager is **Bun** (`bun@1.3.10`); Node 22+ required. Use `bun install`, not npm/yarn.
-<<<<<<< HEAD
-- `bun run lint` — ESLint (root). `bun run fix` — Biome format/write (root). Worker lint/format: `cd realtime-worker-api && bun run lint` (Biome check) and `bun run fix` (Biome check + write).
-- Root unit tests: `bun run test` (discovers tests across root source directories, excluding `realtime-worker-api/`).
-- Worker checks (mirroring CI): `cd realtime-worker-api && bun run lint && bunx tsc -p tsconfig.json --noEmit && bun run test && bun run build:check` (`test` uses Node test runner + tsx; `build:check` runs `wrangler deploy --dry-run` without Cloudflare credentials).
-- Typecheck Electron code: `bun run build:electron` (runs `tsc -p tsconfig.electron.json`).
-=======
-- `bun run lint` — ESLint (root). `bun run fix` — Biome format/write.
+- `bun run lint` — ESLint (root). `bun run format:check` — Biome format check (read-only, matches CI). `bun run fix` — Biome format/write (root). Worker lint/format: `cd realtime-worker-api && bun run lint` (Biome check) and `bun run fix` (Biome check + write).
 - Typecheck UI: `bunx tsc -p tsconfig.json --noEmit`. Typecheck Electron: `bun run build:electron` (runs `tsc -p tsconfig.electron.json`).
-- Root unit tests: `bun test lib/interview-memory.test.ts` (not wired to a root script).
+- Root unit tests: `bun run test` (discovers tests across root source directories, excluding `realtime-worker-api/`).
 - Production UI build (Next.js static export): `bun run build`.
-- Worker typecheck & tests: `cd realtime-worker-api && bunx tsc -p tsconfig.json --noEmit` and `cd realtime-worker-api && bun run test` (Node test runner + tsx).
->>>>>>> origin/stitch/gate-release-on-reusable-ci-jm1-797359c2-4479-41ac-9aa1-78dcb3f725ae
+- Worker checks (mirroring CI): `cd realtime-worker-api && bun run lint && bunx tsc -p tsconfig.json --noEmit && bun run test && bun run build:check` (`test` uses Node test runner + tsx; `build:check` runs `wrangler deploy --dry-run` without Cloudflare credentials).
 - Dev app: `bun run electron:dev` (builds electron, starts Next dev on PORT=3000, waits for it, then launches Electron).
 - Production package: `bun run electron:build` (must run in this order internally: `build:electron` → `next build` → `scripts/apply-app-constants.js` → `electron-builder`). `clean` removes `.next out dist electron/*.js`.
 
 ## Architecture
 
 Two packages in one repo:
+
 1. **Root** — Next.js 16 static-export UI (`output: "export"`, relative `assetPrefix: "./"` for Electron file:// loading) wrapped in an Electron desktop shell (macOS + Windows).
 2. **`realtime-worker-api/`** — separate Cloudflare Worker backend (own `package.json`, own lockfile, D1 + Drizzle, Better Auth, Gemini streaming, Deepgram keys). Run local wrangler commands from that directory (`bun run dev`, `bun run build:check`); production deploys and remote D1 migrations are automated via `.github/workflows/deploy-worker.yml`. Migrations live in `realtime-worker-api/drizzle/` managed by drizzle-kit.
 
 Key wiring:
+
 - **Electron sources are TypeScript** in `electron/*.ts`; the compiled `*.js` files next to them are gitignored build artifacts. Always edit `.ts`, never `.js`.
 - **CSP has a single source of truth**: `lib/csp.mjs` (plain JS so both TS and Electron can import). `lib/csp.ts` and `electron/security/csp.ts` re-import from it — edit `lib/csp.mjs` only.
 - `scripts/apply-app-constants.js` reads `APP_DISPLAY_NAME` from `lib/constant.ts` and rewrites `productName` / macOS permission strings in `package.json`. Change display name in `lib/constant.ts`, not `package.json`.

@@ -275,7 +275,10 @@ export function buildSmartCopilotMessages({
       const qTokens = countTokens(turn.question);
       const aTokens = countTokens(turn.answer);
       const pairCost = qTokens + aTokens + 12;
-      if (usedTier2 + pairCost > tier2Budget && selectedTurnsReversed.length > 0) {
+      if (
+        usedTier2 + pairCost > tier2Budget &&
+        selectedTurnsReversed.length > 0
+      ) {
         break;
       }
       if (pairCost > tier2Budget && selectedTurnsReversed.length === 0) {
