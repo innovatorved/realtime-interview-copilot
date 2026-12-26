@@ -216,10 +216,6 @@ describe("one-way IPC for transcription WebSocket sends", () => {
         sttSocketMocksActive
           ? "dg-test-token"
           : realByokStore.resolveStoredDeepgramToken(...args),
-      resolveStoredOpenAiSttToken: (...args: unknown[]) =>
-        sttSocketMocksActive
-          ? "sk-test-token"
-          : realByokStore.resolveStoredOpenAiSttToken(...args),
       resolveStoredDeepgramConfig: (...args: unknown[]) =>
         sttSocketMocksActive
           ? {

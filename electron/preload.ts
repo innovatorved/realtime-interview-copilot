@@ -44,7 +44,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ignore: boolean,
     options?: { forward?: boolean },
   ) => ipcRenderer.invoke("window-set-ignore-mouse-events", ignore, options),
-  windowFocus: () => ipcRenderer.invoke("window-focus"),
   windowIsStealth: (): Promise<boolean> =>
     ipcRenderer.invoke("window-is-stealth"),
   windowGetStealthStatus: (): Promise<WindowStealthStatus> =>
