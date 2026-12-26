@@ -527,6 +527,7 @@ export async function startDeepgramSession(
     stt: Extract<ResolvedSttConfig, { provider: "openai" }>,
     media: MediaStream,
   ) {
+    let tornDown = false;
     slicedStt = startSlicedAudioTranscription({
       stream: media,
       baseUrl: stt.baseUrl,
@@ -535,22 +536,30 @@ export async function startDeepgramSession(
       language: stt.language,
       sliceMs: 4_000,
       onTranscript: (text) => {
-        if (stale) return;
+        if (stale || tornDown) return;
         emitFinalText(text);
         onUtteranceEnd?.();
       },
-      onError: (err) => {
-        if (stale) return;
+      onStateChange: (state) => {
+        if (stale || tornDown) return;
+        setState(state);
+      },
+      onError: (err, meta) => {
+        if (stale || tornDown) return;
         const msg = scrubSecrets(err.message);
         console.error("OpenAI-compatible STT error:", msg);
         onError(msg || "Transcription request failed.");
-        if (/MediaRecorder/i.test(msg)) {
-          teardown("error", classifyErrorCode(err));
+        if (meta?.fatal || meta?.exhausted || /MediaRecorder/i.test(msg)) {
+          tornDown = true;
+          const code = classifyErrorCode(err);
+          teardown(code === "rate_limited" ? "rate_limited" : "error", code);
         }
       },
     });
-    setState("live");
-    markRecordingStarted("openai");
+    if (!tornDown && !stale) {
+      setState("live");
+      markRecordingStarted("openai");
+    }
   }
 
   async function openTransport(stt: ResolvedSttConfig, media: MediaStream) {
