@@ -82,6 +82,7 @@ export interface ElectronAPI {
   onAuthCallback?: (
     callback: (payload: {
       ticket?: string | null;
+      state?: string | null;
       error?: string | null;
     }) => void,
   ) => () => void;
