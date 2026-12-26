@@ -14,7 +14,7 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useAppBackdrop } from "@/components/AppBackdropContext";
 import { LogoMark } from "@/components/brand/v-logo";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
@@ -24,6 +24,7 @@ import { UserMenu } from "@/components/shell/UserMenu";
 import { WorkspaceTabs } from "@/components/shell/WorkspaceTabs";
 import { useTab } from "@/components/TabContext";
 import { Button } from "@/components/ui/button";
+import { useDismissOnEscape } from "@/hooks/useDismissOnEscape";
 import {
   authClient,
   isApprovedSessionUser,
@@ -186,6 +187,15 @@ export default function TitleBar() {
     setCompactMode(!compactMode);
     void saveContext();
   };
+
+  const dismissUpdateToast = useCallback(() => {
+    setUpdateToast(null);
+  }, []);
+
+  useDismissOnEscape(
+    Boolean(isElectron && updateToast && !compactMode),
+    dismissUpdateToast,
+  );
 
   if (!isElectron) {
     return null;

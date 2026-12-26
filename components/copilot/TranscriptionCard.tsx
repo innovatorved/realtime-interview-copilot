@@ -220,7 +220,7 @@ export const TranscriptionCard = memo(function TranscriptionCard({
         <div
           ref={transcriptionBoxRef}
           onScroll={onScroll}
-          className="custom-scrollbar scroll-fade-y -mr-1 h-full min-h-0 overflow-y-auto pr-1"
+          className="custom-scrollbar scroll-fade-y scroll-pb-[var(--scroll-offset-overlay-bottom)] -mr-1 h-full min-h-0 overflow-y-auto pb-14 pr-1"
         >
           {segments.length === 0 ? (
             <div

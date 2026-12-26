@@ -780,9 +780,9 @@ export function QuestionAssistant({
           ref={scrollRef}
           data-copilot-scroll
           onScroll={handleScroll}
-          className="h-full overflow-y-auto custom-scrollbar"
+          className="h-full overflow-y-auto custom-scrollbar scroll-pb-[var(--scroll-offset-overlay-bottom)]"
         >
-          <div className="w-full max-w-3xl mx-auto px-3 py-3 pb-8">
+          <div className="w-full max-w-3xl mx-auto px-3 py-3 pb-16">
             {error && (
               <div
                 className={`mb-2 p-2 text-xs text-destructive animate-fade-in-scale ${overlayErrorBlock}`}

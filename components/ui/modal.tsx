@@ -43,6 +43,7 @@ export function Modal({
     if (!isOpen || !dismissible || !onClose) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        event.preventDefault();
         onClose();
       }
     };
