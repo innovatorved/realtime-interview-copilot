@@ -52,6 +52,7 @@ export function TranscriptionLine({
   return (
     <div
       data-speaker-role={speakerRole ?? undefined}
+      aria-live={!finalized ? "off" : undefined}
       className={cn(
         "group flex items-start justify-between gap-2.5 rounded-lg px-2.5 py-2 text-sm leading-relaxed break-words transition-colors hover:bg-surface-overlay/45",
         overlayTextBlock,

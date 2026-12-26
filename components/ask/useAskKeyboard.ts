@@ -68,6 +68,7 @@ export function useAskKeyboard({
         return;
       }
       if (e.key !== "Escape") return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       if (s.isMicActive) {
         e.preventDefault();
         s.onMicCancel();
@@ -83,7 +84,7 @@ export function useAskKeyboard({
         e.preventDefault();
       }
     };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
+    window.addEventListener("keydown", handler, true);
+    return () => window.removeEventListener("keydown", handler, true);
   }, [enabled]);
 }

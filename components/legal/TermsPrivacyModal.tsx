@@ -101,7 +101,12 @@ export function TermsPrivacyModal({
           </span>
         </div>
 
-        <div className="max-h-[60vh] space-y-2.5 overflow-y-auto pr-1.5 custom-scrollbar scroll-fade-y">
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label="Terms of Service and Data Privacy details"
+          className="max-h-[60vh] space-y-2.5 overflow-y-auto pr-1.5 custom-scrollbar scroll-fade-y rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
           <section className="rounded-lg border border-border-subtle bg-surface-elevated p-3 space-y-2">
             <h3 className="flex items-center gap-1.5 text-xs font-semibold text-text-primary">
               <Lock className="h-3.5 w-3.5 text-accent-text" />

@@ -168,6 +168,11 @@ export const CompactToolbar = memo(function CompactToolbar({
               ? `Answer the latest question (${formatShortcut(["Mod", "Shift", "G"])} global · ${formatShortcut(["Mod", "Enter"])})`
               : `Start transcription first (${formatShortcut(["Mod", "Shift", "L"])})`
         }
+        aria-label={
+          isLoading && activeFlag === FLAGS.COPILOT
+            ? "Stop generating answer"
+            : "Answer"
+        }
         className={cn(
           "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md border px-2.5 text-[11px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           isLoading && activeFlag === FLAGS.COPILOT
@@ -180,7 +185,7 @@ export const CompactToolbar = memo(function CompactToolbar({
         ) : (
           <>
             <span className="hidden sm:inline">Answer</span>
-            <ArrowRight className="h-3 w-3" aria-hidden />
+            <ArrowRight className="h-3 w-3" aria-hidden="true" />
           </>
         )}
       </button>
@@ -203,6 +208,11 @@ export const CompactToolbar = memo(function CompactToolbar({
               ? `Summarize full transcript into notes (${formatShortcut(["Mod", "Shift", "S"])} global · ${formatShortcut(["Mod", "Shift", "Enter"])})`
               : `Start transcription first to summarize (${formatShortcut(["Mod", "Shift", "L"])})`
         }
+        aria-label={
+          isLoading && activeFlag === FLAGS.SUMMARIZER
+            ? "Stop summarizing"
+            : "Summary"
+        }
         className={cn(
           "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           isLoading && activeFlag === FLAGS.SUMMARIZER
@@ -216,13 +226,13 @@ export const CompactToolbar = memo(function CompactToolbar({
           <LoadingDots color="bg-info" />
         ) : (
           <>
-            <FileText className="h-3 w-3" />
+            <FileText className="h-3 w-3" aria-hidden="true" />
             <span className="hidden sm:inline">Summary</span>
           </>
         )}
       </button>
 
-      <span className="h-4 w-px shrink-0 bg-border-subtle" aria-hidden />
+      <span className="h-4 w-px shrink-0 bg-border-subtle" aria-hidden="true" />
 
       <Button
         type="button"
@@ -234,6 +244,8 @@ export const CompactToolbar = memo(function CompactToolbar({
             ? `Hide Ask input (${formatShortcut(["Alt", "A"])})`
             : `Show Ask input (${formatShortcut(["Alt", "A"])})`
         }
+        aria-label={askMode ? "Hide Ask AI" : "Ask AI"}
+        aria-expanded={askMode}
         className={cn(
           "h-7 gap-1.5 rounded-md border px-2 text-[11px] font-medium",
           askMode
@@ -241,7 +253,7 @@ export const CompactToolbar = memo(function CompactToolbar({
             : "border-transparent text-text-secondary hover:border-border-subtle hover:bg-surface-overlay hover:text-text-primary",
         )}
       >
-        <MessageSquare className="h-3 w-3" />
+        <MessageSquare className="h-3 w-3" aria-hidden="true" />
         <span className="hidden sm:inline">Ask AI</span>
       </Button>
 
@@ -255,9 +267,9 @@ export const CompactToolbar = memo(function CompactToolbar({
         title={
           askMic.state === "recording"
             ? ptt.isTapLocked
-              ? `Tap to stop & send (${formatShortcut(["Mod", "Shift", "M"])} global or ${formatShortcut(["Space"])})`
+              ? `Tap to stop & send (${formatShortcut(["Mod", "Shift", "M"])} global or ${formatShortcut(["Ctrl", "Space"])})`
               : "Release to send"
-            : `Tap to start · Hold to push-to-talk (${formatShortcut(["Mod", "Shift", "M"])} global · ${formatShortcut(["Space"])})`
+            : `Tap to start · Hold to push-to-talk (${formatShortcut(["Mod", "Shift", "M"])} global · ${formatShortcut(["Ctrl", "Space"])})`
         }
         className={cn(
           "relative flex h-7 shrink-0 items-center gap-1 rounded-md px-2 transition-all select-none touch-none cursor-pointer",
@@ -270,7 +282,7 @@ export const CompactToolbar = memo(function CompactToolbar({
               : "border border-transparent text-text-secondary hover:bg-surface-overlay hover:text-text-primary",
         )}
       >
-        <Mic className="h-3.5 w-3.5" />
+        <Mic className="h-3.5 w-3.5" aria-hidden="true" />
         {askMic.state === "recording" && (
           <LevelMeter
             level={askMic.level}
@@ -306,7 +318,7 @@ export const CompactToolbar = memo(function CompactToolbar({
                 : "text-text-secondary hover:bg-surface-overlay hover:text-text-primary",
           )}
         >
-          <Camera className="h-3.5 w-3.5" />
+          <Camera className="h-3.5 w-3.5" aria-hidden="true" />
           {attachedImages.length > 0 && (
             <span className="absolute -right-1 -top-1 flex h-[14px] min-w-[14px] items-center justify-center rounded-full bg-accent px-0.5 text-[10px] font-bold text-accent-foreground">
               {attachedImages.length}
@@ -315,7 +327,7 @@ export const CompactToolbar = memo(function CompactToolbar({
         </Button>
       )}
 
-      <span className="h-4 w-px shrink-0 bg-border-subtle" aria-hidden />
+      <span className="h-4 w-px shrink-0 bg-border-subtle" aria-hidden="true" />
 
       <Button
         type="button"
@@ -328,9 +340,9 @@ export const CompactToolbar = memo(function CompactToolbar({
         className="h-7 w-7 rounded-md p-0 text-text-secondary hover:bg-accent-muted hover:text-accent-text disabled:opacity-35"
       >
         {saved ? (
-          <Check className="h-3.5 w-3.5 text-accent-text" />
+          <Check className="h-3.5 w-3.5 text-accent-text" aria-hidden="true" />
         ) : (
-          <BookmarkPlus className="h-3.5 w-3.5" />
+          <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
         )}
       </Button>
 
@@ -340,6 +352,7 @@ export const CompactToolbar = memo(function CompactToolbar({
         size="sm"
         onClick={onToggleContext}
         aria-label={showContext ? "Hide context" : "Edit context"}
+        aria-expanded={showContext}
         title={
           showContext
             ? "Hide context"
@@ -356,7 +369,7 @@ export const CompactToolbar = memo(function CompactToolbar({
             : "text-text-secondary hover:bg-surface-overlay hover:text-text-primary",
         )}
       >
-        <FileText className="h-3.5 w-3.5" />
+        <FileText className="h-3.5 w-3.5" aria-hidden="true" />
         {hasContextAttached && (
           <span
             className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-info ring-2 ring-surface-raised"
@@ -402,7 +415,7 @@ export const CompactToolbar = memo(function CompactToolbar({
           aria-label="Clear transcription"
           className="h-7 w-7 rounded-md p-0 text-text-tertiary hover:bg-info/10 hover:text-info"
         >
-          <Eraser className="w-3.5 h-3.5" />
+          <Eraser className="w-3.5 h-3.5" aria-hidden="true" />
         </Button>
       )}
 
@@ -413,12 +426,14 @@ export const CompactToolbar = memo(function CompactToolbar({
           size="sm"
           onClick={onToggleOutputCollapsed}
           title={outputCollapsed ? "Show answer" : "Hide answer"}
+          aria-label={outputCollapsed ? "Show answer" : "Hide answer"}
+          aria-expanded={!outputCollapsed}
           className="h-7 w-7 rounded-md p-0 text-text-tertiary hover:bg-surface-overlay hover:text-text-primary"
         >
           {outputCollapsed ? (
-            <ChevronDown className="w-3.5 h-3.5" />
+            <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
           ) : (
-            <ChevronUp className="w-3.5 h-3.5" />
+            <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
           )}
         </Button>
       )}
@@ -441,7 +456,7 @@ export const CompactToolbar = memo(function CompactToolbar({
           title="Exit compact mode (full layout)"
           className="h-7 gap-1 rounded-md px-2 text-accent-text hover:bg-accent-muted"
         >
-          <PanelTopOpen className="h-3.5 w-3.5" />
+          <PanelTopOpen className="h-3.5 w-3.5" aria-hidden="true" />
           <span className="text-[10px] font-medium">Full</span>
         </Button>
       )}

@@ -1,5 +1,6 @@
 "use client";
 
+import * as Dialog from "@radix-ui/react-dialog";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -13,6 +14,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SettingsSection } from "@/components/settings/constants";
 import { Button } from "@/components/ui/button";
+import { useDialogFocusRestore } from "@/components/ui/modal";
 import type { ByokStatus, ScreenAccessStatus } from "@/electron";
 import { useAudioLoopbackSelfTest } from "@/hooks/useAudioLoopbackSelfTest";
 import { trackAnalyticsEvent } from "@/lib/analytics";
@@ -91,6 +93,7 @@ export function PreflightDrawer({
   } = selfTest;
 
   const autoTestedKeyRef = useRef<string>("");
+  const { onOpenAutoFocus, onCloseAutoFocus } = useDialogFocusRestore();
 
   useEffect(() => {
     setPlatform(detectPreflightPlatform());
@@ -102,20 +105,6 @@ export function PreflightDrawer({
       stopSelfTest();
     }
   }, [open, stopSelfTest]);
-
-  // Close on Escape when drawer is open.
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        stopSelfTest();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose, stopSelfTest]);
 
   // Poll macOS Screen Recording permission while drawer is open.
   useEffect(() => {
@@ -355,8 +344,6 @@ export function PreflightDrawer({
     onEditSettings(section);
   };
 
-  if (!open) return null;
-
   const activeSegments = levelToSegmentCount(
     selfTestLevel,
     TOTAL_METER_SEGMENTS,
@@ -382,441 +369,458 @@ export function PreflightDrawer({
           : "0.0 dB · Ready to test (5s)";
 
   return (
-    <div
-      className="fixed inset-0 z-[70] flex justify-end"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="preflight-drawer-title"
+    <Dialog.Root
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          handleSkip();
+        }
+      }}
     >
-      {/* Subtle dark scrim */}
-      <div
-        className="fixed inset-0 bg-surface-base/65 backdrop-blur-[1px]"
-        onClick={handleSkip}
-        aria-hidden
-      />
+      <Dialog.Portal>
+        {/* Subtle dark scrim */}
+        <Dialog.Overlay
+          data-clickable
+          className="fixed inset-0 z-[70] bg-surface-base/65 backdrop-blur-[1px]"
+        />
 
-      {/* Right-hand slide-over drawer */}
-      <aside
-        className={cn(
-          "relative z-10 flex h-full w-full max-w-[480px] flex-col border-l border-border-default bg-surface-raised shadow-[0_8px_24px_rgba(0,0,0,0.45)]",
-          isElectron && "pt-8",
-        )}
-      >
-        {/* Header */}
-        <div className="flex shrink-0 items-start justify-between border-b border-border-subtle px-6 py-4">
-          <div>
-            <h1
-              id="preflight-drawer-title"
-              className="text-lg font-semibold tracking-tight text-text-primary"
-            >
-              Preflight Check
-            </h1>
-            <p className="mt-0.5 text-[13px] text-text-secondary">
-              Verify keys and meeting audio before your call
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={handleSkip}
-            aria-label="Close Preflight Check"
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-text-secondary transition-colors hover:bg-surface-overlay hover:text-text-primary cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        {/* Body: Four sequential checklist cards */}
-        <div className="flex-1 space-y-2.5 overflow-y-auto px-6 py-4 custom-scrollbar">
-          {/* Card 1: AI Provider */}
-          <div
+        {/* Right-hand slide-over drawer */}
+        <Dialog.Content
+          asChild
+          data-clickable
+          onOpenAutoFocus={onOpenAutoFocus}
+          onCloseAutoFocus={onCloseAutoFocus}
+        >
+          <aside
             className={cn(
-              "flex items-center justify-between gap-3 rounded-xl border bg-surface-elevated p-4",
-              !llmConfigured || llmCheck.state === "failed"
-                ? "border-warning/50"
-                : "border-border-default",
+              "fixed inset-y-0 right-0 z-[70] flex h-full w-full max-w-[480px] flex-col border-l border-border-default bg-surface-raised shadow-[0_8px_24px_rgba(0,0,0,0.45)] focus:outline-none",
+              isElectron && "pt-8",
             )}
           >
-            <div className="flex min-w-0 items-start gap-3">
-              <ChecklistStatusIcon
-                status={
-                  llmCheck.state === "testing"
-                    ? "testing"
-                    : !llmConfigured
-                      ? "warning"
-                      : llmCheck.state === "failed"
-                        ? "failed"
-                        : "passed"
-                }
-              />
-              <div className="min-w-0">
-                <div className="text-[13px] font-medium text-text-primary">
-                  AI Provider
-                </div>
-                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[12px] text-text-secondary">
-                  <span className="truncate">{activeLlmLabel}</span>
-                  <span className="text-text-tertiary">·</span>
-                  {llmCheck.state === "testing" ? (
-                    <span className="text-text-secondary">Testing...</span>
-                  ) : !llmConfigured ? (
-                    <span className="text-warning">Needs action</span>
-                  ) : llmCheck.state === "failed" ? (
-                    <span className="text-destructive">
-                      {llmCheck.message || "Connection failed"}
-                    </span>
-                  ) : llmCheck.state === "passed" ? (
-                    <>
-                      <span className="text-accent-text">Connected</span>
-                      {typeof llmCheck.latencyMs === "number" && (
-                        <>
-                          <span className="text-text-tertiary">·</span>
-                          <span className="font-mono text-[11px] tabular-nums text-accent-text">
-                            {llmCheck.latencyMs}ms
-                          </span>
-                        </>
-                      )}
-                    </>
-                  ) : (
-                    <span className="text-accent-text">
-                      Configured ({status?.openai?.modelName})
-                    </span>
-                  )}
-                </div>
+            {/* Header */}
+            <div className="flex shrink-0 items-start justify-between border-b border-border-subtle px-6 py-4">
+              <div>
+                <Dialog.Title asChild>
+                  <h1
+                    id="preflight-drawer-title"
+                    className="text-lg font-semibold tracking-tight text-text-primary"
+                  >
+                    Preflight Check
+                  </h1>
+                </Dialog.Title>
+                <Dialog.Description className="mt-0.5 text-[13px] text-text-secondary">
+                  Verify keys and meeting audio before your call
+                </Dialog.Description>
               </div>
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              {llmConfigured && (
-                <Button
+              <Dialog.Close asChild>
+                <button
                   type="button"
-                  size="sm"
-                  variant="ghost"
-                  disabled={llmCheck.state === "testing"}
-                  onClick={() => void runLlmCheck()}
-                  className="h-7 px-2 text-xs"
+                  aria-label="Close Preflight Check"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-text-secondary transition-colors hover:bg-surface-overlay hover:text-text-primary cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  {llmCheck.state === "testing" ? "..." : "Test"}
-                </Button>
-              )}
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                onClick={() => handleEdit("llm")}
-                className="h-7 px-2.5 text-xs"
+                  <X className="h-4 w-4" />
+                </button>
+              </Dialog.Close>
+            </div>
+
+            {/* Body: Four sequential checklist cards */}
+            <div className="flex-1 space-y-2.5 overflow-y-auto px-6 py-4 custom-scrollbar">
+              {/* Card 1: AI Provider */}
+              <div
+                className={cn(
+                  "flex items-center justify-between gap-3 rounded-xl border bg-surface-elevated p-4",
+                  !llmConfigured || llmCheck.state === "failed"
+                    ? "border-warning/50"
+                    : "border-border-default",
+                )}
               >
-                {llmConfigured ? "Edit" : "Configure"}
-              </Button>
-            </div>
-          </div>
-
-          {/* Card 2: Speech-to-Text */}
-          <div
-            className={cn(
-              "flex items-center justify-between gap-3 rounded-xl border bg-surface-elevated p-4",
-              !sttConfigured || sttCheck.state === "failed"
-                ? "border-warning/50"
-                : "border-border-default",
-            )}
-          >
-            <div className="flex min-w-0 items-start gap-3">
-              <ChecklistStatusIcon
-                status={
-                  sttCheck.state === "testing"
-                    ? "testing"
-                    : !sttConfigured
-                      ? "warning"
-                      : sttCheck.state === "failed"
-                        ? "failed"
-                        : sttCheck.state === "passed"
-                          ? "passed"
-                          : "passed"
-                }
-              />
-              <div className="min-w-0">
-                <div className="text-[13px] font-medium text-text-primary">
-                  Speech-to-Text
-                </div>
-                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[12px] text-text-secondary">
-                  <span className="truncate">{activeSttLabel}</span>
-                  <span className="text-text-tertiary">·</span>
-                  {sttCheck.state === "testing" ? (
-                    <span className="text-text-secondary">Testing...</span>
-                  ) : !sttConfigured ? (
-                    <span className="text-warning">Needs action</span>
-                  ) : sttCheck.state === "failed" ? (
-                    <span className="text-destructive">
-                      {sttCheck.message || "Connection failed"}
-                    </span>
-                  ) : sttCheck.state === "passed" ? (
-                    <>
-                      <span className="text-accent-text">Connected</span>
-                      {typeof sttCheck.latencyMs === "number" && (
+                <div className="flex min-w-0 items-start gap-3">
+                  <ChecklistStatusIcon
+                    status={
+                      llmCheck.state === "testing"
+                        ? "testing"
+                        : !llmConfigured
+                          ? "warning"
+                          : llmCheck.state === "failed"
+                            ? "failed"
+                            : "passed"
+                    }
+                  />
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-medium text-text-primary">
+                      AI Provider
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[12px] text-text-secondary">
+                      <span className="truncate">{activeLlmLabel}</span>
+                      <span className="text-text-tertiary">·</span>
+                      {llmCheck.state === "testing" ? (
+                        <span className="text-text-secondary">Testing...</span>
+                      ) : !llmConfigured ? (
+                        <span className="text-warning">Needs action</span>
+                      ) : llmCheck.state === "failed" ? (
+                        <span className="text-destructive">
+                          {llmCheck.message || "Connection failed"}
+                        </span>
+                      ) : llmCheck.state === "passed" ? (
                         <>
-                          <span className="text-text-tertiary">·</span>
-                          <span className="font-mono text-[11px] tabular-nums text-accent-text">
-                            {sttCheck.latencyMs}ms
-                          </span>
+                          <span className="text-accent-text">Connected</span>
+                          {typeof llmCheck.latencyMs === "number" && (
+                            <>
+                              <span className="text-text-tertiary">·</span>
+                              <span className="font-mono text-[11px] tabular-nums text-accent-text">
+                                {llmCheck.latencyMs}ms
+                              </span>
+                            </>
+                          )}
                         </>
+                      ) : (
+                        <span className="text-accent-text">
+                          Configured ({status?.openai?.modelName})
+                        </span>
                       )}
-                    </>
-                  ) : (
-                    <span className="text-text-secondary">Ready to test</span>
+                    </div>
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {llmConfigured && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={llmCheck.state === "testing"}
+                      onClick={() => void runLlmCheck()}
+                      className="h-7 px-2 text-xs"
+                    >
+                      {llmCheck.state === "testing" ? "..." : "Test"}
+                    </Button>
                   )}
-                </div>
-              </div>
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              {sttConfigured ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  disabled={sttCheck.state === "testing"}
-                  onClick={() => void runSttCheck()}
-                  className="h-7 px-2.5 text-xs"
-                >
-                  {sttCheck.state === "testing"
-                    ? "Testing..."
-                    : sttCheck.state === "passed"
-                      ? "Retest"
-                      : "Test"}
-                </Button>
-              ) : (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => handleEdit("stt")}
-                  className="h-7 px-2.5 text-xs"
-                >
-                  Configure
-                </Button>
-              )}
-              {sttConfigured && sttCheck.state === "failed" && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => handleEdit("stt")}
-                  className="h-7 px-2 text-xs"
-                >
-                  Edit
-                </Button>
-              )}
-            </div>
-          </div>
-
-          {/* Card 3: OS Audio Setup */}
-          <div
-            className={cn(
-              "rounded-xl border bg-surface-elevated p-4",
-              osAudioReady ? "border-border-default" : "border-warning/60",
-            )}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex min-w-0 items-start gap-3">
-                <ChecklistStatusIcon
-                  status={osAudioReady ? "passed" : "warning"}
-                />
-                <div className="min-w-0">
-                  <div className="text-[13px] font-medium text-text-primary">
-                    {guidance.title}
-                  </div>
-                  <div className="mt-0.5 text-[12px] text-text-secondary">
-                    {osAudioReady
-                      ? guidance.readySummary
-                      : guidance.actionSummary}
-                  </div>
-                </div>
-              </div>
-              {isElectron && guidance.settingsButtonLabel && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => void handleOpenOsSettings()}
-                  className="h-7 shrink-0 gap-1 px-2.5 text-xs"
-                >
-                  <ExternalLink className="h-3 w-3" aria-hidden />
-                  {guidance.settingsButtonLabel}
-                </Button>
-              )}
-            </div>
-
-            {(!osAudioReady || platform === "linux") && (
-              <ul className="mt-3 space-y-1.5 border-t border-border-subtle pt-2.5 text-[12px] text-text-secondary">
-                {guidance.steps.map((step, idx) => (
-                  <li key={idx} className="flex items-start gap-2">
-                    <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded bg-surface-overlay font-mono text-[10px] text-text-primary">
-                      {idx + 1}
-                    </span>
-                    <span>
-                      <span className="font-medium text-text-primary">
-                        {step.title}:
-                      </span>{" "}
-                      {step.body}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            {isElectron &&
-              platform === "darwin" &&
-              showMacRelaunch &&
-              !osAudioReady && (
-                <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-info/30 bg-info/10 px-3 py-2 text-xs text-text-primary">
-                  <span>Toggled it on? Relaunch to apply permission.</span>
                   <Button
                     type="button"
                     size="sm"
                     variant="secondary"
-                    onClick={() => void handleRelaunch()}
-                    className="h-7 shrink-0 gap-1 px-2.5 text-xs"
+                    onClick={() => handleEdit("llm")}
+                    className="h-7 px-2.5 text-xs"
                   >
-                    <RotateCcw className="h-3 w-3" aria-hidden />
-                    Relaunch
+                    {llmConfigured ? "Edit" : "Configure"}
                   </Button>
                 </div>
-              )}
-          </div>
-
-          {/* Card 4: System Audio Self-Test */}
-          <div
-            className={cn(
-              "space-y-3 rounded-xl border bg-surface-elevated p-4 transition-colors",
-              showWarningBanner
-                ? "border-warning/70"
-                : selfTestStatus === "passed"
-                  ? "border-accent/50"
-                  : "border-warning/50",
-            )}
-          >
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                {selfTestStatus === "passed" ? (
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-accent-text" />
-                ) : showWarningBanner ? (
-                  <AlertTriangle className="h-4 w-4 shrink-0 text-warning" />
-                ) : (
-                  <Volume2 className="h-4 w-4 shrink-0 text-warning" />
-                )}
-                <span className="text-[13px] font-medium text-text-primary">
-                  System Audio Self-Test
-                </span>
               </div>
+
+              {/* Card 2: Speech-to-Text */}
+              <div
+                className={cn(
+                  "flex items-center justify-between gap-3 rounded-xl border bg-surface-elevated p-4",
+                  !sttConfigured || sttCheck.state === "failed"
+                    ? "border-warning/50"
+                    : "border-border-default",
+                )}
+              >
+                <div className="flex min-w-0 items-start gap-3">
+                  <ChecklistStatusIcon
+                    status={
+                      sttCheck.state === "testing"
+                        ? "testing"
+                        : !sttConfigured
+                          ? "warning"
+                          : sttCheck.state === "failed"
+                            ? "failed"
+                            : sttCheck.state === "passed"
+                              ? "passed"
+                              : "passed"
+                    }
+                  />
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-medium text-text-primary">
+                      Speech-to-Text
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[12px] text-text-secondary">
+                      <span className="truncate">{activeSttLabel}</span>
+                      <span className="text-text-tertiary">·</span>
+                      {sttCheck.state === "testing" ? (
+                        <span className="text-text-secondary">Testing...</span>
+                      ) : !sttConfigured ? (
+                        <span className="text-warning">Needs action</span>
+                      ) : sttCheck.state === "failed" ? (
+                        <span className="text-destructive">
+                          {sttCheck.message || "Connection failed"}
+                        </span>
+                      ) : sttCheck.state === "passed" ? (
+                        <>
+                          <span className="text-accent-text">Connected</span>
+                          {typeof sttCheck.latencyMs === "number" && (
+                            <>
+                              <span className="text-text-tertiary">·</span>
+                              <span className="font-mono text-[11px] tabular-nums text-accent-text">
+                                {sttCheck.latencyMs}ms
+                              </span>
+                            </>
+                          )}
+                        </>
+                      ) : (
+                        <span className="text-text-secondary">
+                          Ready to test
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {sttConfigured ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      disabled={sttCheck.state === "testing"}
+                      onClick={() => void runSttCheck()}
+                      className="h-7 px-2.5 text-xs"
+                    >
+                      {sttCheck.state === "testing"
+                        ? "Testing..."
+                        : sttCheck.state === "passed"
+                          ? "Retest"
+                          : "Test"}
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => handleEdit("stt")}
+                      className="h-7 px-2.5 text-xs"
+                    >
+                      Configure
+                    </Button>
+                  )}
+                  {sttConfigured && sttCheck.state === "failed" && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => handleEdit("stt")}
+                      className="h-7 px-2 text-xs"
+                    >
+                      Edit
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              {/* Card 3: OS Audio Setup */}
+              <div
+                className={cn(
+                  "rounded-xl border bg-surface-elevated p-4",
+                  osAudioReady ? "border-border-default" : "border-warning/60",
+                )}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-start gap-3">
+                    <ChecklistStatusIcon
+                      status={osAudioReady ? "passed" : "warning"}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-medium text-text-primary">
+                        {guidance.title}
+                      </div>
+                      <div className="mt-0.5 text-[12px] text-text-secondary">
+                        {osAudioReady
+                          ? guidance.readySummary
+                          : guidance.actionSummary}
+                      </div>
+                    </div>
+                  </div>
+                  {isElectron && guidance.settingsButtonLabel && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => void handleOpenOsSettings()}
+                      className="h-7 shrink-0 gap-1 px-2.5 text-xs"
+                    >
+                      <ExternalLink className="h-3 w-3" aria-hidden />
+                      {guidance.settingsButtonLabel}
+                    </Button>
+                  )}
+                </div>
+
+                {(!osAudioReady || platform === "linux") && (
+                  <ul className="mt-3 space-y-1.5 border-t border-border-subtle pt-2.5 text-[12px] text-text-secondary">
+                    {guidance.steps.map((step, idx) => (
+                      <li key={idx} className="flex items-start gap-2">
+                        <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded bg-surface-overlay font-mono text-[10px] text-text-primary">
+                          {idx + 1}
+                        </span>
+                        <span>
+                          <span className="font-medium text-text-primary">
+                            {step.title}:
+                          </span>{" "}
+                          {step.body}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                {isElectron &&
+                  platform === "darwin" &&
+                  showMacRelaunch &&
+                  !osAudioReady && (
+                    <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-info/30 bg-info/10 px-3 py-2 text-xs text-text-primary">
+                      <span>Toggled it on? Relaunch to apply permission.</span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => void handleRelaunch()}
+                        className="h-7 shrink-0 gap-1 px-2.5 text-xs"
+                      >
+                        <RotateCcw className="h-3 w-3" aria-hidden />
+                        Relaunch
+                      </Button>
+                    </div>
+                  )}
+              </div>
+
+              {/* Card 4: System Audio Self-Test */}
+              <div
+                className={cn(
+                  "space-y-3 rounded-xl border bg-surface-elevated p-4 transition-colors",
+                  showWarningBanner
+                    ? "border-warning/70"
+                    : selfTestStatus === "passed"
+                      ? "border-accent/50"
+                      : "border-warning/50",
+                )}
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    {selfTestStatus === "passed" ? (
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-accent-text" />
+                    ) : showWarningBanner ? (
+                      <AlertTriangle className="h-4 w-4 shrink-0 text-warning" />
+                    ) : (
+                      <Volume2 className="h-4 w-4 shrink-0 text-warning" />
+                    )}
+                    <span className="text-[13px] font-medium text-text-primary">
+                      System Audio Self-Test
+                    </span>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={handleRunAudioCheck}
+                    className="h-7 shrink-0 px-2.5 text-xs"
+                  >
+                    {selfTestStatus === "running"
+                      ? "Stop Check"
+                      : selfTestStatus === "passed"
+                        ? "Run Again"
+                        : "Run 5s Audio Check"}
+                  </Button>
+                </div>
+
+                {/* Live Horizontal 16-Segment Audio Level Meter */}
+                <div className="space-y-2 rounded-lg border border-border-subtle bg-surface-inset p-2.5">
+                  <div
+                    className="flex h-3 items-end gap-1"
+                    role="meter"
+                    aria-label="System audio level"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={Math.round(selfTestLevel * 100)}
+                  >
+                    {Array.from({ length: TOTAL_METER_SEGMENTS }).map(
+                      (_, i) => {
+                        const active = i < activeSegments;
+                        const barColor = !active
+                          ? "bg-surface-overlay"
+                          : selfTestAudioDetected || selfTestStatus === "passed"
+                            ? i >= 12
+                              ? "bg-warning"
+                              : "bg-accent"
+                            : "bg-warning/70";
+                        const barHeight = active
+                          ? Math.min(
+                              12,
+                              5 + Math.round((i / TOTAL_METER_SEGMENTS) * 7),
+                            )
+                          : 4;
+                        return (
+                          <div
+                            key={i}
+                            className={cn(
+                              "flex-1 rounded-sm transition-all duration-75",
+                              barColor,
+                            )}
+                            style={{ height: `${barHeight}px` }}
+                          />
+                        );
+                      },
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={cn(
+                        "font-mono text-[11px] tabular-nums",
+                        selfTestStatus === "passed"
+                          ? "text-accent-text"
+                          : showWarningBanner || selfTestStatus === "running"
+                            ? "text-warning"
+                            : "text-text-secondary",
+                      )}
+                    >
+                      {meterStatusText}
+                    </span>
+                    <span className="font-mono text-[11px] text-text-tertiary">
+                      {guidance.captureMethodLabel}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Amber Fix-before-starting blocker banner */}
+                {showWarningBanner && (
+                  <div
+                    role="alert"
+                    className="space-y-1.5 rounded-lg border border-warning/35 bg-warning/10 p-3"
+                  >
+                    <div className="text-xs font-medium text-warning">
+                      Fix before starting:{" "}
+                      {selfTestErrorMessage || "No system audio detected"}
+                    </div>
+                    <ul className="list-inside list-disc space-y-1 text-[12px] text-text-secondary">
+                      {guidance.silentRecoveryTips.map((tip, idx) => (
+                        <li key={idx}>{tip}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Sticky Footer */}
+            <div className="flex shrink-0 items-center justify-between border-t border-border-subtle bg-surface-raised px-6 py-3.5">
               <Button
                 type="button"
-                size="sm"
                 variant="secondary"
-                onClick={handleRunAudioCheck}
-                className="h-7 shrink-0 px-2.5 text-xs"
+                size="sm"
+                onClick={handleSkip}
               >
-                {selfTestStatus === "running"
-                  ? "Stop Check"
-                  : selfTestStatus === "passed"
-                    ? "Run Again"
-                    : "Run 5s Audio Check"}
+                Skip for now
+              </Button>
+              <Button
+                type="button"
+                variant="default"
+                size="sm"
+                disabled={!canStartCopilot}
+                onClick={() => void handleStartCopilot()}
+              >
+                Start Live Copilot
               </Button>
             </div>
-
-            {/* Live Horizontal 16-Segment Audio Level Meter */}
-            <div className="space-y-2 rounded-lg border border-border-subtle bg-surface-inset p-2.5">
-              <div
-                className="flex h-3 items-end gap-1"
-                role="meter"
-                aria-label="System audio level"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={Math.round(selfTestLevel * 100)}
-              >
-                {Array.from({ length: TOTAL_METER_SEGMENTS }).map((_, i) => {
-                  const active = i < activeSegments;
-                  const barColor = !active
-                    ? "bg-surface-overlay"
-                    : selfTestAudioDetected || selfTestStatus === "passed"
-                      ? i >= 12
-                        ? "bg-warning"
-                        : "bg-accent"
-                      : "bg-warning/70";
-                  const barHeight = active
-                    ? Math.min(
-                        12,
-                        5 + Math.round((i / TOTAL_METER_SEGMENTS) * 7),
-                      )
-                    : 4;
-                  return (
-                    <div
-                      key={i}
-                      className={cn(
-                        "flex-1 rounded-sm transition-all duration-75",
-                        barColor,
-                      )}
-                      style={{ height: `${barHeight}px` }}
-                    />
-                  );
-                })}
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <span
-                  className={cn(
-                    "font-mono text-[11px] tabular-nums",
-                    selfTestStatus === "passed"
-                      ? "text-accent-text"
-                      : showWarningBanner || selfTestStatus === "running"
-                        ? "text-warning"
-                        : "text-text-secondary",
-                  )}
-                >
-                  {meterStatusText}
-                </span>
-                <span className="font-mono text-[11px] text-text-tertiary">
-                  {guidance.captureMethodLabel}
-                </span>
-              </div>
-            </div>
-
-            {/* Amber Fix-before-starting blocker banner */}
-            {showWarningBanner && (
-              <div
-                role="alert"
-                className="space-y-1.5 rounded-lg border border-warning/35 bg-warning/10 p-3"
-              >
-                <div className="text-xs font-medium text-warning">
-                  Fix before starting:{" "}
-                  {selfTestErrorMessage || "No system audio detected"}
-                </div>
-                <ul className="list-inside list-disc space-y-1 text-[12px] text-text-secondary">
-                  {guidance.silentRecoveryTips.map((tip, idx) => (
-                    <li key={idx}>{tip}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Sticky Footer */}
-        <div className="flex shrink-0 items-center justify-between border-t border-border-subtle bg-surface-raised px-6 py-3.5">
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={handleSkip}
-          >
-            Skip for now
-          </Button>
-          <Button
-            type="button"
-            variant="default"
-            size="sm"
-            disabled={!canStartCopilot}
-            onClick={() => void handleStartCopilot()}
-          >
-            Start Live Copilot
-          </Button>
-        </div>
-      </aside>
-    </div>
+          </aside>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
 

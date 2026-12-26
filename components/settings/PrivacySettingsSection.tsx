@@ -299,7 +299,7 @@ export function PrivacySettingsSection({
                         disabled={taskbarBusy}
                         onClick={() => void handleToggleSkipTaskbar()}
                         className={cn(
-                          "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+                          "relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
                           skipTaskbar
                             ? "border-accent/60 bg-accent"
                             : "border-border-default bg-surface-overlay",
@@ -308,9 +308,9 @@ export function PrivacySettingsSection({
                         <span
                           aria-hidden
                           className={cn(
-                            "pointer-events-none inline-block h-3.5 w-3.5 rounded-full shadow transition-transform",
+                            "pointer-events-none inline-block h-4 w-4 rounded-full shadow transition-transform",
                             skipTaskbar
-                              ? "translate-x-4 bg-accent-foreground"
+                              ? "translate-x-6 bg-accent-foreground"
                               : "translate-x-0.5 bg-text-secondary",
                           )}
                         />
@@ -393,7 +393,10 @@ export function PrivacySettingsSection({
                     className="h-full w-full object-contain"
                   />
                 ) : captureError ? (
-                  <div className="flex max-w-[260px] flex-col items-center gap-2 px-4 text-center">
+                  <div
+                    role="alert"
+                    className="flex max-w-[260px] flex-col items-center gap-2 px-4 text-center"
+                  >
                     <AlertTriangle className="h-4 w-4 text-warning" />
                     <p className="text-[11px] leading-relaxed text-text-secondary">
                       {captureError}

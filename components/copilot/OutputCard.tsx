@@ -8,7 +8,7 @@ import {
   FileDown,
   FileText,
 } from "lucide-react";
-import { memo, useCallback, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   compactTextSurface,
   overlayPanel,
@@ -19,6 +19,7 @@ import { TurnStepper } from "@/components/copilot/TurnStepper";
 import SafeMarkdown from "@/components/SafeMarkdown";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/Kbd";
+import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import { useStickToBottom } from "@/hooks/useStickToBottom";
 import { copyToClipboard, downloadTextFile } from "@/lib/browser-utils";
 import { resolveOutputCardViewState } from "@/lib/output-view-state";
@@ -49,8 +50,10 @@ export const OutputCard = memo(function OutputCard({
   onNextTurn,
 }: OutputCardProps) {
   const completion = useCopilotCompletion();
+  const announce = useLiveAnnouncement();
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState(false);
+  const wasLoadingRef = useRef(isLoading);
   const { ref: scrollRef, handleScroll } = useStickToBottom(completion);
   const viewState = resolveOutputCardViewState({
     completion,
@@ -58,22 +61,31 @@ export const OutputCard = memo(function OutputCard({
     isSummary,
   });
 
+  useEffect(() => {
+    if (wasLoadingRef.current && !isLoading && completion.trim()) {
+      announce(isSummary ? "Call summary ready" : "Answer ready");
+    }
+    wasLoadingRef.current = isLoading;
+  }, [announce, completion, isLoading, isSummary]);
+
   const handleSaveClick = useCallback(async () => {
     if (!completion.trim()) return;
     const ok = await onSave();
     if (ok !== false) {
       setSaved(true);
+      announce("Note saved");
       setTimeout(() => setSaved(false), 1800);
     }
-  }, [completion, onSave]);
+  }, [announce, completion, onSave]);
 
   const handleCopy = useCallback(async () => {
     if (!completion.trim()) return;
     if (await copyToClipboard(completion)) {
       setCopied(true);
+      announce("Output copied to clipboard");
       setTimeout(() => setCopied(false), 1800);
     }
-  }, [completion]);
+  }, [announce, completion]);
 
   const handleDownload = useCallback(() => {
     if (!completion.trim()) return;
@@ -83,21 +95,21 @@ export const OutputCard = memo(function OutputCard({
 
   return (
     <div
-      className={`flex h-full min-h-0 flex-1 flex-col overflow-hidden ${overlayPanel}`}
+      className={`flex min-h-0 flex-1 flex-col md:h-full md:overflow-hidden ${overlayPanel}`}
     >
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border-default px-4">
+      <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-default px-3 py-1.5 sm:px-4">
         <div className="flex min-w-0 items-center gap-2.5">
           {isSummary ? (
-            <span className="inline-flex shrink-0 items-center gap-1 rounded border border-info/30 bg-info/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-info">
+            <h2 className="m-0 inline-flex shrink-0 items-center gap-1 rounded border border-info/30 bg-info/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-info">
               <FileText className="h-3 w-3" aria-hidden />
               Call summary
-            </span>
+            </h2>
           ) : (
-            <span
-              className={`shrink-0 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-text-tertiary ${overlayTextShadow}`}
+            <h2
+              className={`m-0 shrink-0 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-text-tertiary ${overlayTextShadow}`}
             >
               Answer
-            </span>
+            </h2>
           )}
 
           {turnsCount > 0 && onPrevTurn && onNextTurn && (
@@ -181,6 +193,7 @@ export const OutputCard = memo(function OutputCard({
         ref={scrollRef}
         onScroll={handleScroll}
         data-copilot-scroll
+        aria-busy={isLoading ? "true" : undefined}
         className="custom-scrollbar scroll-fade-y min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5 sm:py-5"
       >
         {viewState.kind === "loading" ? (

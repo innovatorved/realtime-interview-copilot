@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { useAskMic } from "@/hooks/useAskMic";
+import { isInteractiveTarget } from "@/lib/browser-utils";
 
 type AskMicHandle = ReturnType<typeof useAskMic>;
 
@@ -46,12 +47,12 @@ const TAP_THRESHOLD_MS = 200;
  *           runs while pressed, release commits + auto-submits.
  *           Useful for quick, in-the-flow utterances.
  *
- * The global hotkey is plain `Space` when no text-editable element is
- * focused, or the focused text-editable is empty (typical state right
- * after the Ask AI surface opens and autofocuses its input). Once the
- * user has typed something, Space goes through normally — but
- * `Ctrl+Space` is always available as an explicit "start the mic
- * regardless" override.
+ * The global hotkey is `Ctrl+Space` from anywhere (including inputs,
+ * buttons, and tap-locked sessions), or plain `Space` only when focus
+ * is on a non-interactive region (never on buttons, links, switches,
+ * tabs, checkboxes, selects, summaries, contenteditable, or inputs /
+ * textareas). When focus is directly on the mic button, `Space` and
+ * `Enter` operate push-to-talk via `keyboardHandlers`.
  *
  * In both flows, drag-off (pointer-cancel) or window-blur drops the
  * recording without submitting — so abandoning a press never sends a
@@ -246,16 +247,8 @@ export function useMicPushToTalk(
     if (!enableHotkey) return;
 
     const shouldIntercept = (e: KeyboardEvent): boolean => {
-      if (isTapLockedRef.current) return true;
       if (e.ctrlKey) return true;
-      const target = e.target as HTMLElement | null;
-      if (!target) return true;
-      if (target.isContentEditable) return false;
-      const tag = target.tagName;
-      if (tag !== "INPUT" && tag !== "TEXTAREA") return true;
-      // Empty input/textarea → safe to steal the keystroke.
-      const value = (target as HTMLInputElement | HTMLTextAreaElement).value;
-      return typeof value === "string" && value.length === 0;
+      return !isInteractiveTarget(e.target);
     };
 
     const onWindowKeyDown = (e: KeyboardEvent) => {
@@ -263,7 +256,10 @@ export function useMicPushToTalk(
       if (e.metaKey || e.altKey || e.shiftKey) return;
       if (e.code !== "Space") return;
       if (e.repeat) {
-        if (pressStartedAtRef.current !== null || isTapLockedRef.current) {
+        if (
+          pressStartedAtRef.current !== null ||
+          (isTapLockedRef.current && shouldIntercept(e))
+        ) {
           e.preventDefault();
         }
         return;
@@ -276,8 +272,7 @@ export function useMicPushToTalk(
     const onWindowKeyUp = (e: KeyboardEvent) => {
       const isCtrl = e.code === "ControlLeft" || e.code === "ControlRight";
       if (e.code !== "Space" && !isCtrl) return;
-      if (isCtrl && isTapLockedRef.current) return;
-      if (pressStartedAtRef.current === null && !isTapLockedRef.current) return;
+      if (pressStartedAtRef.current === null) return;
       e.preventDefault();
       onPressUp();
     };

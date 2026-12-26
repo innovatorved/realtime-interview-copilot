@@ -23,11 +23,14 @@ import { AskListeningBanner } from "@/components/ask/AskListeningBanner";
 import { useAskAttachments } from "@/components/ask/useAskAttachments";
 import { useAskKeyboard } from "@/components/ask/useAskKeyboard";
 import { InterviewContextEditor } from "@/components/InterviewContextEditor";
+import { PageHeading } from "@/components/shell/PageHeading";
 import { Button } from "@/components/ui/button";
 import { ChatThread } from "@/components/ui/ChatThread";
+import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { formatShortcut, Kbd } from "@/components/ui/Kbd";
 import { LevelMeter } from "@/components/ui/LevelMeter";
+import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import { useSharedAskChat } from "@/components/AskChatProvider";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
 import { useTab } from "@/components/TabContext";
@@ -43,11 +46,7 @@ import {
 } from "@/lib/ask-thread-format";
 import { sessionDisplayName } from "@/lib/session-display";
 import { authClient } from "@/lib/auth-client";
-import {
-  copyToClipboard,
-  downloadTextFile,
-  isEditableTarget,
-} from "@/lib/browser-utils";
+import { copyToClipboard, downloadTextFile } from "@/lib/browser-utils";
 import { MAX_IMAGES } from "@/lib/constant";
 import type { HistoryData } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -70,6 +69,7 @@ export function QuestionAssistant({
   const { data: session } = authClient.useSession();
   const { isElectron } = useAppBackdrop();
   const { isStealthRef } = useStealthLock();
+  const announce = useLiveAnnouncement();
   const { compactMode } = useTab();
   const [question, setQuestion] = useState("");
   const [contextOpen, setContextOpen] = useState(false);
@@ -203,8 +203,8 @@ export function QuestionAssistant({
     micPrefixRef.current = question ? `${question} ` : "";
   }, [question]);
 
-  // Push-to-talk: hold the mic button — or Space anywhere (Ctrl+Space
-  // as an override when the textarea has content) — to record. Release
+  // Push-to-talk: hold the mic button — or Ctrl+Space from anywhere
+  // (Space only on non-interactive regions) — to record. Release
   // auto-submits. Disabled while a completion is in flight so a stray
   // hold can't kick off a duplicate request mid-stream.
   const ptt = useMicPushToTalk(askMic, {
@@ -311,9 +311,10 @@ export function QuestionAssistant({
         surface: "full",
       });
       setSavedNote(true);
+      announce("Note saved");
       setTimeout(() => setSavedNote(false), 1800);
     }
-  }, [addInSavedData, isLoading, messages]);
+  }, [addInSavedData, announce, isLoading, messages]);
 
   const handleCopyThread = useCallback(async () => {
     const md = formatAskThreadMarkdown(messages);
@@ -323,9 +324,10 @@ export function QuestionAssistant({
         turn_count: Math.floor(messages.length / 2),
       });
       setCopiedThread(true);
+      announce("Conversation copied to clipboard");
       setTimeout(() => setCopiedThread(false), 1800);
     }
-  }, [messages]);
+  }, [announce, messages]);
 
   const handleExportThread = useCallback(() => {
     const md = formatAskThreadMarkdown(messages);
@@ -357,13 +359,8 @@ export function QuestionAssistant({
   useEffect(() => {
     if (!isActive) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (
-        e.key.toLowerCase() === "k" &&
-        !isEditableTarget(e.target) &&
-        !e.metaKey &&
-        !e.ctrlKey &&
-        !e.altKey
-      ) {
+      const modKey = e.metaKey || e.ctrlKey;
+      if (modKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
         inputRef.current?.focus();
       }
@@ -397,6 +394,7 @@ export function QuestionAssistant({
 
   return (
     <div className="w-full h-full flex flex-col overflow-hidden">
+      <PageHeading srOnly>Ask AI</PageHeading>
       <div className="shrink-0 app-toolbar">
         <div className="w-full max-w-3xl mx-auto px-3 pt-2 pb-2">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
@@ -572,7 +570,7 @@ export function QuestionAssistant({
               hints at the remaining slots so the cap isn't surprising. */}
           {attachedImages.length > 0 && (
             <div className="mb-1.5 flex items-center gap-2 rounded-lg border border-accent/20 bg-accent-muted/40 p-1.5 animate-fade-in-scale">
-              <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto custom-scrollbar">
+              <div className="flex-1 min-w-0 flex items-center gap-2.5 overflow-x-auto pt-2.5 pr-2.5 custom-scrollbar">
                 {attachedImages.map((src, idx) => (
                   <div
                     key={`${src.length}-${src.slice(-32)}`}
@@ -588,9 +586,9 @@ export function QuestionAssistant({
                       type="button"
                       onClick={() => removeImageAt(idx)}
                       aria-label={`Remove screenshot ${idx + 1}`}
-                      className="absolute -top-1.5 -right-1.5 rounded-full border border-border-default bg-surface-raised p-0.5 text-text-secondary opacity-85 transition-opacity hover:bg-surface-elevated hover:text-text-primary hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="absolute -top-2 -right-2 inline-flex h-6 w-6 items-center justify-center rounded-full border border-border-default bg-surface-raised text-text-secondary opacity-85 transition-opacity hover:bg-surface-elevated hover:text-text-primary hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
                     >
-                      <X className="w-2.5 h-2.5" />
+                      <X className="w-3 h-3" />
                     </button>
                   </div>
                 ))}
@@ -644,134 +642,145 @@ export function QuestionAssistant({
               looks identical to "I just haven't talked yet". */}
           <AskListeningBanner askMic={askMic} ptt={ptt} density="default" />
 
-          <form
-            onSubmit={handleSubmit}
-            className="flex items-center gap-1.5 rounded-lg border border-border-default bg-surface-elevated/60 p-1.5"
+          <FormField
+            id="ask-ai-input"
+            label="Ask AI question"
+            hideLabel
+            error={askMic.error}
+            errorClassName="mt-2 text-[11px]"
+            className="space-y-0"
           >
-            <Input
-              ref={inputRef}
-              id="ask-ai-input"
-              name="question"
-              aria-label="Ask AI question"
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              placeholder={
-                askMic.state === "recording"
-                  ? "Listening… speak your question"
-                  : attachedImages.length > 0
-                    ? "Add a question (optional) or press Enter…"
-                    : "Ask the AI anything…"
-              }
-              disabled={isLoading}
-              className="h-9 min-w-0 flex-1 border-0 bg-transparent px-2.5 text-xs shadow-none focus-visible:ring-0 focus-visible:ring-offset-0"
-            />
-            <div className="flex shrink-0 items-center gap-1">
-              <button
-                type="button"
-                {...ptt.pointerHandlers}
-                {...ptt.keyboardHandlers}
-                disabled={isLoading}
-                aria-label="Tap to start recording, hold to push-to-talk"
-                aria-pressed={askMic.state === "recording"}
-                title={
-                  askMic.state === "recording"
-                    ? ptt.isTapLocked
-                      ? `Tap to stop & send (or ${formatShortcut(["Space"])})`
-                      : "Release to send"
-                    : `Tap to start · Hold to push-to-talk (${formatShortcut(["Space"])})`
-                }
-                className={cn(
-                  "relative flex shrink-0 items-center gap-1 rounded-md p-1.5 transition-all select-none touch-none cursor-pointer",
-                  askMic.state === "recording"
-                    ? ptt.isTapLocked
-                      ? "bg-destructive-muted text-destructive ring-2 ring-destructive/50"
-                      : "bg-destructive-muted text-destructive ring-2 ring-destructive/30"
-                    : askMic.state === "fetching-key" ||
-                        askMic.state === "connecting"
-                      ? "animate-pulse bg-accent-muted text-accent-text"
-                      : "text-text-tertiary hover:bg-surface-overlay hover:text-text-primary",
-                )}
+            {(fieldProps) => (
+              <form
+                onSubmit={handleSubmit}
+                className="flex items-center gap-1.5 rounded-lg border border-border-default bg-surface-elevated/60 p-1.5"
               >
-                <Mic className="h-3.5 w-3.5" />
-                <Kbd
-                  keys="Space"
-                  size="xs"
-                  className="ml-0.5 hidden text-text-secondary sm:inline-flex"
-                />
-                {askMic.state === "recording" && (
-                  <LevelMeter
-                    level={askMic.level}
-                    activeClassName="bg-destructive"
-                    inactiveClassName="bg-destructive/25"
-                    className="h-3"
-                  />
-                )}
-              </button>
-              {isElectron && (
-                <button
-                  type="button"
-                  onClick={handleCaptureScreen}
-                  disabled={
-                    isLoading ||
-                    isCapturing ||
-                    attachedImages.length >= MAX_IMAGES
-                  }
-                  aria-label="Attach screenshot"
-                  title={
-                    attachedImages.length >= MAX_IMAGES
-                      ? `Maximum ${MAX_IMAGES} screenshots attached`
-                      : `Attach screenshot (${formatShortcut(["Mod", "Shift", "1"])})`
-                  }
-                  className={cn(
-                    "flex shrink-0 items-center gap-1 rounded-md p-1.5 transition-colors cursor-pointer",
-                    isCapturing
-                      ? "animate-pulse text-accent-text"
+                <Input
+                  ref={inputRef}
+                  {...fieldProps}
+                  name="question"
+                  value={question}
+                  onChange={(e) => setQuestion(e.target.value)}
+                  placeholder={
+                    askMic.state === "recording"
+                      ? "Listening… speak your question"
                       : attachedImages.length > 0
-                        ? "bg-accent-muted text-accent-text"
-                        : "text-text-tertiary hover:bg-surface-overlay hover:text-text-primary",
+                        ? "Add a question (optional) or press Enter…"
+                        : "Ask the AI anything…"
+                  }
+                  disabled={isLoading}
+                  className="h-9 min-w-0 flex-1 border-0 bg-transparent px-2.5 text-xs shadow-none"
+                />
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    {...ptt.pointerHandlers}
+                    {...ptt.keyboardHandlers}
+                    disabled={isLoading}
+                    aria-label="Tap to start recording, hold to push-to-talk"
+                    aria-pressed={askMic.state === "recording"}
+                    title={
+                      askMic.state === "recording"
+                        ? ptt.isTapLocked
+                          ? `Tap to stop & send (or ${formatShortcut(["Ctrl", "Space"])})`
+                          : "Release to send"
+                        : `Tap to start · Hold to push-to-talk (${formatShortcut(["Ctrl", "Space"])})`
+                    }
+                    className={cn(
+                      "relative flex shrink-0 items-center gap-1 rounded-md p-1.5 transition-all select-none touch-none cursor-pointer",
+                      askMic.state === "recording"
+                        ? ptt.isTapLocked
+                          ? "bg-destructive-muted text-destructive ring-2 ring-destructive/50"
+                          : "bg-destructive-muted text-destructive ring-2 ring-destructive/30"
+                        : askMic.state === "fetching-key" ||
+                            askMic.state === "connecting"
+                          ? "animate-pulse bg-accent-muted text-accent-text"
+                          : "text-text-tertiary hover:bg-surface-overlay hover:text-text-primary",
+                    )}
+                  >
+                    <Mic className="h-3.5 w-3.5" />
+                    <Kbd
+                      keys={["Ctrl", "Space"]}
+                      size="xs"
+                      className="ml-0.5 hidden text-text-secondary sm:inline-flex"
+                    />
+                    {askMic.state === "recording" && (
+                      <LevelMeter
+                        level={askMic.level}
+                        activeClassName="bg-destructive"
+                        inactiveClassName="bg-destructive/25"
+                        className="h-3"
+                      />
+                    )}
+                  </button>
+                  {isElectron && (
+                    <button
+                      type="button"
+                      onClick={handleCaptureScreen}
+                      disabled={
+                        isLoading ||
+                        isCapturing ||
+                        attachedImages.length >= MAX_IMAGES
+                      }
+                      aria-label="Attach screenshot"
+                      title={
+                        attachedImages.length >= MAX_IMAGES
+                          ? `Maximum ${MAX_IMAGES} screenshots attached`
+                          : `Attach screenshot (${formatShortcut(["Mod", "Shift", "1"])})`
+                      }
+                      className={cn(
+                        "flex shrink-0 items-center gap-1 rounded-md p-1.5 transition-colors cursor-pointer",
+                        isCapturing
+                          ? "animate-pulse text-accent-text"
+                          : attachedImages.length > 0
+                            ? "bg-accent-muted text-accent-text"
+                            : "text-text-tertiary hover:bg-surface-overlay hover:text-text-primary",
+                      )}
+                    >
+                      <Camera className="h-3.5 w-3.5" />
+                      <Kbd
+                        keys={["Mod", "Shift", "1"]}
+                        size="xs"
+                        className="ml-0.5 hidden text-accent-text/90 xl:inline-flex"
+                      />
+                    </button>
                   )}
+                </div>
+                <Button
+                  type={isLoading ? "button" : "submit"}
+                  disabled={
+                    !isLoading &&
+                    !question.trim() &&
+                    attachedImages.length === 0
+                  }
+                  onClick={isLoading ? handleStop : undefined}
+                  title={isLoading ? "Stop (Esc)" : "Ask (Enter)"}
+                  className={cn(
+                    "h-9 shrink-0 px-3 text-xs",
+                    isLoading && "bg-destructive hover:bg-destructive/90",
+                  )}
+                  variant={isLoading ? "destructive" : "default"}
                 >
-                  <Camera className="h-3.5 w-3.5" />
-                  <Kbd
-                    keys={["Mod", "Shift", "1"]}
-                    size="xs"
-                    className="ml-0.5 hidden text-accent-text/90 xl:inline-flex"
-                  />
-                </button>
-              )}
-            </div>
-            <Button
-              type={isLoading ? "button" : "submit"}
-              disabled={
-                !isLoading && !question.trim() && attachedImages.length === 0
-              }
-              onClick={isLoading ? handleStop : undefined}
-              title={isLoading ? "Stop (Esc)" : "Ask (Enter)"}
-              className={cn(
-                "h-9 shrink-0 px-3 text-xs",
-                isLoading && "bg-destructive hover:bg-destructive/90",
-              )}
-              variant={isLoading ? "destructive" : "default"}
-            >
-              {isLoading ? (
-                <span className="flex items-center gap-1">
-                  <Square className="w-3 h-3" />
-                  Stop
-                  <Kbd keys="Esc" size="xs" className="text-white/80 ml-0.5" />
-                </span>
-              ) : (
-                <span className="flex items-center gap-1">
-                  <Sparkles className="w-3 h-3" />
-                  Ask
-                </span>
-              )}
-            </Button>
-          </form>
-
-          {/* Mic-specific surface error (separate from generic completion errors). */}
-          {askMic.error && (
-            <p className="mt-2 text-[11px] text-destructive">{askMic.error}</p>
-          )}
+                  {isLoading ? (
+                    <span className="flex items-center gap-1">
+                      <Square className="w-3 h-3" />
+                      Stop
+                      <Kbd
+                        keys="Esc"
+                        size="xs"
+                        className="text-white/80 ml-0.5"
+                      />
+                    </span>
+                  ) : (
+                    <span className="flex items-center gap-1">
+                      <Sparkles className="w-3 h-3" />
+                      Ask
+                    </span>
+                  )}
+                </Button>
+              </form>
+            )}
+          </FormField>
         </div>
       </div>
 
@@ -780,11 +789,13 @@ export function QuestionAssistant({
           ref={scrollRef}
           data-copilot-scroll
           onScroll={handleScroll}
-          className="h-full overflow-y-auto custom-scrollbar"
+          aria-busy={isLoading ? "true" : undefined}
+          className="h-full overflow-y-auto custom-scrollbar scroll-pb-[var(--scroll-offset-overlay-bottom)]"
         >
-          <div className="w-full max-w-3xl mx-auto px-3 py-3 pb-8">
+          <div className="w-full max-w-3xl mx-auto px-3 py-3 pb-16">
             {error && (
               <div
+                role="alert"
                 className={`mb-2 p-2 text-xs text-destructive animate-fade-in-scale ${overlayErrorBlock}`}
               >
                 <span>{error}</span>
@@ -835,8 +846,12 @@ export function QuestionAssistant({
                 </div>
                 <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] text-text-tertiary">
                   <span className="inline-flex items-center gap-1">
-                    <Kbd keys="Space" size="xs" />
+                    <Kbd keys={["Ctrl", "Space"]} size="xs" />
                     <span>talk</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <Kbd keys={["Mod", "K"]} size="xs" />
+                    <span>focus</span>
                   </span>
                   {isElectron && (
                     <span className="inline-flex items-center gap-1">

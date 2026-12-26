@@ -36,9 +36,9 @@ export function TurnStepper({
           onClick={onPrev}
           disabled={!canGoPrev}
           aria-label="Previous answer"
-          className="rounded p-0.5 text-text-secondary hover:text-text-primary disabled:opacity-35 cursor-pointer"
+          className="inline-flex min-h-6 min-w-6 items-center justify-center rounded text-text-secondary transition-colors hover:bg-surface-overlay hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-35 cursor-pointer"
         >
-          <ChevronLeft className="h-2.5 w-2.5" />
+          <ChevronLeft className="h-3 w-3" />
         </button>
         <span className="px-1 font-mono text-[9px] tabular-nums text-text-tertiary">
           {displayTurnNum}/{turnsCount}
@@ -48,9 +48,9 @@ export function TurnStepper({
           onClick={onNext}
           disabled={!canGoNext}
           aria-label="Next answer"
-          className="rounded p-0.5 text-text-secondary hover:text-text-primary disabled:opacity-35 cursor-pointer"
+          className="inline-flex min-h-6 min-w-6 items-center justify-center rounded text-text-secondary transition-colors hover:bg-surface-overlay hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-35 cursor-pointer"
         >
-          <ChevronRight className="h-2.5 w-2.5" />
+          <ChevronRight className="h-3 w-3" />
         </button>
       </div>
     );
@@ -60,7 +60,7 @@ export function TurnStepper({
     <div
       role="group"
       aria-label="Turn history navigation"
-      className="inline-flex items-center rounded-md border border-border-default bg-surface-inset px-1 py-0.5"
+      className="inline-flex items-center gap-0.5 rounded-md border border-border-default bg-surface-inset px-1 py-0.5"
     >
       <button
         type="button"
@@ -68,7 +68,7 @@ export function TurnStepper({
         disabled={!canGoPrev}
         title="Previous answer"
         aria-label="Previous answer"
-        className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] font-medium text-text-secondary transition-colors hover:bg-surface-overlay hover:text-text-primary disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
+        className="inline-flex min-h-6 min-w-6 items-center justify-center gap-0.5 rounded px-1 py-0.5 text-[10px] font-medium text-text-secondary transition-colors hover:bg-surface-overlay hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
       >
         <ChevronLeft className="h-3 w-3" />
         <span className="hidden sm:inline">Prev</span>
@@ -82,7 +82,7 @@ export function TurnStepper({
         disabled={!canGoNext}
         title="Next answer"
         aria-label="Next answer"
-        className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] font-medium text-text-secondary transition-colors hover:bg-surface-overlay hover:text-text-primary disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
+        className="inline-flex min-h-6 min-w-6 items-center justify-center gap-0.5 rounded px-1 py-0.5 text-[10px] font-medium text-text-secondary transition-colors hover:bg-surface-overlay hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
       >
         <span className="hidden sm:inline">Next</span>
         <ChevronRight className="h-3 w-3" />

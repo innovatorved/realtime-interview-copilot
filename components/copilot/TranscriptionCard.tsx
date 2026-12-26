@@ -8,6 +8,7 @@ import {
 } from "@/components/compact/compactTextStyles";
 import { TranscriptionDisplay } from "@/components/TranscriptionDisplay";
 import { Button } from "@/components/ui/button";
+import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import { copyToClipboard } from "@/lib/browser-utils";
 import { filterInterviewerSegments } from "@/lib/transcription/speakerRoles";
 import {
@@ -51,6 +52,7 @@ export const TranscriptionCard = memo(function TranscriptionCard({
   isSummarizing = false,
   summarizeDisabled = false,
 }: TranscriptionCardProps) {
+  const announce = useLiveAnnouncement();
   const [copied, setCopied] = useState(false);
   const [speakerFilter, setSpeakerFilter] =
     useState<TranscriptSpeakerFilter>("all");
@@ -67,20 +69,22 @@ export const TranscriptionCard = memo(function TranscriptionCard({
     if (segments.length === 0) return;
     if (await copyToClipboard(formatTranscriptMarkdown(segments))) {
       setCopied(true);
+      announce("Transcript copied to clipboard");
       window.setTimeout(() => setCopied(false), 1500);
     }
   };
 
   return (
     <div
-      className={`flex h-full min-h-0 flex-col overflow-hidden ${overlayPanel}`}
+      className={`flex min-h-0 flex-1 flex-col md:h-full md:overflow-hidden ${overlayPanel}`}
     >
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-border-default px-3 custom-scrollbar">
+      <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-default px-3 py-1.5 md:h-10 md:flex-nowrap md:overflow-x-auto md:py-0 custom-scrollbar">
         <div className="flex shrink-0 items-center gap-2.5">
-          <span
-            className={`flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-text-tertiary whitespace-nowrap ${overlayTextShadow}`}
+          <h2
+            className={`m-0 flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-text-tertiary whitespace-nowrap ${overlayTextShadow}`}
           >
             <span
+              aria-hidden
               className={cn(
                 "h-1.5 w-1.5 rounded-full",
                 isRecording
@@ -89,7 +93,7 @@ export const TranscriptionCard = memo(function TranscriptionCard({
               )}
             />
             Live transcript
-          </span>
+          </h2>
           <div
             role="group"
             aria-label="Filter transcript by speaker"
@@ -100,7 +104,7 @@ export const TranscriptionCard = memo(function TranscriptionCard({
               aria-pressed={speakerFilter === "all"}
               onClick={() => setSpeakerFilter("all")}
               className={cn(
-                "rounded px-2 py-0.5 text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap",
+                "inline-flex min-h-6 min-w-6 items-center justify-center rounded px-2 py-0.5 text-[10px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer whitespace-nowrap",
                 speakerFilter === "all"
                   ? "bg-surface-overlay text-text-primary"
                   : "text-text-tertiary hover:text-text-secondary",
@@ -113,7 +117,7 @@ export const TranscriptionCard = memo(function TranscriptionCard({
               aria-pressed={speakerFilter === "interviewer"}
               onClick={() => setSpeakerFilter("interviewer")}
               className={cn(
-                "rounded px-2 py-0.5 text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap",
+                "inline-flex min-h-6 min-w-6 items-center justify-center rounded px-2 py-0.5 text-[10px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer whitespace-nowrap",
                 speakerFilter === "interviewer"
                   ? "bg-surface-overlay text-text-primary"
                   : "text-text-tertiary hover:text-text-secondary",
@@ -220,7 +224,11 @@ export const TranscriptionCard = memo(function TranscriptionCard({
         <div
           ref={transcriptionBoxRef}
           onScroll={onScroll}
-          className="custom-scrollbar scroll-fade-y -mr-1 h-full min-h-0 overflow-y-auto pr-1"
+          role="log"
+          aria-live="polite"
+          aria-relevant="additions"
+          aria-label="Live transcript"
+          className="custom-scrollbar scroll-fade-y scroll-pb-[var(--scroll-offset-overlay-bottom)] -mr-1 h-full min-h-0 overflow-y-auto pb-14 pr-1"
         >
           {segments.length === 0 ? (
             <div
@@ -259,6 +267,7 @@ export const TranscriptionCard = memo(function TranscriptionCard({
               segments={visibleSegments}
               focusedQuestion={focusedQuestion}
               onAnswerLine={onAnswerLine}
+              liveRegion={false}
             />
           )}
         </div>

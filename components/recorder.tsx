@@ -17,7 +17,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { memo } from "react";
+import { memo, useId } from "react";
 import {
   useAudioLevel,
   useMicAudioLevel,
@@ -59,9 +59,13 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
   const audioLevel = useAudioLevel();
   const micAudioLevel = useMicAudioLevel();
 
+  const errorId = useId();
+  const micErrorId = useId();
   const isLive = sessionState === "live";
   const micBlocked = micStatus === "denied" || micStatus === "unavailable";
   const micEffectivelyOn = micEnabled && !micBlocked;
+  const distinctMicError =
+    micError && micError !== errorMessage ? micError : null;
 
   const systemShortcut = formatShortcut(["Mod", "Shift", "S"]);
   const micShortcut = formatShortcut(["Mod", "Shift", "M"]);
@@ -70,11 +74,12 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
     ? `Interviewer system audio ON — click or press ${systemShortcut} to pause`
     : `Interviewer system audio paused — click or press ${systemShortcut} to resume`;
 
+  const micActionLabel = micEffectivelyOn
+    ? `Your microphone (Me) ON — click or press ${micShortcut} to mute`
+    : `Your microphone (Me) muted — click or press ${micShortcut} to enable`;
   const micTooltip = micError
     ? `${micError} Click or press ${micShortcut} to retry.`
-    : micEffectivelyOn
-      ? `Your microphone (Me) ON — click or press ${micShortcut} to mute`
-      : `Your microphone (Me) muted — click or press ${micShortcut} to enable`;
+    : micActionLabel;
 
   if (compact) {
     const label = isLive
@@ -84,15 +89,16 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
         : isBusy
           ? "Starting"
           : "Start";
+    const actionLabel = isReconnecting
+      ? "Reconnecting to transcription service — click to stop"
+      : isLive
+        ? "Stop transcription"
+        : isBusy
+          ? "Starting transcription…"
+          : "Start transcription";
     const tooltip = errorMessage
-      ? errorMessage
-      : isReconnecting
-        ? "Reconnecting to transcription service…"
-        : isLive
-          ? "Recording — click to stop"
-          : isBusy
-            ? "Starting transcription…"
-            : "Start transcription";
+      ? `${actionLabel}: ${errorMessage}`
+      : actionLabel;
 
     const canClickStop = isActive || isReconnecting;
     const isStarting = isBusy && !isReconnecting;
@@ -105,8 +111,10 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
           type="button"
           size="sm"
           title={tooltip}
-          aria-label={tooltip}
+          aria-label={actionLabel}
+          aria-pressed={isActive || isReconnecting}
           aria-invalid={hasError || undefined}
+          aria-describedby={errorMessage ? errorId : undefined}
           onClick={canClickStop ? stopSession : startSession}
           disabled={isStarting || !isClientReady}
           className={cn(
@@ -121,11 +129,11 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
           )}
         >
           {isBusy ? (
-            <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
+            <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
           ) : isLive || hasError ? (
-            <MicOffIcon className="h-3 w-3" aria-hidden />
+            <MicOffIcon className="h-3 w-3" aria-hidden="true" />
           ) : (
-            <Mic className="h-3 w-3" aria-hidden />
+            <Mic className="h-3 w-3" aria-hidden="true" />
           )}
           <span className="hidden sm:inline">{label}</span>
           {hasError && (
@@ -144,6 +152,17 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
             />
           )}
         </Button>
+
+        {errorMessage && (
+          <span
+            id={errorId}
+            role="alert"
+            title={errorMessage}
+            className="inline-flex h-7 max-w-[160px] sm:max-w-[220px] items-center rounded-md border border-destructive/35 bg-destructive-muted px-2 text-[10px] font-medium text-destructive"
+          >
+            <span className="truncate">{errorMessage}</span>
+          </span>
+        )}
 
         {isLive && (
           <>
@@ -170,7 +189,8 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
               type="button"
               onClick={() => void toggleMicChannel()}
               aria-pressed={micEffectivelyOn}
-              aria-label={micTooltip}
+              aria-label={micActionLabel}
+              aria-describedby={distinctMicError ? micErrorId : undefined}
               title={micTooltip}
               className={cn(
                 "inline-flex h-7 items-center gap-1 rounded-md border px-1.5 text-[10px] font-medium transition-colors cursor-pointer",
@@ -187,6 +207,16 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
                 <MicOff className="h-3 w-3" aria-hidden />
               )}
             </button>
+            {distinctMicError && (
+              <span
+                id={micErrorId}
+                role="alert"
+                title={distinctMicError}
+                className="inline-flex h-7 max-w-[140px] sm:max-w-[200px] items-center rounded-md border border-warning/35 bg-warning/10 px-2 text-[10px] font-medium text-warning"
+              >
+                <span className="truncate">{distinctMicError}</span>
+              </span>
+            )}
           </>
         )}
       </div>
@@ -194,54 +224,64 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
   }
 
   const sourceHint = isElectron ? "System audio" : "Tab audio";
-  const listenTitle = errorMessage
-    ? errorMessage
+  const listenLabel = isReconnecting
+    ? "Reconnecting — click to stop listening"
     : isLive
       ? "Stop listening"
       : isBusy
-        ? "Starting transcription…"
+        ? "Starting transcription"
         : `Start listening (${sourceHint} + Mic)`;
+  const listenTitle = errorMessage
+    ? `${listenLabel}: ${errorMessage}`
+    : listenLabel;
 
   const canClickStop = isActive || isReconnecting;
   const isStarting = isBusy && !isReconnecting;
+  const hasFullError =
+    Boolean(errorMessage) && sessionState !== "live" && !isBusy;
 
   return (
     <div className="inline-flex shrink-0 items-center gap-1.5">
       <Button
         type="button"
         size="sm"
-        title={errorMessage ?? listenTitle}
-        aria-label={listenTitle}
+        title={listenTitle}
+        aria-label={listenLabel}
+        aria-pressed={isActive || isReconnecting}
+        aria-invalid={hasFullError || undefined}
+        aria-describedby={errorMessage ? errorId : undefined}
         onClick={canClickStop ? stopSession : startSession}
         disabled={isStarting || !isClientReady}
         className={cn(
           "h-8 px-3 text-xs font-semibold shrink-0 gap-1.5 rounded-md whitespace-nowrap border",
           isLive || isReconnecting
             ? "bg-destructive-muted text-destructive border-destructive/30 hover:bg-destructive/20"
-            : "bg-accent-muted text-accent-text border-accent/30 hover:bg-accent/20",
+            : hasFullError
+              ? "bg-destructive-muted text-destructive border-destructive/50 hover:bg-destructive/20"
+              : "bg-accent-muted text-accent-text border-accent/30 hover:bg-accent/20",
         )}
       >
         {isReconnecting ? (
           <>
-            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
             Reconnecting (Stop)
           </>
         ) : isBusy ? (
           <>
-            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
             Starting…
           </>
         ) : isLive ? (
           <>
             <span
               className="h-2 w-2 rounded-[2px] bg-destructive animate-pulse"
-              aria-hidden
+              aria-hidden="true"
             />
             <span>Stop</span>
           </>
         ) : (
           <>
-            <Mic className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            <Mic className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             Start Listening
           </>
         )}
@@ -292,7 +332,8 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
         type="button"
         onClick={() => void toggleMicChannel()}
         aria-pressed={micEffectivelyOn}
-        aria-label={micTooltip}
+        aria-label={micActionLabel}
+        aria-describedby={distinctMicError ? micErrorId : undefined}
         title={micTooltip}
         className={cn(
           "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer",
@@ -332,6 +373,25 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
           {micShortcut}
         </span>
       </button>
+
+      {errorMessage && (
+        <p
+          id={errorId}
+          role="alert"
+          className="max-w-xs rounded-md border border-destructive/35 bg-destructive-muted px-2.5 py-1 text-[11px] leading-snug text-destructive break-words whitespace-normal"
+        >
+          {errorMessage}
+        </p>
+      )}
+      {distinctMicError && (
+        <p
+          id={micErrorId}
+          role="alert"
+          className="max-w-xs rounded-md border border-warning/35 bg-warning/10 px-2.5 py-1 text-[11px] leading-snug text-warning break-words whitespace-normal"
+        >
+          {distinctMicError}
+        </p>
+      )}
     </div>
   );
 });

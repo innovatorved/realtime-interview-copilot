@@ -1,7 +1,8 @@
 "use client";
 
 import { trackAnalyticsEvent } from "@/lib/analytics";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { Sparkles } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSharedAskChat } from "@/components/AskChatProvider";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
 import { ContextCard } from "@/components/copilot/ContextCard";
@@ -9,6 +10,11 @@ import { OutputCard } from "@/components/copilot/OutputCard";
 import { TranscriptionCard } from "@/components/copilot/TranscriptionCard";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
 import { AlertBanner } from "@/components/shell/AlertBanner";
+import { PageHeading } from "@/components/shell/PageHeading";
+import {
+  ResponsiveSplitView,
+  type SplitViewPane,
+} from "@/components/shell/ResponsiveSplitView";
 import { useTab } from "@/components/TabContext";
 import {
   useTranscriptionActions,
@@ -23,6 +29,7 @@ import { useStickToBottom } from "@/hooks/useStickToBottom";
 import { isEditableTarget } from "@/lib/browser-utils";
 import { buildContextBlock } from "@/lib/prompt-context";
 import { FLAGS, type HistoryData } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 interface CopilotProps {
   addInSavedData: (data: HistoryData) => Promise<boolean> | boolean | void;
@@ -31,6 +38,7 @@ interface CopilotProps {
 
 export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
   const isClientReady = useClientReady();
+  const [narrowPane, setNarrowPane] = useState<SplitViewPane>("secondary");
   const { compactMode, setActiveTab } = useTab();
   const {
     interviewNotes,
@@ -111,6 +119,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
       const trimmed = lineText.trim();
       if (!trimmed || isLoading) return;
       setFocusedQuestion(trimmed);
+      setNarrowPane("secondary");
       void submitQuestion(trimmed, FLAGS.COPILOT);
     },
     [isLoading, setFocusedQuestion, submitQuestion],
@@ -122,8 +131,17 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
       return;
     }
     if (isLoading) return;
+    setNarrowPane("secondary");
     void generate(FLAGS.SUMMARIZER);
   }, [activeFlag, generate, isLoading, stop]);
+
+  const handleSubmit = useCallback(
+    (e: React.SubmitEvent<HTMLFormElement>) => {
+      setNarrowPane("secondary");
+      submit(e);
+    },
+    [submit],
+  );
 
   const formRef = useRef<HTMLFormElement>(null);
 
@@ -263,7 +281,8 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
   ) : undefined;
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden px-3 py-3 sm:px-4 sm:py-4">
+    <div className="flex min-h-0 w-full flex-1 flex-col px-3 py-3 sm:px-4 sm:py-4 md:h-full md:overflow-hidden">
+      <PageHeading srOnly>Copilot</PageHeading>
       {displayError && (
         <AlertBanner
           message={displayError.message}
@@ -301,15 +320,38 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
         autoAnswer={autoAnswer}
         autoAnswerStatus={autoAnswerStatus}
         onToggleAutoAnswer={handleToggleAutoAnswer}
-        onSubmit={submit}
+        onSubmit={handleSubmit}
         onStop={stop}
         onNewSession={handleNewSession}
         hasSessionData={hasSessionData}
         hasTranscript={transcriptionSegments.length > 0}
       />
 
-      <div className="relative mt-3 flex min-h-0 flex-1 flex-col gap-0 overflow-hidden rounded-lg border border-border-default bg-transparent md:flex-row">
-        <div className="flex min-h-[200px] min-w-0 flex-1 flex-col border-border-default md:max-w-[45%] md:border-r">
+      <ResponsiveSplitView
+        mode="switcher"
+        activePane={narrowPane}
+        onActivePaneChange={setNarrowPane}
+        switcherAriaLabel="Copilot workspace pane"
+        primaryLabel="Live transcript"
+        secondaryLabel="Answer"
+        primaryTabIcon={
+          <span
+            aria-hidden
+            className={cn(
+              "h-1.5 w-1.5 shrink-0 rounded-full",
+              sessionState === "live"
+                ? "animate-recording-pulse bg-signal-copilot"
+                : "bg-accent",
+            )}
+          />
+        }
+        secondaryTabIcon={
+          <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        }
+        className="mt-3"
+        panesClassName="rounded-lg border border-border-default bg-transparent"
+        primaryClassName="border-border-default md:max-w-[45%] md:border-r"
+        primaryPane={
           <TranscriptionCard
             transcriptionBoxRef={transcriptionBoxRef}
             segments={transcriptionSegments}
@@ -325,8 +367,8 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
             isSummarizing={isSummarizing}
             summarizeDisabled={isCopilotGenerating}
           />
-        </div>
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        }
+        secondaryPane={
           <OutputCard
             onSave={handleSave}
             focusedQuestion={focusedQuestion}
@@ -339,8 +381,8 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
             onPrevTurn={goPrevTurn}
             onNextTurn={goNextTurn}
           />
-        </div>
-      </div>
+        }
+      />
     </div>
   );
 }
@@ -348,6 +390,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
 function CopilotSkeleton() {
   return (
     <div className="space-y-3 p-4">
+      <PageHeading srOnly>Copilot</PageHeading>
       <div className="surface-panel h-24 animate-skeleton" />
       <div className="mt-3 flex min-h-[320px] gap-0 overflow-hidden rounded-lg border border-border-default bg-transparent">
         <div className="min-h-0 flex-1 border-r border-border-default p-4">

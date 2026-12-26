@@ -9,8 +9,9 @@ import {
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { identifyAnalyticsUser, trackAnalyticsEvent } from "@/lib/analytics";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { LogoMark } from "@/components/brand/v-logo";
+import { PageMain } from "@/components/shell/PageMain";
 import {
   acceptCurrentTerms,
   CURRENT_TERMS_VERSION,
@@ -19,7 +20,9 @@ import {
   TermsPrivacyModal,
 } from "@/components/legal/TermsPrivacyModal";
 import { Button } from "@/components/ui/button";
+import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
+import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import { Modal } from "@/components/ui/modal";
 import { authClient, setStoredSessionToken } from "@/lib/auth-client";
 import { openExternalUrl } from "@/lib/browser-utils";
@@ -82,6 +85,8 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
     "info",
   );
 
+  const termsCheckboxId = useId();
+  const manualSsoPanelId = useId();
   const router = useRouter();
 
   const showModal = useCallback(
@@ -248,6 +253,7 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
     });
   }, [clearPendingSsoAttempt, exchangeTicket, showModal]);
 
+  const announce = useLiveAnnouncement();
   const handleStartSso = async () => {
     if (!termsAcceptedRef.current) {
       showModal(
@@ -265,6 +271,9 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
     ssoStateRef.current = state;
     awaitingBrowserRef.current = true;
     setAwaitingBrowser(true);
+    announce(
+      `Complete sign-in in your browser window. Once approved, you'll be redirected back to ${APP_DISPLAY_NAME} automatically.`,
+    );
     const startParams = new URLSearchParams({
       state,
       code_challenge: codeChallenge,
@@ -275,7 +284,7 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
   };
 
   return (
-    <div className="flex min-h-screen w-full items-center justify-center bg-surface-base/92 px-4 py-10">
+    <PageMain className="flex min-h-screen w-full items-center justify-center bg-surface-base/92 px-4 py-10">
       <TermsPrivacyModal
         isOpen={termsModalOpen}
         onClose={() => setTermsModalOpen(false)}
@@ -323,9 +332,10 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
         </div>
 
         <div className="space-y-3.5">
-          <label className="flex items-start gap-2.5 rounded-lg border border-border-default bg-surface-inset px-3 py-2.5 text-[11.5px] leading-snug text-text-secondary cursor-pointer">
+          <div className="flex items-start gap-2.5 rounded-lg border border-border-default bg-surface-inset px-3 py-2.5 text-[11.5px] leading-snug text-text-secondary">
             <span className="relative mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">
               <input
+                id={termsCheckboxId}
                 type="checkbox"
                 checked={termsAccepted}
                 onChange={(e) => handleTermsChecked(e.target.checked)}
@@ -336,22 +346,24 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
                 className="pointer-events-none absolute h-3 w-3 text-accent-foreground opacity-0 transition-opacity peer-checked:opacity-100"
               />
             </span>
-            <span>
-              I agree to the{" "}
+            <span className="min-w-0">
+              <label htmlFor={termsCheckboxId} className="cursor-pointer">
+                I agree to the{" "}
+                <span className="font-medium text-text-primary">
+                  Terms &amp; Data Policy
+                </span>{" "}
+                (v{CURRENT_TERMS_VERSION}). Local keys, audio &amp; transcripts
+                never go to Admin servers.
+              </label>{" "}
               <button
                 type="button"
-                onClick={(e) => {
-                  e.preventDefault();
-                  setTermsModalOpen(true);
-                }}
-                className="font-medium text-accent-text underline underline-offset-2 hover:opacity-90 cursor-pointer"
+                onClick={() => setTermsModalOpen(true)}
+                className="font-medium text-accent-text underline underline-offset-2 hover:opacity-90 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
               >
-                Terms &amp; Data Policy
-              </button>{" "}
-              (v{CURRENT_TERMS_VERSION}). Local keys, audio &amp; transcripts
-              never go to Admin servers.
+                Read policy
+              </button>
             </span>
-          </label>
+          </div>
 
           <Button
             onClick={() => void handleStartSso()}
@@ -372,7 +384,11 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
           </Button>
 
           {awaitingBrowser && !loading && (
-            <div className="rounded-lg border border-border-default bg-surface-inset px-3 py-2 text-[12px] leading-relaxed text-text-secondary">
+            <div
+              role="status"
+              aria-live="polite"
+              className="rounded-lg border border-border-default bg-surface-inset px-3 py-2 text-[12px] leading-relaxed text-text-secondary"
+            >
               Complete sign-in in your browser window. Once approved,
               you&apos;ll be redirected back to {APP_DISPLAY_NAME}{" "}
               automatically.
@@ -382,38 +398,51 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
           <div className="pt-1">
             <button
               type="button"
+              aria-expanded={showManualTicket}
+              aria-controls={manualSsoPanelId}
               onClick={() => setShowManualTicket((v) => !v)}
               className="inline-flex items-center gap-1.5 text-[11px] font-mono text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
             >
-              <KeyRound className="w-3 h-3" />
+              <KeyRound className="w-3 h-3" aria-hidden />
               {showManualTicket
                 ? "Hide sign-in code input"
                 : "Use one-time SSO code instead"}
             </button>
 
             {showManualTicket && (
-              <div className="mt-2.5 space-y-2">
-                <div className="flex gap-2">
-                  <Input
-                    id="sso-ticket"
-                    type="text"
-                    placeholder="Paste SSO code…"
-                    value={manualTicket}
-                    onChange={(e) => setManualTicket(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") void exchangeTicket(manualTicket);
-                    }}
-                    className="h-8 text-xs font-mono bg-surface-inset"
-                  />
-                  <Button
-                    type="button"
-                    disabled={!manualTicket.trim() || loading || !termsAccepted}
-                    onClick={() => void exchangeTicket(manualTicket)}
-                    className="h-8 px-3 text-xs shrink-0"
-                  >
-                    Verify
-                  </Button>
-                </div>
+              <div id={manualSsoPanelId} className="mt-2.5 space-y-2">
+                <FormField
+                  id="sso-ticket"
+                  label="One-time SSO code"
+                  labelClassName="text-[11px]"
+                >
+                  {(fieldProps) => (
+                    <div className="flex gap-2">
+                      <Input
+                        {...fieldProps}
+                        type="text"
+                        placeholder="Paste SSO code…"
+                        value={manualTicket}
+                        onChange={(e) => setManualTicket(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter")
+                            void exchangeTicket(manualTicket);
+                        }}
+                        className="h-8 text-xs font-mono bg-surface-inset"
+                      />
+                      <Button
+                        type="button"
+                        disabled={
+                          !manualTicket.trim() || loading || !termsAccepted
+                        }
+                        onClick={() => void exchangeTicket(manualTicket)}
+                        className="h-8 px-3 text-xs shrink-0"
+                      >
+                        Verify
+                      </Button>
+                    </div>
+                  )}
+                </FormField>
               </div>
             )}
           </div>
@@ -430,6 +459,6 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
           </button>
         </p>
       </div>
-    </div>
+    </PageMain>
   );
 }

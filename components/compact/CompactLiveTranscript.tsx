@@ -119,6 +119,10 @@ export function CompactLiveTranscript({
       {isTicker ? (
         <div
           ref={scrollRef}
+          role="log"
+          aria-live="polite"
+          aria-relevant="additions"
+          aria-label="Live transcript"
           className="custom-scrollbar max-h-[44px] space-y-0.5 overflow-y-auto"
         >
           {renderedSegments.map((segment, index) => {
@@ -133,6 +137,7 @@ export function CompactLiveTranscript({
             return (
               <div
                 key={segment.id}
+                aria-live={!finalized ? "off" : undefined}
                 className={cn(
                   "group flex h-5 items-center justify-between gap-2 min-w-0 rounded px-1.5 transition-colors",
                   overlayTextShadow,
@@ -195,6 +200,10 @@ export function CompactLiveTranscript({
       ) : (
         <div
           ref={scrollRef}
+          role="log"
+          aria-live="polite"
+          aria-relevant="additions"
+          aria-label="Live transcript"
           className="custom-scrollbar min-h-0 flex-1 space-y-1 overflow-y-auto pt-0.5"
         >
           {renderedSegments.map((segment) => (

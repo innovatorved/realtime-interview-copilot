@@ -3,6 +3,7 @@
 import { RotateCcw, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
+import { useDismissOnEscape } from "@/hooks/useDismissOnEscape";
 import { SESSION_UNDO_WINDOW_MS } from "@/lib/interview-memory";
 
 /**
@@ -19,6 +20,8 @@ export function SessionUndoToast() {
     const id = window.setInterval(tick, 100);
     return () => window.clearInterval(id);
   }, [pendingUndo]);
+
+  useDismissOnEscape(Boolean(pendingUndo), dismissUndo);
 
   if (!pendingUndo) return null;
 
@@ -57,7 +60,7 @@ export function SessionUndoToast() {
             type="button"
             onClick={dismissUndo}
             aria-label="Dismiss notification"
-            className="rounded-md p-1 text-text-tertiary transition-colors hover:bg-surface-active hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-text-tertiary transition-colors hover:bg-surface-active hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
           >
             <X className="h-3.5 w-3.5" />
           </button>
