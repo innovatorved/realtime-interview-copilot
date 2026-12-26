@@ -62,7 +62,7 @@ export default function MainPage() {
     compactMode,
     setCompactMode,
   } = useTab();
-  const [byokReady, setByokReady] = useState(true);
+  const [byokReady, setByokReady] = useState<boolean | null>(null);
   const [byokStatus, setByokStatus] = useState<ByokStatus | null>(null);
   const [preflightOpen, setPreflightOpen] = useState(false);
   const [preflightVerified, setPreflightVerified] = useState(true);
@@ -136,7 +136,7 @@ export default function MainPage() {
   });
   useGlobalShortcuts({
     compactMode,
-    byokReady,
+    byokReady: byokReady === true,
     activeTab,
     setActiveTab,
   });
@@ -305,7 +305,8 @@ export default function MainPage() {
               >
                 <ListChecks className="h-3.5 w-3.5 shrink-0" aria-hidden />
                 <span className="hidden md:inline">Preflight</span>
-                {(!byokReady || !preflightVerified) && !preflightOpen && (
+                {(byokReady === false || !preflightVerified) &&
+                  !preflightOpen && (
                   <span
                     aria-hidden
                     className="h-1.5 w-1.5 rounded-full bg-warning"
@@ -318,7 +319,7 @@ export default function MainPage() {
                 size="sm"
                 onClick={toggleSettings}
                 title={
-                  byokReady
+                  byokReady !== false
                     ? "Settings (⌥S / Alt+S)"
                     : "Configure API keys in Settings (⌥S / Alt+S)"
                 }
@@ -327,7 +328,7 @@ export default function MainPage() {
               >
                 <Settings className="h-3.5 w-3.5 shrink-0" aria-hidden />
                 <span className="hidden md:inline">Settings</span>
-                {!byokReady && activeTab !== "settings" && (
+                {byokReady === false && activeTab !== "settings" && (
                   <span
                     aria-hidden
                     className="h-1.5 w-1.5 rounded-full bg-warning"
@@ -500,7 +501,9 @@ export default function MainPage() {
         onVerified={() => setPreflightVerified(true)}
       />
 
-      <ScreenRecordingOnboard suppressed={preflightOpen} />
+      {byokReady === true && activeTab !== "settings" && (
+        <ScreenRecordingOnboard suppressed={preflightOpen} />
+      )}
       <SessionUndoToast />
     </div>
   );
