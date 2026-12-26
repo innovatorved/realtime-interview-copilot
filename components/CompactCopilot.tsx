@@ -308,8 +308,8 @@ export function CompactCopilot({
     }
   }, [askInput, askMode, isStealthRef]);
 
-  // Push-to-talk: hold the mic button — or Space anywhere (Ctrl+Space
-  // as an override when the input has content) — to record. Release
+  // Push-to-talk: hold the mic button — or Ctrl+Space from anywhere
+  // (Space only on non-interactive regions) — to record. Release
   // auto-submits. Disabled mid-completion so a stray hold can't race a
   // duplicate request. The global hotkey is always on for this surface
   // so the user can dictate without first opening the Ask drawer.

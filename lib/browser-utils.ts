@@ -44,6 +44,52 @@ export function downloadTextFile(
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+const INTERACTIVE_TARGET_SELECTOR = [
+  "button",
+  "a",
+  "input",
+  "textarea",
+  "select",
+  "summary",
+  '[role="button"]',
+  '[role="switch"]',
+  '[role="tab"]',
+  '[role="checkbox"]',
+].join(", ");
+
+export function isInteractiveTarget(target: EventTarget | null): boolean {
+  if (!target || typeof target !== "object") return false;
+  const candidate = target as Partial<HTMLElement> & {
+    parentElement?: HTMLElement | null;
+  };
+  const el =
+    typeof candidate.closest === "function"
+      ? (candidate as HTMLElement)
+      : (candidate.parentElement ?? null);
+  if (!el) return false;
+  if (el.isContentEditable) return true;
+  if (typeof el.closest === "function") {
+    if (el.closest(INTERACTIVE_TARGET_SELECTOR)) return true;
+    const contentEditableHost = el.closest("[contenteditable]");
+    if (contentEditableHost) {
+      const attr = contentEditableHost
+        .getAttribute?.("contenteditable")
+        ?.toLowerCase();
+      if (attr !== "false") return true;
+    }
+    return false;
+  }
+  const tag = el.tagName?.toUpperCase();
+  return (
+    tag === "BUTTON" ||
+    tag === "A" ||
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    tag === "SUMMARY"
+  );
+}
+
 export function isEditableTarget(
   target: EventTarget | null,
   options: { includeButtons?: boolean } = {},
