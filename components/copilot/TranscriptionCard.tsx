@@ -100,7 +100,7 @@ export const TranscriptionCard = memo(function TranscriptionCard({
               aria-pressed={speakerFilter === "all"}
               onClick={() => setSpeakerFilter("all")}
               className={cn(
-                "rounded px-2 py-0.5 text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap",
+                "inline-flex min-h-6 min-w-6 items-center justify-center rounded px-2 py-0.5 text-[10px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer whitespace-nowrap",
                 speakerFilter === "all"
                   ? "bg-surface-overlay text-text-primary"
                   : "text-text-tertiary hover:text-text-secondary",
@@ -113,7 +113,7 @@ export const TranscriptionCard = memo(function TranscriptionCard({
               aria-pressed={speakerFilter === "interviewer"}
               onClick={() => setSpeakerFilter("interviewer")}
               className={cn(
-                "rounded px-2 py-0.5 text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap",
+                "inline-flex min-h-6 min-w-6 items-center justify-center rounded px-2 py-0.5 text-[10px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer whitespace-nowrap",
                 speakerFilter === "interviewer"
                   ? "bg-surface-overlay text-text-primary"
                   : "text-text-tertiary hover:text-text-secondary",

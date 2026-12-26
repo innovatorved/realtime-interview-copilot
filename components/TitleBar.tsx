@@ -253,9 +253,9 @@ export default function TitleBar() {
 
           {isApprovedUser && !compactMode && (
             <Button
-              size="icon"
+              size="icon-sm"
               variant="ghost"
-              className="relative h-6 w-6 inline-flex text-text-secondary hover:text-text-primary"
+              className="relative inline-flex text-text-secondary hover:text-text-primary"
               onClick={() =>
                 window.dispatchEvent(new CustomEvent(PREFLIGHT_OPEN_EVENT))
               }
@@ -268,10 +268,10 @@ export default function TitleBar() {
 
           {isApprovedUser && (
             <Button
-              size="icon"
+              size="icon-sm"
               variant="ghost"
               className={cn(
-                "relative h-6 w-6 inline-flex",
+                "relative inline-flex",
                 activeTab === "settings" &&
                   !compactMode &&
                   "bg-surface-active text-accent-text",
@@ -303,15 +303,14 @@ export default function TitleBar() {
           )}
 
           <div
-            className="flex items-center gap-0.5 rounded-md border border-border-default px-1 py-0.5"
+            className="flex items-center gap-0.5 rounded-md border border-border-default px-1 py-px"
             style={{
               backgroundColor: `color-mix(in srgb, var(--surface-raised) ${Math.round(backdropOpacity * 100)}%, transparent)`,
             }}
           >
             <Button
-              size="icon"
+              size="icon-sm"
               variant="ghost"
-              className="h-5 w-5"
               onClick={() => handleBackdropChange(-0.1)}
               title="More see-through (background only)"
             >
@@ -321,9 +320,8 @@ export default function TitleBar() {
               {Math.round(backdropOpacity * 100)}%
             </span>
             <Button
-              size="icon"
+              size="icon-sm"
               variant="ghost"
-              className="h-5 w-5"
               onClick={() => handleBackdropChange(0.1)}
               title="Darker background (UI stays sharp)"
             >
@@ -331,12 +329,9 @@ export default function TitleBar() {
             </Button>
             <span className="mx-0.5 h-3 w-px bg-border-subtle" aria-hidden />
             <Button
-              size="icon"
+              size="icon-sm"
               variant="ghost"
-              className={cn(
-                "h-5 w-5",
-                isStealth && "bg-accent-muted text-accent-text",
-              )}
+              className={cn(isStealth && "bg-accent-muted text-accent-text")}
               onClick={() => void handleToggleStealth()}
               title={
                 isStealth
@@ -355,7 +350,7 @@ export default function TitleBar() {
                 type="button"
                 onClick={() => void handleToggleStealth()}
                 title={`Stealth Lock ON · Top bar stays clickable (click or press ${stealthShortcutLabel} to unlock)`}
-                className="inline-flex cursor-pointer items-center gap-1 rounded bg-accent-muted px-1.5 py-0.5 font-mono text-[9px] font-semibold text-accent-text whitespace-nowrap transition-colors hover:bg-accent/25"
+                className="inline-flex min-h-6 cursor-pointer items-center gap-1 rounded bg-accent-muted px-1.5 py-0.5 font-mono text-[9px] font-semibold text-accent-text whitespace-nowrap transition-colors hover:bg-accent/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <span
                   aria-hidden
@@ -365,9 +360,9 @@ export default function TitleBar() {
               </button>
             )}
             <Button
-              size="icon"
+              size="icon-sm"
               variant="ghost"
-              className={cn("h-5 w-5", isAlwaysOnTop && "text-info")}
+              className={cn(isAlwaysOnTop && "text-info")}
               onClick={handleToggleAlwaysOnTop}
               title={
                 isAlwaysOnTop
@@ -411,27 +406,25 @@ export default function TitleBar() {
 
           <div className="ml-0.5 flex items-center gap-0.5 border-l border-border-subtle pl-1">
             <Button
-              size="icon"
+              size="icon-sm"
               variant="ghost"
-              className="h-5 w-5"
               onClick={handleMinimize}
               title="Minimize"
             >
               <Minus className="h-3 w-3" />
             </Button>
             <Button
-              size="icon"
+              size="icon-sm"
               variant="ghost"
-              className="h-5 w-5"
               onClick={handleMaximize}
               title={isMaximized ? "Restore" : "Maximize"}
             >
               <Square className="h-3 w-3" />
             </Button>
             <Button
-              size="icon"
+              size="icon-sm"
               variant="ghost"
-              className="h-5 w-5 hover:bg-destructive hover:text-accent-foreground"
+              className="hover:bg-destructive hover:text-accent-foreground"
               onClick={handleClose}
               title="Close"
             >
@@ -471,7 +464,7 @@ export default function TitleBar() {
               <button
                 type="button"
                 aria-label="Dismiss update notification"
-                className="shrink-0 cursor-pointer rounded-lg p-1 text-text-tertiary transition-colors hover:bg-surface-overlay hover:text-text-primary"
+                className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-lg text-text-tertiary transition-colors hover:bg-surface-overlay hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={() => setUpdateToast(null)}
               >
                 <X className="h-3.5 w-3.5" />

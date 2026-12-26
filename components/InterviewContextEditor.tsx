@@ -242,7 +242,7 @@ export function InterviewContextEditor({
         {attachedResumeLabel && (
           <span
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-md border border-info/30 bg-info/10 px-2 py-1 font-mono text-[10px] text-info",
+              "inline-flex items-center gap-1 rounded-md border border-info/30 bg-info/10 py-0.5 pl-2 pr-0.5 font-mono text-[10px] text-info",
               isCompact ? "max-w-[200px]" : "max-w-[240px]",
             )}
           >
@@ -252,7 +252,7 @@ export function InterviewContextEditor({
             </span>
             <button
               type="button"
-              className="shrink-0 rounded-full p-0.5 text-info/75 transition-colors hover:text-info focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+              className="inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded-full text-info/75 transition-colors hover:bg-info/15 hover:text-info focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
               aria-label="Clear resume"
               title="Remove resume"
               onClick={() => {

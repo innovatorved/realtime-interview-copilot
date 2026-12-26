@@ -354,7 +354,7 @@ export function UpdatesSettingsSection({
             disabled={savingSpaces}
             onClick={() => void handleToggleFollowSpaces()}
             className={cn(
-              "relative mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer",
+              "relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface-elevated cursor-pointer",
               followSpaces
                 ? "border-accent bg-accent"
                 : "border-border-strong bg-surface-inset",
@@ -362,8 +362,8 @@ export function UpdatesSettingsSection({
           >
             <span
               className={cn(
-                "inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform",
-                followSpaces ? "translate-x-4" : "translate-x-0.5",
+                "inline-block h-4 w-4 rounded-full bg-white shadow transition-transform",
+                followSpaces ? "translate-x-6" : "translate-x-0.5",
               )}
             />
           </button>
