@@ -42,7 +42,10 @@ const TURN_SESSION_ID = "active";
 const MAX_TURNS_IN_MEMORY = 200;
 
 type CopilotSessionValue = {
-  completion: string;
+  /** True when there is non-empty completion text (changes only on empty <-> non-empty transitions). */
+  hasCompletion: boolean;
+  /** Read-on-demand access to the latest completion text without subscribing to 30ms token flushes. */
+  getCompletion: () => string;
   setCompletion: Dispatch<SetStateAction<string>>;
   flag: FLAGS;
   setFlag: Dispatch<SetStateAction<FLAGS>>;
@@ -67,6 +70,7 @@ type CopilotSessionValue = {
 };
 
 const CopilotSessionContext = createContext<CopilotSessionValue | null>(null);
+const CopilotCompletionContext = createContext<string>("");
 
 function readFlag(): FLAGS {
   const stored = readAppSession(APP_SESSION_KEYS.flag);
@@ -104,6 +108,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
   activeTurnIndexRef.current = activeTurnIndex;
   const completionRef = useRef(completion);
   completionRef.current = completion;
+  const getCompletion = useCallback(() => completionRef.current, []);
   const clearedBeforeHydrateRef = useRef(false);
 
   useEffect(() => {
@@ -247,6 +252,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
     turnsRef.current = [];
     setTurns([]);
     setActiveTurnIndex(-1);
+    setCompletion("");
     setFocusedQuestion("");
     setAiSessionId(
       createAndStoreAiSessionId(APP_SESSION_KEYS.copilotAiSession, "copilot"),
@@ -254,6 +260,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
     void clearPersistedTurns(TURN_SESSION_ID);
   }, []);
 
+  const hasCompletion = completion.trim().length > 0;
   const canGoPrevTurn = turns.length > 1 && activeTurnIndex > 0;
   const canGoNextTurn =
     turns.length > 1 &&
@@ -262,7 +269,8 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<CopilotSessionValue>(
     () => ({
-      completion,
+      hasCompletion,
+      getCompletion,
       setCompletion,
       flag,
       setFlag,
@@ -286,7 +294,8 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
       clearTurns,
     }),
     [
-      completion,
+      hasCompletion,
+      getCompletion,
       flag,
       outputMode,
       autoAnswer,
@@ -308,9 +317,15 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
 
   return (
     <CopilotSessionContext.Provider value={value}>
-      {children}
+      <CopilotCompletionContext.Provider value={completion}>
+        {children}
+      </CopilotCompletionContext.Provider>
     </CopilotSessionContext.Provider>
   );
+}
+
+export function useCopilotCompletion(): string {
+  return useContext(CopilotCompletionContext);
 }
 
 export function useCopilotSession() {

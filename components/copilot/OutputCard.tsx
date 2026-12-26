@@ -14,6 +14,7 @@ import {
   overlayPanel,
   overlayTextShadow,
 } from "@/components/compact/compactTextStyles";
+import { useCopilotCompletion } from "@/components/CopilotSessionProvider";
 import { TurnStepper } from "@/components/copilot/TurnStepper";
 import SafeMarkdown from "@/components/SafeMarkdown";
 import { Button } from "@/components/ui/button";
@@ -21,7 +22,6 @@ import { Kbd } from "@/components/ui/Kbd";
 import { copyToClipboard, downloadTextFile } from "@/lib/browser-utils";
 
 interface OutputCardProps {
-  completion: string;
   onSave: () => Promise<boolean> | boolean | void;
   focusedQuestion?: string;
   isSummary?: boolean;
@@ -34,7 +34,6 @@ interface OutputCardProps {
 }
 
 export const OutputCard = memo(function OutputCard({
-  completion,
   onSave,
   focusedQuestion,
   isSummary = false,
@@ -45,6 +44,7 @@ export const OutputCard = memo(function OutputCard({
   onPrevTurn,
   onNextTurn,
 }: OutputCardProps) {
+  const completion = useCopilotCompletion();
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState(false);
 

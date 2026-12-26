@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, Copy, FileDown, FileText, Mic, Square } from "lucide-react";
-import { type RefObject, useState } from "react";
+import { memo, type RefObject, useState } from "react";
 import {
   overlayPanel,
   overlayTextShadow,
@@ -32,7 +32,7 @@ interface TranscriptionCardProps {
   summarizeDisabled?: boolean;
 }
 
-export function TranscriptionCard({
+export const TranscriptionCard = memo(function TranscriptionCard({
   transcriptionBoxRef,
   segments,
   isRecording = false,
@@ -204,4 +204,4 @@ export function TranscriptionCard({
       </div>
     </div>
   );
-}
+});

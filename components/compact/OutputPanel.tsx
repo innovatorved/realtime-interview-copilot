@@ -16,6 +16,7 @@ import {
   overlayErrorBlock,
   overlayTextShadow,
 } from "@/components/compact/compactTextStyles";
+import { useCopilotCompletion } from "@/components/CopilotSessionProvider";
 import { TurnStepper } from "@/components/copilot/TurnStepper";
 import SafeMarkdown from "@/components/SafeMarkdown";
 import { ChatThread } from "@/components/ui/ChatThread";
@@ -29,7 +30,6 @@ interface OutputPanelProps {
   chatMessages: ChatMessage[];
   chatError: string | null;
   chatIsStreaming: boolean;
-  completion: string;
   error: string | null;
   activeFlag: FLAGS | null;
   focusedQuestion?: string;
@@ -78,7 +78,6 @@ export function OutputPanel({
   chatMessages,
   chatError,
   chatIsStreaming,
-  completion,
   error,
   activeFlag,
   focusedQuestion,
@@ -92,6 +91,7 @@ export function OutputPanel({
   onDismissError,
   chatUserLabel,
 }: OutputPanelProps) {
+  const completion = useCopilotCompletion();
   return (
     <div
       data-clickable

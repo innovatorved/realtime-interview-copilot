@@ -43,7 +43,6 @@ interface UseCopilotSubmitArgs {
 }
 
 export interface CopilotSubmitHandle {
-  completion: string;
   setCompletion: React.Dispatch<React.SetStateAction<string>>;
   isLoading: boolean;
   activeFlag: FLAGS | null;
@@ -75,7 +74,6 @@ export function useCopilotSubmit({
   onStart,
 }: UseCopilotSubmitArgs): CopilotSubmitHandle {
   const {
-    completion,
     setCompletion,
     aiSessionId,
     turns,
@@ -418,7 +416,6 @@ export function useCopilotSubmit({
 
   return useMemo(
     () => ({
-      completion,
       setCompletion,
       isLoading,
       activeFlag,
@@ -432,7 +429,6 @@ export function useCopilotSubmit({
       canRegenerate,
     }),
     [
-      completion,
       setCompletion,
       isLoading,
       activeFlag,

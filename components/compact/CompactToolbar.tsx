@@ -20,7 +20,7 @@ import {
   Settings2,
 } from "lucide-react";
 import dynamic from "next/dynamic";
-import { useCallback, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { LogoMark } from "@/components/brand/v-logo";
 import { AutoAnswerToggle } from "@/components/copilot/AutoAnswerToggle";
 import { overlayTextShadow } from "@/components/compact/compactTextStyles";
@@ -56,7 +56,7 @@ interface CompactToolbarProps {
   hasContextAttached?: boolean;
   hasOutput: boolean;
   outputCollapsed: boolean;
-  completion: string;
+  hasCompletion: boolean;
   autoAnswer: boolean;
   autoAnswerStatus: "off" | "listening" | "speaking" | "thinking";
   onToggleAutoAnswer: () => void;
@@ -72,7 +72,7 @@ interface CompactToolbarProps {
   onExitCompact?: () => void;
 }
 
-export function CompactToolbar({
+export const CompactToolbar = memo(function CompactToolbar({
   askMic,
   ptt,
   isLoading,
@@ -88,7 +88,7 @@ export function CompactToolbar({
   hasContextAttached = false,
   hasOutput,
   outputCollapsed,
-  completion,
+  hasCompletion,
   autoAnswer,
   autoAnswerStatus,
   onToggleAutoAnswer,
@@ -105,15 +105,18 @@ export function CompactToolbar({
 }: CompactToolbarProps) {
   const [saved, setSaved] = useState(false);
   const handleSaveClick = useCallback(async () => {
-    if (!completion.trim()) return;
+    if (!hasCompletion) return;
     const ok = await onSave();
     if (ok !== false) {
       setSaved(true);
       setTimeout(() => setSaved(false), 1800);
     }
-  }, [completion, onSave]);
+  }, [hasCompletion, onSave]);
 
-  const collapsedTranscript = transcribedText.replace(/\s+/g, " ").trim();
+  const collapsedTranscript = useMemo(
+    () => transcribedText.replace(/\s+/g, " ").trim(),
+    [transcribedText],
+  );
 
   return (
     <div
@@ -305,7 +308,7 @@ export function CompactToolbar({
         variant="ghost"
         size="sm"
         onClick={() => void handleSaveClick()}
-        disabled={!completion.trim()}
+        disabled={!hasCompletion}
         title={saved ? "Saved to notes" : "Save answer to notes"}
         aria-label={saved ? "Saved to notes" : "Save answer to notes"}
         className="h-7 w-7 rounded-md p-0 text-text-secondary hover:bg-accent-muted hover:text-accent-text disabled:opacity-35"
@@ -420,4 +423,4 @@ export function CompactToolbar({
       )}
     </div>
   );
-}
+});
