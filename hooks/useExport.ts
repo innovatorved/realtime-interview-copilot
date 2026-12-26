@@ -111,5 +111,7 @@ export function useExport() {
     [],
   );
 
-  return { isExporting, error, exportNotes };
+  const clearError = useCallback(() => setError(null), []);
+
+  return { isExporting, error, clearError, exportNotes };
 }

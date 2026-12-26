@@ -129,6 +129,7 @@ type InterviewContextValue = {
   isSynced: boolean;
   maxProfiles: number;
   error: string | null;
+  clearError: () => void;
   fetchContext: () => Promise<void>;
   saveContext: () => Promise<boolean>;
   updateContext: (fields: InterviewContextFields) => Promise<boolean>;
@@ -1020,6 +1021,8 @@ export function InterviewContextProvider({
     setResumeFileName(null);
   }, []);
 
+  const clearError = useCallback(() => setError(null), []);
+
   const value = useMemo<InterviewContextValue>(
     () => ({
       context,
@@ -1047,6 +1050,7 @@ export function InterviewContextProvider({
       isSynced,
       maxProfiles: MAX_INTERVIEW_PROFILES,
       error,
+      clearError,
       fetchContext,
       saveContext,
       updateContext,
@@ -1080,6 +1084,7 @@ export function InterviewContextProvider({
       isHydrated,
       isSynced,
       error,
+      clearError,
       fetchContext,
       saveContext,
       updateContext,

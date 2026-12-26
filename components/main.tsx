@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AppAnnouncements } from "@/components/announcements/AppAnnouncements";
 import { AppBackdrop, useAppBackdrop } from "@/components/AppBackdropContext";
 import { LogoMark } from "@/components/brand/v-logo";
-import { CompactCopilot } from "@/components/CompactCopilot";
+import { CompactCopilot, type TopErrorSource } from "@/components/CompactCopilot";
 import { Copilot } from "@/components/copilot";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
 import History from "@/components/History";
@@ -94,40 +94,40 @@ export default function MainPage() {
     pagination,
     isLoading: notesLoading,
     error: notesError,
+    clearError: clearNotesError,
     fetchNotes,
     createNote,
     deleteNote,
   } = useNotes({ initialLimit: 8 });
 
-  const { isExporting, error: exportError, exportNotes } = useExport();
+  const {
+    isExporting,
+    error: exportError,
+    clearError: clearExportError,
+    exportNotes,
+  } = useExport();
   const [saveNoteError, setSaveNoteError] = useState<string | null>(null);
   const [captureError, setCaptureError] = useState<string | null>(null);
-  const [dismissedErrorText, setDismissedErrorText] = useState<string | null>(
-    null,
-  );
   const topError =
-    sttError ??
-    saveNoteError ??
-    captureError ??
-    notesError ??
-    exportError ??
-    null;
-  const visibleTopError =
-    topError && topError !== dismissedErrorText ? topError : null;
-  const isTopErrorStt = Boolean(
-    visibleTopError && sttError && visibleTopError === sttError,
-  );
-  useEffect(() => {
-    if (!topError && dismissedErrorText !== null) {
-      setDismissedErrorText(null);
-    }
-  }, [topError, dismissedErrorText]);
+    sttError ?? saveNoteError ?? captureError ?? notesError ?? exportError ?? null;
+  const topErrorSource: TopErrorSource = sttError
+    ? "stt"
+    : saveNoteError
+      ? "saveNote"
+      : captureError
+        ? "capture"
+        : notesError
+          ? "notes"
+          : exportError
+            ? "export"
+            : null;
   const handleDismissTopError = useCallback(() => {
     if (sttError) dismissSttError();
     setSaveNoteError(null);
     setCaptureError(null);
-    setDismissedErrorText(topError);
-  }, [dismissSttError, sttError, topError]);
+    clearNotesError();
+    clearExportError();
+  }, [clearExportError, clearNotesError, dismissSttError, sttError]);
 
   useCaptureAndAsk({
     compactMode,
@@ -360,11 +360,11 @@ export default function MainPage() {
       >
         <AppAnnouncements hideBanners={compactMode} hidePopups={compactMode} />
 
-        {!compactMode && visibleTopError && (
+        {!compactMode && topError && (
           <AlertBanner
-            message={visibleTopError}
+            message={topError}
             onDismiss={handleDismissTopError}
-            className="mx-3 mt-2 shrink-0 rounded-md"
+            className="mx-3 mt-2 shrink-0 rounded-lg"
           />
         )}
 
@@ -467,8 +467,8 @@ export default function MainPage() {
                   addInSavedData={addInSavedData}
                   onExitCompact={() => setCompactModePersisted(false)}
                   onCompactHeightChange={setCompactHeight}
-                  topError={visibleTopError}
-                  isSttError={isTopErrorStt}
+                  topError={topError}
+                  topErrorSource={topErrorSource}
                   onDismissTopError={handleDismissTopError}
                   onOpenSettings={handleOpenSettingsFromCompact}
                 />

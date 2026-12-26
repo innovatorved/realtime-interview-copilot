@@ -23,7 +23,8 @@ const COMPACT_HEIGHT_OUTPUT_COMPOSER = 460;
 const COMPACT_HEIGHT_COMPOSER_EXTRA = 72;
 const COMPACT_HEIGHT_COMPOSER_IMAGES_EXTRA = 120;
 export const COMPACT_HEIGHT_CONTEXT_EXTRA = 244;
-const COMPACT_HEIGHT_TOP_ERROR_EXTRA = 44;
+export const COMPACT_HEIGHT_ALERT_EXTRA = 56;
+export const COMPACT_HEIGHT_ALERT_EXPANDED_EXTRA = 104;
 
 export type CompactLayoutState = {
   showContext: boolean;
@@ -32,7 +33,10 @@ export type CompactLayoutState = {
   hasTranscript: boolean;
   transcriptCollapsed?: boolean;
   hasAttachedImages: boolean;
+  hasAlert?: boolean;
+  /** @deprecated Use `hasAlert`. Preserved for backward compatibility. */
   hasTopError?: boolean;
+  alertExpanded?: boolean;
 };
 
 /** Derive pixel height from which compact panels are open. */
@@ -44,7 +48,9 @@ export function resolveCompactHeight(state: CompactLayoutState): number {
     hasTranscript,
     transcriptCollapsed = false,
     hasAttachedImages,
+    hasAlert = false,
     hasTopError = false,
+    alertExpanded = false,
   } = state;
 
   let height = COMPACT_HEIGHT_IDLE;
@@ -80,8 +86,10 @@ export function resolveCompactHeight(state: CompactLayoutState): number {
     height += COMPACT_HEIGHT_CONTEXT_EXTRA;
   }
 
-  if (hasTopError) {
-    height += COMPACT_HEIGHT_TOP_ERROR_EXTRA;
+  if (hasAlert || hasTopError) {
+    height += alertExpanded
+      ? COMPACT_HEIGHT_ALERT_EXPANDED_EXTRA
+      : COMPACT_HEIGHT_ALERT_EXTRA;
   }
 
   return height;

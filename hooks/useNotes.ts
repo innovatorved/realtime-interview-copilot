@@ -163,11 +163,14 @@ export function useNotes({ initialLimit = 10 }: UseNotesOptions = {}) {
     [fetchNotes],
   );
 
+  const clearError = useCallback(() => setError(null), []);
+
   return {
     notes,
     pagination,
     isLoading,
     error,
+    clearError,
     fetchNotes,
     createNote,
     deleteNote,
