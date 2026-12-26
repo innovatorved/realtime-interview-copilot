@@ -16,7 +16,7 @@ import {
   formatTurnsToText,
   groupIntoSpeakerTurns,
 } from "./question-detector";
-import type { CopilotTurn } from "./turn-store";
+import type { ArchivedAskMessage, CopilotTurn } from "./turn-store";
 
 export interface SmartMemoryMessage {
   role: "system" | "user" | "assistant";
@@ -485,4 +485,90 @@ export function buildAskLiveContext(
   }
 
   return parts.join("\n\n");
+}
+
+export const DEBRIEF_SYSTEM_PROMPT = `You are an expert technical interview coach producing a structured post-interview debrief from a recorded interview transcript, Copilot Q&A turns, and Ask AI side-questions.
+
+Respond in clean Markdown with EXACTLY these four level-2 headings in order:
+## Key Moments
+- 2–4 concise, concrete bullets capturing the main technical/behavioral moments, trade-offs, and decisions discussed.
+
+## Strengths
+- 2–4 specific strengths demonstrated (clarity, quantitative reasoning, proactive edge-case handling, etc.).
+
+## Gaps
+- 2–4 concrete areas where answers could be sharper, deeper, or better structured.
+
+## Follow-Up Items
+- [ ] 2–4 actionable next steps or study items before the next interview round.
+
+Ground every point in the provided session content. Keep bullets crisp and high-signal.`;
+
+export interface BuildDebriefPromptMessagesArgs {
+  personaPrompt?: string;
+  segments: TranscriptionSegment[];
+  turns?: CopilotTurn[];
+  askMessages?: ArchivedAskMessage[];
+  completion?: string;
+  maxContextTokens?: number;
+}
+
+/** Build structured post-session debrief messages via the existing summarizer prompt pipeline. */
+export function buildDebriefPromptMessages({
+  personaPrompt,
+  segments,
+  turns = [],
+  askMessages = [],
+  completion = "",
+  maxContextTokens,
+}: BuildDebriefPromptMessagesArgs): SmartMemoryMessage[] {
+  const extraParts: string[] = [];
+  const qaTurns = turns.filter((t) => t.kind !== "summarizer");
+  if (qaTurns.length > 0) {
+    extraParts.push(
+      `[COPILOT Q&A TURNS]:\n${qaTurns
+        .slice(-12)
+        .map((t) => `Q: ${t.question.trim()}\nA: ${t.answer.trim()}`)
+        .join("\n\n")}`,
+    );
+  }
+  const askWithText = askMessages.filter((m) => m.text.trim().length > 0);
+  if (askWithText.length > 0) {
+    extraParts.push(
+      `[ASK AI THREAD]:\n${askWithText
+        .slice(-12)
+        .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.text.trim()}`)
+        .join("\n")}`,
+    );
+  }
+  if (segments.length === 0 && extraParts.length === 0 && completion.trim()) {
+    extraParts.push(`[SESSION OUTPUT]:\n${completion.trim()}`);
+  }
+
+  const baseMessages = buildSmartCopilotMessages({
+    systemPrompt: DEBRIEF_SYSTEM_PROMPT,
+    personaPrompt,
+    segments,
+    turns: [],
+    explicitQuestion: extraParts.join("\n\n") || undefined,
+    maxContextTokens,
+    flag: "summarizer",
+  });
+
+  const lastIdx = baseMessages.length - 1;
+  if (lastIdx >= 0 && baseMessages[lastIdx].role === "user") {
+    const appendix =
+      segments.length > 0 && extraParts.length > 0
+        ? `\n\n${extraParts.join("\n\n")}`
+        : "";
+    baseMessages[lastIdx] = {
+      role: "user",
+      content: `${baseMessages[lastIdx].content.replace(
+        /\n\nSummarize everything discussed in the transcript above into clear, structured notes\.$/,
+        "",
+      )}${appendix}\n\nGenerate the structured interview debrief with ## Key Moments, ## Strengths, ## Gaps, and ## Follow-Up Items.`,
+    };
+  }
+
+  return baseMessages;
 }

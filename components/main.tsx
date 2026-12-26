@@ -13,6 +13,7 @@ import { AppBackdrop, useAppBackdrop } from "@/components/AppBackdropContext";
 import { LogoMark } from "@/components/brand/v-logo";
 import { CompactCopilot } from "@/components/CompactCopilot";
 import { Copilot } from "@/components/copilot";
+import { useCopilotSession } from "@/components/CopilotSessionProvider";
 import History from "@/components/History";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
 import {
@@ -24,7 +25,11 @@ import {
 import { PreflightDrawer } from "@/components/PreflightDrawer";
 import { QuestionAssistant } from "@/components/QuestionAssistant";
 import { ScreenRecordingOnboard } from "@/components/ScreenRecordingOnboard";
+<<<<<<< HEAD
 import type { SettingsSection } from "@/components/settings/constants";
+=======
+import { SessionUndoToast } from "@/components/SessionUndoToast";
+>>>>>>> origin/stitch/safe-session-reset-undo-archive-debrief-jm0-f1a99e60-a8fb-4f2d-a26c-8d111a9c2ef5
 import SettingsPanel from "@/components/SettingsPanel";
 import { AlertBanner } from "@/components/shell/AlertBanner";
 import { SignalStrip } from "@/components/shell/SignalStrip";
@@ -86,6 +91,12 @@ export default function MainPage() {
     stopSession,
     isActive: isTranscribing,
   } = useTranscription();
+  const {
+    archivedSessions,
+    restoreSessionSnapshot,
+    updateSessionDebrief,
+    deleteSessionArchive,
+  } = useCopilotSession();
   const { data: session, refetch: refetchSession } = authClient.useSession();
   const extendedUser = asAppSessionUser(session?.user);
   const isApprovedUser = isApprovedSessionUser(session?.user);
@@ -259,6 +270,14 @@ export default function MainPage() {
       setCheckingApproval(false);
     }
   }, [checkingApproval, refetchSession]);
+
+  const handleResumeSession = useCallback(
+    (snapshot: (typeof archivedSessions)[number]) => {
+      restoreSessionSnapshot(snapshot);
+      setActiveTab("copilot");
+    },
+    [restoreSessionSnapshot, setActiveTab],
+  );
 
   return (
     <div
@@ -440,6 +459,7 @@ export default function MainPage() {
               >
                 <QuestionAssistant
                   isActive={activeTab === "ask-ai" && !compactMode}
+                onSaveToNotes={handleSaveNote}
                 />
               </div>
 
@@ -457,11 +477,15 @@ export default function MainPage() {
                 <div className="h-full min-h-0 flex-1 overflow-hidden">
                   <History
                     notes={notes}
+                  archivedSessions={archivedSessions}
                     pagination={pagination}
                     isLoading={notesLoading}
                     onPageChange={(page) => fetchNotes(page)}
                     onSearch={(q, tag) => fetchNotes(1, q, tag)}
                     onDelete={deleteNote}
+                  onDeleteSession={deleteSessionArchive}
+                  onResumeSession={handleResumeSession}
+                  onUpdateSessionDebrief={updateSessionDebrief}
                     onExport={exportNotes}
                     isExporting={isExporting}
                   isCloudSyncEnabled={isApprovedUser}
@@ -533,6 +557,7 @@ export default function MainPage() {
       />
 
       <ScreenRecordingOnboard suppressed={preflightOpen} />
+      <SessionUndoToast />
     </div>
   );
 }

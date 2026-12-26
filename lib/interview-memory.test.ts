@@ -4,16 +4,30 @@ import { encode } from "gpt-tokenizer";
 import { buildMaskedByokStatus, mergeByokPartial } from "./byok-shared";
 import {
   buildAskLiveContext,
+  buildDebriefPromptMessages,
   buildSmartCopilotMessages,
   buildTranscriptContextWindow,
   countFinalizedPrefix,
+  createSessionSnapshot,
+  createUndoRollbackManager,
+  deleteArchivedSession,
+  deserializeSessionSnapshot,
   detectInterviewQuestion,
   extractAutoAnswerQuestion,
   extractFocusQuestion,
   formatDiarizedTranscript,
+  hasSessionSnapshotData,
   isContextLengthError,
   isSameInterviewQuestion,
+  loadArchivedSessions,
+  parseDebriefMarkdown,
+  saveArchivedSession,
+  serializeSessionSnapshot,
+  SESSION_UNDO_WINDOW_MS,
+  updateArchivedSession,
+  type ArchivedAskMessage,
   type CopilotTurn,
+  type SessionStorageAdapter,
 } from "./interview-memory";
 import {
   buildAskThreadOpenAiMessages,
@@ -905,5 +919,313 @@ describe("dual-channel speaker roles & Auto-Answer filtering", () => {
     assert.ok(
       md.includes("- `00:45` **Interviewer**: How would you design a rate limiter?"),
     );
+  });
+});
+
+function createMemoryStorage(): SessionStorageAdapter {
+  const map = new Map<string, unknown>();
+  return {
+    async get<T>(key: string) {
+      return map.get(key) as T | undefined;
+    },
+    async set(key: string, value: unknown) {
+      map.set(key, structuredClone(value));
+    },
+    async del(key: string) {
+      map.delete(key);
+    },
+  };
+}
+
+describe("session snapshot archiving, 8-second undo rollback, and debrief", () => {
+  it("skips creating a snapshot for completely empty sessions", () => {
+    assert.equal(
+      hasSessionSnapshotData({
+        segments: [],
+        turns: [],
+        askMessages: [],
+        completion: "   ",
+      }),
+      false,
+    );
+    assert.equal(
+      createSessionSnapshot({
+        segments: [],
+        turns: [],
+        askMessages: [],
+        completion: "",
+      }),
+      null,
+    );
+  });
+
+  it("serializes and deserializes full session snapshots with transcript, turns, Ask AI, and completion", () => {
+    const segments: TranscriptionSegment[] = [
+      seg("s1", "How would you partition the metadata store?", {
+        speaker: 0,
+        startTime: 10,
+        endTime: 14,
+      }),
+      seg("s2", "I would use consistent hashing with virtual nodes.", {
+        speaker: 1,
+        startTime: 15,
+        endTime: 20,
+      }),
+    ];
+    const turns: CopilotTurn[] = [
+      {
+        id: "t1",
+        question: "How would you partition the metadata store?",
+        answer: "Use consistent hashing with virtual nodes and a WAL.",
+        createdAt: 1700000001000,
+        kind: "copilot",
+      },
+    ];
+    const askMessages: ArchivedAskMessage[] = [
+      {
+        id: "m1",
+        role: "user",
+        text: "Compare virtual nodes vs range partitioning",
+        ts: 1700000002000,
+      },
+      {
+        id: "m2",
+        role: "assistant",
+        text: "Virtual nodes smooth hot shards; range partitioning helps scans.",
+        ts: 1700000003000,
+      },
+    ];
+
+    const snapshot = createSessionSnapshot({
+      id: "snap-1",
+      archivedAt: 1700000005000,
+      reason: "new-session",
+      segments,
+      turns,
+      askMessages,
+      completion: "Use consistent hashing with virtual nodes and a WAL.",
+      focusedQuestion: "How would you partition the metadata store?",
+      answerCursorIndex: 2,
+    });
+
+    assert.ok(snapshot);
+    assert.equal(snapshot.id, "snap-1");
+    assert.equal(snapshot.title, "How would you partition the metadata store?");
+
+    const serialized = serializeSessionSnapshot(snapshot);
+    const restored = deserializeSessionSnapshot(serialized);
+    assert.ok(restored);
+    assert.deepEqual(restored.segments, segments);
+    assert.deepEqual(restored.turns, turns);
+    assert.deepEqual(restored.askMessages, askMessages);
+    assert.equal(
+      restored.completion,
+      "Use consistent hashing with virtual nodes and a WAL.",
+    );
+    assert.equal(
+      restored.focusedQuestion,
+      "How would you partition the metadata store?",
+    );
+    assert.equal(restored.answerCursorIndex, 2);
+  });
+
+  it("persists, lists newest-first, updates debrief, deletes, and handles storage failures non-fatally", async () => {
+    const storage = createMemoryStorage();
+    const older = createSessionSnapshot({
+      id: "sess-old",
+      title: "Behavioral Loop - Hiring Manager",
+      archivedAt: 1700000001000,
+      segments: [seg("s1", "Tell me about a conflict you resolved.", { speaker: 0 })],
+      turns: [],
+      askMessages: [],
+      completion: "",
+    });
+    const newer = createSessionSnapshot({
+      id: "sess-new",
+      title: "System Design - Staff Backend",
+      archivedAt: 1700000009000,
+      segments: [seg("s2", "Design a global rate limiter.", { speaker: 0 })],
+      turns: [],
+      askMessages: [],
+      completion: "Use token bucket backed by Redis Lua scripts.",
+    });
+    assert.ok(older && newer);
+
+    const r1 = await saveArchivedSession(older, storage);
+    const r2 = await saveArchivedSession(newer, storage);
+    assert.equal(r1.ok, true);
+    assert.equal(r2.ok, true);
+
+    const listed = await loadArchivedSessions(storage);
+    assert.equal(listed.length, 2);
+    assert.equal(listed[0].id, "sess-new");
+    assert.equal(listed[1].id, "sess-old");
+
+    const debrief = parseDebriefMarkdown(`
+## Key Moments
+- Evaluated consistent hashing with virtual nodes.
+- Justified eventual consistency with vector clocks.
+
+## Strengths
+- Clear QPS and storage math early in the session.
+
+## Gaps
+- Spent less time on SLO alerting thresholds.
+
+## Follow-Up Items
+- [ ] Review multi-region active-active conflict resolution.
+- [x] Practice 2-minute tail-latency walkthrough.
+`);
+    const upd = await updateArchivedSession("sess-new", { debrief }, storage);
+    assert.equal(upd.ok, true);
+    const afterUpdate = await loadArchivedSessions(storage);
+    assert.equal(afterUpdate[0].debrief?.keyMoments.length, 2);
+    assert.equal(afterUpdate[0].debrief?.strengths.length, 1);
+    assert.equal(afterUpdate[0].debrief?.gaps.length, 1);
+    assert.equal(afterUpdate[0].debrief?.followUpItems.length, 2);
+    assert.equal(afterUpdate[0].debrief?.followUpItems[0].checked, false);
+    assert.equal(afterUpdate[0].debrief?.followUpItems[1].checked, true);
+
+    const delRes = await deleteArchivedSession("sess-old", storage);
+    assert.equal(delRes.ok, true);
+    assert.equal(delRes.sessions.length, 1);
+    assert.equal(delRes.sessions[0].id, "sess-new");
+
+    const failingStorage: SessionStorageAdapter = {
+      async get<T>() {
+        return [] as unknown as T;
+      },
+      async set() {
+        throw new Error("QuotaExceededError");
+      },
+      async del() {
+        throw new Error("QuotaExceededError");
+      },
+    };
+    const failedSave = await saveArchivedSession(newer, failingStorage);
+    assert.equal(failedSave.ok, false);
+    assert.ok(failedSave.error instanceof Error);
+  });
+
+  it("supports 8-second undo rollback within window and expires after 8 seconds", () => {
+    let clock = 10_000;
+    let scheduledFn: (() => void) | null = null;
+    let scheduledMs = 0;
+    let expiredCount = 0;
+
+    const manager = createUndoRollbackManager(
+      () => clock,
+      (fn, ms) => {
+        scheduledFn = fn;
+        scheduledMs = ms;
+        return 1 as unknown as ReturnType<typeof setTimeout>;
+      },
+      () => {
+        scheduledFn = null;
+      },
+    );
+
+    const snapshot = createSessionSnapshot({
+      id: "undo-snap",
+      segments: [seg("s1", "Explain Raft leader election.", { speaker: 0 })],
+      turns: [
+        {
+          id: "t1",
+          question: "Explain Raft leader election.",
+          answer: "Randomized election timeouts prevent split votes.",
+          createdAt: 10_000,
+          kind: "copilot",
+        },
+      ],
+      askMessages: [
+        { id: "a1", role: "user", text: "What about pre-vote?", ts: 10_001 },
+      ],
+      completion: "Randomized election timeouts prevent split votes.",
+    });
+    assert.ok(snapshot);
+
+    manager.schedule(snapshot, {
+      scope: "full",
+      persistedToArchive: true,
+      onExpire: () => {
+        expiredCount++;
+      },
+    });
+    assert.equal(scheduledMs, SESSION_UNDO_WINDOW_MS);
+    assert.equal(SESSION_UNDO_WINDOW_MS, 8_000);
+
+    // Undo at t + 5s restores the full snapshot
+    clock += 5_000;
+    const restored = manager.undo();
+    assert.ok(restored);
+    assert.equal(restored.snapshot.id, "undo-snap");
+    assert.equal(restored.snapshot.segments.length, 1);
+    assert.equal(restored.snapshot.turns.length, 1);
+    assert.equal(restored.snapshot.askMessages.length, 1);
+    assert.equal(manager.getPending(), null);
+
+    // Schedule again and let 8s elapse
+    manager.schedule(snapshot, {
+      scope: "full",
+      persistedToArchive: false,
+      onExpire: () => {
+        expiredCount++;
+      },
+    });
+    clock += 8_001;
+    assert.equal(manager.undo(), null);
+
+    // Schedule and trigger timer expiry callback
+    manager.schedule(snapshot, {
+      scope: "transcript-only",
+      persistedToArchive: true,
+      onExpire: () => {
+        expiredCount++;
+      },
+    });
+    assert.ok(scheduledFn);
+    (scheduledFn as () => void)();
+    assert.equal(expiredCount, 1);
+    assert.equal(manager.getPending(), null);
+  });
+
+  it("builds structured debrief prompts including transcript, Q&A turns, and Ask AI thread", () => {
+    const messages = buildDebriefPromptMessages({
+      personaPrompt: "Target role: Staff Backend Engineer.",
+      segments: [
+        seg("s1", "How do you handle hot keys in Redis?", { speaker: 0 }),
+        seg("s2", "Local L1 cache plus key salting.", { speaker: 1 }),
+      ],
+      turns: [
+        {
+          id: "t1",
+          question: "How do you handle hot keys in Redis?",
+          answer: "Use local read-through caching and read replicas.",
+          createdAt: 1,
+          kind: "copilot",
+        },
+      ],
+      askMessages: [
+        {
+          id: "a1",
+          role: "user",
+          text: "What TTL should L1 cache use?",
+          ts: 2,
+        },
+      ],
+    });
+
+    assert.equal(messages[0].role, "system");
+    assert.ok(messages[0].content.includes("## Key Moments"));
+    assert.ok(messages[0].content.includes("## Strengths"));
+    assert.ok(messages[0].content.includes("## Gaps"));
+    assert.ok(messages[0].content.includes("## Follow-Up Items"));
+    assert.ok(messages[0].content.includes("Staff Backend Engineer"));
+
+    const userMsg = messages[messages.length - 1];
+    assert.equal(userMsg.role, "user");
+    assert.ok(userMsg.content.includes("hot keys in Redis"));
+    assert.ok(userMsg.content.includes("[COPILOT Q&A TURNS]"));
+    assert.ok(userMsg.content.includes("[ASK AI THREAD]"));
   });
 });
