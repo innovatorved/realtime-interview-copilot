@@ -1,5 +1,6 @@
 "use client";
 
+import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import * as React from "react";
 import { cn } from "@/lib/utils";
@@ -26,6 +27,26 @@ interface ModalProps {
   panelRef?: React.Ref<HTMLDivElement>;
 }
 
+export function useDialogFocusRestore() {
+  const previousFocusRef = React.useRef<HTMLElement | null>(null);
+
+  const onOpenAutoFocus = React.useCallback(() => {
+    const active = document.activeElement;
+    previousFocusRef.current = active instanceof HTMLElement ? active : null;
+  }, []);
+
+  const onCloseAutoFocus = React.useCallback((event: Event) => {
+    event.preventDefault();
+    const target = previousFocusRef.current;
+    previousFocusRef.current = null;
+    if (target?.isConnected) {
+      target.focus();
+    }
+  }, []);
+
+  return { onOpenAutoFocus, onCloseAutoFocus };
+}
+
 export function Modal({
   isOpen,
   onClose,
@@ -37,70 +58,82 @@ export function Modal({
   ariaLabelledBy,
   panelRef,
 }: ModalProps) {
-  const titleId = React.useId();
-
-  React.useEffect(() => {
-    if (!isOpen || !dismissible || !onClose) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, dismissible, onClose]);
-
-  if (!isOpen) return null;
-
-  const showHeader = Boolean(title) || dismissible;
+  const showHeader = Boolean(title) || (dismissible && Boolean(onClose));
+  const { onOpenAutoFocus, onCloseAutoFocus } = useDialogFocusRestore();
 
   return (
-    <div
-      data-clickable
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={title ? titleId : ariaLabelledBy}
-      onClick={(e) => {
-        if (dismissible && onClose && e.target === e.currentTarget) {
-          onClose();
+    <Dialog.Root
+      open={isOpen}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && dismissible) {
+          onClose?.();
         }
       }}
-      className="fixed inset-0 z-[110] flex items-center justify-center bg-surface-base/80 p-4 backdrop-blur-sm animate-fade-in-scale"
     >
-      <div
-        ref={panelRef}
-        className={cn(
-          "relative w-full rounded-xl border border-border-default bg-surface-raised p-5 shadow-2xl",
-          MODAL_SIZES[size],
-          className,
-        )}
-      >
-        {showHeader && (
-          <div className="mb-2 flex items-start justify-between gap-3">
-            {title && (
-              <h2
-                id={titleId}
-                className="m-0 text-sm font-semibold leading-snug tracking-tight text-text-primary"
-              >
-                {title}
-              </h2>
+      <Dialog.Portal>
+        <Dialog.Overlay
+          data-clickable
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-surface-base/80 p-4 backdrop-blur-sm animate-fade-in-scale"
+        >
+          <Dialog.Content
+            ref={panelRef}
+            data-clickable
+            {...(!title && ariaLabelledBy
+              ? { "aria-labelledby": ariaLabelledBy }
+              : {})}
+            aria-describedby={undefined}
+            onOpenAutoFocus={onOpenAutoFocus}
+            onCloseAutoFocus={onCloseAutoFocus}
+            onEscapeKeyDown={(event) => {
+              if (!dismissible) {
+                event.preventDefault();
+              }
+            }}
+            onPointerDownOutside={(event) => {
+              if (!dismissible) {
+                event.preventDefault();
+              }
+            }}
+            onInteractOutside={(event) => {
+              if (!dismissible) {
+                event.preventDefault();
+              }
+            }}
+            className={cn(
+              "relative w-full rounded-xl border border-border-default bg-surface-raised p-5 shadow-2xl focus:outline-none",
+              MODAL_SIZES[size],
+              className,
             )}
-            {dismissible && onClose && (
-              <button
-                type="button"
-                aria-label="Close"
-                onClick={onClose}
-                className="ml-auto -mr-1.5 -mt-1.5 inline-flex h-7 w-7 items-center justify-center rounded-md text-text-tertiary transition-colors hover:bg-surface-overlay hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
+          >
+            {!title && !ariaLabelledBy && (
+              <Dialog.Title className="sr-only">Dialog</Dialog.Title>
             )}
-          </div>
-        )}
-        <div className="text-[13px] leading-relaxed text-text-secondary">
-          {children}
-        </div>
-      </div>
-    </div>
+            {showHeader && (
+              <div className="mb-2 flex items-start justify-between gap-3">
+                {title && (
+                  <Dialog.Title className="m-0 text-sm font-semibold leading-snug tracking-tight text-text-primary">
+                    {title}
+                  </Dialog.Title>
+                )}
+                {dismissible && onClose && (
+                  <Dialog.Close asChild>
+                    <button
+                      type="button"
+                      aria-label="Close"
+                      className="ml-auto -mr-1.5 -mt-1.5 inline-flex h-7 w-7 items-center justify-center rounded-md text-text-tertiary transition-colors hover:bg-surface-overlay hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </Dialog.Close>
+                )}
+              </div>
+            )}
+            <div className="text-[13px] leading-relaxed text-text-secondary">
+              {children}
+            </div>
+          </Dialog.Content>
+        </Dialog.Overlay>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

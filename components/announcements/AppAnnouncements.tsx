@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
+import { useEffect, useMemo, useState } from "react";
 import { BottomRightOverlayPortal } from "@/components/shell/BottomRightOverlayStack";
 import { Button } from "@/components/ui/button";
-import { Modal } from "@/components/ui/modal";
+import { useDialogFocusRestore } from "@/components/ui/modal";
 import { trackAnalyticsEvent } from "@/lib/analytics";
 import { useAnnouncements } from "@/hooks/useAnnouncements";
 import type { AppAnnouncement, AnnouncementSeverity } from "@/lib/types";
@@ -195,7 +196,7 @@ function BannerItem({
   );
 }
 
-function PopupQueue({
+export function PopupQueue({
   popups,
   onDismiss,
   onAck,
@@ -207,7 +208,7 @@ function PopupQueue({
   // Show one popup at a time so we don't stack modals on top of each
   // other. The user dismisses → we drop to the next one.
   const [seen, setSeen] = useState<Set<string>>(new Set());
-  const titleId = useId();
+  const { onOpenAutoFocus, onCloseAutoFocus } = useDialogFocusRestore();
 
   // Hydrate "seen this session" from localStorage so the same popup
   // doesn't reappear immediately if the user opens another window.
@@ -231,10 +232,10 @@ function PopupQueue({
     [popups, seen],
   );
 
-  if (!visible) return null;
-
-  const styles = SEVERITY_STYLES[visible.severity] ?? SEVERITY_STYLES.info;
-  const Icon = SEVERITY_ICONS[visible.severity] ?? Info;
+  const styles = visible
+    ? (SEVERITY_STYLES[visible.severity] ?? SEVERITY_STYLES.info)
+    : SEVERITY_STYLES.info;
+  const Icon = visible ? (SEVERITY_ICONS[visible.severity] ?? Info) : Info;
 
   const markSeen = (id: string) => {
     try {
@@ -250,77 +251,129 @@ function PopupQueue({
   };
 
   const handleDismiss = () => {
+    if (!visible) return;
     markSeen(visible.id);
     onDismiss(visible.id);
   };
 
   const handleAckOnly = () => {
+    if (!visible) return;
     markSeen(visible.id);
     onAck(visible.id);
   };
 
   return (
-    <Modal
-      isOpen
-      onClose={handleDismiss}
-      size="md"
-      dismissible={visible.dismissable}
-      ariaLabelledBy={visible.title ? titleId : undefined}
-      className={cn("bg-surface-elevated/95 backdrop-blur-md", styles.ring)}
+    <Dialog.Root
+      open={Boolean(visible)}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && visible?.dismissable) {
+          handleDismiss();
+        }
+      }}
     >
-      <div className="flex items-start gap-3">
-        <div
-          className={cn(
-            "h-10 w-10 shrink-0 rounded-full flex items-center justify-center border",
-            styles.wrap,
-          )}
-        >
-          <Icon className={cn("h-5 w-5", styles.icon)} />
-        </div>
-        <div className="min-w-0 flex-1">
-          {visible.title && (
-            <h2
-              id={titleId}
-              className="mb-1 text-base font-semibold leading-tight text-text-primary"
-            >
-              {visible.title}
-            </h2>
-          )}
-          <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-text-secondary">
-            {visible.body}
-          </p>
-          {visible.ctaLabel && isSafeUrl(visible.ctaUrl) && (
-            <Button
-              type="button"
-              variant="default"
-              size="sm"
-              className="mt-3"
-              onClick={() => {
-                trackAnalyticsEvent("announcement_cta_clicked", {
-                  id: visible.id,
-                  kind: visible.kind,
-                  cta_label: visible.ctaLabel,
-                });
-                void openExternalUrl(visible.ctaUrl!);
-                markSeen(visible.id);
-                onAck(visible.id);
+      {visible && (
+        <Dialog.Portal>
+          <Dialog.Overlay
+            data-clickable
+            className="fixed inset-0 z-[120] flex items-center justify-center bg-surface-base/80 p-4 backdrop-blur-sm animate-fade-in-scale"
+          >
+            <Dialog.Content
+              data-clickable
+              onOpenAutoFocus={onOpenAutoFocus}
+              onCloseAutoFocus={onCloseAutoFocus}
+              onEscapeKeyDown={(event) => {
+                if (!visible.dismissable) {
+                  event.preventDefault();
+                }
               }}
+              onPointerDownOutside={(event) => {
+                if (!visible.dismissable) {
+                  event.preventDefault();
+                }
+              }}
+              onInteractOutside={(event) => {
+                if (!visible.dismissable) {
+                  event.preventDefault();
+                }
+              }}
+              className={cn(
+                "relative w-full max-w-md rounded-xl border border-border-default bg-surface-elevated/95 p-5 shadow-2xl backdrop-blur-md focus:outline-none",
+                styles.ring,
+              )}
             >
-              {visible.ctaLabel}
-            </Button>
-          )}
-        </div>
-      </div>
-      <div className="mt-4 flex justify-end">
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          onClick={visible.dismissable ? handleDismiss : handleAckOnly}
-        >
-          Got it
-        </Button>
-      </div>
-    </Modal>
+              {visible.dismissable && (
+                <div className="mb-2 flex items-start justify-end">
+                  <Dialog.Close asChild>
+                    <button
+                      type="button"
+                      aria-label="Close"
+                      className="ml-auto -mr-1.5 -mt-1.5 inline-flex h-7 w-7 items-center justify-center rounded-md text-text-tertiary transition-colors hover:bg-surface-overlay hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </Dialog.Close>
+                </div>
+              )}
+              <div className="flex items-start gap-3">
+                <div
+                  className={cn(
+                    "h-10 w-10 shrink-0 rounded-full flex items-center justify-center border",
+                    styles.wrap,
+                  )}
+                >
+                  <Icon className={cn("h-5 w-5", styles.icon)} aria-hidden />
+                </div>
+                <div className="min-w-0 flex-1">
+                  {visible.title ? (
+                    <Dialog.Title className="mb-1 text-base font-semibold leading-tight text-text-primary">
+                      {visible.title}
+                    </Dialog.Title>
+                  ) : (
+                    <Dialog.Title className="sr-only">
+                      Announcement
+                    </Dialog.Title>
+                  )}
+                  <Dialog.Description asChild>
+                    <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-text-secondary">
+                      {visible.body}
+                    </p>
+                  </Dialog.Description>
+                  {visible.ctaLabel && isSafeUrl(visible.ctaUrl) && (
+                    <Button
+                      type="button"
+                      variant="default"
+                      size="sm"
+                      className="mt-3"
+                      onClick={() => {
+                        trackAnalyticsEvent("announcement_cta_clicked", {
+                          id: visible.id,
+                          kind: visible.kind,
+                          cta_label: visible.ctaLabel,
+                        });
+                        void openExternalUrl(visible.ctaUrl!);
+                        markSeen(visible.id);
+                        onAck(visible.id);
+                      }}
+                    >
+                      {visible.ctaLabel}
+                    </Button>
+                  )}
+                </div>
+              </div>
+              <div className="mt-4 flex justify-end">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={visible.dismissable ? handleDismiss : handleAckOnly}
+                >
+                  Got it
+                </Button>
+              </div>
+            </Dialog.Content>
+          </Dialog.Overlay>
+        </Dialog.Portal>
+      )}
+    </Dialog.Root>
   );
 }
