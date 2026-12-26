@@ -61,7 +61,7 @@ export interface CopilotSubmitHandle {
   errorKind: CopilotErrorKind;
   setError: (err: Error | null, kind?: CopilotErrorKind) => void;
   generate: (runFlag: FLAGS, explicitQuestion?: string) => Promise<void>;
-  submit: (e: React.FormEvent<HTMLFormElement>) => Promise<void>;
+  submit: (e: React.SubmitEvent<HTMLFormElement>) => Promise<void>;
   submitQuestion: (questionText: string, runFlag?: FLAGS) => Promise<void>;
   stop: (e?: React.MouseEvent<HTMLButtonElement>) => void;
   regenerate: () => Promise<void>;
@@ -466,7 +466,7 @@ export function useCopilotSubmit({
   );
 
   const submit = useCallback(
-    async (e: React.FormEvent<HTMLFormElement>) => {
+    async (e: React.SubmitEvent<HTMLFormElement>) => {
       e.preventDefault();
       e.stopPropagation();
       await runCompletion(flag, bg, getTranscribedText());
