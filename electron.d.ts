@@ -86,7 +86,6 @@ export interface ElectronAPI {
     ignore: boolean,
     options?: { forward?: boolean },
   ) => Promise<void>;
-  windowFocus?: () => Promise<void>;
   windowIsStealth?: () => Promise<boolean>;
   windowGetStealthStatus?: () => Promise<WindowStealthStatus>;
   windowSetSkipTaskbar?: (flag: boolean) => Promise<boolean>;
