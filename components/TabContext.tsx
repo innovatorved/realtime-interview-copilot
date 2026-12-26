@@ -15,8 +15,6 @@ import { isEditableTarget } from "@/lib/browser-utils";
 export type WorkspaceTabType = "copilot" | "ask-ai" | "notes";
 export type TabType = WorkspaceTabType | "settings";
 
-const COMPACT_MODE_STORAGE_KEY = "interview-copilot-compact-mode";
-
 interface TabContextType {
   activeTab: TabType;
   setActiveTab: (tab: TabType) => void;
@@ -50,29 +48,9 @@ export function TabProvider({ children }: { children: ReactNode }) {
     );
   }, []);
 
-  // Hydrate compact mode preference from localStorage on mount.
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    try {
-      const stored = window.localStorage.getItem(COMPACT_MODE_STORAGE_KEY);
-      if (stored === "1") setCompactModeState(true);
-    } catch {
-      /* localStorage unavailable */
-    }
-  }, []);
-
+  // Always start in full mode on launch (do not auto-restore compact mode).
   const setCompactMode = useCallback((value: boolean) => {
     setCompactModeState(value);
-    try {
-      if (typeof window !== "undefined") {
-        window.localStorage.setItem(
-          COMPACT_MODE_STORAGE_KEY,
-          value ? "1" : "0",
-        );
-      }
-    } catch {
-      /* localStorage unavailable */
-    }
   }, []);
 
   useEffect(() => {

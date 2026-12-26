@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - _No unreleased changes yet._
 
+## [v0.31.2] - 2026-12-27
+
+### Bug Fixes
+
+- **Preflight Check Auto-Open**: Only auto-open `PreflightDrawer` when BYOK keys are not configured, and persist dismissal (`preflight.dismissed.v1`) when skipped or closed so it does not prompt again on launch (`lib/preflight.ts`, `components/main.tsx`).
+- **Launch in Full Mode**: Stop auto-restoring compact mode from `localStorage` so the app always launches in full mode (`components/TabContext.tsx`).
+- **Announcements Refresh & Filtering**: Refresh announcements on `visibilitychange` so admin resets/new announcements appear immediately when switching back to the app, and hide version-gated update popups in web browser mode (`hooks/useAnnouncements.ts`).
+
 ## [v0.31.1] - 2026-12-27
 
 ### Bug Fixes

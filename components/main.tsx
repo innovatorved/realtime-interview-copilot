@@ -50,8 +50,10 @@ import { type ByokStatus, getByokStatus, isByokReady } from "@/lib/byok-local";
 import { APP_DISPLAY_NAME } from "@/lib/constant";
 import {
   detectPreflightPlatform,
+  isPreflightDismissed,
   isPreflightVerified,
   PREFLIGHT_OPEN_EVENT,
+  savePreflightDismissed,
 } from "@/lib/preflight";
 import { trackEvent } from "@/lib/session-tracking";
 import type { HistoryData } from "@/lib/types";
@@ -202,8 +204,9 @@ export default function MainPage() {
             setCompactMode(false);
           }
           if (
-            (!ready || !verified) &&
+            !ready &&
             !preflightDismissedRef.current &&
+            !isPreflightDismissed() &&
             activeTabRef.current !== "settings"
           ) {
             setPreflightOpen(true);
@@ -498,6 +501,7 @@ export default function MainPage() {
         isTranscribing={isTranscribing}
         onClose={() => {
           preflightDismissedRef.current = true;
+          savePreflightDismissed();
           setPreflightOpen(false);
         }}
         onEditSettings={(section) => {

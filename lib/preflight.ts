@@ -21,6 +21,7 @@ export interface OsAudioGuidance {
 }
 
 const PREFLIGHT_STORAGE_KEY = "preflight.verified.v1";
+const PREFLIGHT_DISMISSED_KEY = "preflight.dismissed.v1";
 export const PREFLIGHT_OPEN_EVENT = "preflight:open";
 export const PREFLIGHT_SPEECH_THRESHOLD = 0.045;
 export const PREFLIGHT_SILENCE_WARNING_MS = 3_000;
@@ -237,6 +238,38 @@ export function clearPreflightVerified(
   if (!store) return;
   try {
     store.removeItem(PREFLIGHT_STORAGE_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+export function isPreflightDismissed(
+  storage?: Pick<Storage, "getItem">,
+): boolean {
+  const store =
+    storage ??
+    (typeof window !== "undefined" && typeof localStorage !== "undefined"
+      ? localStorage
+      : null);
+  if (!store) return false;
+  try {
+    return store.getItem(PREFLIGHT_DISMISSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function savePreflightDismissed(
+  storage?: Pick<Storage, "setItem">,
+): void {
+  const store =
+    storage ??
+    (typeof window !== "undefined" && typeof localStorage !== "undefined"
+      ? localStorage
+      : null);
+  if (!store) return;
+  try {
+    store.setItem(PREFLIGHT_DISMISSED_KEY, "1");
   } catch {
     /* ignore */
   }

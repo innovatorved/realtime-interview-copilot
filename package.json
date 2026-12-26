@@ -1,6 +1,6 @@
 {
   "name": "realtime-interview-copilot",
-  "version": "0.31.1",
+  "version": "0.31.2",
   "description": "Real-time AI assistant for live meetings",
   "author": "Ved Gupta <contact@vedgupta.in>",
   "private": true,

@@ -164,7 +164,20 @@ export function useAnnouncements(
       }
       void refresh();
     }, pollMs);
-    return () => window.clearInterval(id);
+    const onVisibilityChange = () => {
+      if (
+        !pollingHaltedRef.current &&
+        typeof document !== "undefined" &&
+        document.visibilityState === "visible"
+      ) {
+        void refresh();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [refresh, pollMs, enabled]);
 
   useEffect(() => {
@@ -186,8 +199,14 @@ export function useAnnouncements(
     [items, localBanners, isElectron],
   );
   const popups = useMemo(
-    () => items.filter((a) => a.kind === "popup"),
-    [items],
+    () =>
+      items.filter(
+        (a) =>
+          a.kind === "popup" &&
+          // Desktop-version-gated update notices don't apply in web browser mode.
+          (isElectron || !a.belowAppVersion),
+      ),
+    [items, isElectron],
   );
 
   return {
