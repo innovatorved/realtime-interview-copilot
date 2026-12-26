@@ -85,10 +85,10 @@ Before joining a live call, open **Preflight** from the top bar (or click **Pref
 
 Understanding the difference between **Copilot** and **Ask AI** avoids the most common first-session surprise:
 
-| Mode | Requires Live Listen? | Best For | How to Trigger |
-| --- | --- | --- | --- |
-| **Copilot** | **Yes** (`⌘⇧L` / `Ctrl+Shift+L`) | Answering live interviewer questions from system audio transcripts | Start **Live Listen** (`⌘⇧L` / `Ctrl+Shift+L`), then press **Generate / stop answer** (`⌘⇧G` / `Ctrl+Shift+G`), click **Answer** or any transcript line, or toggle **Auto-Answer** (`ON`). |
-| **Ask AI** | **No** (works standalone) | Testing your setup, typed prompts, voice dictation, or coding/screen questions | Type a prompt in **Ask AI**, hold **Spacebar** / press **Voice Ask** (`⌘⇧M` / `Ctrl+Shift+M`), or press **Screenshot & Ask AI** (`⌘⇧1` / `Ctrl+Shift+1`). |
+| Mode        | Requires Live Listen?            | Best For                                                                       | How to Trigger                                                                                                                                                                             |
+| ----------- | -------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Copilot** | **Yes** (`⌘⇧L` / `Ctrl+Shift+L`) | Answering live interviewer questions from system audio transcripts             | Start **Live Listen** (`⌘⇧L` / `Ctrl+Shift+L`), then press **Generate / stop answer** (`⌘⇧G` / `Ctrl+Shift+G`), click **Answer** or any transcript line, or toggle **Auto-Answer** (`ON`). |
+| **Ask AI**  | **No** (works standalone)        | Testing your setup, typed prompts, voice dictation, or coding/screen questions | Type a prompt in **Ask AI**, hold **Spacebar** / press **Voice Ask** (`⌘⇧M` / `Ctrl+Shift+M`), or press **Screenshot & Ask AI** (`⌘⇧1` / `Ctrl+Shift+1`).                                  |
 
 - **Copilot** only generates answers from active live transcript data. If **Live Listen** is off or no system audio is being transcribed, Copilot has nothing to answer yet.
 - **Ask AI** works immediately even without Live Listen or system audio capture enabled.
@@ -100,12 +100,14 @@ See the full [Shortcuts table in README.md](../README.md#shortcuts) (or **Settin
 ## Troubleshooting Checklist
 
 ### Still seeing "Waiting for admin approval"
+
 - Access is approved manually in batches, and you will receive an email once approved.
 - Click **Check status** on the waiting screen to refresh your account status immediately.
 - Visit **SSO Portal** ([sso.vedgupta.in](https://sso.vedgupta.in)) to verify your VedGupta SSO account.
 - For urgent access or questions, email [contact@vedgupta.in](mailto:contact@vedgupta.in).
 
 ### Copilot is not responding, but Ask AI works
+
 - **Confirm Live Listen is active**: Press `⌘⇧L` (macOS) or `Ctrl+Shift+L` (Windows) and verify live transcript lines appear as audio plays. Copilot requires active live transcription to generate responses.
 - **Run the 5-second audio check**: Open **Preflight** and click **Run 5s Audio Check** while playing audio in a browser or meeting app.
 - **Verify OS audio permissions**:
@@ -114,5 +116,6 @@ See the full [Shortcuts table in README.md](../README.md#shortcuts) (or **Settin
 - **Verify Speech-to-Text**: Click **Test** on the **Speech-to-Text** card in **Preflight Check** and consult [Provider Setup Guide](./providers.md#troubleshooting) if you see HTTP `401`, `404`, or `429` errors.
 
 ### Window won't accept clicks or Stealth Lock is stuck on
+
 - Press **`⌘⇧E`** (macOS) or **`Ctrl+Shift+E`** (Windows)—or click the **Eye** icon in the titlebar—to toggle **Stealth Lock** (click-through & no focus) on or off.
 - Turning on Stealth Mode hides the overlay from screen share and prevents focus stealing, but it does **not** automatically start **Live Listen**; make sure Live Listen (`⌘⇧L` / `Ctrl+Shift+L`) is also active when using Copilot mode.
