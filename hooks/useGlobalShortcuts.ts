@@ -2,7 +2,10 @@
 
 import { useEffect, useRef } from "react";
 import type { useTab } from "@/components/TabContext";
-import { useTranscription } from "@/components/TranscriptionContext";
+import {
+  useTranscriptionActions,
+  useTranscriptionSession,
+} from "@/components/TranscriptionContext";
 import type { GlobalShortcutAction } from "@/electron";
 
 export const GLOBAL_SHORTCUT_DOM_EVENT = "copilot:global-action";
@@ -41,7 +44,8 @@ export function useGlobalShortcuts({
   activeTab,
   setActiveTab,
 }: UseGlobalShortcutsArgs): void {
-  const { isActive, isBusy, startSession, stopSession } = useTranscription();
+  const { isActive, isBusy } = useTranscriptionSession();
+  const { startSession, stopSession } = useTranscriptionActions();
 
   const latestRef = useRef({
     compactMode,

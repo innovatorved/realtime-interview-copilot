@@ -18,7 +18,7 @@ import {
 } from "react";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
-import { useTranscription } from "@/components/TranscriptionContext";
+import { useTranscriptionActions } from "@/components/TranscriptionContext";
 import { useAskChat, type UseAskChatHandle } from "@/hooks/useAskChat";
 import { APP_SESSION_KEYS } from "@/lib/app-session-storage";
 import { buildAskLiveContext } from "@/lib/interview-memory";
@@ -31,7 +31,7 @@ const AskChatContext = createContext<UseAskChatHandle | null>(null);
 
 export function AskChatProvider({ children }: { children: ReactNode }) {
   const { interviewNotes, resumeText, jobDescription } = useInterviewContext();
-  const { getTranscriptionSegments } = useTranscription();
+  const { getTranscriptionSegments } = useTranscriptionActions();
   const { turns, registerAskChatBridge } = useCopilotSession();
 
   const turnsRef = useRef(turns);

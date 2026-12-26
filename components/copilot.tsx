@@ -10,7 +10,11 @@ import { TranscriptionCard } from "@/components/copilot/TranscriptionCard";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
 import { AlertBanner } from "@/components/shell/AlertBanner";
 import { useTab } from "@/components/TabContext";
-import { useTranscription } from "@/components/TranscriptionContext";
+import {
+  useTranscriptionActions,
+  useTranscriptionData,
+  useTranscriptionSession,
+} from "@/components/TranscriptionContext";
 import type { GlobalShortcutAction } from "@/electron";
 import { useClientReady } from "@/hooks/useClientReady";
 import { useAutoAnswer, useCopilotSubmit } from "@/hooks/useCopilotSubmit";
@@ -57,14 +61,11 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     error: contextError,
   } = useInterviewContext();
 
-  const {
-    transcriptionSegments,
-    sessionState,
-    startSession,
-    clearTranscription,
-    getTranscribedText,
-    hasRestoredTranscript,
-  } = useTranscription();
+  const { transcriptionSegments, hasRestoredTranscript } =
+    useTranscriptionData();
+  const { sessionState } = useTranscriptionSession();
+  const { startSession, clearTranscription, getTranscribedText } =
+    useTranscriptionActions();
   const {
     hasCompletion,
     getCompletion,

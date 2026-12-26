@@ -17,7 +17,10 @@ import { useAskKeyboard } from "@/components/ask/useAskKeyboard";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
 import { useTab } from "@/components/TabContext";
-import { useTranscription } from "@/components/TranscriptionContext";
+import {
+  useTranscriptionActions,
+  useTranscriptionData,
+} from "@/components/TranscriptionContext";
 import { useAskMic } from "@/hooks/useAskMic";
 import { useAutoAnswer, useCopilotSubmit } from "@/hooks/useCopilotSubmit";
 import { GLOBAL_SHORTCUT_DOM_EVENT } from "@/hooks/useGlobalShortcuts";
@@ -78,13 +81,10 @@ export function CompactCopilot({
     isSaving,
     isSwitchingProfile,
   } = useInterviewContext();
-  const {
-    transcribedText,
-    sessionState,
-    startSession,
-    getTranscribedText,
-    clearTranscription,
-  } = useTranscription();
+  const { transcribedText } = useTranscriptionData();
+  const { sessionState } = useTranscriptionSession();
+  const { startSession, getTranscribedText, clearTranscription } =
+    useTranscriptionActions();
   const {
     hasCompletion,
     getCompletion,

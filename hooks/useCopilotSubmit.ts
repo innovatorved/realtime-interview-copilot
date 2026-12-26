@@ -8,7 +8,10 @@ import { createAiObservabilityId } from "@/lib/ai-observability";
 import { trackAnalyticsEvent, trackAnalyticsException } from "@/lib/analytics";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
-import { useTranscription } from "@/components/TranscriptionContext";
+import {
+  useTranscriptionActions,
+  useTranscriptionData,
+} from "@/components/TranscriptionContext";
 import {
   classifyErrorCode,
   humanizeError,
@@ -90,14 +93,11 @@ export function useCopilotSubmit({
     setFocusedQuestion,
     pushCompletedTurn,
   } = useCopilotSession();
-  const {
-    transcribedText,
-    transcriptionSegments,
-    sessionState,
-    errorMessage: transcriptionError,
-    answerCursorIndex,
-    markAnsweredUpTo,
-  } = useTranscription();
+  const { transcribedText, transcriptionSegments, answerCursorIndex } =
+    useTranscriptionData();
+  const { sessionState, errorMessage: transcriptionError } =
+    useTranscriptionSession();
+  const { markAnsweredUpTo } = useTranscriptionActions();
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [activeFlag, setActiveFlag] = useState<FLAGS | null>(null);
@@ -535,7 +535,7 @@ export function useAutoAnswer({
   onTrigger: (question: string) => void;
 }) {
   const { transcriptionSegments, utteranceSeq, answerCursorIndex } =
-    useTranscription();
+    useTranscriptionData();
   const { autoAnswer, turns } = useCopilotSession();
   const lastSeqRef = useRef<number>(utteranceSeq);
   const onTriggerRef = useRef(onTrigger);

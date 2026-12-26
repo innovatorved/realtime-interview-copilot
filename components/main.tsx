@@ -27,7 +27,10 @@ import { SignalStrip } from "@/components/shell/SignalStrip";
 import { UserMenu } from "@/components/shell/UserMenu";
 import { WorkspaceTabs } from "@/components/shell/WorkspaceTabs";
 import { useTab } from "@/components/TabContext";
-import { useTranscription } from "@/components/TranscriptionContext";
+import {
+  useTranscriptionActions,
+  useTranscriptionSession,
+} from "@/components/TranscriptionContext";
 import { Button } from "@/components/ui/button";
 import { useCaptureAndAsk } from "@/hooks/useCaptureAndAsk";
 import { useClickThrough } from "@/hooks/useClickThrough";
@@ -47,6 +50,7 @@ import {
   PREFLIGHT_OPEN_EVENT,
 } from "@/lib/preflight";
 import { trackEvent } from "@/lib/session-tracking";
+import type { HistoryData } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export default function MainPage() {
@@ -69,13 +73,13 @@ export default function MainPage() {
   activeTabRef.current = activeTab;
   const { isElectron } = useAppBackdrop();
   const { saveContext } = useInterviewContext();
+  const { errorMessage: sttError, isActive: isTranscribing } =
+    useTranscriptionSession();
   const {
-    errorMessage: sttError,
     dismissError: dismissSttError,
     startSession,
     stopSession,
-    isActive: isTranscribing,
-  } = useTranscription();
+  } = useTranscriptionActions();
   const {
     archivedSessions,
     restoreSessionSnapshot,
@@ -236,6 +240,11 @@ export default function MainPage() {
     [createNote],
   );
 
+  const addInSavedData = useCallback(
+    ({ data, tag }: HistoryData) => handleSaveNote(data, tag),
+    [handleSaveNote],
+  );
+
   const handleLogout = useCallback(() => signOutAndTrack(), []);
 
   const handleResumeSession = useCallback(
@@ -379,7 +388,7 @@ export default function MainPage() {
                 )}
               >
                 <Copilot
-                  addInSavedData={({ data, tag }) => handleSaveNote(data, tag)}
+                addInSavedData={addInSavedData}
                   isActive={activeTab === "copilot" && !compactMode}
                 />
               </div>
@@ -454,7 +463,7 @@ export default function MainPage() {
             {compactMode && (
               <div className="flex h-full min-h-0 flex-col">
                 <CompactCopilot
-                  addInSavedData={({ data, tag }) => handleSaveNote(data, tag)}
+                addInSavedData={addInSavedData}
                   onExitCompact={() => setCompactModePersisted(false)}
                   onCompactHeightChange={setCompactHeight}
                   topError={visibleTopError}
