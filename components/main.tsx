@@ -7,6 +7,7 @@ import { AppBackdrop, useAppBackdrop } from "@/components/AppBackdropContext";
 import { LogoMark } from "@/components/brand/v-logo";
 import { CompactCopilot } from "@/components/CompactCopilot";
 import { Copilot } from "@/components/copilot";
+import { useCopilotSession } from "@/components/CopilotSessionProvider";
 import History from "@/components/History";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
 import {
@@ -17,6 +18,7 @@ import {
 } from "@/components/legal/TermsPrivacyModal";
 import { QuestionAssistant } from "@/components/QuestionAssistant";
 import { ScreenRecordingOnboard } from "@/components/ScreenRecordingOnboard";
+import { SessionUndoToast } from "@/components/SessionUndoToast";
 import SettingsPanel from "@/components/SettingsPanel";
 import { AlertBanner } from "@/components/shell/AlertBanner";
 import { SignalStrip } from "@/components/shell/SignalStrip";
@@ -54,6 +56,12 @@ export default function MainPage() {
   const { saveContext } = useInterviewContext();
   const { errorMessage: sttError, dismissError: dismissSttError } =
     useTranscription();
+  const {
+    archivedSessions,
+    restoreSessionSnapshot,
+    updateSessionDebrief,
+    deleteSessionArchive,
+  } = useCopilotSession();
   const { data: session } = authClient.useSession();
   const [compactHeight, setCompactHeight] = useState(COMPACT_HEIGHT_IDLE);
 
@@ -174,6 +182,14 @@ export default function MainPage() {
   );
 
   const handleLogout = useCallback(() => signOutAndTrack(), []);
+
+  const handleResumeSession = useCallback(
+    (snapshot: (typeof archivedSessions)[number]) => {
+      restoreSessionSnapshot(snapshot);
+      setActiveTab("copilot");
+    },
+    [restoreSessionSnapshot, setActiveTab],
+  );
 
   return (
     <div
@@ -308,6 +324,7 @@ export default function MainPage() {
             >
               <QuestionAssistant
                 isActive={activeTab === "ask-ai" && !compactMode}
+                onSaveToNotes={handleSaveNote}
               />
             </div>
 
@@ -325,11 +342,15 @@ export default function MainPage() {
               <div className="h-full min-h-0 flex-1 overflow-hidden">
                 <History
                   notes={notes}
+                  archivedSessions={archivedSessions}
                   pagination={pagination}
                   isLoading={notesLoading}
                   onPageChange={(page) => fetchNotes(page)}
                   onSearch={(q, tag) => fetchNotes(1, q, tag)}
                   onDelete={deleteNote}
+                  onDeleteSession={deleteSessionArchive}
+                  onResumeSession={handleResumeSession}
+                  onUpdateSessionDebrief={updateSessionDebrief}
                   onExport={exportNotes}
                   isExporting={isExporting}
                 />
@@ -367,6 +388,7 @@ export default function MainPage() {
       </div>
 
       <ScreenRecordingOnboard />
+      <SessionUndoToast />
     </div>
   );
 }

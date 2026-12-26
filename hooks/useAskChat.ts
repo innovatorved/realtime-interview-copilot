@@ -88,6 +88,8 @@ export interface UseAskChatHandle {
   abort: () => void;
   /** Clear the entire conversation and any pending stream. */
   reset: () => void;
+  /** Replace the conversation thread with restored messages (undo or session resume). */
+  restoreMessages: (messages: ChatMessage[]) => void;
   /** Clear just the last transport error without touching the message thread. */
   clearError: () => void;
   /** Retry the last failed send (same user message). */
@@ -276,6 +278,42 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
       }
     }
   }, [aiSessionStorageKey]);
+
+  const restoreMessages = useCallback(
+    (incoming: ChatMessage[]) => {
+      if (controllerRef.current) {
+        controllerRef.current.abort();
+        controllerRef.current = null;
+      }
+      if (persistTimerRef.current !== null) {
+        clearTimeout(persistTimerRef.current);
+        persistTimerRef.current = null;
+      }
+      const normalized = capThread(
+        incoming
+          .filter(
+            (m): m is ChatMessage =>
+              !!m &&
+              typeof m === "object" &&
+              (m.role === "user" || m.role === "assistant") &&
+              typeof m.text === "string",
+          )
+          .map(({ pending: _pending, ...rest }) => ({
+            ...rest,
+            id: typeof rest.id === "string" && rest.id ? rest.id : generateId(),
+            ts: typeof rest.ts === "number" ? rest.ts : Date.now(),
+          })),
+      );
+      messagesRef.current = normalized;
+      setMessages(normalized);
+      setError(null);
+      setIsLoading(false);
+      setCanRegenerate(false);
+      lastFailedSendRef.current = null;
+      writePersist(optsRef.current.storageKey);
+    },
+    [writePersist],
+  );
 
   const clearError = useCallback(() => {
     setError(null);
@@ -519,6 +557,7 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
       send,
       abort,
       reset,
+      restoreMessages,
       clearError,
       regenerate,
       canRegenerate,
@@ -530,6 +569,7 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
       send,
       abort,
       reset,
+      restoreMessages,
       clearError,
       regenerate,
       canRegenerate,

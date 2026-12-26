@@ -54,14 +54,9 @@ export function CompactCopilot({
   const { isElectron } = useAppBackdrop();
   const { interviewNotes, resumeText, jobDescription, setInterviewNotes } =
     useInterviewContext();
-  const {
-    transcribedText,
-    getTranscribedText,
-    clearTranscription,
-  } = useTranscription();
+  const { transcribedText, getTranscribedText } = useTranscription();
   const {
     completion,
-    setCompletion,
     flag: sessionFlag,
     setFlag: setSessionFlag,
     outputMode,
@@ -76,7 +71,7 @@ export function CompactCopilot({
     canGoNextTurn,
     goPrevTurn,
     goNextTurn,
-    clearTurns,
+    archiveActiveSession,
   } = useCopilotSession();
   const [askMode, setAskMode] = useState<boolean>(false);
   const [askInput, setAskInput] = useState<string>("");
@@ -403,23 +398,24 @@ export function CompactCopilot({
 
   const clearAll = useCallback(() => {
     abortGeneration();
-    clearTranscription();
-    setCompletion("");
     setError(null);
-    chatReset();
-    clearTurns();
     setOutputMode("transcript");
     setSessionFlag(FLAGS.COPILOT);
+    void archiveActiveSession({ reason: "new-session", scope: "full" });
   }, [
     abortGeneration,
-    chatReset,
-    clearTranscription,
-    clearTurns,
-    setCompletion,
+    archiveActiveSession,
     setError,
     setOutputMode,
     setSessionFlag,
   ]);
+
+  const handleClearTranscription = useCallback(() => {
+    void archiveActiveSession({
+      reason: "clear-transcript",
+      scope: "transcript-only",
+    });
+  }, [archiveActiveSession]);
 
   // hasOutput drives both the visibility of the output panel and the
   // parent's "needs expanded window" signal. We treat ANY pending state
@@ -482,7 +478,7 @@ export function CompactCopilot({
         onToggleContext={() => setShowContext((s) => !s)}
         onToggleOutputCollapsed={() => setOutputCollapsed((c) => !c)}
         onSave={handleSave}
-        onClearTranscription={clearTranscription}
+        onClearTranscription={handleClearTranscription}
         onClearAll={clearAll}
         onExitCompact={onExitCompact}
       />

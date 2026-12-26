@@ -50,6 +50,13 @@ interface TranscriptionContextValue {
   startSession: () => Promise<void>;
   stopSession: () => void;
   clearTranscription: () => void;
+  restoreSegments: (
+    segments: TranscriptionSegment[],
+    options?: {
+      answerCursorIndex?: number;
+      hasRestoredTranscript?: boolean;
+    },
+  ) => void;
   dismissError: () => void;
   /** Read-at-submit access to the transcript without subscribing to
    *  per-interim updates (submit callbacks stay referentially stable). */
@@ -385,6 +392,46 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     clearPersistedSegments();
   }, []);
 
+  const restoreSegments = useCallback(
+    (
+      segments: TranscriptionSegment[],
+      options?: {
+        answerCursorIndex?: number;
+        hasRestoredTranscript?: boolean;
+      },
+    ) => {
+      clearedOrStartedRef.current = true;
+      persistDirtyRef.current = false;
+      lastSignaledSigRef.current = "";
+      sessionHandleRef.current?.resetText();
+      const cloned = segments.map((s) => ({
+        ...s,
+        words: Array.isArray(s.words) ? s.words.map((w) => ({ ...w })) : [],
+      }));
+      const joinedText = cloned
+        .map((s) => s.text.trim())
+        .filter(Boolean)
+        .join(" ");
+      const cursor =
+        typeof options?.answerCursorIndex === "number"
+          ? Math.max(0, Math.min(options.answerCursorIndex, cloned.length))
+          : 0;
+      transcriptionSegmentsRef.current = cloned;
+      transcribedTextRef.current = joinedText;
+      answerCursorIndexRef.current = cursor;
+      setTranscriptionSegments(cloned);
+      setTranscribedText(joinedText);
+      setAnswerCursorIndex(cursor);
+      setHasRestoredTranscript(options?.hasRestoredTranscript ?? false);
+      if (cloned.length > 0) {
+        persistSegments(cloned);
+      } else {
+        clearPersistedSegments();
+      }
+    },
+    [],
+  );
+
   const dismissError = useCallback(() => setErrorMessage(null), []);
 
   // Hydrate synchronously from localStorage tail, then merge larger IndexedDB history if available.
@@ -451,6 +498,7 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       startSession,
       stopSession,
       clearTranscription,
+      restoreSegments,
       dismissError,
       getTranscribedText,
       getTranscriptionSegments,
@@ -473,6 +521,7 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       startSession,
       stopSession,
       clearTranscription,
+      restoreSegments,
       dismissError,
       getTranscribedText,
       getTranscriptionSegments,

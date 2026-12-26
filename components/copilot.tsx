@@ -45,7 +45,6 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
   const {
     transcriptionSegments,
     sessionState,
-    clearTranscription,
     getTranscribedText,
     hasRestoredTranscript,
   } = useTranscription();
@@ -61,9 +60,9 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     canGoNextTurn,
     goPrevTurn,
     goNextTurn,
-    clearTurns,
+    archiveActiveSession,
   } = useCopilotSession();
-  const { reset: resetAskChat, messages: askMessages } = useSharedAskChat();
+  const { messages: askMessages } = useSharedAskChat();
   const {
     ref: transcriptionBoxRef,
     showLatest,
@@ -83,7 +82,6 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
 
   const {
     completion,
-    setCompletion,
     isLoading,
     activeFlag,
     error,
@@ -203,19 +201,16 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
 
   const handleNewSession = useCallback(() => {
     stop();
-    clearTranscription();
-    setCompletion("");
     setError(null);
-    clearTurns();
-    resetAskChat();
-  }, [
-    clearTranscription,
-    clearTurns,
-    resetAskChat,
-    setCompletion,
-    setError,
-    stop,
-  ]);
+    void archiveActiveSession({ reason: "new-session", scope: "full" });
+  }, [archiveActiveSession, setError, stop]);
+
+  const handleClearTranscription = useCallback(() => {
+    void archiveActiveSession({
+      reason: "clear-transcript",
+      scope: "transcript-only",
+    });
+  }, [archiveActiveSession]);
 
   const isSummarizing = isLoading && activeFlag === FLAGS.SUMMARIZER;
   const isCopilotGenerating = isLoading && !isSummarizing;
@@ -286,7 +281,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
             transcriptionBoxRef={transcriptionBoxRef}
             segments={transcriptionSegments}
             isRecording={sessionState === "live"}
-            onClear={clearTranscription}
+            onClear={handleClearTranscription}
             onScroll={handleTranscriptScroll}
             showLatest={showLatest}
             onJumpToLatest={scrollToLatest}
