@@ -17,7 +17,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { memo } from "react";
+import { memo, useId } from "react";
 import {
   useAudioLevel,
   useMicAudioLevel,
@@ -59,6 +59,7 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
   const audioLevel = useAudioLevel();
   const micAudioLevel = useMicAudioLevel();
 
+  const errorId = useId();
   const isLive = sessionState === "live";
   const micBlocked = micStatus === "denied" || micStatus === "unavailable";
   const micEffectivelyOn = micEnabled && !micBlocked;
@@ -84,6 +85,13 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
         : isBusy
           ? "Starting"
           : "Start";
+    const actionLabel = isReconnecting
+      ? "Reconnecting — click to stop"
+      : isLive
+        ? "Stop transcription"
+        : isBusy
+          ? "Starting transcription"
+          : "Start transcription";
     const tooltip = errorMessage
       ? errorMessage
       : isReconnecting
@@ -105,8 +113,10 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
           type="button"
           size="sm"
           title={tooltip}
-          aria-label={tooltip}
+          aria-label={actionLabel}
+          aria-pressed={isActive || isReconnecting}
           aria-invalid={hasError || undefined}
+          aria-describedby={errorMessage ? errorId : undefined}
           onClick={canClickStop ? stopSession : startSession}
           disabled={isStarting || !isClientReady}
           className={cn(
@@ -121,11 +131,11 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
           )}
         >
           {isBusy ? (
-            <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
+            <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
           ) : isLive || hasError ? (
-            <MicOffIcon className="h-3 w-3" aria-hidden />
+            <MicOffIcon className="h-3 w-3" aria-hidden="true" />
           ) : (
-            <Mic className="h-3 w-3" aria-hidden />
+            <Mic className="h-3 w-3" aria-hidden="true" />
           )}
           <span className="hidden sm:inline">{label}</span>
           {hasError && (
@@ -144,6 +154,11 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
             />
           )}
         </Button>
+        {errorMessage && (
+          <span id={errorId} role="alert" className="sr-only">
+            {errorMessage}
+          </span>
+        )}
 
         {isLive && (
           <>
@@ -194,12 +209,12 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
   }
 
   const sourceHint = isElectron ? "System audio" : "Tab audio";
-  const listenTitle = errorMessage
-    ? errorMessage
+  const listenActionLabel = isReconnecting
+    ? "Reconnecting — click to stop"
     : isLive
       ? "Stop listening"
       : isBusy
-        ? "Starting transcription…"
+        ? "Starting transcription"
         : `Start listening (${sourceHint} + Mic)`;
 
   const canClickStop = isActive || isReconnecting;
@@ -210,8 +225,10 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
       <Button
         type="button"
         size="sm"
-        title={errorMessage ?? listenTitle}
-        aria-label={listenTitle}
+        title={errorMessage ?? listenActionLabel}
+        aria-label={listenActionLabel}
+        aria-pressed={isActive || isReconnecting}
+        aria-describedby={errorMessage ? errorId : undefined}
         onClick={canClickStop ? stopSession : startSession}
         disabled={isStarting || !isClientReady}
         className={cn(
@@ -223,29 +240,34 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
       >
         {isReconnecting ? (
           <>
-            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
             Reconnecting (Stop)
           </>
         ) : isBusy ? (
           <>
-            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
             Starting…
           </>
         ) : isLive ? (
           <>
             <span
               className="h-2 w-2 rounded-[2px] bg-destructive animate-pulse"
-              aria-hidden
+              aria-hidden="true"
             />
             <span>Stop</span>
           </>
         ) : (
           <>
-            <Mic className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            <Mic className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             Start Listening
           </>
         )}
       </Button>
+      {errorMessage && (
+        <span id={errorId} role="alert" className="sr-only">
+          {errorMessage}
+        </span>
+      )}
 
       {/* System · Interviewer channel toggle */}
       <button

@@ -32,8 +32,25 @@ const buttonVariants = cva(
   },
 );
 
-type ButtonProps = React.ComponentProps<"button"> &
-  VariantProps<typeof buttonVariants>;
+type ButtonBaseProps = React.ComponentProps<"button"> &
+  Omit<VariantProps<typeof buttonVariants>, "size">;
+
+type AccessibleIconLabelProps =
+  | { "aria-label": string; "aria-labelledby"?: string }
+  | { "aria-labelledby": string; "aria-label"?: string };
+
+type StandardButtonProps = ButtonBaseProps & {
+  size?: Exclude<VariantProps<typeof buttonVariants>["size"], "icon">;
+};
+
+type IconButtonProps = Omit<ButtonBaseProps, "aria-label" | "aria-labelledby"> &
+  AccessibleIconLabelProps;
+
+type IconSizedButtonProps = IconButtonProps & {
+  size: "icon";
+};
+
+type ButtonProps = StandardButtonProps | IconSizedButtonProps;
 
 function Button({ className, variant, size, ref, ...props }: ButtonProps) {
   return (
@@ -45,4 +62,22 @@ function Button({ className, variant, size, ref, ...props }: ButtonProps) {
   );
 }
 
-export { Button };
+function IconButton({
+  className,
+  variant,
+  type = "button",
+  ref,
+  ...props
+}: IconButtonProps) {
+  return (
+    <button
+      type={type}
+      className={cn(buttonVariants({ variant, size: "icon", className }))}
+      ref={ref}
+      {...props}
+    />
+  );
+}
+
+export { Button, IconButton };
+export type { ButtonProps, IconButtonProps };

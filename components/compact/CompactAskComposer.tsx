@@ -79,7 +79,7 @@ export function CompactAskComposer({
             title={`New chat (${formatShortcut(["Mod", "Shift", "N"])})`}
             className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-text-tertiary transition-colors hover:bg-accent-muted hover:text-accent-text"
           >
-            <Plus className="h-2.5 w-2.5" />
+            <Plus className="h-2.5 w-2.5" aria-hidden="true" />
             New chat
           </button>
         </div>
@@ -109,14 +109,14 @@ export function CompactAskComposer({
                   aria-label={`Remove screenshot ${idx + 1}`}
                   className="absolute -right-1 -top-1 rounded-full border border-border-subtle bg-surface-raised p-0.5 text-text-tertiary hover:text-text-primary"
                 >
-                  <X className="h-2.5 w-2.5" />
+                  <X className="h-2.5 w-2.5" aria-hidden="true" />
                 </button>
               </div>
             ))}
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             <span className="inline-flex items-center gap-1 text-[10px] tabular-nums text-accent-text">
-              <ImageIcon className="h-3 w-3" />
+              <ImageIcon className="h-3 w-3" aria-hidden="true" />
               {attachedImages.length}/{maxImages}
             </span>
             {isElectron && (
@@ -192,10 +192,11 @@ export function CompactAskComposer({
             chat.isStreaming
           }
           title="Send (Enter)"
+          aria-label="Send"
           variant="default"
           className="h-7 shrink-0 gap-1 px-2.5 text-[11px] font-medium"
         >
-          <Send className="h-3 w-3" />
+          <Send className="h-3 w-3" aria-hidden="true" />
           <span className="hidden sm:inline">Send</span>
         </Button>
       </form>
