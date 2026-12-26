@@ -4,7 +4,7 @@
 
 - Package manager is **Bun** (`bun@1.3.10`); Node 22+ required. Use `bun install`, not npm/yarn.
 - `bun run lint` — ESLint (root). `bun run fix` — Biome format/write.
-- Root unit test: `lib/interview-memory.test.ts` (not wired to a root script).
+- Root unit tests: `bun run test` (discovers tests across root source directories, excluding `realtime-worker-api/`).
 - Worker checks (mirroring CI): `cd realtime-worker-api && bunx tsc -p tsconfig.json --noEmit && bun run test && bun run build:check` (`test` uses Node test runner + tsx; `build:check` runs `wrangler deploy --dry-run` without Cloudflare credentials).
 - Typecheck Electron code: `bun run build:electron` (runs `tsc -p tsconfig.electron.json`).
 - Dev app: `bun run electron:dev` (builds electron, starts Next dev on PORT=3000, waits for it, then launches Electron).

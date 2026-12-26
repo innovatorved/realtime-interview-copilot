@@ -9,6 +9,7 @@
     "dev": "next dev",
     "build": "next build",
     "lint": "eslint .",
+    "test": "bun test ./lib ./app ./components ./electron ./hooks ./scripts",
     "fix": "bunx @biomejs/biome format --write .",
     "build:electron": "tsc -p tsconfig.electron.json",
     "electron:dev": "bun run build:electron && concurrently \"PORT=3000 bun run dev\" \"wait-on http://localhost:3000 && DEV_PORT=3000 electron .\"",
