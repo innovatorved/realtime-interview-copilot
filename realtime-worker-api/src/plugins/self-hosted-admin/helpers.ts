@@ -49,7 +49,7 @@ function formatZodError(error: import("zod").ZodError): string {
 }
 
 /** Parse and validate admin GET query params with Zod. Throws BAD_REQUEST on failure. */
-export function parseAdminQuery<T extends import("zod").ZodTypeAny>(
+export function parseAdminQuery<T extends import("zod").ZodType>(
   url: URL,
   schema: T,
   fields: readonly string[],
