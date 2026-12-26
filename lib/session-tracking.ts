@@ -1,5 +1,6 @@
 import { trackAnalyticsEvent } from "@/lib/analytics";
 import { scrubSecrets } from "@/lib/api-errors";
+import { isCloudSyncActive } from "@/lib/local-mode";
 import { ricFetch } from "@/lib/ric-fetch";
 
 /**
@@ -44,6 +45,7 @@ export function trackEvent(
 ): void {
   if (typeof window === "undefined") return;
   trackAnalyticsEvent(action, options.metadata ?? {});
+  if (!isCloudSyncActive()) return;
   const body = JSON.stringify({
     action,
     sessionId: options.sessionId ?? undefined,
@@ -124,6 +126,8 @@ export function reportUsageTelemetry(payload: UsageTelemetryPayload): void {
       image_count: sanitized.imageCount,
       surface: sanitized.surface,
     });
+
+    if (!isCloudSyncActive()) return;
 
     void ricFetch("/api/usage/report", {
       method: "POST",

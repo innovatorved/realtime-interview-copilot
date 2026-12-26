@@ -3,10 +3,18 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { trackAnalyticsEvent } from "@/lib/analytics";
 import { humanizeError } from "@/lib/api-errors";
+import { authClient, isApprovedSessionUser } from "@/lib/auth-client";
 import { downloadTextFile } from "@/lib/browser-utils";
+import {
+  formatNotesAsMarkdown,
+  formatNotesAsPrintableHtml,
+  getLocalNotesByIds,
+} from "@/lib/local-notes";
 import { ricFetch } from "@/lib/ric-fetch";
 
 export function useExport() {
+  const { data: session } = authClient.useSession();
+  const cloudEnabled = isApprovedSessionUser(session?.user);
   const [isExporting, setIsExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const exportingRef = useRef(false);
@@ -28,31 +36,40 @@ export function useExport() {
       setError(null);
 
       try {
-        const res = await ricFetch("/api/export", {
-          method: "POST",
-          body: JSON.stringify({ format, noteIds }),
-        });
+        let payloadText = "";
+        if (!cloudEnabled) {
+          const localNotes = getLocalNotesByIds(noteIds);
+          payloadText =
+            format === "markdown"
+              ? formatNotesAsMarkdown(localNotes)
+              : formatNotesAsPrintableHtml(localNotes);
+        } else {
+          const res = await ricFetch("/api/export", {
+            method: "POST",
+            body: JSON.stringify({ format, noteIds }),
+          });
 
-        if (!res.ok) {
-          let detail = `HTTP ${res.status}`;
-          try {
-            const data = (await res.json()) as { error?: string };
-            if (data?.error) detail = data.error;
-          } catch {
-            /* non-JSON */
+          if (!res.ok) {
+            let detail = `HTTP ${res.status}`;
+            try {
+              const data = (await res.json()) as { error?: string };
+              if (data?.error) detail = data.error;
+            } catch {
+              /* non-JSON */
+            }
+            throw new Error(detail);
           }
-          throw new Error(detail);
+
+          payloadText = await res.text();
         }
 
         if (format === "markdown") {
-          const text = await res.text();
           downloadTextFile(
-            text,
+            payloadText,
             `interview-notes-${new Date().toISOString().split("T")[0]}.md`,
           );
         } else {
-          const html = await res.text();
-          const blob = new Blob([html], { type: "text/html" });
+          const blob = new Blob([payloadText], { type: "text/html" });
           const url = URL.createObjectURL(blob);
           const iframe = document.createElement("iframe");
           iframe.setAttribute("sandbox", "allow-same-origin allow-modals");
@@ -108,7 +125,7 @@ export function useExport() {
         setIsExporting(false);
       }
     },
-    [],
+    [cloudEnabled],
   );
 
   return { isExporting, error, exportNotes };

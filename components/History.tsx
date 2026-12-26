@@ -8,6 +8,7 @@ import {
   Copy,
   Download,
   FileDown,
+  LogIn,
   Search,
   Trash2,
 } from "lucide-react";
@@ -31,6 +32,9 @@ interface HistoryProps {
   onDelete: (noteId: string) => void;
   onExport: (format: "markdown" | "pdf", noteIds?: string[]) => void;
   isExporting: boolean;
+  isCloudSyncEnabled?: boolean;
+  isPendingApproval?: boolean;
+  onSignIn?: () => void;
 }
 
 export default function History({
@@ -42,6 +46,9 @@ export default function History({
   onDelete,
   onExport,
   isExporting,
+  isCloudSyncEnabled = true,
+  isPendingApproval = false,
+  onSignIn,
 }: HistoryProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
@@ -142,9 +149,29 @@ export default function History({
               Notes
             </h1>
             <span className="font-mono text-[10px] text-text-tertiary">
-              {pagination.total} saved
+              {pagination.total} {isCloudSyncEnabled ? "saved" : "local"}
             </span>
           </div>
+
+          {!isCloudSyncEnabled && (
+            <div className="flex items-center justify-between gap-2 rounded-md border border-border-subtle bg-surface-base/70 px-2.5 py-1.5 text-[11px] text-text-secondary">
+              <span className="truncate">
+                {isPendingApproval
+                  ? "Saved locally (sync pending)"
+                  : "Saved on this device"}
+              </span>
+              {!isPendingApproval && onSignIn && (
+                <button
+                  type="button"
+                  onClick={onSignIn}
+                  className="inline-flex shrink-0 items-center gap-1 font-medium text-accent-text hover:underline cursor-pointer"
+                >
+                  <LogIn className="h-3 w-3" />
+                  Sync
+                </button>
+              )}
+            </div>
+          )}
 
           <search className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-tertiary" />
@@ -446,7 +473,9 @@ export default function History({
         title="Delete note?"
       >
         <p className="text-xs leading-relaxed text-text-secondary">
-          This permanently removes the saved note from your account.
+          {isCloudSyncEnabled
+            ? "This permanently removes the saved note from your account."
+            : "This permanently removes the saved note from this device."}
         </p>
         <div className="mt-5 flex justify-end gap-2">
           <Button
