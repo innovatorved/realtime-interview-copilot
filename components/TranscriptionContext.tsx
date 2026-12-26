@@ -125,7 +125,7 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
   const [micAudioLevel, setMicAudioLevel] = useState(0);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [systemEnabled, setSystemEnabled] = useState(true);
-  const [micEnabled, setMicEnabled] = useState(true);
+  const [micEnabled, setMicEnabled] = useState(false);
   const [micStatus, setMicStatus] = useState<MicChannelStatus>("off");
   const [micError, setMicError] = useState<string | null>(null);
   const [utteranceSeq, setUtteranceSeq] = useState(0);

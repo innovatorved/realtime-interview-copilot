@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - _No unreleased changes yet._
 
+## [v0.31.1] - 2026-12-27
+
+### Bug Fixes
+
+- **Restore Softer UI Palette & Borders**: Reverted high-contrast OKLCH border, text, accent-foreground, and focus-ring tokens in `app/globals.css`, `app/global-error.tsx`, and `components/QuestionAssistant.tsx` back to the previous translucent dark theme palette (while keeping scroll-padding tokens).
+- **Default Audio Channels**: Changed transcription defaults so **System / Interviewer** audio starts ON (`true`) and **Mic / Me** audio starts OFF (`false`) in `components/TranscriptionContext.tsx` and `lib/transcription/deepgramSession.ts`.
+
 ## [v0.31.0] - 2026-12-27
 
 ### Privacy & Security

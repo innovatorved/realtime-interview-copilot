@@ -166,7 +166,7 @@ export async function startDeepgramSession(
     isElectron,
     initialText = "",
     initialSystemEnabled = true,
-    initialMicEnabled = true,
+    initialMicEnabled = false,
     nextSegmentId,
     onState,
     onError,

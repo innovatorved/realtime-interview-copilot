@@ -669,7 +669,7 @@ export function QuestionAssistant({
                         : "Ask the AI anything…"
                   }
                   disabled={isLoading}
-                  className="h-9 min-w-0 flex-1 border-0 bg-transparent px-2.5 text-xs shadow-none"
+                  className="h-9 min-w-0 flex-1 border-0 bg-transparent px-2.5 text-xs shadow-none focus-visible:ring-0 focus-visible:ring-offset-0"
                 />
                 <div className="flex shrink-0 items-center gap-1">
                   <button
