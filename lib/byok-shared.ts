@@ -1,4 +1,9 @@
-import type { ByokRuntime, ByokStatus, SttProvider } from "@/electron";
+import type {
+  ByokRuntime,
+  ByokStatus,
+  ReasoningEffort,
+  SttProvider,
+} from "@/electron";
 import * as shared from "./byok-shared.mjs";
 
 export const DEFAULT_OPENAI_BASE_URL: string = shared.DEFAULT_OPENAI_BASE_URL;
@@ -22,6 +27,31 @@ export interface FetchWithTokenParamFallbackResult {
   tokenParamMode?: TokenParamMode;
 }
 
+export interface StreamOpenAiChatCompletionOptions {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  messages: unknown[];
+  onDelta: (delta: string) => void;
+  maxTokens?: number;
+  reasoningEffort?: ReasoningEffort;
+  signal?: AbortSignal;
+  redirect?: RequestRedirect;
+  fetchImpl?: typeof fetch;
+}
+
+export interface TranscribeOpenAiAudioOptions {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  blob: Blob;
+  fileName?: string;
+  language?: string;
+  signal?: AbortSignal;
+  redirect?: RequestRedirect;
+  fetchImpl?: typeof fetch;
+}
+
 export const getCachedTokenParamMode: (
   completionsUrl: string,
   model: string,
@@ -36,6 +66,12 @@ export const fetchWithTokenParamFallback =
   shared.fetchWithTokenParamFallback as (
     options: FetchWithTokenParamFallbackOptions,
   ) => Promise<FetchWithTokenParamFallbackResult>;
+export const streamOpenAiChatCompletion = shared.streamOpenAiChatCompletion as (
+  options: StreamOpenAiChatCompletionOptions,
+) => Promise<void>;
+export const transcribeOpenAiAudio = shared.transcribeOpenAiAudio as (
+  options: TranscribeOpenAiAudioOptions,
+) => Promise<string>;
 
 export const scrubSecrets: (msg: string) => string = shared.scrubSecrets;
 export const sanitizeApiKey: (raw: unknown) => string = shared.sanitizeApiKey;
