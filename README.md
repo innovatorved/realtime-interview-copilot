@@ -15,6 +15,8 @@ The backend handles only sign-in, account approval, optional cloud notes/context
 
 ## Install
 
+Prebuilt releases install the desktop app as **Meeting Copilot** and support **macOS 11+ (Apple Silicon)** and **Windows x64**.
+
 **macOS (Homebrew)**
 
 ```bash
@@ -45,14 +47,12 @@ Verify file integrity against `SHA256SUMS.txt` (in the same directory as the dow
 ```bash
 # macOS
 shasum -a 256 --ignore-missing -c SHA256SUMS.txt
-
-# Linux
-sha256sum --ignore-missing -c SHA256SUMS.txt
 ```
 
 ```powershell
 # Windows (PowerShell) — compare the Hash output with the matching entry in SHA256SUMS.txt
-Get-FileHash .\Realtime.Interview.Copilot.Beta-*.exe -Algorithm SHA256
+# Use '.\Meeting Copilot-*.exe' instead if your downloaded installer preserves spaces
+Get-FileHash .\Meeting.Copilot-*.exe -Algorithm SHA256
 ```
 
 Verify build provenance with the [GitHub CLI](https://cli.github.com/):
@@ -65,8 +65,8 @@ gh attestation verify <downloaded-installer> --repo innovatorved/realtime-interv
 
 Open Settings (⌥S on macOS or Alt+S on Windows) and configure:
 
-- **LLM** — Choose OpenAI or OpenAI-Compatible (works with any OpenAI-format API or local runtime), enter your key and model, then click Save and Test.
-- **Speech-to-Text** — Choose OpenAI / Compatible (reuses your LLM key if you want) or Deepgram for live streaming transcription.
+- **AI Provider** — Choose **OpenAI** or **OpenAI-Compatible** (works with any OpenAI-format API or local runtime), enter your API key (and optional model under **Advanced provider options** in OpenAI mode), then click **Test Connection** and **Save**.
+- **Speech-to-Text** — Choose **OpenAI / Compatible** (can reuse your **AI Provider** key) or **Deepgram** for live streaming transcription.
 
 See the [Provider Setup Guide](./docs/providers.md) for OpenAI-compatible examples and free-tier options.
 
