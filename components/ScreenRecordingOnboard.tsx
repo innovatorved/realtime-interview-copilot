@@ -1,10 +1,11 @@
 "use client";
 
+import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { trackAnalyticsEvent } from "@/lib/analytics";
 import { Button } from "@/components/ui/button";
 import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
-import { Modal } from "@/components/ui/modal";
+import { useDialogFocusRestore } from "@/components/ui/modal";
 import { cn } from "@/lib/utils";
 import {
   ShieldCheck,
@@ -65,7 +66,7 @@ export function ScreenRecordingOnboard({
   const [showRelaunchHint, setShowRelaunchHint] = useState(false);
   const enableClickedAtRef = useRef<number | null>(null);
   const permissionTrackedRef = useRef(false);
-  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const { onOpenAutoFocus, onCloseAutoFocus } = useDialogFocusRestore();
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -207,49 +208,6 @@ export function ScreenRecordingOnboard({
       );
   }, []);
 
-  // Modal focus management: Tab cycles inside the dialog and focus lands on
-  // the primary CTA when the modal opens (Escape is handled by shared Modal).
-  useEffect(() => {
-    if (!isElectron || !isMac || status === null) return;
-    const isActive = status !== "granted" && !dismissedModal;
-    if (!isActive) return;
-
-    const getFocusable = () =>
-      dialogRef.current
-        ? Array.from(
-            dialogRef.current.querySelectorAll<HTMLElement>(
-              'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-            ),
-          ).filter((el) => !el.hasAttribute("disabled"))
-        : [];
-
-    (getFocusable()[0] ?? dialogRef.current)?.focus();
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Tab" || !dialogRef.current) return;
-      const items = getFocusable();
-      if (items.length === 0) return;
-      const first = items[0];
-      const last = items[items.length - 1];
-      const activeEl = document.activeElement as HTMLElement | null;
-      if (
-        e.shiftKey &&
-        (!activeEl ||
-          !dialogRef.current.contains(activeEl) ||
-          activeEl === first)
-      ) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && activeEl === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isElectron, isMac, status, dismissedModal]);
-
   const isNonMacGuidanceVisible =
     isElectron && !suppressed && !isMac && !dismissedModal && !compactMode;
   const isJustGrantedToastVisible =
@@ -293,7 +251,6 @@ export function ScreenRecordingOnboard({
       isMacReminderPillVisible,
     handleDismissOverlayOnEscape,
   );
-
   // Hide Electron-only OS onboarding in browser dev mode or while Preflight Drawer is open.
   if (!isElectron || suppressed) return null;
 
@@ -409,183 +366,212 @@ export function ScreenRecordingOnboard({
     );
   }
 
-  if (needsAction && !dismissedModal) {
+  if (needsAction) {
     return (
-      <Modal
-        isOpen
-        onClose={dismiss}
-        size="lg"
-        dismissible
-        ariaLabelledBy="sro-title"
-        panelRef={dialogRef}
-        className="p-6"
-      >
-        <div className="flex items-center gap-3 mb-5">
-          <div className="w-11 h-11 rounded-2xl bg-accent-muted flex items-center justify-center border border-accent/25">
-            <ShieldCheck
-              className="w-5 h-5 text-accent-text"
-              aria-hidden="true"
-            />
-          </div>
-          <div>
-            <h2
-              id="sro-title"
-              className="text-base font-semibold text-text-primary leading-tight"
+      <>
+        <Dialog.Root
+          open={!dismissedModal}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) {
+              dismiss();
+            }
+          }}
+        >
+          <Dialog.Portal>
+            <Dialog.Overlay
+              data-clickable
+              className="fixed inset-0 z-[90] flex items-center justify-center bg-surface-base/80 p-4 backdrop-blur-sm animate-fade-in-scale"
             >
-              Enable system audio capture
-            </h2>
-            <p className="text-[11px] text-text-secondary mt-0.5">
-              One-time setup • stays invisible on screen share
-            </p>
-          </div>
-        </div>
-
-        <p className="text-sm text-text-secondary leading-relaxed mb-5">
-          To hear the interviewer&apos;s voice from your speakers, macOS needs
-          you to grant{" "}
-          <span className="text-text-primary font-medium">
-            Screen Recording
-          </span>{" "}
-          permission. We only use it to tap system audio — we never upload or
-          view your screen.
-        </p>
-
-        <ol className="space-y-2.5 mb-6">
-          {[
-            {
-              icon: Sparkles,
-              title: "Click Enable below",
-              body: "We open System Settings directly to the right page.",
-            },
-            {
-              icon: MonitorSmartphone,
-              title: "Toggle the switch next to this app",
-              body: "macOS may ask to quit & reopen — say yes.",
-            },
-            {
-              icon: RefreshCw,
-              title: "Come back here",
-              body: "This window auto-detects access and disappears.",
-            },
-          ].map((step, i) => {
-            const Icon = step.icon;
-            return (
-              <li
-                key={i}
-                className="flex items-start gap-3 px-3 py-2.5 rounded-xl bg-surface-inset/70 border border-border-subtle"
+              <Dialog.Content
+                data-clickable
+                onOpenAutoFocus={onOpenAutoFocus}
+                onCloseAutoFocus={onCloseAutoFocus}
+                className="relative w-full max-w-lg rounded-xl border border-border-default bg-surface-raised p-6 shadow-2xl focus:outline-none"
               >
-                <div className="shrink-0 w-7 h-7 rounded-lg bg-accent-muted border border-accent/20 flex items-center justify-center text-accent-text text-[11px] font-semibold">
-                  {i + 1}
+                <div className="mb-5 flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-11 h-11 rounded-2xl bg-accent-muted flex items-center justify-center border border-accent/25">
+                      <ShieldCheck
+                        className="w-5 h-5 text-accent-text"
+                        aria-hidden="true"
+                      />
+                    </div>
+                    <div>
+                      <Dialog.Title className="text-base font-semibold text-text-primary leading-tight">
+                        Enable system audio capture
+                      </Dialog.Title>
+                      <p className="text-[11px] text-text-secondary mt-0.5">
+                        One-time setup • stays invisible on screen share
+                      </p>
+                    </div>
+                  </div>
+                  <Dialog.Close asChild>
+                    <button
+                      type="button"
+                      aria-label="Close"
+                      className="ml-auto -mr-1.5 -mt-1.5 inline-flex h-7 w-7 items-center justify-center rounded-md text-text-tertiary transition-colors hover:bg-surface-overlay hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </Dialog.Close>
                 </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 text-sm font-medium text-text-primary">
-                    <Icon
-                      className="w-3.5 h-3.5 text-text-secondary"
+
+                <Dialog.Description asChild>
+                  <p className="text-sm text-text-secondary leading-relaxed mb-5">
+                    To hear the interviewer&apos;s voice from your speakers,
+                    macOS needs you to grant{" "}
+                    <span className="text-text-primary font-medium">
+                      Screen Recording
+                    </span>{" "}
+                    permission. We only use it to tap system audio — we never
+                    upload or view your screen.
+                  </p>
+                </Dialog.Description>
+
+                <ol className="space-y-2.5 mb-6">
+                  {[
+                    {
+                      icon: Sparkles,
+                      title: "Click Enable below",
+                      body: "We open System Settings directly to the right page.",
+                    },
+                    {
+                      icon: MonitorSmartphone,
+                      title: "Toggle the switch next to this app",
+                      body: "macOS may ask to quit & reopen — say yes.",
+                    },
+                    {
+                      icon: RefreshCw,
+                      title: "Come back here",
+                      body: "This window auto-detects access and disappears.",
+                    },
+                  ].map((step, i) => {
+                    const Icon = step.icon;
+                    return (
+                      <li
+                        key={i}
+                        className="flex items-start gap-3 px-3 py-2.5 rounded-xl bg-surface-inset/70 border border-border-subtle"
+                      >
+                        <div className="shrink-0 w-7 h-7 rounded-lg bg-accent-muted border border-accent/20 flex items-center justify-center text-accent-text text-[11px] font-semibold">
+                          {i + 1}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 text-sm font-medium text-text-primary">
+                            <Icon
+                              className="w-3.5 h-3.5 text-text-secondary"
+                              aria-hidden="true"
+                            />
+                            {step.title}
+                          </div>
+                          <p className="text-xs text-text-secondary mt-0.5 leading-snug">
+                            {step.body}
+                          </p>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ol>
+
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    onClick={handleEnable}
+                    className="flex-1 h-11 font-medium text-sm rounded-lg"
+                    variant="default"
+                  >
+                    <ExternalLink
+                      className="w-3.5 h-3.5 mr-1.5"
                       aria-hidden="true"
                     />
-                    {step.title}
-                  </div>
-                  <p className="text-xs text-text-secondary mt-0.5 leading-snug">
-                    {step.body}
-                  </p>
+                    Enable Screen Recording
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={dismiss}
+                    className="h-11 px-4 text-sm"
+                  >
+                    Later
+                  </Button>
                 </div>
-              </li>
-            );
-          })}
-        </ol>
 
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            onClick={handleEnable}
-            className="flex-1 h-11 font-medium text-sm rounded-lg"
-            variant="default"
-          >
-            <ExternalLink className="w-3.5 h-3.5 mr-1.5" aria-hidden="true" />
-            Enable Screen Recording
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={dismiss}
-            className="h-11 px-4 text-sm"
-          >
-            Later
-          </Button>
-        </div>
+                {showRelaunchHint && (
+                  <div className="mt-4 p-3 rounded-xl bg-info/10 border border-info/25 animate-fade-in-scale">
+                    <p className="text-xs text-text-secondary leading-relaxed">
+                      <span className="font-medium text-info">
+                        Already toggled it on?
+                      </span>{" "}
+                      macOS needs the app to relaunch to pick up the new
+                      permission.
+                    </p>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={handleRelaunch}
+                      className="mt-2.5 h-9 px-3 border-info/30 bg-info/15 text-info hover:bg-info/25 text-xs rounded-lg"
+                    >
+                      <RotateCcw
+                        className="w-3 h-3 mr-1.5"
+                        aria-hidden="true"
+                      />
+                      Relaunch app
+                    </Button>
+                  </div>
+                )}
 
-        {showRelaunchHint && (
-          <div className="mt-4 p-3 rounded-xl bg-info/10 border border-info/25 animate-fade-in-scale">
-            <p className="text-xs text-text-secondary leading-relaxed">
-              <span className="font-medium text-info">
-                Already toggled it on?
-              </span>{" "}
-              macOS needs the app to relaunch to pick up the new permission.
-            </p>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={handleRelaunch}
-              className="mt-2.5 h-9 px-3 border-info/30 bg-info/15 text-info hover:bg-info/25 text-xs rounded-lg"
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="mt-4 flex items-center gap-2 text-xs text-text-secondary"
+                >
+                  <StatusDot status={status} />
+                  <span>
+                    Current status:{" "}
+                    <span className="font-medium text-text-primary">
+                      {SCREEN_RECORDING_STATUS_LABELS[status]}
+                    </span>
+                  </span>
+                </div>
+              </Dialog.Content>
+            </Dialog.Overlay>
+          </Dialog.Portal>
+        </Dialog.Root>
+
+        {dismissedModal && !reminderHidden && (
+          <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[80] animate-fade-in-scale">
+            <div
+              data-clickable
+              className="flex items-center gap-2 rounded-full border border-border-default bg-surface-elevated/90 py-1.5 pl-3.5 pr-2 text-xs text-text-primary shadow-[0_8px_24px_rgba(0,0,0,0.4)] backdrop-blur-md"
             >
-              <RotateCcw className="w-3 h-3 mr-1.5" aria-hidden="true" />
-              Relaunch app
-            </Button>
+              <button
+                type="button"
+                onClick={() => setDismissedModal(false)}
+                className="flex cursor-pointer items-center gap-2 text-text-primary transition-colors hover:text-accent-text"
+              >
+                <ShieldCheck
+                  className="h-3.5 w-3.5 shrink-0 text-accent-text"
+                  aria-hidden="true"
+                />
+                <span>Screen Recording not enabled — click to fix</span>
+              </button>
+              <div
+                className="mx-0.5 h-4 w-px bg-border-default"
+                aria-hidden="true"
+              />
+              <button
+                type="button"
+                onClick={dismissReminderForSession}
+                aria-label="Dismiss reminder"
+                title="Dismiss reminder"
+                className="cursor-pointer rounded-full p-1 text-text-tertiary transition-colors hover:bg-surface-overlay hover:text-text-primary"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
           </div>
         )}
-
-        <div
-          role="status"
-          aria-live="polite"
-          className="mt-4 flex items-center gap-2 text-xs text-text-secondary"
-        >
-          <StatusDot status={status} />
-          <span>
-            Current status:{" "}
-            <span className="font-medium text-text-primary">
-              {SCREEN_RECORDING_STATUS_LABELS[status]}
-            </span>
-          </span>
-        </div>
-      </Modal>
-    );
-  }
-
-  if (needsAction && dismissedModal) {
-    if (reminderHidden) return null;
-    return (
-      <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[80] animate-fade-in-scale">
-        <div
-          data-clickable
-          className="flex items-center gap-2 rounded-full border border-border-default bg-surface-elevated/90 py-1.5 pl-3.5 pr-2 text-xs text-text-primary shadow-[0_8px_24px_rgba(0,0,0,0.4)] backdrop-blur-md"
-        >
-          <button
-            type="button"
-            onClick={() => setDismissedModal(false)}
-            className="flex cursor-pointer items-center gap-2 text-text-primary transition-colors hover:text-accent-text"
-          >
-            <ShieldCheck
-              className="h-3.5 w-3.5 shrink-0 text-accent-text"
-              aria-hidden="true"
-            />
-            <span>Screen Recording not enabled — click to fix</span>
-          </button>
-          <div
-            className="mx-0.5 h-4 w-px bg-border-default"
-            aria-hidden="true"
-          />
-          <button
-            type="button"
-            onClick={dismissReminderForSession}
-            aria-label="Dismiss reminder"
-            title="Dismiss reminder"
-            className="cursor-pointer rounded-full p-1 text-text-tertiary transition-colors hover:bg-surface-overlay hover:text-text-primary"
-          >
-            <X className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-        </div>
-      </div>
+      </>
     );
   }
 
