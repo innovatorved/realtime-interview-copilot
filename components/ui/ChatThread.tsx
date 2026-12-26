@@ -1,13 +1,14 @@
 "use client";
 
 import { Check, Copy } from "lucide-react";
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   overlayBubbleAssistant,
   overlayTextShadow,
   overlayBubbleUser,
 } from "@/components/compact/compactTextStyles";
 import SafeMarkdown from "@/components/SafeMarkdown";
+import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import type { ChatMessage } from "@/hooks/useAskChat";
 import { copyToClipboard } from "@/lib/browser-utils";
 import { cn } from "@/lib/utils";
@@ -25,13 +26,33 @@ export const ChatThread = memo(function ChatThread({
   density = "default",
   className,
 }: ChatThreadProps) {
+  const announce = useLiveAnnouncement();
   // Newest-first display; memoized so streaming updates to the tail
   // message don't re-allocate the array (and re-render every bubble)
   // per throttled flush.
   const newestFirst = useMemo(() => [...messages].reverse(), [messages]);
+  const hasPending = messages.some((msg) => Boolean(msg.pending));
+  const hadPendingRef = useRef(hasPending);
+
+  useEffect(() => {
+    if (hadPendingRef.current && !hasPending) {
+      const latestAssistant = newestFirst.find(
+        (msg) => msg.role === "assistant" && msg.text.trim().length > 0,
+      );
+      if (latestAssistant) {
+        announce("Answer ready");
+      }
+    }
+    hadPendingRef.current = hasPending;
+  }, [announce, hasPending, newestFirst]);
 
   return (
     <div
+      role="log"
+      aria-live="polite"
+      aria-relevant="additions"
+      aria-label="Conversation"
+      aria-busy={hasPending ? "true" : undefined}
       className={cn(
         "flex flex-col",
         density === "compact" ? "gap-2" : "gap-3",
@@ -122,6 +143,7 @@ const ChatBubble = memo(function ChatBubble({
             <TypingIndicator />
           ) : (
             <div
+              aria-live={message.pending ? "off" : undefined}
               className={cn(
                 "prose prose-invert max-w-none break-words prose-sm",
                 "prose-p:my-1.5 prose-ul:my-1.5 prose-ol:my-1.5",
@@ -168,6 +190,7 @@ function CursorBlink() {
 }
 
 function CopyButton({ text }: { text: string }) {
+  const announce = useLiveAnnouncement();
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -179,7 +202,10 @@ function CopyButton({ text }: { text: string }) {
       type="button"
       onClick={() => {
         void copyToClipboard(text).then((ok) => {
-          if (ok) setCopied(true);
+          if (ok) {
+            setCopied(true);
+            announce("Answer copied to clipboard");
+          }
         });
       }}
       className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-text-tertiary transition-colors hover:text-text-secondary"

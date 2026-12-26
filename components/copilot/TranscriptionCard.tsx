@@ -8,6 +8,7 @@ import {
 } from "@/components/compact/compactTextStyles";
 import { TranscriptionDisplay } from "@/components/TranscriptionDisplay";
 import { Button } from "@/components/ui/button";
+import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import { copyToClipboard } from "@/lib/browser-utils";
 import { filterInterviewerSegments } from "@/lib/transcription/speakerRoles";
 import {
@@ -51,6 +52,7 @@ export const TranscriptionCard = memo(function TranscriptionCard({
   isSummarizing = false,
   summarizeDisabled = false,
 }: TranscriptionCardProps) {
+  const announce = useLiveAnnouncement();
   const [copied, setCopied] = useState(false);
   const [speakerFilter, setSpeakerFilter] =
     useState<TranscriptSpeakerFilter>("all");
@@ -67,6 +69,7 @@ export const TranscriptionCard = memo(function TranscriptionCard({
     if (segments.length === 0) return;
     if (await copyToClipboard(formatTranscriptMarkdown(segments))) {
       setCopied(true);
+      announce("Transcript copied to clipboard");
       window.setTimeout(() => setCopied(false), 1500);
     }
   };
@@ -220,6 +223,10 @@ export const TranscriptionCard = memo(function TranscriptionCard({
         <div
           ref={transcriptionBoxRef}
           onScroll={onScroll}
+          role="log"
+          aria-live="polite"
+          aria-relevant="additions"
+          aria-label="Live transcript"
           className="custom-scrollbar scroll-fade-y -mr-1 h-full min-h-0 overflow-y-auto pr-1"
         >
           {segments.length === 0 ? (
@@ -259,6 +266,7 @@ export const TranscriptionCard = memo(function TranscriptionCard({
               segments={visibleSegments}
               focusedQuestion={focusedQuestion}
               onAnswerLine={onAnswerLine}
+              liveRegion={false}
             />
           )}
         </div>
