@@ -25,11 +25,8 @@ import {
 import { PreflightDrawer } from "@/components/PreflightDrawer";
 import { QuestionAssistant } from "@/components/QuestionAssistant";
 import { ScreenRecordingOnboard } from "@/components/ScreenRecordingOnboard";
-<<<<<<< HEAD
-import type { SettingsSection } from "@/components/settings/constants";
-=======
 import { SessionUndoToast } from "@/components/SessionUndoToast";
->>>>>>> origin/stitch/safe-session-reset-undo-archive-debrief-jm0-f1a99e60-a8fb-4f2d-a26c-8d111a9c2ef5
+import type { SettingsSection } from "@/components/settings/constants";
 import SettingsPanel from "@/components/SettingsPanel";
 import { AlertBanner } from "@/components/shell/AlertBanner";
 import { SignalStrip } from "@/components/shell/SignalStrip";
