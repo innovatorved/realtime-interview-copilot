@@ -719,6 +719,7 @@ export async function startDeepgramSession(
     media: MediaStream,
   ) {
     const isSystem = rt.channel === "system";
+    let tornDown = false;
     rt.slicedStt = startSlicedAudioTranscription({
       stream: media,
       baseUrl: stt.baseUrl,
@@ -727,16 +728,21 @@ export async function startDeepgramSession(
       language: stt.language,
       sliceMs: 4_000,
       onTranscript: (text) => {
-        if (stale || !rt.enabled) return;
+        if (stale || tornDown || !rt.enabled) return;
         emitFinalText(rt, text);
         if (isSystem) onUtteranceEnd?.();
       },
-      onError: (err) => {
-        if (stale) return;
+      onStateChange: (state) => {
+        if (stale || tornDown) return;
+        setState(state);
+      },
+      onError: (err, meta) => {
+        if (stale || tornDown) return;
         const msg = scrubSecrets(err.message);
         console.error(`OpenAI-compatible STT (${rt.channel}) error:`, msg);
         if (!isSystem) {
-          if (/MediaRecorder/i.test(msg)) {
+          if (meta?.fatal || meta?.exhausted || /MediaRecorder/i.test(msg)) {
+            tornDown = true;
             teardownMicChannel(
               "unavailable",
               "Microphone recorder stopped — system audio continues.",
@@ -756,12 +762,18 @@ export async function startDeepgramSession(
           status === 401 ||
           status === 403 ||
           status === 404;
-        if (isPermanentHttpError || /MediaRecorder/i.test(msg)) {
-          teardown("error", code);
+        if (
+          meta?.fatal ||
+          meta?.exhausted ||
+          isPermanentHttpError ||
+          /MediaRecorder/i.test(msg)
+        ) {
+          tornDown = true;
+          teardown(code === "rate_limited" ? "rate_limited" : "error", code);
         }
       },
     });
-    if (!stale && isSystem && systemRt.stream) {
+    if (!tornDown && !stale && isSystem && systemRt.stream) {
       setState("live");
       markRecordingStarted("openai");
     }
