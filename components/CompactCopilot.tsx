@@ -15,6 +15,7 @@ import { useAskAttachments } from "@/components/ask/useAskAttachments";
 import { useAskKeyboard } from "@/components/ask/useAskKeyboard";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
+import { AlertBanner } from "@/components/shell/AlertBanner";
 import { useTab } from "@/components/TabContext";
 import { useTranscription } from "@/components/TranscriptionContext";
 import { useAskMic } from "@/hooks/useAskMic";
@@ -39,16 +40,32 @@ import { CompactLiveTranscript } from "./compact/CompactLiveTranscript";
 import { CompactToolbar } from "./compact/CompactToolbar";
 import { OutputPanel } from "./compact/OutputPanel";
 
+export type TopErrorSource =
+  | "stt"
+  | "saveNote"
+  | "capture"
+  | "notes"
+  | "export"
+  | null;
+
 interface CompactCopilotProps {
   addInSavedData: (data: HistoryData) => Promise<boolean> | boolean | void;
   onExitCompact?: () => void;
   onCompactHeightChange?: (height: number) => void;
+  topError?: string | null;
+  topErrorSource?: TopErrorSource;
+  onDismissTopError?: () => void;
+  onOpenSettings?: () => void;
 }
 
 export function CompactCopilot({
   addInSavedData,
   onExitCompact,
   onCompactHeightChange,
+  topError,
+  topErrorSource = null,
+  onDismissTopError,
+  onOpenSettings,
 }: CompactCopilotProps) {
   const { compactMode } = useTab();
   const { isElectron } = useAppBackdrop();
@@ -56,6 +73,9 @@ export function CompactCopilot({
     useInterviewContext();
   const {
     transcribedText,
+    errorMessage: sttError,
+    startSession,
+    dismissError: dismissSttError,
     getTranscribedText,
     clearTranscription,
   } = useTranscription();
@@ -83,6 +103,9 @@ export function CompactCopilot({
   const [captureError, setCaptureError] = useState<string | null>(null);
   const [showContext, setShowContext] = useState<boolean>(false);
   const [outputCollapsed, setOutputCollapsed] = useState<boolean>(false);
+  const [expandedAlertMessage, setExpandedAlertMessage] = useState<
+    string | null
+  >(null);
   const { data: session } = authClient.useSession();
   const askInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -440,12 +463,57 @@ export function CompactCopilot({
     !hasVisibleOutput &&
     !showContext;
 
+  const activeTopError = topError ?? sttError ?? null;
+  const activeTopErrorSource: TopErrorSource =
+    topError !== undefined ? topErrorSource : sttError ? "stt" : null;
+  const alertExpanded =
+    Boolean(activeTopError) && expandedAlertMessage === activeTopError;
+
+  const handleDismissCompactAlert = useCallback(() => {
+    setExpandedAlertMessage(null);
+    if (onDismissTopError) {
+      onDismissTopError();
+    } else if (sttError) {
+      dismissSttError();
+    }
+  }, [dismissSttError, onDismissTopError, sttError]);
+
+  const showSettingsAction = Boolean(
+    activeTopError &&
+      onOpenSettings &&
+      /settings|api key|deepgram key/i.test(activeTopError),
+  );
+
+  const retryCompactAlert = useMemo(() => {
+    if (!activeTopError) return null;
+    if (activeTopErrorSource === "stt") {
+      return () => void startSession();
+    }
+    if (activeTopErrorSource === "saveNote" && completion.trim()) {
+      return () => void handleSave();
+    }
+    if (activeTopErrorSource === "capture" && isElectron) {
+      return () => void handleCaptureScreen();
+    }
+    return null;
+  }, [
+    activeTopError,
+    activeTopErrorSource,
+    completion,
+    handleCaptureScreen,
+    handleSave,
+    isElectron,
+    startSession,
+  ]);
+
   const compactLayout: CompactLayoutState = {
     showContext,
     askMode,
     hasVisibleOutput,
     hasTranscript: showLiveTranscript,
     hasAttachedImages: attachedImages.length > 0,
+    hasAlert: Boolean(activeTopError),
+    alertExpanded,
   };
   const compactHeight = resolveCompactHeight(compactLayout);
 
@@ -486,6 +554,45 @@ export function CompactCopilot({
         onClearAll={clearAll}
         onExitCompact={onExitCompact}
       />
+
+      {activeTopError && (
+        <AlertBanner
+          compact
+          clickable
+          message={activeTopError}
+          onDismiss={handleDismissCompactAlert}
+          onExpandedChange={(next) =>
+            setExpandedAlertMessage(next ? activeTopError : null)
+          }
+          className="mx-2 mt-1.5 shrink-0 rounded-lg bg-surface-raised/95 backdrop-blur-md"
+          action={
+            retryCompactAlert || showSettingsAction ? (
+              <>
+                {showSettingsAction && onOpenSettings && (
+                  <button
+                    type="button"
+                    data-clickable
+                    className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-destructive transition-colors hover:bg-destructive/15 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={onOpenSettings}
+                  >
+                    Settings
+                  </button>
+                )}
+                {retryCompactAlert && (
+                  <button
+                    type="button"
+                    data-clickable
+                    className="rounded-md border border-destructive/30 bg-destructive/15 px-2 py-0.5 text-[11px] font-medium text-destructive transition-colors hover:bg-destructive/25 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={retryCompactAlert}
+                  >
+                    Retry
+                  </button>
+                )}
+              </>
+            ) : undefined
+          }
+        />
+      )}
 
       {showLiveTranscript && <CompactLiveTranscript text={transcribedText} />}
 

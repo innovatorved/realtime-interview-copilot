@@ -40,6 +40,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     isLoading: contextLoading,
     isSaving,
     error: contextError,
+    clearError: clearContextError,
   } = useInterviewContext();
 
   const {
@@ -217,6 +218,11 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     stop,
   ]);
 
+  const handleDismissError = useCallback(() => {
+    setError(null);
+    clearContextError();
+  }, [clearContextError, setError]);
+
   const isSummarizing = isLoading && activeFlag === FLAGS.SUMMARIZER;
   const isCopilotGenerating = isLoading && !isSummarizing;
   const activeTurn =
@@ -241,12 +247,13 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
       {displayError && (
         <AlertBanner
           message={displayError.message}
-          className="fixed left-1/2 top-12 z-[60] max-w-md -translate-x-1/2 rounded-md animate-fade-in-scale"
+          onDismiss={handleDismissError}
+          className="mb-3 w-full shrink-0 rounded-lg animate-fade-in-scale"
           action={
             canRegenerate && error ? (
               <button
                 type="button"
-                className="underline underline-offset-2"
+                className="rounded-md border border-destructive/30 bg-destructive/15 px-2.5 py-1 text-xs font-medium text-destructive transition-colors hover:bg-destructive/25 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={() => void regenerate()}
               >
                 Retry

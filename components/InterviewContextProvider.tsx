@@ -61,6 +61,7 @@ type InterviewContextValue = {
   isSaving: boolean;
   isHydrated: boolean;
   error: string | null;
+  clearError: () => void;
   fetchContext: () => Promise<void>;
   saveContext: () => Promise<boolean>;
   updateContext: (fields: InterviewContextFields) => Promise<boolean>;
@@ -322,6 +323,8 @@ export function InterviewContextProvider({
     setResumeFileName(null);
   }, []);
 
+  const clearError = useCallback(() => setError(null), []);
+
   const value = useMemo<InterviewContextValue>(
     () => ({
       context,
@@ -337,6 +340,7 @@ export function InterviewContextProvider({
       isSaving,
       isHydrated,
       error,
+      clearError,
       fetchContext,
       saveContext,
       updateContext,
@@ -353,6 +357,7 @@ export function InterviewContextProvider({
       isSaving,
       isHydrated,
       error,
+      clearError,
       fetchContext,
       saveContext,
       updateContext,
