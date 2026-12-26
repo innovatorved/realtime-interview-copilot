@@ -163,8 +163,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
       args: ByokWsOpenArgs,
     ): Promise<{ ok: true } | { ok: false; error: string }> =>
       ipcRenderer.invoke("byok:ws-open", args),
-    wsSend: (args: ByokWsSendArgs): Promise<{ ok: boolean }> =>
-      ipcRenderer.invoke("byok:ws-send", args),
+    wsSend: (args: ByokWsSendArgs): void =>
+      ipcRenderer.send("byok:ws-send", args),
     wsClose: (
       wsId: string,
       code?: number,

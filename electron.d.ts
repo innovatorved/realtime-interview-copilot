@@ -131,7 +131,7 @@ export interface ElectronAPI {
     wsOpen: (
       args: ByokWsOpenArgs,
     ) => Promise<{ ok: true } | { ok: false; error: string }>;
-    wsSend: (args: ByokWsSendArgs) => Promise<{ ok: boolean }>;
+    wsSend: (args: ByokWsSendArgs) => void;
     wsClose: (
       wsId: string,
       code?: number,

@@ -45,6 +45,7 @@ export function openSttSocket(options: SttSocketOptions): SttSocketHandle {
     let open = false;
     let closed = false;
     let sendChain: Promise<void> = Promise.resolve();
+    let pendingBlobs = 0;
 
     const unsubscribe = byokApi.onWsEvent((ev) => {
       if (ev.wsId !== wsId || closed) return;
@@ -90,23 +91,41 @@ export function openSttSocket(options: SttSocketOptions): SttSocketHandle {
       isOpen: () => open && !closed,
       sendText(text: string) {
         if (!open || closed) return;
-        sendChain = sendChain
-          .then(async () => {
+        if (pendingBlobs === 0) {
+          try {
+            byokApi.wsSend({ wsId, data: text });
+          } catch {
+            /* ignore */
+          }
+          return;
+        }
+        pendingBlobs += 1;
+        sendChain = sendChain.then(() => {
+          try {
             if (!open || closed) return;
-            await byokApi.wsSend({ wsId, data: text });
-          })
-          .catch(() => {});
+            byokApi.wsSend({ wsId, data: text });
+          } catch {
+            /* ignore */
+          } finally {
+            pendingBlobs -= 1;
+          }
+        });
       },
       sendBlob(blob: Blob) {
         if (!open || closed) return;
-        sendChain = sendChain
-          .then(async () => {
-            if (!open || closed) return;
-            const buf = await blob.arrayBuffer();
-            if (!open || closed) return;
-            await byokApi.wsSend({ wsId, data: new Uint8Array(buf) });
-          })
-          .catch(() => {});
+        pendingBlobs += 1;
+        const bufPromise = blob.arrayBuffer().catch(() => null);
+        sendChain = sendChain.then(async () => {
+          try {
+            const buf = await bufPromise;
+            if (!buf || !open || closed) return;
+            byokApi.wsSend({ wsId, data: new Uint8Array(buf) });
+          } catch {
+            /* ignore */
+          } finally {
+            pendingBlobs -= 1;
+          }
+        });
       },
       close() {
         if (closed) return;
