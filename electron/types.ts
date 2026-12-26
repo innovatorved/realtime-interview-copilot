@@ -29,6 +29,12 @@ export interface ScreenDisplaysState {
   displays: DisplayInfo[];
 }
 
+export interface WindowStealthStatus {
+  contentProtectionEnabled: boolean;
+  platform: string;
+  skipTaskbar: boolean;
+}
+
 export type UpdaterStatusPayload =
   | { type: "idle" }
   | { type: "checking" }

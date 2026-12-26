@@ -29,6 +29,7 @@ import type {
   ScreenDisplaysState,
   SttProvider,
   UpdaterStatusPayload,
+  WindowStealthStatus,
 } from "./electron/types";
 
 export type {
@@ -52,6 +53,7 @@ export type {
   ScreenDisplaysState,
   SttProvider,
   UpdaterStatusPayload,
+  WindowStealthStatus,
 };
 
 export interface ElectronAPI {
@@ -78,6 +80,8 @@ export interface ElectronAPI {
   ) => Promise<void>;
   windowFocus?: () => Promise<void>;
   windowIsStealth?: () => Promise<boolean>;
+  windowGetStealthStatus?: () => Promise<WindowStealthStatus>;
+  windowSetSkipTaskbar?: (flag: boolean) => Promise<boolean>;
   windowSetFocusable?: (focusable: boolean) => Promise<boolean>;
   windowGetPosition?: () => Promise<[number, number]>;
   windowSetPosition?: (x: number, y: number) => Promise<void>;

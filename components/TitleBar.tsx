@@ -322,8 +322,8 @@ export default function TitleBar() {
               onClick={() => void handleToggleStealth()}
               title={
                 isStealth
-                  ? `Stealth lock ON — clicks pass through to webpage (press ${stealthShortcutLabel} to unlock)`
-                  : `Enable stealth lock — clicks pass through to webpage, use shortcuts (${stealthShortcutLabel})`
+                  ? `Stealth Lock ON — top bar stays clickable, body passes clicks through (click or press ${stealthShortcutLabel} to unlock)`
+                  : `Enable Stealth Lock — top bar stays clickable, body passes clicks through (${stealthShortcutLabel})`
               }
             >
               {isStealth ? (
@@ -333,9 +333,18 @@ export default function TitleBar() {
               )}
             </Button>
             {isStealth && (
-              <span className="rounded bg-accent-muted px-1.5 py-0.5 font-mono text-[9px] font-semibold text-accent-text whitespace-nowrap">
+              <button
+                type="button"
+                onClick={() => void handleToggleStealth()}
+                title={`Stealth Lock ON · Top bar stays clickable (click or press ${stealthShortcutLabel} to unlock)`}
+                className="inline-flex cursor-pointer items-center gap-1 rounded bg-accent-muted px-1.5 py-0.5 font-mono text-[9px] font-semibold text-accent-text whitespace-nowrap transition-colors hover:bg-accent/25"
+              >
+                <span
+                  aria-hidden
+                  className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse"
+                />
                 {stealthShortcutLabel} unlock
-              </span>
+              </button>
             )}
             <Button
               size="icon"

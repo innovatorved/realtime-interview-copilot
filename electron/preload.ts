@@ -18,6 +18,7 @@ import type {
   ScreenCaptureResult,
   ScreenDisplaysState,
   UpdaterStatusPayload,
+  WindowStealthStatus,
 } from "./types";
 
 contextBridge.exposeInMainWorld("electronAPI", {
@@ -43,6 +44,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
   windowFocus: () => ipcRenderer.invoke("window-focus"),
   windowIsStealth: (): Promise<boolean> =>
     ipcRenderer.invoke("window-is-stealth"),
+  windowGetStealthStatus: (): Promise<WindowStealthStatus> =>
+    ipcRenderer.invoke("window-get-stealth-status"),
+  windowSetSkipTaskbar: (flag: boolean): Promise<boolean> =>
+    ipcRenderer.invoke("window-set-skip-taskbar", flag),
   windowSetFocusable: (focusable: boolean) =>
     ipcRenderer.invoke("window-set-focusable", focusable),
   windowGetPosition: (): Promise<[number, number]> =>
