@@ -5,6 +5,7 @@ import {
   Cpu,
   Download,
   Keyboard,
+  LifeBuoy,
   Mic,
   ShieldCheck,
   Sparkles,
@@ -16,6 +17,7 @@ import {
   TermsPrivacyModal,
 } from "@/components/legal/TermsPrivacyModal";
 import type { SettingsSection } from "@/components/settings/constants";
+import { HelpSupportSection } from "@/components/settings/HelpSupportSection";
 import { LlmSettingsSection } from "@/components/settings/LlmSettingsSection";
 import { PrivacySettingsSection } from "@/components/settings/PrivacySettingsSection";
 import { PromptsSettingsSection } from "@/components/settings/PromptsSettingsSection";
@@ -114,6 +116,7 @@ export default function SettingsPanel({ onBack }: SettingsPanelProps = {}) {
           ? "ready"
           : undefined,
     },
+    { id: "help", label: "Help & Support", icon: LifeBuoy },
   ];
 
   const selectSection = (section: SettingsSection) => {
@@ -279,6 +282,16 @@ export default function SettingsPanel({ onBack }: SettingsPanelProps = {}) {
           {activeSection === "updates" && (
             <UpdatesSettingsSection
               isElectron={isElectron}
+              onError={setError}
+              onInfo={setInfo}
+            />
+          )}
+
+          {activeSection === "help" && (
+            <HelpSupportSection
+              status={status}
+              isElectron={isElectron}
+              onNavigateSection={selectSection}
               onError={setError}
               onInfo={setInfo}
             />

@@ -6,7 +6,8 @@ export type SettingsSection =
   | "prompts"
   | "shortcuts"
   | "privacy"
-  | "updates";
+  | "updates"
+  | "help";
 export type LlmPreset = "openai" | "compatible";
 
 export const OAI_DEFAULT_BASE = "https://api.openai.com/v1";
