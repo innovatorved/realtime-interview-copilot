@@ -4,14 +4,14 @@ import {
   Eye,
   EyeOff,
   ListChecks,
-  Maximize2,
-  Minimize2,
   Minus,
+  PanelTopOpen,
+  PictureInPicture2,
   Pin,
   PinOff,
   Plus,
-  Rows3,
   Settings,
+  Square,
   X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -400,11 +400,11 @@ export default function TitleBar() {
             >
               {compactMode ? (
                 <>
-                  <Maximize2 className="h-3 w-3" />
+                  <PanelTopOpen className="h-3 w-3" />
                   <span className="text-[10px] font-medium">Full</span>
                 </>
               ) : (
-                <Rows3 className="h-3 w-3" />
+                <PictureInPicture2 className="h-3 w-3" />
               )}
             </Button>
           )}
@@ -417,7 +417,7 @@ export default function TitleBar() {
               onClick={handleMinimize}
               title="Minimize"
             >
-              <Minimize2 className="h-3 w-3" />
+              <Minus className="h-3 w-3" />
             </Button>
             <Button
               size="icon"
@@ -426,7 +426,7 @@ export default function TitleBar() {
               onClick={handleMaximize}
               title={isMaximized ? "Restore" : "Maximize"}
             >
-              <Maximize2 className="h-3 w-3" />
+              <Square className="h-3 w-3" />
             </Button>
             <Button
               size="icon"

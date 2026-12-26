@@ -96,6 +96,8 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
 
     const canClickStop = isActive || isReconnecting;
     const isStarting = isBusy && !isReconnecting;
+    const hasError =
+      Boolean(errorMessage) && sessionState !== "live" && !isBusy;
 
     return (
       <div className="inline-flex shrink-0 items-center gap-1">
@@ -104,27 +106,34 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
           size="sm"
           title={tooltip}
           aria-label={tooltip}
+          aria-invalid={hasError || undefined}
           onClick={canClickStop ? stopSession : startSession}
           disabled={isStarting || !isClientReady}
           className={cn(
-            "h-7 gap-1.5 px-2.5 text-[11px] font-semibold rounded-md border transition-all",
+            "relative h-7 gap-1.5 px-2.5 text-[11px] font-semibold rounded-md border transition-all",
             isLive
               ? "bg-destructive-muted text-destructive border-destructive/30 hover:bg-destructive/20"
               : isBusy
                 ? "bg-info/10 text-info border-info/25"
-                : errorMessage
-                  ? "bg-destructive-muted/60 text-destructive border-destructive/40 hover:bg-destructive/20"
+                : hasError
+                  ? "bg-destructive-muted text-destructive border-destructive/50 hover:bg-destructive/20"
                   : "bg-accent-muted text-accent-text border-accent/30 hover:bg-accent/20",
           )}
         >
           {isBusy ? (
             <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
-          ) : isLive ? (
+          ) : isLive || hasError ? (
             <MicOffIcon className="h-3 w-3" aria-hidden />
           ) : (
             <Mic className="h-3 w-3" aria-hidden />
           )}
           <span className="hidden sm:inline">{label}</span>
+          {hasError && (
+            <span
+              aria-hidden="true"
+              className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-destructive ring-2 ring-surface-raised"
+            />
+          )}
           {isLive && systemEnabled && (
             <LevelMeter
               level={audioLevel}

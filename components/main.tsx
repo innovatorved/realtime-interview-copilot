@@ -1,11 +1,14 @@
 "use client";
 
-import { ListChecks, Minimize2, Settings } from "lucide-react";
+import { ListChecks, PictureInPicture2, Settings } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppAnnouncements } from "@/components/announcements/AppAnnouncements";
 import { AppBackdrop, useAppBackdrop } from "@/components/AppBackdropContext";
 import { LogoMark } from "@/components/brand/v-logo";
-import { CompactCopilot } from "@/components/CompactCopilot";
+import {
+  CompactCopilot,
+  type TopErrorSource,
+} from "@/components/CompactCopilot";
 import { Copilot } from "@/components/copilot";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
 import History from "@/components/History";
@@ -62,7 +65,7 @@ export default function MainPage() {
     compactMode,
     setCompactMode,
   } = useTab();
-  const [byokReady, setByokReady] = useState(true);
+  const [byokReady, setByokReady] = useState<boolean | null>(null);
   const [byokStatus, setByokStatus] = useState<ByokStatus | null>(null);
   const [preflightOpen, setPreflightOpen] = useState(false);
   const [preflightVerified, setPreflightVerified] = useState(true);
@@ -94,17 +97,20 @@ export default function MainPage() {
     pagination,
     isLoading: notesLoading,
     error: notesError,
+    clearError: clearNotesError,
     fetchNotes,
     createNote,
     deleteNote,
   } = useNotes({ initialLimit: 8 });
 
-  const { isExporting, error: exportError, exportNotes } = useExport();
+  const {
+    isExporting,
+    error: exportError,
+    clearError: clearExportError,
+    exportNotes,
+  } = useExport();
   const [saveNoteError, setSaveNoteError] = useState<string | null>(null);
   const [captureError, setCaptureError] = useState<string | null>(null);
-  const [dismissedErrorText, setDismissedErrorText] = useState<string | null>(
-    null,
-  );
   const topError =
     sttError ??
     saveNoteError ??
@@ -112,22 +118,24 @@ export default function MainPage() {
     notesError ??
     exportError ??
     null;
-  const visibleTopError =
-    topError && topError !== dismissedErrorText ? topError : null;
-  const isTopErrorStt = Boolean(
-    visibleTopError && sttError && visibleTopError === sttError,
-  );
-  useEffect(() => {
-    if (!topError && dismissedErrorText !== null) {
-      setDismissedErrorText(null);
-    }
-  }, [topError, dismissedErrorText]);
+  const topErrorSource: TopErrorSource = sttError
+    ? "stt"
+    : saveNoteError
+      ? "saveNote"
+      : captureError
+        ? "capture"
+        : notesError
+          ? "notes"
+          : exportError
+            ? "export"
+            : null;
   const handleDismissTopError = useCallback(() => {
     if (sttError) dismissSttError();
     setSaveNoteError(null);
     setCaptureError(null);
-    setDismissedErrorText(topError);
-  }, [dismissSttError, sttError, topError]);
+    clearNotesError();
+    clearExportError();
+  }, [clearExportError, clearNotesError, dismissSttError, sttError]);
 
   useCaptureAndAsk({
     compactMode,
@@ -136,7 +144,7 @@ export default function MainPage() {
   });
   useGlobalShortcuts({
     compactMode,
-    byokReady,
+    byokReady: byokReady === true,
     activeTab,
     setActiveTab,
   });
@@ -305,12 +313,13 @@ export default function MainPage() {
               >
                 <ListChecks className="h-3.5 w-3.5 shrink-0" aria-hidden />
                 <span className="hidden md:inline">Preflight</span>
-                {(!byokReady || !preflightVerified) && !preflightOpen && (
-                  <span
-                    aria-hidden
-                    className="h-1.5 w-1.5 rounded-full bg-warning"
-                  />
-                )}
+                {(byokReady === false || !preflightVerified) &&
+                  !preflightOpen && (
+                    <span
+                      aria-hidden
+                      className="h-1.5 w-1.5 rounded-full bg-warning"
+                    />
+                  )}
               </Button>
               <Button
                 type="button"
@@ -318,7 +327,7 @@ export default function MainPage() {
                 size="sm"
                 onClick={toggleSettings}
                 title={
-                  byokReady
+                  byokReady !== false
                     ? "Settings (⌥S / Alt+S)"
                     : "Configure API keys in Settings (⌥S / Alt+S)"
                 }
@@ -327,7 +336,7 @@ export default function MainPage() {
               >
                 <Settings className="h-3.5 w-3.5 shrink-0" aria-hidden />
                 <span className="hidden md:inline">Settings</span>
-                {!byokReady && activeTab !== "settings" && (
+                {byokReady === false && activeTab !== "settings" && (
                   <span
                     aria-hidden
                     className="h-1.5 w-1.5 rounded-full bg-warning"
@@ -343,7 +352,10 @@ export default function MainPage() {
                 aria-label="Switch to compact mode"
                 className="gap-1.5"
               >
-                <Minimize2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                <PictureInPicture2
+                  className="h-3.5 w-3.5 shrink-0"
+                  aria-hidden
+                />
                 <span className="hidden lg:inline">Compact</span>
               </Button>
             </div>
@@ -359,11 +371,11 @@ export default function MainPage() {
       >
         <AppAnnouncements hideBanners={compactMode} hidePopups={compactMode} />
 
-        {!compactMode && visibleTopError && (
+        {!compactMode && topError && (
           <AlertBanner
-            message={visibleTopError}
+            message={topError}
             onDismiss={handleDismissTopError}
-            className="mx-3 mt-2 shrink-0 rounded-md"
+            className="mx-3 mt-2 shrink-0 rounded-lg"
           />
         )}
 
@@ -405,8 +417,8 @@ export default function MainPage() {
                 )}
               >
                 <QuestionAssistant
+                  addInSavedData={addInSavedData}
                   isActive={activeTab === "ask-ai" && !compactMode}
-                  onSaveToNotes={handleSaveNote}
                 />
               </div>
 
@@ -466,8 +478,8 @@ export default function MainPage() {
                   addInSavedData={addInSavedData}
                   onExitCompact={() => setCompactModePersisted(false)}
                   onCompactHeightChange={setCompactHeight}
-                  topError={visibleTopError}
-                  isSttError={isTopErrorStt}
+                  topError={topError}
+                  topErrorSource={topErrorSource}
                   onDismissTopError={handleDismissTopError}
                   onOpenSettings={handleOpenSettingsFromCompact}
                 />
@@ -500,7 +512,9 @@ export default function MainPage() {
         onVerified={() => setPreflightVerified(true)}
       />
 
-      <ScreenRecordingOnboard suppressed={preflightOpen} />
+      {byokReady === true && activeTab !== "settings" && (
+        <ScreenRecordingOnboard suppressed={preflightOpen} />
+      )}
       <SessionUndoToast />
     </div>
   );

@@ -156,3 +156,123 @@ export function humanizeError(
   }
   return DEFAULT_MESSAGE;
 }
+
+export interface ConnectionTestErrorInput {
+  status?: number;
+  statusText?: string;
+  body?: string;
+  rawMessage?: string;
+  err?: unknown;
+  isTimeout?: boolean;
+}
+
+export interface ConnectionTestErrorResult {
+  message: string;
+  technicalDetails?: string;
+}
+
+function mapConnectionTestStatus(status: number): string {
+  if (status === 401) {
+    return "Invalid API key. Double-check your key and try again.";
+  }
+  if (status === 403) {
+    return "Access denied. Check your API key permissions or provider billing status.";
+  }
+  if (status === 404) {
+    return "Endpoint or model not found. Check your Base URL and model name.";
+  }
+  if (status === 408 || status === 504) {
+    return "Connection timed out. Check your Base URL and network, then try again.";
+  }
+  if (status === 429) {
+    return "Rate limit or quota reached. Wait a moment or check your provider billing.";
+  }
+  if (status === 400 || status === 422) {
+    return "The provider rejected this request. Check your model name and Base URL.";
+  }
+  if (status >= 500 && status < 600) {
+    return "The AI Provider is temporarily unavailable. Wait a moment and try again.";
+  }
+  return "Connection failed. Check your Base URL, model name, and API key.";
+}
+
+/**
+ * Translate a provider connection test failure into a plain-language recovery
+ * message plus optional secret-scrubbed technical details for collapsible UI.
+ */
+export function formatConnectionTestError(
+  input: ConnectionTestErrorInput,
+): ConnectionTestErrorResult {
+  const { status, statusText, body, rawMessage, err, isTimeout } = input;
+
+  const trimmedBody = body ? body.trim().slice(0, 180) : "";
+  const errMessage =
+    err instanceof Error ? err.message : err !== undefined ? String(err) : "";
+  const isAbort =
+    isTimeout ||
+    (err instanceof Error && err.name === "AbortError") ||
+    /timed out|timeout|aborted/i.test(`${rawMessage ?? ""} ${errMessage}`);
+
+  let resolvedStatus =
+    typeof status === "number" && Number.isFinite(status) ? status : undefined;
+
+  if (resolvedStatus === undefined) {
+    const combined = `${rawMessage ?? ""} ${errMessage}`;
+    const match = combined.match(/\bHTTP\s*(\d{3})\b|status:\s*(\d{3})/i);
+    if (match) {
+      const parsed = Number.parseInt(match[1] ?? match[2], 10);
+      if (Number.isFinite(parsed)) {
+        resolvedStatus = parsed;
+      }
+    }
+  }
+
+  let rawDetail = "";
+  if (typeof status === "number" && Number.isFinite(status)) {
+    const statusLine = `HTTP ${status}${statusText ? ` ${statusText}` : ""}`;
+    rawDetail = trimmedBody
+      ? `${statusLine}: ${trimmedBody}`
+      : rawMessage
+        ? rawMessage
+        : statusLine;
+  } else if (rawMessage) {
+    rawDetail = rawMessage;
+  } else if (errMessage) {
+    rawDetail = errMessage;
+  }
+
+  const scrubbedDetail = rawDetail ? scrubSecrets(rawDetail.trim()) : undefined;
+
+  if (isAbort) {
+    return {
+      message:
+        "Connection timed out. Check your Base URL and network, then try again.",
+      technicalDetails: scrubbedDetail || "Request timed out after 15s.",
+    };
+  }
+
+  if (resolvedStatus !== undefined) {
+    return {
+      message: mapConnectionTestStatus(resolvedStatus),
+      technicalDetails: scrubbedDetail,
+    };
+  }
+
+  const combinedText = `${rawMessage ?? ""} ${errMessage}`;
+  if (
+    /Failed to fetch|NetworkError|net::|ECONNREFUSED|ENOTFOUND|ECONNRESET|fetch failed|ERR_CONNECTION/i.test(
+      combinedText,
+    )
+  ) {
+    return {
+      message:
+        "Couldn't reach the endpoint. Check your Base URL and internet connection.",
+      technicalDetails: scrubbedDetail,
+    };
+  }
+
+  return {
+    message: "Connection failed. Check your Base URL, model name, and API key.",
+    technicalDetails: scrubbedDetail,
+  };
+}

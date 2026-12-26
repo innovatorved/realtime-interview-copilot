@@ -33,32 +33,13 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
   const isClientReady = useClientReady();
   const { compactMode, setActiveTab } = useTab();
   const {
-    profiles,
-    activeProfileId,
-    profileName,
-    company,
-    stage,
     interviewNotes,
     resumeText,
-    resumeFileName,
     jobDescription,
-    setProfileName,
-    setCompany,
-    setStage,
-    setInterviewNotes,
-    setJobDescription,
-    setResumeParsed,
-    clearResume,
-    selectProfile,
-    createProfile,
-    duplicateProfile,
-    deleteProfile,
     isLoading: contextLoading,
-    isSaving,
-    isSwitchingProfile,
-    isSynced,
-    maxProfiles,
     error: contextError,
+    fetchContext,
+    clearError: clearContextError,
   } = useInterviewContext();
 
   const { transcriptionSegments, hasRestoredTranscript } =
@@ -230,6 +211,11 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     });
   }, [archiveActiveSession]);
 
+  const handleDismissError = useCallback(() => {
+    setError(null);
+    clearContextError();
+  }, [clearContextError, setError]);
+
   const isSummarizing = isLoading && activeFlag === FLAGS.SUMMARIZER;
   const isCopilotGenerating = isLoading && !isSummarizing;
   const activeTurn = activeTurnIndex >= 0 ? turns[activeTurnIndex] : undefined;
@@ -278,32 +264,37 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col overflow-hidden px-3 py-3 sm:px-4 sm:py-4">
+      {displayError && (
+        <AlertBanner
+          message={displayError.message}
+          variant={isNoInputWarning ? "warning" : "error"}
+          onDismiss={handleDismissError}
+          className="mb-3 w-full shrink-0 rounded-lg animate-fade-in-scale"
+          action={
+            isNoInputWarning ? (
+              noInputAction
+            ) : canRegenerate && error ? (
+              <button
+                type="button"
+                className="rounded-md border border-destructive/30 bg-destructive/15 px-2.5 py-1 text-xs font-medium text-destructive transition-colors hover:bg-destructive/25 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => void regenerate()}
+              >
+                Retry
+              </button>
+            ) : !error && contextError ? (
+              <button
+                type="button"
+                className="rounded-md border border-destructive/30 bg-destructive/15 px-2.5 py-1 text-xs font-medium text-destructive transition-colors hover:bg-destructive/25 cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                disabled={contextLoading}
+                onClick={() => void fetchContext()}
+              >
+                Retry
+              </button>
+            ) : undefined
+          }
+        />
+      )}
       <ContextCard
-        profiles={profiles}
-        activeProfileId={activeProfileId}
-        profileName={profileName}
-        onProfileNameChange={setProfileName}
-        company={company}
-        onCompanyChange={setCompany}
-        stage={stage}
-        onStageChange={setStage}
-        interviewNotes={interviewNotes}
-        onInterviewNotesChange={setInterviewNotes}
-        resumeText={resumeText}
-        resumeFileName={resumeFileName}
-        jobDescription={jobDescription}
-        onJobDescriptionChange={setJobDescription}
-        onResumeParsed={setResumeParsed}
-        onClearResume={clearResume}
-        onSelectProfile={(id) => void selectProfile(id)}
-        onCreateProfile={() => void createProfile()}
-        onDuplicateProfile={() => void duplicateProfile()}
-        onDeleteProfile={(id) => void deleteProfile(id)}
-        isSaving={isSaving}
-        isLoading={contextLoading}
-        isSwitchingProfile={isSwitchingProfile}
-        isSynced={isSynced}
-        maxProfiles={maxProfiles}
         formRef={formRef}
         activeFlag={activeFlag}
         isLoadingGenerate={isLoading}
@@ -318,31 +309,6 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
       />
 
       <div className="relative mt-3 flex min-h-0 flex-1 flex-col gap-0 overflow-hidden rounded-lg border border-border-default bg-transparent md:flex-row">
-        {displayError && (
-          <AlertBanner
-            message={displayError.message}
-            variant={isNoInputWarning ? "warning" : "error"}
-            onDismiss={error ? () => setError(null) : undefined}
-            className={
-              isNoInputWarning
-                ? "absolute left-1/2 top-2 z-20 w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 rounded-lg backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.45)] animate-fade-in-scale"
-                : "absolute left-1/2 top-2 z-20 max-w-md -translate-x-1/2 rounded-md animate-fade-in-scale"
-            }
-            action={
-              isNoInputWarning ? (
-                noInputAction
-              ) : canRegenerate && error ? (
-                <button
-                  type="button"
-                  className="underline underline-offset-2"
-                  onClick={() => void regenerate()}
-                >
-                  Retry
-                </button>
-              ) : undefined
-            }
-          />
-        )}
         <div className="flex min-h-[200px] min-w-0 flex-1 flex-col border-border-default md:max-w-[45%] md:border-r">
           <TranscriptionCard
             transcriptionBoxRef={transcriptionBoxRef}

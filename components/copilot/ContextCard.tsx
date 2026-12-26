@@ -10,32 +10,17 @@ import {
   FolderOpen,
   Loader2,
   Plus,
-  RotateCcw,
   Square,
   Trash2,
-  Upload,
-  X,
 } from "lucide-react";
 import dynamic from "next/dynamic";
-import {
-  type ChangeEvent,
-  memo,
-  type RefObject,
-  useRef,
-  useState,
-} from "react";
+import { memo, type RefObject, useState } from "react";
 import { AutoAnswerToggle } from "@/components/copilot/AutoAnswerToggle";
-import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
+import { InlineConfirmReset } from "@/components/copilot/InlineConfirmReset";
+import { InterviewContextEditor } from "@/components/InterviewContextEditor";
+import { useInterviewContext } from "@/components/InterviewContextProvider";
 import { hasAttachedContext } from "@/lib/prompt-context";
-import { parseResumeFile, RESUME_MAX_CHARS } from "@/lib/resume-parser";
-import {
-  FLAGS,
-  INTERVIEW_STAGE_OPTIONS,
-  type InterviewProfile,
-  MAX_INTERVIEW_PROFILES,
-} from "@/lib/types";
+import { FLAGS, INTERVIEW_STAGE_OPTIONS } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const RecorderTranscriber = dynamic(() => import("@/components/recorder"), {
@@ -46,31 +31,6 @@ const RecorderTranscriber = dynamic(() => import("@/components/recorder"), {
 });
 
 interface ContextCardProps {
-  profiles: InterviewProfile[];
-  activeProfileId: string | null;
-  profileName: string;
-  onProfileNameChange: (value: string) => void;
-  company: string;
-  onCompanyChange: (value: string) => void;
-  stage: string;
-  onStageChange: (value: string) => void;
-  interviewNotes: string;
-  onInterviewNotesChange: (value: string) => void;
-  resumeText: string | null;
-  resumeFileName: string | null;
-  jobDescription: string;
-  onJobDescriptionChange: (value: string) => void;
-  onResumeParsed: (text: string, fileName: string) => void;
-  onClearResume: () => void;
-  onSelectProfile: (profileId: string) => void;
-  onCreateProfile: () => void;
-  onDuplicateProfile: () => void;
-  onDeleteProfile: (profileId: string) => void;
-  isSaving?: boolean;
-  isLoading?: boolean;
-  isSwitchingProfile?: boolean;
-  isSynced?: boolean;
-  maxProfiles?: number;
   formRef: RefObject<HTMLFormElement | null>;
   activeFlag: FLAGS | null;
   isLoadingGenerate: boolean;
@@ -108,31 +68,6 @@ function buildProfileSubtitle(profile: {
 }
 
 export const ContextCard = memo(function ContextCard({
-  profiles,
-  activeProfileId,
-  profileName,
-  onProfileNameChange,
-  company,
-  onCompanyChange,
-  stage,
-  onStageChange,
-  interviewNotes,
-  onInterviewNotesChange,
-  resumeText,
-  resumeFileName,
-  jobDescription,
-  onJobDescriptionChange,
-  onResumeParsed,
-  onClearResume,
-  onSelectProfile,
-  onCreateProfile,
-  onDuplicateProfile,
-  onDeleteProfile,
-  isSaving = false,
-  isLoading = false,
-  isSwitchingProfile = false,
-  isSynced = false,
-  maxProfiles = MAX_INTERVIEW_PROFILES,
   formRef,
   activeFlag,
   isLoadingGenerate,
@@ -145,10 +80,28 @@ export const ContextCard = memo(function ContextCard({
   hasSessionData = false,
   hasTranscript = false,
 }: ContextCardProps) {
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [parseError, setParseError] = useState<string | null>(null);
-  const [parseNotice, setParseNotice] = useState<string | null>(null);
-  const [isParsing, setIsParsing] = useState(false);
+  const {
+    profiles,
+    activeProfileId,
+    profileName,
+    company,
+    stage,
+    resumeText,
+    resumeFileName,
+    jobDescription,
+    setProfileName,
+    setCompany,
+    setStage,
+    selectProfile,
+    createProfile,
+    duplicateProfile,
+    deleteProfile,
+    isLoading,
+    isSaving,
+    isSwitchingProfile,
+    isSynced,
+    maxProfiles,
+  } = useInterviewContext();
   const [detailsOpen, setDetailsOpen] = useState(false);
 
   const attached = hasAttachedContext({ resumeText, jobDescription });
@@ -161,30 +114,6 @@ export const ContextCard = memo(function ContextCard({
   const hasCustomStage =
     Boolean(stage.trim()) &&
     !(INTERVIEW_STAGE_OPTIONS as readonly string[]).includes(stage.trim());
-
-  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    setParseError(null);
-    setParseNotice(null);
-    setIsParsing(true);
-    try {
-      const { text, fileName, truncated } = await parseResumeFile(file);
-      onResumeParsed(text, fileName);
-      if (truncated) {
-        setParseNotice(
-          `Resume trimmed to the first ${RESUME_MAX_CHARS.toLocaleString()} characters to keep prompts fast.`,
-        );
-      }
-    } catch (err: unknown) {
-      setParseError(
-        err instanceof Error ? err.message : "Failed to parse file",
-      );
-    } finally {
-      setIsParsing(false);
-    }
-  };
 
   return (
     <div className="app-toolbar shrink-0 overflow-hidden rounded-lg border border-border-default">
@@ -254,19 +183,13 @@ export const ContextCard = memo(function ContextCard({
             {/* Primary answer + session reset */}
             <div className="flex shrink-0 items-center gap-1.5">
               {onNewSession && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={onNewSession}
+                <InlineConfirmReset
+                  size="default"
+                  onConfirm={onNewSession}
                   disabled={!hasSessionData && !isLoadingGenerate}
                   title="Start a new session (clears transcript, outputs, history & Ask AI chat)"
-                  aria-label="Start a new session"
-                  className="h-8 gap-1.5 px-2.5 text-xs text-text-secondary hover:bg-destructive-muted hover:text-destructive disabled:opacity-40"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span className="hidden lg:inline">New</span>
-                </Button>
+                  ariaLabel="Start a new session"
+                />
               )}
               <button
                 type={isCopilotGenerating ? "button" : "submit"}
@@ -312,7 +235,7 @@ export const ContextCard = memo(function ContextCard({
                 </span>
                 <button
                   type="button"
-                  onClick={onCreateProfile}
+                  onClick={() => void createProfile()}
                   disabled={isBusy || atProfileLimit}
                   title={
                     atProfileLimit
@@ -367,7 +290,7 @@ export const ContextCard = memo(function ContextCard({
                         role="option"
                         aria-selected={isSelected}
                         disabled={isBusy}
-                        onClick={() => onSelectProfile(profile.id)}
+                        onClick={() => void selectProfile(profile.id)}
                         className={cn(
                           "flex flex-col gap-0.5 border-l-2 px-3 py-2 text-left transition-colors cursor-pointer disabled:cursor-not-allowed",
                           isSelected
@@ -388,7 +311,7 @@ export const ContextCard = memo(function ContextCard({
               </div>
             </aside>
 
-            {/* Right Column: Active Profile Details & Context Inputs */}
+            {/* Right Column: Active Profile Details & Shared Context Editor */}
             <div className="flex min-w-0 flex-1 flex-col gap-2.5 p-3">
               {/* Profile Metadata & Actions Header */}
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -399,7 +322,7 @@ export const ContextCard = memo(function ContextCard({
                     placeholder="Profile name (e.g. Stripe · Staff Backend)"
                     maxLength={120}
                     value={profileName}
-                    onChange={(e) => onProfileNameChange(e.target.value)}
+                    onChange={(e) => setProfileName(e.target.value)}
                     disabled={isBusy}
                     className="h-8 w-52 flex-1 min-w-[160px] max-w-[260px] rounded-md border border-border-default bg-surface-elevated/80 px-2.5 text-xs font-semibold text-text-primary placeholder:font-normal placeholder:text-text-tertiary focus:border-accent/60 focus:outline-none disabled:opacity-50"
                   />
@@ -409,7 +332,7 @@ export const ContextCard = memo(function ContextCard({
                     placeholder="Company"
                     maxLength={120}
                     value={company}
-                    onChange={(e) => onCompanyChange(e.target.value)}
+                    onChange={(e) => setCompany(e.target.value)}
                     disabled={isBusy}
                     className="h-8 w-32 rounded-md border border-border-default bg-surface-elevated/80 px-2.5 text-xs text-text-primary placeholder:text-text-tertiary focus:border-accent/60 focus:outline-none disabled:opacity-50"
                   />
@@ -417,7 +340,7 @@ export const ContextCard = memo(function ContextCard({
                     <select
                       aria-label="Interview stage"
                       value={stage}
-                      onChange={(e) => onStageChange(e.target.value)}
+                      onChange={(e) => setStage(e.target.value)}
                       disabled={isBusy}
                       className="h-8 cursor-pointer appearance-none rounded-md border border-border-default bg-surface-elevated/80 pl-2.5 pr-7 text-xs text-text-primary focus:border-accent/60 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                     >
@@ -477,7 +400,7 @@ export const ContextCard = memo(function ContextCard({
 
                   <button
                     type="button"
-                    onClick={onDuplicateProfile}
+                    onClick={() => void duplicateProfile()}
                     disabled={isBusy || atProfileLimit}
                     title={
                       atProfileLimit
@@ -493,7 +416,7 @@ export const ContextCard = memo(function ContextCard({
                   <button
                     type="button"
                     onClick={() => {
-                      if (activeProfileId) onDeleteProfile(activeProfileId);
+                      if (activeProfileId) void deleteProfile(activeProfileId);
                     }}
                     disabled={isBusy || !activeProfileId}
                     title="Delete profile"
@@ -505,92 +428,7 @@ export const ContextCard = memo(function ContextCard({
                 </div>
               </div>
 
-              {/* Interview Notes */}
-              <div>
-                <Label
-                  htmlFor="interview_notes"
-                  className="mb-1 block font-mono text-[10px] uppercase tracking-[0.06em] text-text-secondary"
-                >
-                  Interview notes
-                </Label>
-                <Textarea
-                  id="interview_notes"
-                  placeholder="Role focus, talking points, or interview topic..."
-                  className="min-h-[60px] max-h-[96px] resize-none border-border-default bg-surface-elevated/80 text-xs backdrop-blur-[2px]"
-                  value={interviewNotes}
-                  onChange={(e) => onInterviewNotesChange(e.target.value)}
-                  disabled={isBusy}
-                />
-              </div>
-
-              {/* Upload Resume & Attached File Chip */}
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".pdf,.txt,.docx,application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                  className="hidden"
-                  onChange={(e) => void handleFileChange(e)}
-                />
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  className="h-7 gap-1.5 text-[11px]"
-                  disabled={isParsing || isBusy}
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  {isParsing ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <Upload className="h-3 w-3" />
-                  )}
-                  Upload resume
-                </Button>
-                {resumeFileName && (
-                  <span className="inline-flex h-7 max-w-[240px] items-center gap-1.5 rounded-md border border-border-default bg-surface-overlay/80 px-2 font-mono text-[11px] text-text-primary">
-                    <FileText className="h-3 w-3 shrink-0 text-accent-text" />
-                    <span className="truncate" title={resumeFileName}>
-                      {resumeFileName}
-                    </span>
-                    <button
-                      type="button"
-                      className="ml-0.5 shrink-0 text-text-tertiary hover:text-text-primary cursor-pointer"
-                      aria-label="Clear resume"
-                      onClick={() => {
-                        setParseNotice(null);
-                        onClearResume();
-                      }}
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </span>
-                )}
-              </div>
-              {parseError && (
-                <p className="text-[10px] text-destructive">{parseError}</p>
-              )}
-              {parseNotice && !parseError && (
-                <p className="text-[10px] text-warning">{parseNotice}</p>
-              )}
-
-              {/* Job Description */}
-              <div>
-                <Label
-                  htmlFor="job_description"
-                  className="mb-1 block font-mono text-[10px] uppercase tracking-[0.06em] text-text-secondary"
-                >
-                  Job description
-                </Label>
-                <Textarea
-                  id="job_description"
-                  placeholder="Paste the job description..."
-                  className="min-h-[56px] max-h-[84px] resize-none border-border-default bg-surface-elevated/80 text-xs backdrop-blur-[2px]"
-                  value={jobDescription}
-                  onChange={(e) => onJobDescriptionChange(e.target.value)}
-                  disabled={isBusy}
-                />
-              </div>
+              <InterviewContextEditor variant="default" />
             </div>
           </div>
         )}

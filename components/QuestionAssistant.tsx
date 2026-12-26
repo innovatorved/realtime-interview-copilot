@@ -5,21 +5,24 @@ import {
   BookmarkPlus,
   Camera,
   Check,
+  ChevronDown,
   Copy,
-  Download,
+  FileDown,
   Image as ImageIcon,
   Mic,
   Plus,
+  SlidersHorizontal,
   Sparkles,
   Square,
   X,
 } from "lucide-react";
 import { trackAnalyticsEvent } from "@/lib/analytics";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useAppBackdrop } from "@/components/AppBackdropContext";
 import { AskListeningBanner } from "@/components/ask/AskListeningBanner";
 import { useAskAttachments } from "@/components/ask/useAskAttachments";
 import { useAskKeyboard } from "@/components/ask/useAskKeyboard";
+import { InterviewContextEditor } from "@/components/InterviewContextEditor";
 import { Button } from "@/components/ui/button";
 import { ChatThread } from "@/components/ui/ChatThread";
 import { Input } from "@/components/ui/input";
@@ -33,7 +36,11 @@ import { useAskMic } from "@/hooks/useAskMic";
 import { GLOBAL_SHORTCUT_DOM_EVENT } from "@/hooks/useGlobalShortcuts";
 import { useMicPushToTalk } from "@/hooks/useMicPushToTalk";
 import { useStealthLock } from "@/hooks/useStealthLock";
-import { hasAttachedContext } from "@/lib/prompt-context";
+import {
+  formatAskThreadForNote,
+  formatAskThreadMarkdown,
+  hasSaveableAskAnswer,
+} from "@/lib/ask-thread-format";
 import { sessionDisplayName } from "@/lib/session-display";
 import { authClient } from "@/lib/auth-client";
 import {
@@ -42,6 +49,7 @@ import {
   isEditableTarget,
 } from "@/lib/browser-utils";
 import { MAX_IMAGES } from "@/lib/constant";
+import type { HistoryData } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
   overlayErrorBlock,
@@ -51,25 +59,23 @@ import {
 import { VISION_FALLBACK_PROMPT } from "@/lib/vision-screenshot";
 
 interface QuestionAssistantProps {
+  addInSavedData?: (data: HistoryData) => Promise<boolean> | boolean | void;
   isActive?: boolean;
-  onSaveToNotes?: (
-    content: string,
-    tag: string,
-  ) => Promise<boolean> | boolean | void;
 }
 
 export function QuestionAssistant({
+  addInSavedData,
   isActive = false,
-  onSaveToNotes,
 }: QuestionAssistantProps) {
   const { data: session } = authClient.useSession();
   const { isElectron } = useAppBackdrop();
   const { isStealthRef } = useStealthLock();
-  const { compactMode, setActiveTab } = useTab();
+  const { compactMode } = useTab();
   const [question, setQuestion] = useState("");
+  const [contextOpen, setContextOpen] = useState(false);
+  const contextDrawerId = useId();
   const [copiedThread, setCopiedThread] = useState(false);
-  const [savedThread, setSavedThread] = useState(false);
-  const [savingThread, setSavingThread] = useState(false);
+  const [savedNote, setSavedNote] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [showScrollTop, setShowScrollTop] = useState(false);
@@ -79,8 +85,13 @@ export function QuestionAssistant({
   const { messages, isLoading, send, abort, reset, regenerate, canRegenerate } =
     chat;
   const { resumeText, jobDescription, interviewNotes } = useInterviewContext();
-  const contextAttached = hasAttachedContext({ resumeText, jobDescription });
-  const hasNotes = !!interviewNotes.trim();
+  const hasResume = Boolean(resumeText?.trim());
+  const hasJd = Boolean(jobDescription.trim());
+  const hasNotes = Boolean(interviewNotes.trim());
+  const hasAnyContext = hasResume || hasJd || hasNotes;
+  const toggleContextDrawer = useCallback(() => {
+    setContextOpen((open) => !open);
+  }, []);
   const [captureError, setCaptureError] = useState<string | null>(null);
   const error = chat.error ?? captureError;
 
@@ -283,18 +294,29 @@ export function QuestionAssistant({
     trackAnalyticsEvent("ask_new_chat");
   }, [clearAttachedImages, reset]);
 
-  const formatThreadMarkdown = useCallback(() => {
-    return messages
-      .filter((m) => m.text.trim())
-      .map(
-        (m) =>
-          `### ${m.role === "user" ? "Question" : "Answer"}\n\n${m.text.trim()}`,
-      )
-      .join("\n\n---\n\n");
-  }, [messages]);
+  const canSaveNote =
+    Boolean(addInSavedData) && !isLoading && hasSaveableAskAnswer(messages);
+
+  const handleSaveNote = useCallback(async () => {
+    if (!addInSavedData || isLoading || !hasSaveableAskAnswer(messages)) {
+      return;
+    }
+    const md = formatAskThreadForNote(messages);
+    if (!md) return;
+    const ok = await addInSavedData({ data: md, tag: "Ask AI" });
+    if (ok !== false) {
+      trackAnalyticsEvent("completion_saved", {
+        mode: "ask_ai",
+        completion_length: md.length,
+        surface: "full",
+      });
+      setSavedNote(true);
+      setTimeout(() => setSavedNote(false), 1800);
+    }
+  }, [addInSavedData, isLoading, messages]);
 
   const handleCopyThread = useCallback(async () => {
-    const md = formatThreadMarkdown();
+    const md = formatAskThreadMarkdown(messages);
     if (!md) return;
     if (await copyToClipboard(md)) {
       trackAnalyticsEvent("ask_thread_copied", {
@@ -303,10 +325,10 @@ export function QuestionAssistant({
       setCopiedThread(true);
       setTimeout(() => setCopiedThread(false), 1800);
     }
-  }, [formatThreadMarkdown, messages.length]);
+  }, [messages]);
 
   const handleExportThread = useCallback(() => {
-    const md = formatThreadMarkdown();
+    const md = formatAskThreadMarkdown(messages);
     if (!md) return;
     const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
     downloadTextFile(md, `ask-ai-thread-${stamp}.md`);
@@ -314,27 +336,7 @@ export function QuestionAssistant({
       format: "markdown",
       turn_count: Math.floor(messages.length / 2),
     });
-  }, [formatThreadMarkdown, messages.length]);
-
-  const handleSaveThreadToNotes = useCallback(async () => {
-    if (!onSaveToNotes || savingThread) return;
-    const md = formatThreadMarkdown();
-    if (!md) return;
-    setSavingThread(true);
-    try {
-      const ok = await onSaveToNotes(md, "Ask AI");
-      if (ok !== false) {
-        trackAnalyticsEvent("ask_thread_saved", {
-          turn_count: Math.floor(messages.length / 2),
-          content_length: md.length,
-        });
-        setSavedThread(true);
-        window.setTimeout(() => setSavedThread(false), 1800);
-      }
-    } finally {
-      setSavingThread(false);
-    }
-  }, [formatThreadMarkdown, messages.length, onSaveToNotes, savingThread]);
+  }, [messages]);
 
   useAskKeyboard({
     enabled: isActive,
@@ -399,23 +401,77 @@ export function QuestionAssistant({
         <div className="w-full max-w-3xl mx-auto px-3 pt-2 pb-2">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
             <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-              {resumeText?.trim() && (
-                <span className="eco-pill eco-pill--blue">Resume</span>
-              )}
-              {jobDescription.trim() && <span className="eco-pill">JD</span>}
-              {hasNotes && !contextAttached && (
-                <span className="eco-pill eco-pill--green">Notes</span>
-              )}
-              {!contextAttached && !hasNotes && (
+              <button
+                type="button"
+                onClick={toggleContextDrawer}
+                aria-expanded={contextOpen}
+                aria-controls={contextDrawerId}
+                title={
+                  contextOpen
+                    ? "Hide interview context"
+                    : hasAnyContext
+                      ? "Edit interview notes, resume, or job description"
+                      : "Add interview notes, resume, or job description"
+                }
+                className={cn(
+                  "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  contextOpen
+                    ? "border-accent/30 bg-accent-muted text-accent-text"
+                    : "border-border-default bg-surface-overlay/60 text-text-secondary hover:bg-surface-overlay hover:text-text-primary",
+                )}
+              >
+                <SlidersHorizontal
+                  className={cn(
+                    "h-3 w-3 shrink-0",
+                    contextOpen || hasAnyContext
+                      ? "text-accent-text"
+                      : "text-text-tertiary",
+                  )}
+                  aria-hidden
+                />
+                <span>Context</span>
+                <ChevronDown
+                  className={cn(
+                    "h-3 w-3 shrink-0 transition-transform duration-150",
+                    contextOpen && "rotate-180",
+                  )}
+                  aria-hidden
+                />
+              </button>
+              {hasResume && (
                 <button
                   type="button"
-                  onClick={() => setActiveTab("copilot")}
-                  className="text-[11px] text-text-tertiary transition-colors hover:text-text-secondary cursor-pointer"
+                  onClick={toggleContextDrawer}
+                  aria-expanded={contextOpen}
+                  aria-controls={contextDrawerId}
+                  title="Edit attached resume"
+                  className="eco-pill eco-pill--blue cursor-pointer transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  No saved context ·{" "}
-                  <span className="underline underline-offset-2">
-                    Add in Copilot
-                  </span>
+                  Resume
+                </button>
+              )}
+              {hasJd && (
+                <button
+                  type="button"
+                  onClick={toggleContextDrawer}
+                  aria-expanded={contextOpen}
+                  aria-controls={contextDrawerId}
+                  title="Edit job description"
+                  className="eco-pill cursor-pointer transition-colors hover:border-border-strong hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  JD
+                </button>
+              )}
+              {hasNotes && (
+                <button
+                  type="button"
+                  onClick={toggleContextDrawer}
+                  aria-expanded={contextOpen}
+                  aria-controls={contextDrawerId}
+                  title="Edit interview notes"
+                  className="eco-pill eco-pill--green cursor-pointer transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  Notes
                 </button>
               )}
               {messages.length > 0 && (
@@ -427,6 +483,33 @@ export function QuestionAssistant({
             </div>
             {messages.length > 0 && (
               <div className="flex shrink-0 items-center gap-1.5">
+                {addInSavedData && (
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveNote()}
+                    disabled={!canSaveNote}
+                    aria-label={
+                      savedNote
+                        ? "Saved to notes"
+                        : "Save Ask AI thread to notes"
+                    }
+                    title={
+                      savedNote
+                        ? "Saved to notes"
+                        : "Save Ask AI thread to notes"
+                    }
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border-subtle px-2 py-1 text-[10px] text-text-tertiary transition-colors hover:border-accent/30 hover:bg-accent-muted hover:text-accent-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45 disabled:pointer-events-none cursor-pointer"
+                  >
+                    {savedNote ? (
+                      <Check className="w-2.5 h-2.5 text-accent-text" />
+                    ) : (
+                      <BookmarkPlus className="w-2.5 h-2.5" />
+                    )}
+                    <span className="hidden sm:inline">
+                      {savedNote ? "Saved" : "Save note"}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => void handleCopyThread()}
@@ -443,35 +526,18 @@ export function QuestionAssistant({
                     {copiedThread ? "Copied" : "Copy"}
                   </span>
                 </button>
-                {onSaveToNotes && (
-                  <button
-                    type="button"
-                    onClick={() => void handleSaveThreadToNotes()}
-                    disabled={savingThread || isLoading}
-                    aria-label="Save thread to Notes"
-                    title="Save Ask AI thread to Notes"
-                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border-subtle px-2 py-1 text-[10px] text-text-tertiary transition-colors hover:border-accent/30 hover:bg-accent-muted hover:text-accent-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 cursor-pointer"
-                  >
-                    {savedThread ? (
-                      <Check className="w-2.5 h-2.5 text-accent-text" />
-                    ) : (
-                      <BookmarkPlus className="w-2.5 h-2.5" />
-                    )}
-                    <span className="hidden sm:inline">
-                      {savedThread ? "Saved" : "Save to Notes"}
-                    </span>
-                  </button>
-                )}
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="sm"
                   onClick={handleExportThread}
                   aria-label="Export thread as Markdown"
                   title="Export thread as Markdown (.md)"
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border-subtle px-2 py-1 text-[10px] text-text-tertiary transition-colors hover:border-accent/30 hover:bg-accent-muted hover:text-accent-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="h-7 shrink-0 gap-1 px-2 text-[11px] text-text-secondary hover:text-text-primary"
                 >
-                  <Download className="w-2.5 h-2.5" />
-                  <span className="hidden sm:inline">Export</span>
-                </button>
+                  <FileDown className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden sm:inline">Export .md</span>
+                </Button>
                 <button
                   type="button"
                   onClick={handleNewChat}
@@ -490,6 +556,16 @@ export function QuestionAssistant({
               </div>
             )}
           </div>
+
+          {contextOpen && (
+            <section
+              id={contextDrawerId}
+              aria-label="Interview context"
+              className="mb-2.5 rounded-lg border border-border-default bg-surface-raised/85 p-3 animate-fade-in-scale"
+            >
+              <InterviewContextEditor variant="drawer" />
+            </section>
+          )}
 
           {/* Attached screenshots: horizontal row of thumbnails with a per-thumb
               remove button. Cap is MAX_IMAGES; the small counter on the right

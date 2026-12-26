@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useMemo, useState } from "react";
 import { BottomRightOverlayPortal } from "@/components/shell/BottomRightOverlayStack";
+import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { trackAnalyticsEvent } from "@/lib/analytics";
 import { useAnnouncements } from "@/hooks/useAnnouncements";
@@ -260,21 +261,17 @@ function PopupQueue({
 
   return (
     <Modal
-      isOpen={true}
+      isOpen
       onClose={handleDismiss}
-      dismissable={visible.dismissable}
+      size="md"
+      dismissible={visible.dismissable}
       ariaLabelledBy={visible.title ? titleId : undefined}
-      className={cn(
-        "max-w-md bg-surface-elevated/95 backdrop-blur-md",
-        styles.ring,
-      )}
+      className={cn("bg-surface-elevated/95 backdrop-blur-md", styles.ring)}
     >
-      <div
-        className={cn("flex items-start gap-3", visible.dismissable && "pr-7")}
-      >
+      <div className="flex items-start gap-3">
         <div
           className={cn(
-            "flex h-10 w-10 shrink-0 items-center justify-center rounded-full",
+            "h-10 w-10 shrink-0 rounded-full flex items-center justify-center border",
             styles.wrap,
           )}
         >
@@ -293,9 +290,11 @@ function PopupQueue({
             {visible.body}
           </p>
           {visible.ctaLabel && isSafeUrl(visible.ctaUrl) && (
-            <button
+            <Button
               type="button"
-              className="mt-3 inline-flex cursor-pointer items-center justify-center rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground hover:bg-accent-hover"
+              variant="default"
+              size="sm"
+              className="mt-3"
               onClick={() => {
                 trackAnalyticsEvent("announcement_cta_clicked", {
                   id: visible.id,
@@ -308,18 +307,19 @@ function PopupQueue({
               }}
             >
               {visible.ctaLabel}
-            </button>
+            </Button>
           )}
         </div>
       </div>
       <div className="mt-4 flex justify-end">
-        <button
+        <Button
           type="button"
-          className="cursor-pointer rounded-md border border-border-subtle bg-surface-overlay px-3 py-1.5 text-xs font-medium text-text-primary hover:bg-surface-raised"
+          variant="secondary"
+          size="sm"
           onClick={visible.dismissable ? handleDismiss : handleAckOnly}
         >
           Got it
-        </button>
+        </Button>
       </div>
     </Modal>
   );

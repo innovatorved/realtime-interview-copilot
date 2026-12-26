@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Check,
   CheckCircle2,
   Loader2,
   PlugZap,
@@ -9,7 +10,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { trackAnalyticsEvent } from "@/lib/analytics";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -67,10 +68,29 @@ export function SttSettingsSection({
     ok: boolean;
     message: string;
   } | null>(null);
+  const [switchingProvider, setSwitchingProvider] =
+    useState<SttProvider | null>(null);
+  const [confirmRemoveOpenAi, setConfirmRemoveOpenAi] = useState(false);
+  const [confirmRemoveDeepgram, setConfirmRemoveDeepgram] = useState(false);
+  const hasInitializedTabRef = useRef(false);
+
+  const hasActiveDeepgram = Boolean(
+    status?.sttProvider === "deepgram" && status.deepgram,
+  );
+  const hasActiveOpenAiStt = Boolean(
+    status?.sttProvider === "openai" &&
+      status.openaiStt?.effectiveKeyConfigured,
+  );
+  const hasActiveSttProvider = hasActiveDeepgram || hasActiveOpenAiStt;
+  const isOpenAiConfigured = Boolean(status?.openaiStt?.effectiveKeyConfigured);
+  const isDeepgramConfigured = Boolean(status?.deepgram);
 
   useEffect(() => {
     if (!status) return;
-    setProviderTab(status.sttProvider || "openai");
+    if (!hasInitializedTabRef.current) {
+      hasInitializedTabRef.current = true;
+      setProviderTab(status.sttProvider || "openai");
+    }
 
     if (status.openaiStt) {
       setUseLlmKey(status.openaiStt.useLlmKey);
@@ -144,25 +164,30 @@ export function SttSettingsSection({
     onInfo(null);
 
     if (oaiModelSelect === "__custom__" && !oaiModelCustom.trim()) {
-      onError("Enter a custom OpenAI STT model name (or choose a preset).");
+      onError(
+        "Enter a custom OpenAI Speech-to-Text model name (or choose a preset).",
+      );
       return;
     }
     const cleanedSttToken = sanitizeApiKey(oaiSttToken);
     if (!useLlmKey && !hasSavedSeparateSttKey && !cleanedSttToken) {
       onError(
-        "Enter an OpenAI Speech-to-Text API key or enable reusing your LLM key.",
+        "Enter an OpenAI Speech-to-Text API key or enable reusing your AI Provider key.",
       );
       return;
     }
     if (!useLlmKey && !oaiSttBase.trim()) {
-      onError("Enter a valid OpenAI STT Base URL.");
+      onError("Enter a valid OpenAI Speech-to-Text Base URL.");
       return;
     }
 
     setSaving(true);
+    setConfirmRemoveOpenAi(false);
     try {
+      const shouldActivate =
+        !hasActiveSttProvider || status?.sttProvider === "openai";
       const res = await setByok({
-        sttProvider: "openai",
+        ...(shouldActivate ? { sttProvider: "openai" as const } : {}),
         openaiStt: {
           useLlmKey,
           token: useLlmKey ? undefined : cleanedSttToken,
@@ -184,7 +209,7 @@ export function SttSettingsSection({
         });
         onInfo(
           useLlmKey && !res.status.openai
-            ? "OpenAI Speech-to-Text selected. Save an AI Provider key to complete setup."
+            ? "OpenAI Speech-to-Text saved. Save an AI Provider key to complete setup."
             : "OpenAI Speech-to-Text saved locally.",
         );
         setOaiSttToken("");
@@ -323,10 +348,11 @@ export function SttSettingsSection({
   const handleRemoveOpenAiStt = async () => {
     onError(null);
     onInfo(null);
+    setConfirmRemoveOpenAi(false);
     const res = await setByok({ openaiStt: null });
     if (!res.ok) onError(res.error);
     else {
-      onInfo("Separate OpenAI STT configuration removed.");
+      onInfo("Separate OpenAI Speech-to-Text configuration removed.");
       onStatusChange(res.status);
     }
   };
@@ -350,9 +376,12 @@ export function SttSettingsSection({
     }
 
     setSaving(true);
+    setConfirmRemoveDeepgram(false);
     try {
+      const shouldActivate =
+        !hasActiveSttProvider || status?.sttProvider === "deepgram";
       const res = await setByok({
-        sttProvider: "deepgram",
+        ...(shouldActivate ? { sttProvider: "deepgram" as const } : {}),
         deepgram: {
           token: cleanedDgToken,
           baseUrl: dgBase.trim(),
@@ -379,9 +408,35 @@ export function SttSettingsSection({
     }
   };
 
+  const handleSetActiveStt = async (provider: SttProvider) => {
+    onError(null);
+    onInfo(null);
+    setConfirmRemoveOpenAi(false);
+    setConfirmRemoveDeepgram(false);
+    setSwitchingProvider(provider);
+    try {
+      const res = await setByok({ sttProvider: provider });
+      if (!res.ok) {
+        onError(res.error);
+      } else {
+        onInfo(
+          provider === "deepgram"
+            ? "Active Speech-to-Text provider switched to Deepgram."
+            : "Active Speech-to-Text provider switched to OpenAI / Compatible.",
+        );
+        onStatusChange(res.status);
+      }
+    } catch (err) {
+      onError(scrubSecrets(err instanceof Error ? err.message : String(err)));
+    } finally {
+      setSwitchingProvider(null);
+    }
+  };
+
   const handleRemoveDeepgram = async () => {
     onError(null);
     onInfo(null);
+    setConfirmRemoveDeepgram(false);
     const res = await setByok({ deepgram: null });
     if (!res.ok) onError(res.error);
     else {
@@ -413,7 +468,7 @@ export function SttSettingsSection({
             <span className="h-1.5 w-1.5 rounded-full bg-accent" />
             {status.openaiStt.model}
             {status.openaiStt.useLlmKey
-              ? " · LLM key"
+              ? " · AI Provider key"
               : status.openaiStt.tokenLast4
                 ? ` · ••••${status.openaiStt.tokenLast4}`
                 : ""}
@@ -434,29 +489,40 @@ export function SttSettingsSection({
               { id: "openai", label: "OpenAI / Compatible" },
               { id: "deepgram", label: "Deepgram" },
             ] as const
-          ).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={providerTab === item.id}
-              onClick={() => setProviderTab(item.id)}
-              className={cn(
-                "flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
-                providerTab === item.id
-                  ? "border border-border-default bg-surface-elevated text-text-primary"
-                  : "text-text-tertiary hover:text-text-secondary",
-              )}
-            >
-              <span>{item.label}</span>
-              {status?.sttProvider === item.id && (
-                <span
-                  className="h-1.5 w-1.5 rounded-full bg-accent"
-                  title="Active STT provider"
-                />
-              )}
-            </button>
-          ))}
+          ).map((item) => {
+            const isTabActive =
+              item.id === "deepgram" ? hasActiveDeepgram : hasActiveOpenAiStt;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={providerTab === item.id}
+                onClick={() => {
+                  setProviderTab(item.id);
+                  setConfirmRemoveOpenAi(false);
+                  setConfirmRemoveDeepgram(false);
+                }}
+                className={cn(
+                  "flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                  providerTab === item.id
+                    ? "border border-border-default bg-surface-elevated text-text-primary"
+                    : "text-text-tertiary hover:text-text-secondary",
+                )}
+              >
+                <span>{item.label}</span>
+                {isTabActive && (
+                  <span className="inline-flex items-center gap-1 font-mono text-[10px] font-medium text-accent-text">
+                    <span
+                      className="h-1.5 w-1.5 rounded-full bg-accent"
+                      aria-hidden="true"
+                    />
+                    <span>Active</span>
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
 
         {providerTab === "openai" ? (
@@ -481,7 +547,7 @@ export function SttSettingsSection({
               />
               <span className="space-y-0.5">
                 <span className="block font-medium text-text-primary">
-                  Use same OpenAI API key &amp; Base URL as LLM
+                  Use same OpenAI API key &amp; Base URL as AI Provider
                 </span>
                 <span className="block text-[11px] text-text-tertiary">
                   {status?.openai
@@ -494,7 +560,9 @@ export function SttSettingsSection({
             {!useLlmKey && (
               <div className="space-y-3 rounded-md border border-border-subtle bg-surface-inset p-3.5">
                 <div className="space-y-1.5">
-                  <Label htmlFor="oai-stt-base">OpenAI STT Base URL</Label>
+                  <Label htmlFor="oai-stt-base">
+                    OpenAI Speech-to-Text Base URL
+                  </Label>
                   <Input
                     id="oai-stt-base"
                     value={oaiSttBase}
@@ -503,7 +571,9 @@ export function SttSettingsSection({
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="oai-stt-key">OpenAI STT API Key</Label>
+                  <Label htmlFor="oai-stt-key">
+                    OpenAI Speech-to-Text API Key
+                  </Label>
                   <Input
                     id="oai-stt-key"
                     type="password"
@@ -523,7 +593,7 @@ export function SttSettingsSection({
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label htmlFor="oai-stt-model">STT Model</Label>
+                <Label htmlFor="oai-stt-model">Speech-to-Text Model</Label>
                 <select
                   id="oai-stt-model"
                   value={oaiModelSelect}
@@ -540,7 +610,7 @@ export function SttSettingsSection({
                   <Input
                     id="oai-stt-model-custom"
                     name="oaiModelCustom"
-                    aria-label="Custom OpenAI STT model name"
+                    aria-label="Custom OpenAI Speech-to-Text model name"
                     value={oaiModelCustom}
                     onChange={(e) => setOaiModelCustom(e.target.value)}
                     placeholder="e.g. whisper-large-v3-turbo"
@@ -583,17 +653,55 @@ export function SttSettingsSection({
                 )}
                 Test Connection
               </Button>
-              {status?.openaiStt && !status.openaiStt.useLlmKey && (
+              {isOpenAiConfigured && status?.sttProvider !== "openai" && (
                 <Button
                   type="button"
                   size="sm"
-                  variant="outline"
-                  onClick={() => void handleRemoveOpenAiStt()}
+                  variant="secondary"
+                  disabled={switchingProvider === "openai"}
+                  onClick={() => void handleSetActiveStt("openai")}
                 >
-                  <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-                  Remove separate key
+                  {switchingProvider === "openai" ? (
+                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Check className="mr-1.5 h-3.5 w-3.5" />
+                  )}
+                  Set Active
                 </Button>
               )}
+              {status?.openaiStt &&
+                !status.openaiStt.useLlmKey &&
+                (!confirmRemoveOpenAi ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="ml-auto"
+                    onClick={() => setConfirmRemoveOpenAi(true)}
+                  >
+                    <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                    Remove separate key
+                  </Button>
+                ) : (
+                  <div className="ml-auto flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="destructive"
+                      onClick={() => void handleRemoveOpenAiStt()}
+                    >
+                      Confirm remove
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setConfirmRemoveOpenAi(false)}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                ))}
             </div>
             {testResult && (
               <div
@@ -724,17 +832,54 @@ export function SttSettingsSection({
                 )}
                 Test Connection
               </Button>
-              {status?.deepgram && (
+              {isDeepgramConfigured && status?.sttProvider !== "deepgram" && (
                 <Button
                   type="button"
                   size="sm"
-                  variant="outline"
-                  onClick={() => void handleRemoveDeepgram()}
+                  variant="secondary"
+                  disabled={switchingProvider === "deepgram"}
+                  onClick={() => void handleSetActiveStt("deepgram")}
                 >
-                  <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-                  Remove
+                  {switchingProvider === "deepgram" ? (
+                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Check className="mr-1.5 h-3.5 w-3.5" />
+                  )}
+                  Set Active
                 </Button>
               )}
+              {status?.deepgram &&
+                (!confirmRemoveDeepgram ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="ml-auto"
+                    onClick={() => setConfirmRemoveDeepgram(true)}
+                  >
+                    <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                    Remove
+                  </Button>
+                ) : (
+                  <div className="ml-auto flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="destructive"
+                      onClick={() => void handleRemoveDeepgram()}
+                    >
+                      Confirm remove
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setConfirmRemoveDeepgram(false)}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                ))}
             </div>
             {testResult && (
               <div
