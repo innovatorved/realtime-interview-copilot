@@ -47,7 +47,7 @@ jobs:
         run: bun run build:electron
 
       - name: Unit tests
-        run: bun test lib/interview-memory.test.ts
+        run: bun test lib/interview-memory.test.ts lib/byok-origin-binding.test.ts
 
       - name: Production build (Next.js static export)
         run: bun run build

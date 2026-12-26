@@ -9,6 +9,16 @@ export const scrubSecrets: (msg: string) => string = shared.scrubSecrets;
 export const sanitizeApiKey: (raw: unknown) => string = shared.sanitizeApiKey;
 export const safeHost: (url: string) => string = shared.safeHost;
 export const validateHttpUrl: (raw: string) => boolean = shared.validateHttpUrl;
+export const normalizeUrlOrigin: (raw: string) => string =
+  shared.normalizeUrlOrigin;
+export const normalizeBasePath: (pathname: string) => string =
+  shared.normalizeBasePath;
+export const isLoopbackHost: (hostname: string) => boolean =
+  shared.isLoopbackHost;
+export const matchesHttpBaseUrl: (
+  candidateUrl: string,
+  storedBaseUrl: string,
+) => boolean = shared.matchesHttpBaseUrl;
 export const validateHttpOrWsUrl: (raw: string) => boolean =
   shared.validateHttpOrWsUrl;
 export const joinOpenAiUrl: (base: string, suffix: string) => string =

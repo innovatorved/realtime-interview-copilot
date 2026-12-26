@@ -7,13 +7,50 @@ import { ipcMain } from "electron";
 
 import type { ByokWsEvent, ByokWsOpenArgs, ByokWsSendArgs } from "../types";
 import {
-  resolveStoredDeepgramToken,
-  resolveStoredOpenAiSttToken,
+  resolveStoredDeepgramConfig,
+  resolveStoredOpenAiSttConfig,
 } from "./byok-store";
 
-const { scrubSecrets } = require("../../lib/byok-shared.mjs") as {
-  scrubSecrets: (msg: string) => string;
-};
+const { isLoopbackHost, normalizeBasePath, safeHost, scrubSecrets } =
+  require("../../lib/byok-shared.mjs") as {
+    isLoopbackHost: (hostname: string) => boolean;
+    normalizeBasePath: (pathname: string) => string;
+    safeHost: (url: string) => string;
+    scrubSecrets: (msg: string) => string;
+  };
+
+const DEFAULT_DEEPGRAM_WS_BASE_URL = "wss://api.deepgram.com";
+const OPENAI_REALTIME_HOST = "api.openai.com";
+const OPENAI_REALTIME_PATH = "/v1/realtime";
+
+const ALLOWED_DEEPGRAM_QUERY_PARAMS = new Set([
+  "model",
+  "interim_results",
+  "smart_format",
+  "diarize",
+  "language",
+  "endpointing",
+  "vad_events",
+  "utterance_end_ms",
+  "encoding",
+  "sample_rate",
+  "channels",
+  "punctuate",
+  "numerals",
+  "profanity_filter",
+  "redact",
+  "keywords",
+  "keyterm",
+  "multichannel",
+  "tier",
+  "version",
+  "detect_language",
+  "no_delay",
+  "mip_opt_out",
+  "tag",
+]);
+
+const ALLOWED_OPENAI_REALTIME_QUERY_PARAMS = new Set(["intent", "model"]);
 
 interface ActiveSocket {
   ws: WebSocket;
@@ -42,20 +79,86 @@ function ensureWsSenderCleanup(sender: Electron.WebContents): void {
   });
 }
 
-function validateWsUrl(
+function resolveWsTargetUrl(
   rawUrl: string,
   provider: ByokWsOpenArgs["provider"],
-): boolean {
+  storedBaseUrl?: string,
+): string | null {
+  let u: URL;
   try {
-    const u = new URL(rawUrl);
-    if (u.protocol !== "ws:" && u.protocol !== "wss:") return false;
-    if (provider === "openai-realtime") {
-      return u.protocol === "wss:" && u.hostname === "api.openai.com";
-    }
-    return true;
+    u = new URL(rawUrl);
   } catch {
-    return false;
+    return null;
   }
+  if (u.protocol !== "ws:" && u.protocol !== "wss:") return null;
+  if (u.username || u.password || u.hash) return null;
+
+  if (provider === "openai-realtime") {
+    if (
+      u.protocol !== "wss:" ||
+      u.hostname.toLowerCase() !== OPENAI_REALTIME_HOST ||
+      u.port ||
+      normalizeBasePath(u.pathname) !== OPENAI_REALTIME_PATH
+    ) {
+      return null;
+    }
+    if (storedBaseUrl && safeHost(storedBaseUrl) !== OPENAI_REALTIME_HOST) {
+      return null;
+    }
+    const target = new URL(`wss://${OPENAI_REALTIME_HOST}${OPENAI_REALTIME_PATH}`);
+    for (const [k, v] of u.searchParams.entries()) {
+      if (!ALLOWED_OPENAI_REALTIME_QUERY_PARAMS.has(k)) {
+        return null;
+      }
+      target.searchParams.append(k, v);
+    }
+    return target.toString();
+  }
+
+  let storedUrl: URL;
+  try {
+    storedUrl = new URL(storedBaseUrl?.trim() || DEFAULT_DEEPGRAM_WS_BASE_URL);
+  } catch {
+    return null;
+  }
+
+  let expectedProtocol: "ws:" | "wss:";
+  if (storedUrl.protocol === "http:" || storedUrl.protocol === "ws:") {
+    expectedProtocol = "ws:";
+  } else if (storedUrl.protocol === "https:" || storedUrl.protocol === "wss:") {
+    expectedProtocol = "wss:";
+  } else {
+    return null;
+  }
+
+  if (expectedProtocol === "ws:" && !isLoopbackHost(storedUrl.hostname)) {
+    return null;
+  }
+  if (u.protocol === "ws:" && !isLoopbackHost(u.hostname)) {
+    return null;
+  }
+
+  const expectedHost = storedUrl.host.toLowerCase();
+  if (u.protocol !== expectedProtocol || u.host.toLowerCase() !== expectedHost) {
+    return null;
+  }
+
+  const storedPath = normalizeBasePath(storedUrl.pathname);
+  const expectedPath = storedPath.endsWith("/v1/listen")
+    ? storedPath
+    : `${storedPath}/v1/listen`;
+  if (normalizeBasePath(u.pathname) !== expectedPath) {
+    return null;
+  }
+
+  const target = new URL(`${expectedProtocol}//${expectedHost}${expectedPath}`);
+  for (const [k, v] of u.searchParams.entries()) {
+    if (!ALLOWED_DEEPGRAM_QUERY_PARAMS.has(k)) {
+      return null;
+    }
+    target.searchParams.append(k, v);
+  }
+  return target.toString();
 }
 
 export function registerByokWsIpc(): void {
@@ -67,16 +170,16 @@ export function registerByokWsIpc(): void {
     if (
       !wsId ||
       (provider !== "deepgram" && provider !== "openai-realtime") ||
-      !validateWsUrl(url, provider)
+      !url
     ) {
       return { ok: false as const, error: "Invalid WebSocket STT request." };
     }
 
-    const token =
+    const stored =
       provider === "deepgram"
-        ? resolveStoredDeepgramToken()
-        : resolveStoredOpenAiSttToken();
-    if (!token) {
+        ? resolveStoredDeepgramConfig()
+        : resolveStoredOpenAiSttConfig();
+    if (!stored?.token) {
       return {
         ok: false as const,
         error:
@@ -85,6 +188,12 @@ export function registerByokWsIpc(): void {
             : "OpenAI STT API key not configured.",
       };
     }
+
+    const targetUrl = resolveWsTargetUrl(url, provider, stored.baseUrl);
+    if (!targetUrl) {
+      return { ok: false as const, error: "Invalid WebSocket STT request." };
+    }
+    const token = stored.token;
 
     ensureWsSenderCleanup(event.sender);
     const existing = activeSockets.get(wsId);
@@ -109,7 +218,7 @@ export function registerByokWsIpc(): void {
     };
 
     try {
-      const ws = new WebSocket(url, protocols);
+      const ws = new WebSocket(targetUrl, protocols);
       const entry: ActiveSocket = { ws, webContentsId: event.sender.id };
       activeSockets.set(wsId, entry);
 

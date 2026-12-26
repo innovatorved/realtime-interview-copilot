@@ -6,8 +6,9 @@ import { app, safeStorage } from "electron";
 
 import type { ByokRuntime, ByokSetPayload, ByokStatus } from "../types";
 
-const { buildMaskedByokStatus, mergeByokPartial } =
+const { DEFAULT_OPENAI_BASE_URL, buildMaskedByokStatus, mergeByokPartial } =
   require("../../lib/byok-shared.mjs") as {
+    DEFAULT_OPENAI_BASE_URL: string;
     buildMaskedByokStatus: (
       cfg: ByokRuntime,
       encryptionAvailable: boolean,
@@ -244,31 +245,66 @@ export async function getMaskedByokStatus(): Promise<ByokStatus> {
   return buildMaskedByokStatus(cachedConfig, keychainActive);
 }
 
-export function resolveStoredLlmToken(): string {
-  return cachedConfig.openai?.token?.trim() || "";
+export interface StoredProviderEndpoint {
+  token: string;
+  baseUrl: string;
 }
 
-export function resolveStoredLlmTokenById(providerId?: string): string {
+export function resolveStoredLlmConfig(): StoredProviderEndpoint | null {
+  const token = cachedConfig.openai?.token?.trim() || "";
+  const baseUrl = cachedConfig.openai?.baseUrl?.trim() || "";
+  return token && baseUrl ? { token, baseUrl } : null;
+}
+
+export function resolveStoredLlmConfigById(
+  providerId?: string,
+): StoredProviderEndpoint | null {
   const id = typeof providerId === "string" ? providerId.trim() : "";
   if (id) {
     if (Array.isArray(cachedConfig.llmProviders)) {
       const found = cachedConfig.llmProviders.find((p) => p.id === id);
-      return found?.token?.trim() || "";
+      const token = found?.token?.trim() || "";
+      const baseUrl = found?.baseUrl?.trim() || "";
+      return token && baseUrl ? { token, baseUrl } : null;
     }
     // Legacy single-provider config has no `llmProviders` array; only "default" maps to `openai`.
-    return id === "default" ? cachedConfig.openai?.token?.trim() || "" : "";
+    return id === "default" ? resolveStoredLlmConfig() : null;
   }
-  return cachedConfig.openai?.token?.trim() || "";
+  return resolveStoredLlmConfig();
+}
+
+export function resolveStoredDeepgramConfig(): StoredProviderEndpoint | null {
+  const token = cachedConfig.deepgram?.token?.trim() || "";
+  if (!token) return null;
+  const baseUrl = cachedConfig.deepgram?.baseUrl?.trim() || "";
+  return { token, baseUrl };
+}
+
+export function resolveStoredOpenAiSttConfig(): StoredProviderEndpoint | null {
+  const stt = cachedConfig.openaiStt;
+  const useLlmKey = stt ? stt.useLlmKey : true;
+  const token = (useLlmKey ? cachedConfig.openai?.token : stt?.token)?.trim() || "";
+  if (!token) return null;
+  const baseUrl =
+    (useLlmKey ? cachedConfig.openai?.baseUrl : stt?.baseUrl)?.trim() ||
+    (useLlmKey ? "" : DEFAULT_OPENAI_BASE_URL);
+  return baseUrl ? { token, baseUrl } : null;
+}
+
+export function resolveStoredLlmToken(): string {
+  return resolveStoredLlmConfig()?.token || "";
+}
+
+export function resolveStoredLlmTokenById(providerId?: string): string {
+  return resolveStoredLlmConfigById(providerId)?.token || "";
 }
 
 export function resolveStoredDeepgramToken(): string {
-  return cachedConfig.deepgram?.token?.trim() || "";
+  return resolveStoredDeepgramConfig()?.token || "";
 }
 
 export function resolveStoredOpenAiSttToken(): string {
-  const stt = cachedConfig.openaiStt;
-  const useLlmKey = stt ? stt.useLlmKey : true;
-  return (useLlmKey ? cachedConfig.openai?.token : stt?.token)?.trim() || "";
+  return resolveStoredOpenAiSttConfig()?.token || "";
 }
 
 export function setByokConfig(
