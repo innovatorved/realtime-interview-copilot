@@ -7,6 +7,8 @@ import type {
   ByokStatus,
   ByokTestLlmArgs,
   ByokTestLlmResult,
+  ByokTestSttArgs,
+  ByokTestSttResult,
   ByokTranscribeAudioArgs,
   ByokWsEvent,
   ByokWsOpenArgs,
@@ -176,6 +178,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
     },
     testLlm: (args: ByokTestLlmArgs): Promise<ByokTestLlmResult> =>
       ipcRenderer.invoke("byok:test-llm", args),
+    testStt: (args: ByokTestSttArgs): Promise<ByokTestSttResult> =>
+      ipcRenderer.invoke("byok:test-stt", args),
     transcribeAudio: (
       args: ByokTranscribeAudioArgs,
     ): Promise<{ text: string }> =>

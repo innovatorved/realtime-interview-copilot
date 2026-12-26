@@ -1,14 +1,28 @@
 "use client";
 
-import { Loader2, Save, Trash2 } from "lucide-react";
+import {
+  CheckCircle2,
+  Loader2,
+  PlugZap,
+  Save,
+  Trash2,
+  XCircle,
+} from "lucide-react";
 import { trackAnalyticsEvent } from "@/lib/analytics";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { scrubSecrets } from "@/lib/api-errors";
-import { type ByokStatus, type SttProvider, setByok } from "@/lib/byok-local";
+import {
+  type ByokStatus,
+  ELECTRON_STORED_TOKEN,
+  getByok,
+  type SttProvider,
+  setByok,
+} from "@/lib/byok-local";
 import { sanitizeApiKey } from "@/lib/byok-shared";
+import { testSttConnection } from "@/lib/byok-stt-test";
 import { cn } from "@/lib/utils";
 import {
   DG_DEFAULT_BASE,
@@ -48,6 +62,11 @@ export function SttSettingsSection({
   const [dgModelCustom, setDgModelCustom] = useState("");
   const [dgLanguage, setDgLanguage] = useState(DG_DEFAULT_LANGUAGE);
   const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     if (!status) return;
@@ -175,6 +194,129 @@ export function SttSettingsSection({
       onError(scrubSecrets(err instanceof Error ? err.message : String(err)));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleTestOpenAiStt = async () => {
+    onError(null);
+    onInfo(null);
+    setTestResult(null);
+
+    const baseUrl = useLlmKey
+      ? status?.openai?.baseUrl || OAI_DEFAULT_BASE
+      : oaiSttBase.trim() || OAI_DEFAULT_BASE;
+
+    setTesting(true);
+    try {
+      const runtime = await getByok();
+      const cleanedInput = sanitizeApiKey(oaiSttToken);
+      let token = "";
+      if (useLlmKey) {
+        token = window.electronAPI?.byok?.testStt
+          ? status?.openai
+            ? ELECTRON_STORED_TOKEN
+            : ""
+          : runtime.openai?.token || "";
+      } else {
+        token =
+          cleanedInput ||
+          (window.electronAPI?.byok?.testStt && hasSavedSeparateSttKey
+            ? ELECTRON_STORED_TOKEN
+            : runtime.openaiStt?.token || "");
+      }
+
+      if (!token) {
+        setTestResult({
+          ok: false,
+          message: useLlmKey
+            ? "Save an AI Provider key first, or enter a separate OpenAI STT key."
+            : "Enter or save an OpenAI STT API key before testing.",
+        });
+        return;
+      }
+
+      const res = await testSttConnection({
+        provider: "openai",
+        baseUrl,
+        apiKey: token,
+        model: resolvedOaiModel(),
+        useLlmKey,
+      });
+      trackAnalyticsEvent("byok_connection_tested", {
+        category: "stt",
+        provider: "openai",
+        model: resolvedOaiModel(),
+        ok: res.ok,
+        latency_ms:
+          typeof res.latencyMs === "number" ? res.latencyMs : undefined,
+      });
+      setTestResult({
+        ok: res.ok,
+        message: res.ok
+          ? `Connected · ${typeof res.latencyMs === "number" ? `${res.latencyMs}ms` : "OK"}`
+          : scrubSecrets(res.message),
+      });
+    } catch (err) {
+      setTestResult({
+        ok: false,
+        message: scrubSecrets(err instanceof Error ? err.message : String(err)),
+      });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleTestDeepgram = async () => {
+    onError(null);
+    onInfo(null);
+    setTestResult(null);
+
+    const baseUrl = dgBase.trim() || DG_DEFAULT_BASE;
+    setTesting(true);
+    try {
+      const runtime = await getByok();
+      const cleanedInput = sanitizeApiKey(dgToken);
+      const token =
+        cleanedInput ||
+        (window.electronAPI?.byok?.testStt && status?.deepgram
+          ? ELECTRON_STORED_TOKEN
+          : runtime.deepgram?.token || "");
+
+      if (!token) {
+        setTestResult({
+          ok: false,
+          message: "Enter or save a Deepgram API key before testing.",
+        });
+        return;
+      }
+
+      const res = await testSttConnection({
+        provider: "deepgram",
+        baseUrl,
+        apiKey: token,
+        model: resolvedDgModel(),
+      });
+      trackAnalyticsEvent("byok_connection_tested", {
+        category: "stt",
+        provider: "deepgram",
+        model: resolvedDgModel() || DG_DEFAULT_MODEL,
+        ok: res.ok,
+        latency_ms:
+          typeof res.latencyMs === "number" ? res.latencyMs : undefined,
+      });
+      setTestResult({
+        ok: res.ok,
+        message: res.ok
+          ? `Connected · ${typeof res.latencyMs === "number" ? `${res.latencyMs}ms` : "OK"}`
+          : scrubSecrets(res.message),
+      });
+    } catch (err) {
+      setTestResult({
+        ok: false,
+        message: scrubSecrets(err instanceof Error ? err.message : String(err)),
+      });
+    } finally {
+      setTesting(false);
     }
   };
 
@@ -427,6 +569,20 @@ export function SttSettingsSection({
                 )}
                 Save
               </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={testing || saving}
+                onClick={() => void handleTestOpenAiStt()}
+              >
+                {testing ? (
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <PlugZap className="mr-1.5 h-3.5 w-3.5" />
+                )}
+                Test Connection
+              </Button>
               {status?.openaiStt && !status.openaiStt.useLlmKey && (
                 <Button
                   type="button"
@@ -439,6 +595,24 @@ export function SttSettingsSection({
                 </Button>
               )}
             </div>
+            {testResult && (
+              <div
+                role={testResult.ok ? "status" : "alert"}
+                className={cn(
+                  "flex items-center gap-2 rounded-lg border px-3 py-2 text-xs",
+                  testResult.ok
+                    ? "border-accent/30 bg-accent-muted text-accent-text"
+                    : "border-destructive/30 bg-destructive-muted text-destructive",
+                )}
+              >
+                {testResult.ok ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <XCircle className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span>{testResult.message}</span>
+              </div>
+            )}
           </form>
         ) : (
           <form
@@ -536,6 +710,20 @@ export function SttSettingsSection({
                 )}
                 Save
               </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={testing || saving}
+                onClick={() => void handleTestDeepgram()}
+              >
+                {testing ? (
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <PlugZap className="mr-1.5 h-3.5 w-3.5" />
+                )}
+                Test Connection
+              </Button>
               {status?.deepgram && (
                 <Button
                   type="button"
@@ -548,6 +736,24 @@ export function SttSettingsSection({
                 </Button>
               )}
             </div>
+            {testResult && (
+              <div
+                role={testResult.ok ? "status" : "alert"}
+                className={cn(
+                  "flex items-center gap-2 rounded-lg border px-3 py-2 text-xs",
+                  testResult.ok
+                    ? "border-accent/30 bg-accent-muted text-accent-text"
+                    : "border-destructive/30 bg-destructive-muted text-destructive",
+                )}
+              >
+                {testResult.ok ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <XCircle className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span>{testResult.message}</span>
+              </div>
+            )}
           </form>
         )}
       </div>

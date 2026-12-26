@@ -6,6 +6,7 @@ import {
   Download,
   Keyboard,
   LifeBuoy,
+  ListChecks,
   Mic,
   ShieldCheck,
   Sparkles,
@@ -31,13 +32,21 @@ import { cn } from "@/lib/utils";
 
 interface SettingsPanelProps {
   onBack?: () => void;
+  initialSection?: SettingsSection;
+  onOpenPreflight?: () => void;
 }
 
-export default function SettingsPanel({ onBack }: SettingsPanelProps = {}) {
+export default function SettingsPanel({
+  onBack,
+  initialSection,
+  onOpenPreflight,
+}: SettingsPanelProps = {}) {
   const ready = useClientReady();
   const { isElectron } = useAppBackdrop();
   const [status, setStatus] = useState<ByokStatus | null>(null);
-  const [activeSection, setActiveSection] = useState<SettingsSection>("llm");
+  const [activeSection, setActiveSection] = useState<SettingsSection>(
+    initialSection ?? "llm",
+  );
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [termsOpen, setTermsOpen] = useState(false);
@@ -74,6 +83,12 @@ export default function SettingsPanel({ onBack }: SettingsPanelProps = {}) {
       unsubUpdater?.();
     };
   }, [refreshStatus]);
+
+  useEffect(() => {
+    if (initialSection) {
+      setActiveSection(initialSection);
+    }
+  }, [initialSection]);
 
   if (!ready) return null;
 
@@ -207,7 +222,17 @@ export default function SettingsPanel({ onBack }: SettingsPanelProps = {}) {
           })}
         </nav>
 
-        <div className="mt-auto shrink-0 border-t border-border-subtle px-4 py-3">
+        <div className="mt-auto shrink-0 space-y-2.5 border-t border-border-subtle px-4 py-3">
+          {onOpenPreflight && (
+            <button
+              type="button"
+              onClick={onOpenPreflight}
+              className="flex w-full items-center justify-center gap-1.5 rounded-md border border-border-default bg-surface-elevated px-2.5 py-1.5 text-xs font-medium text-text-primary transition-colors hover:bg-surface-overlay cursor-pointer"
+            >
+              <ListChecks className="h-3.5 w-3.5 text-accent-text" aria-hidden />
+              Preflight Check
+            </button>
+          )}
           <p className="font-mono text-[10px] text-text-tertiary">
             {isElectron ? "AES-256-GCM · Local Keychain" : "Browser Dev Mode"}
           </p>

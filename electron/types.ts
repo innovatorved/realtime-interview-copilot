@@ -197,6 +197,21 @@ export interface ByokTestLlmResult {
   message: string;
 }
 
+export interface ByokTestSttArgs {
+  provider: SttProvider;
+  baseUrl: string;
+  apiKey: string;
+  model?: string;
+  useLlmKey?: boolean;
+}
+
+export interface ByokTestSttResult {
+  ok: boolean;
+  status?: number;
+  latencyMs?: number;
+  message: string;
+}
+
 export interface ByokTranscribeAudioArgs {
   baseUrl: string;
   apiKey: string;

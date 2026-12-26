@@ -3,6 +3,7 @@
 import {
   Eye,
   EyeOff,
+  ListChecks,
   Maximize2,
   Minimize2,
   Minus,
@@ -34,6 +35,7 @@ import {
 } from "@/lib/auth-events";
 import { APP_DISPLAY_NAME } from "@/lib/constant";
 import { useLocalMode } from "@/lib/local-mode";
+import { PREFLIGHT_OPEN_EVENT } from "@/lib/preflight";
 import { cn } from "@/lib/utils";
 
 export default function TitleBar() {
@@ -271,6 +273,21 @@ export default function TitleBar() {
               variant="titlebar"
               className="mr-0.5 hidden sm:flex"
             />
+          )}
+
+          {isWorkspaceUnlocked && !compactMode && (
+            <Button
+              size="icon"
+              variant="ghost"
+              className="relative h-6 w-6 inline-flex text-text-secondary hover:text-text-primary"
+              onClick={() =>
+                window.dispatchEvent(new CustomEvent(PREFLIGHT_OPEN_EVENT))
+              }
+              title="Preflight Check (verify keys & system audio)"
+              aria-label="Open Preflight Check"
+            >
+              <ListChecks className="h-3.5 w-3.5" aria-hidden />
+            </Button>
           )}
 
           {isWorkspaceUnlocked && (

@@ -8,6 +8,8 @@ import type {
   ByokStatus,
   ByokTestLlmArgs,
   ByokTestLlmResult,
+  ByokTestSttArgs,
+  ByokTestSttResult,
   ByokTranscribeAudioArgs,
   ByokWsEvent,
   ByokWsOpenArgs,
@@ -37,6 +39,10 @@ export type {
   ByokSetPayload,
   ByokStatus,
   CaptureDisplayPreference,
+  ByokTestLlmArgs,
+  ByokTestLlmResult,
+  ByokTestSttArgs,
+  ByokTestSttResult,
   DeepgramKeys,
   DisplayInfo,
   GlobalShortcutAction,
@@ -142,6 +148,7 @@ export interface ElectronAPI {
     chatAbort: (streamId: string) => Promise<{ ok: true }>;
     onChatChunk: (cb: (chunk: ByokChatChunk) => void) => () => void;
     testLlm: (args: ByokTestLlmArgs) => Promise<ByokTestLlmResult>;
+    testStt: (args: ByokTestSttArgs) => Promise<ByokTestSttResult>;
     transcribeAudio: (
       args: ByokTranscribeAudioArgs,
     ) => Promise<{ text: string }>;
