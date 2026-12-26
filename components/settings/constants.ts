@@ -65,7 +65,7 @@ export const PROVIDER_DOCS_URL =
   "https://github.com/innovatorved/realtime-interview-copilot/blob/main/docs/providers.md";
 
 export const REASONING_OPTIONS: { value: ReasoningEffort; label: string }[] = [
-  { value: "off", label: "Default (omit field)" },
+  { value: "off", label: "Default (model standard)" },
   { value: "none", label: "None" },
   { value: "minimal", label: "Minimal (fastest)" },
   { value: "low", label: "Low" },

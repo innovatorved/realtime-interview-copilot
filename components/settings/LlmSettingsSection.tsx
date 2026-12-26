@@ -2,6 +2,7 @@
 
 import {
   Check,
+  ChevronDown,
   ExternalLink,
   Loader2,
   Plus,
@@ -14,7 +15,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { scrubSecrets } from "@/lib/api-errors";
+import { formatConnectionTestError, scrubSecrets } from "@/lib/api-errors";
 import { openExternalUrl } from "@/lib/browser-utils";
 import {
   type ByokStatus,
@@ -74,7 +75,9 @@ export function LlmSettingsSection({
   const [testResult, setTestResult] = useState<{
     ok: boolean;
     message: string;
+    technicalDetails?: string;
   } | null>(null);
+  const [showTestDetails, setShowTestDetails] = useState(false);
 
   const savedProviders: SavedLlmProviderStatus[] = status?.llmProviders ?? [];
   const activeProviderId = status?.activeLlmProviderId ?? null;
@@ -97,6 +100,7 @@ export function LlmSettingsSection({
     setOaiToken("");
     setCustomPresetSelected(false);
     setTestResult(null);
+    setShowTestDetails(false);
   };
 
   const startAddingProvider = () => {
@@ -112,6 +116,7 @@ export function LlmSettingsSection({
     setSetActiveOnSave(true);
     setCustomPresetSelected(false);
     setTestResult(null);
+    setShowTestDetails(false);
   };
 
   useEffect(() => {
@@ -190,6 +195,7 @@ export function LlmSettingsSection({
 
   const applyPreset = (preset: LlmPreset) => {
     setTestResult(null);
+    setShowTestDetails(false);
     if (preset === "openai") {
       setCustomPresetSelected(false);
       setOaiBase(OAI_DEFAULT_BASE);
@@ -206,6 +212,7 @@ export function LlmSettingsSection({
 
   const applyCompatiblePreset = (preset: CompatibleProviderPreset) => {
     setTestResult(null);
+    setShowTestDetails(false);
     setCustomPresetSelected(true);
     setOaiBase(preset.baseUrl);
     setOaiModel(preset.model);
@@ -232,18 +239,19 @@ export function LlmSettingsSection({
     onError(null);
     onInfo(null);
     setTestResult(null);
+    setShowTestDetails(false);
 
     const tokenToSave = sanitizeApiKey(oaiToken);
     if (!editingProvider && !tokenToSave) {
-      onError("Enter your OpenAI-compatible API key.");
+      onError("Enter your AI Provider API key.");
       return;
     }
     if (!oaiBase.trim()) {
-      onError("Enter a valid LLM Base URL.");
+      onError("Enter a valid AI Provider Base URL.");
       return;
     }
     if (!oaiModel.trim()) {
-      onError("Enter an LLM model name.");
+      onError("Enter an AI Provider model name.");
       return;
     }
 
@@ -349,6 +357,7 @@ export function LlmSettingsSection({
     onError(null);
     onInfo(null);
     setTestResult(null);
+    setShowTestDetails(false);
 
     const baseUrl = oaiBase.trim() || OAI_DEFAULT_BASE;
     const model = oaiModel.trim();
@@ -378,7 +387,7 @@ export function LlmSettingsSection({
       if (!token) {
         setTestResult({
           ok: false,
-          message: "Enter or save an LLM API key before testing.",
+          message: "Enter or save an AI Provider API key before testing.",
         });
         return;
       }
@@ -397,12 +406,22 @@ export function LlmSettingsSection({
           ok: res.ok,
           latency_ms: typeof res.latencyMs === "number" ? res.latencyMs : undefined,
         });
-        setTestResult({
-          ok: res.ok,
-          message: res.ok
-            ? `Connected · ${typeof res.latencyMs === "number" ? `${res.latencyMs}ms` : safeHost(baseUrl) || baseUrl}`
-            : scrubSecrets(res.message),
-        });
+        if (res.ok) {
+          setTestResult({
+            ok: true,
+            message: `Connected · ${typeof res.latencyMs === "number" ? `${res.latencyMs}ms` : safeHost(baseUrl) || baseUrl}`,
+          });
+        } else {
+          const formatted = formatConnectionTestError({
+            status: res.status,
+            rawMessage: res.message,
+          });
+          setTestResult({
+            ok: false,
+            message: formatted.message,
+            technicalDetails: formatted.technicalDetails,
+          });
+        }
         return;
       }
 
@@ -433,11 +452,15 @@ export function LlmSettingsSection({
         if (errBody.toLowerCase().includes("max_completion_tokens")) {
           res = await doPost(false);
         } else {
+          const formatted = formatConnectionTestError({
+            status: res.status,
+            statusText: res.statusText,
+            body: errBody,
+          });
           setTestResult({
             ok: false,
-            message: scrubSecrets(
-              `HTTP ${res.status} ${res.statusText}: ${errBody.slice(0, 180)}`,
-            ),
+            message: formatted.message,
+            technicalDetails: formatted.technicalDetails,
           });
           return;
         }
@@ -445,11 +468,15 @@ export function LlmSettingsSection({
 
       if (!res.ok) {
         const errBody = await res.text().catch(() => "");
+        const formatted = formatConnectionTestError({
+          status: res.status,
+          statusText: res.statusText,
+          body: errBody,
+        });
         setTestResult({
           ok: false,
-          message: scrubSecrets(
-            `HTTP ${res.status} ${res.statusText}${errBody ? `: ${errBody.slice(0, 180)}` : ""}`,
-          ),
+          message: formatted.message,
+          technicalDetails: formatted.technicalDetails,
         });
         return;
       }
@@ -459,13 +486,15 @@ export function LlmSettingsSection({
         message: `Connected · ${Math.round(performance.now() - started)}ms`,
       });
     } catch (err) {
-      const msg =
-        err instanceof Error && err.name === "AbortError"
-          ? "Request timed out after 15s."
-          : err instanceof Error
-            ? err.message
-            : String(err);
-      setTestResult({ ok: false, message: scrubSecrets(msg) });
+      const formatted = formatConnectionTestError({
+        err,
+        isTimeout: err instanceof Error && err.name === "AbortError",
+      });
+      setTestResult({
+        ok: false,
+        message: formatted.message,
+        technicalDetails: formatted.technicalDetails,
+      });
     } finally {
       window.clearTimeout(timeout);
       setTesting(false);
@@ -766,9 +795,9 @@ export function LlmSettingsSection({
               ))}
             </select>
             <p className="text-[11px] text-text-tertiary">
-              Default omits <code className="font-mono">reasoning_effort</code>{" "}
-              (safe for non-reasoning models). Minimal or Low is fastest for
-              live interviews.
+              Default uses the model&apos;s standard setting (safe for
+              non-reasoning models). Minimal or Low is fastest for live
+              sessions.
             </p>
           </div>
         </div>
@@ -872,25 +901,62 @@ export function LlmSettingsSection({
             </Button>
           )}
 
-          {testResult && (
+          {testResult?.ok && (
             <span
               role="status"
-              className={cn(
-                "ml-auto inline-flex items-center gap-1.5 font-mono text-[11px]",
-                testResult.ok ? "text-accent-text" : "text-destructive",
-              )}
+              className="ml-auto inline-flex items-center gap-1.5 text-xs font-medium text-accent-text"
             >
               <span
                 aria-hidden
-                className={cn(
-                  "h-1.5 w-1.5 rounded-full",
-                  testResult.ok ? "bg-accent" : "bg-destructive",
-                )}
+                className="h-1.5 w-1.5 rounded-full bg-accent"
               />
               {testResult.message}
             </span>
           )}
         </div>
+
+        {testResult && !testResult.ok && (
+          <div
+            role="status"
+            className="rounded-lg border border-destructive/30 bg-destructive-muted/40 px-3.5 py-2.5 text-xs"
+          >
+            <div className="flex items-start gap-2 text-destructive">
+              <span
+                aria-hidden
+                className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-destructive"
+              />
+              <span>{testResult.message}</span>
+            </div>
+            {testResult.technicalDetails && (
+              <div className="mt-2 border-t border-destructive/20 pt-2">
+                <button
+                  type="button"
+                  aria-expanded={showTestDetails}
+                  aria-controls="llm-test-technical-details"
+                  onClick={() => setShowTestDetails((prev) => !prev)}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-text-secondary transition-colors hover:text-text-primary cursor-pointer"
+                >
+                  <span>Technical details</span>
+                  <ChevronDown
+                    className={cn(
+                      "h-3.5 w-3.5 transition-transform duration-150",
+                      showTestDetails && "rotate-180",
+                    )}
+                    aria-hidden
+                  />
+                </button>
+                {showTestDetails && (
+                  <pre
+                    id="llm-test-technical-details"
+                    className="mt-1.5 whitespace-pre-wrap break-all rounded-md border border-border-subtle bg-surface-inset p-2 font-mono text-[11px] text-text-secondary"
+                  >
+                    {testResult.technicalDetails}
+                  </pre>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </form>
     </section>
   );

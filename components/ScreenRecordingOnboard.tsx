@@ -26,6 +26,14 @@ type Status =
   | "restricted"
   | "unknown";
 
+const SCREEN_RECORDING_STATUS_LABELS: Record<Status, string> = {
+  "not-determined": "Not yet allowed",
+  granted: "Allowed",
+  denied: "Permission denied",
+  restricted: "Restricted by system policy",
+  unknown: "Unable to check status",
+};
+
 const COMPACT_CHIP_TOOLTIP =
   "Screen Recording is only for system audio — open Settings to enable. Ask AI and mic still work without it.";
 
@@ -367,11 +375,13 @@ export function ScreenRecordingOnboard() {
               </div>
             )}
 
-            <div className="mt-4 flex items-center gap-2 text-[10px] text-text-secondary">
+            <div className="mt-4 flex items-center gap-2 text-xs text-text-secondary">
               <StatusDot status={status} />
               <span>
                 Current status:{" "}
-                <span className="text-text-primary font-mono">{status}</span>
+                <span className="font-medium text-text-primary">
+                  {SCREEN_RECORDING_STATUS_LABELS[status]}
+                </span>
               </span>
             </div>
           </div>

@@ -23,12 +23,12 @@ import { PostHogProvider } from "@/components/PostHogProvider";
 import { TabProvider } from "@/components/TabContext";
 import TitleBar from "@/components/TitleBar";
 import { TranscriptionProvider } from "@/components/TranscriptionContext";
-import { APP_DISPLAY_NAME } from "@/lib/constant";
+import { APP_DESCRIPTION, APP_DISPLAY_NAME } from "@/lib/constant";
 import { PROD_META_CSP } from "@/lib/csp";
 
 export const metadata: Metadata = {
   title: APP_DISPLAY_NAME,
-  description: "Get Interview Answers Realtime",
+  description: APP_DESCRIPTION,
   icons: {
     icon: [
       { url: "./icons/favicon.ico" },
