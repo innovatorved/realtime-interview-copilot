@@ -15,9 +15,11 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { useAppBackdrop } from "@/components/AppBackdropContext";
+import { BottomRightOverlayPortal } from "@/components/shell/BottomRightOverlayStack";
 import { useTab } from "@/components/TabContext";
 
 const LS_DISMISSED_KEY = "screen-onboard-dismissed-v1";
+export const SCREEN_RECORDING_OPEN_SETUP_EVENT = "screen-recording:open-setup";
 
 type Status =
   | "not-determined"
@@ -36,6 +38,7 @@ export function ScreenRecordingOnboard() {
   const [status, setStatus] = useState<Status | null>(null);
   const prevStatusRef = useRef<Status | null>(null);
   const [dismissedModal, setDismissedModal] = useState(false);
+  const [reminderHidden, setReminderHidden] = useState(false);
   const [justGranted, setJustGranted] = useState(false);
   const [showRelaunchHint, setShowRelaunchHint] = useState(false);
   const enableClickedAtRef = useRef<number | null>(null);
@@ -162,6 +165,25 @@ export function ScreenRecordingOnboard() {
     }
   }, []);
 
+  const dismissReminderForSession = useCallback(() => {
+    setReminderHidden(true);
+    dismiss();
+  }, [dismiss]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleOpenSetup = () => {
+      setReminderHidden(false);
+      setDismissedModal(false);
+    };
+    window.addEventListener(SCREEN_RECORDING_OPEN_SETUP_EVENT, handleOpenSetup);
+    return () =>
+      window.removeEventListener(
+        SCREEN_RECORDING_OPEN_SETUP_EVENT,
+        handleOpenSetup,
+      );
+  }, []);
+
   // Modal keyboard behavior: Esc dismisses, Tab cycles inside the dialog,
   // and focus lands on the primary CTA when the modal opens.
   useEffect(() => {
@@ -229,15 +251,17 @@ export function ScreenRecordingOnboard() {
   }
 
   if (needsAction && compactMode) {
+    if (reminderHidden) return null;
     return (
-      <CompactScreenAccessChip
-        status={status}
-        minimized={dismissedModal}
-        showRelaunchHint={showRelaunchHint}
-        onEnable={() => void handleEnable()}
-        onDismiss={dismiss}
-        onRelaunch={() => void handleRelaunch()}
-      />
+      <BottomRightOverlayPortal>
+        <CompactScreenAccessChip
+          status={status}
+          showRelaunchHint={showRelaunchHint}
+          onEnable={() => void handleEnable()}
+          onDismiss={dismissReminderForSession}
+          onRelaunch={() => void handleRelaunch()}
+        />
+      </BottomRightOverlayPortal>
     );
   }
 
@@ -381,20 +405,32 @@ export function ScreenRecordingOnboard() {
   }
 
   if (needsAction && dismissedModal) {
+    if (reminderHidden) return null;
     return (
       <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[80] animate-fade-in-scale">
-        <button
-          type="button"
-          onClick={() => setDismissedModal(false)}
-          className={cn(
-            "flex items-center gap-2 px-3.5 py-2 rounded-full text-xs",
-            "bg-sky-500/10 border border-sky-400/30 text-sky-200",
-            "backdrop-blur-md shadow-lg hover:bg-sky-500/15 transition-colors",
-          )}
+        <div
+          data-clickable
+          className="flex items-center gap-2 rounded-full border border-border-default bg-surface-elevated/90 py-1.5 pl-3.5 pr-2 text-xs text-text-primary shadow-[0_8px_24px_rgba(0,0,0,0.4)] backdrop-blur-md"
         >
-          <ShieldCheck className="w-3.5 h-3.5" />
-          <span>Screen Recording not enabled — click to fix</span>
-        </button>
+          <button
+            type="button"
+            onClick={() => setDismissedModal(false)}
+            className="flex cursor-pointer items-center gap-2 text-text-primary transition-colors hover:text-accent-text"
+          >
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-accent-text" />
+            <span>Screen Recording not enabled — click to fix</span>
+          </button>
+          <div className="mx-0.5 h-4 w-px bg-border-default" aria-hidden />
+          <button
+            type="button"
+            onClick={dismissReminderForSession}
+            aria-label="Dismiss reminder"
+            title="Dismiss reminder"
+            className="cursor-pointer rounded-full p-1 text-text-tertiary transition-colors hover:bg-surface-overlay hover:text-text-primary"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
     );
   }
@@ -404,14 +440,12 @@ export function ScreenRecordingOnboard() {
 
 function CompactScreenAccessChip({
   status,
-  minimized,
   showRelaunchHint,
   onEnable,
   onDismiss,
   onRelaunch,
 }: {
   status: Status;
-  minimized: boolean;
   showRelaunchHint: boolean;
   onEnable: () => void;
   onDismiss: () => void;
@@ -426,34 +460,10 @@ function CompactScreenAccessChip({
     ? `${COMPACT_CHIP_TOOLTIP} Already toggled on? Relaunch the app after granting access.`
     : COMPACT_CHIP_TOOLTIP;
 
-  if (minimized) {
-    return (
-      <div className="fixed bottom-2 right-2 z-[85] animate-fade-in-scale">
-        <button
-          type="button"
-          data-clickable
-          onClick={onEnable}
-          title={tooltip}
-          aria-label="Open Screen Recording settings"
-          className={cn(
-            "relative flex h-7 w-7 items-center justify-center rounded-full border backdrop-blur-md shadow-lg transition-colors",
-            chipTone,
-          )}
-        >
-          <ShieldCheck className="w-3.5 h-3.5" />
-          <StatusDot
-            status={status}
-            className="absolute -top-0.5 -right-0.5 ring-2 ring-surface-raised"
-          />
-        </button>
-      </div>
-    );
-  }
-
   return (
     <div
       data-clickable
-      className="fixed bottom-2 right-2 z-[85] flex max-w-[min(100vw-1rem,20rem)] items-center gap-0.5 animate-fade-in-scale"
+      className="pointer-events-auto order-3 flex max-w-[min(100vw-1rem,20rem)] items-center gap-0.5 animate-fade-in-scale"
     >
       <button
         type="button"

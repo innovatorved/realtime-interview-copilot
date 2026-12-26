@@ -1,8 +1,15 @@
 "use client";
 
-import { CheckCircle2, ExternalLink, FileText, Trash2 } from "lucide-react";
+import {
+  CheckCircle2,
+  ExternalLink,
+  FileText,
+  ShieldCheck,
+  Trash2,
+} from "lucide-react";
 import { useState } from "react";
 import { CURRENT_TERMS_VERSION } from "@/components/legal/TermsPrivacyModal";
+import { SCREEN_RECORDING_OPEN_SETUP_EVENT } from "@/components/ScreenRecordingOnboard";
 import { Button } from "@/components/ui/button";
 import { type ByokStatus, clearByok } from "@/lib/byok-local";
 import { cn } from "@/lib/utils";
@@ -27,6 +34,12 @@ export function PrivacySettingsSection({
   onInfo,
 }: PrivacySettingsSectionProps) {
   const [confirmWipe, setConfirmWipe] = useState(false);
+  const isMac =
+    typeof window !== "undefined" && window.electronAPI?.platform === "darwin";
+
+  const handleOpenScreenRecordingSetup = () => {
+    window.dispatchEvent(new CustomEvent(SCREEN_RECORDING_OPEN_SETUP_EVENT));
+  };
 
   const handleWipeAll = async () => {
     onError(null);
@@ -90,6 +103,29 @@ export function PrivacySettingsSection({
               : "In browser mode, API keys are stored in localStorage for development. Keys, audio, transcripts, and prompts go directly to OpenAI, OpenAI-compatible providers, or Deepgram — never through Worker or Admin servers."}
           </p>
         </div>
+
+        {isElectron && isMac && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-subtle bg-surface-elevated px-4 py-3">
+            <div>
+              <p className="text-xs font-medium text-text-primary">
+                Screen Recording Permission
+              </p>
+              <p className="text-[11px] text-text-tertiary">
+                Required on macOS for system audio capture. Reopen the guided
+                setup anytime.
+              </p>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={handleOpenScreenRecordingSetup}
+            >
+              <ShieldCheck className="mr-1.5 h-3.5 w-3.5" />
+              Open Setup
+            </Button>
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-subtle bg-surface-elevated px-4 py-3">
           <div>
