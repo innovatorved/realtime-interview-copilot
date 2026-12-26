@@ -205,34 +205,64 @@ class FakeHTMLIFrameElement {}
 let root: Root | null = null;
 let sessionStore: ReturnType<typeof createMemoryStorage>;
 
-beforeEach(() => {
-  const { doc, container } = createFakeDom();
-  sessionStore = createMemoryStorage();
-  const localStore = createMemoryStorage();
-
-  Object.assign(globalThis, {
-    HTMLIFrameElement: FakeHTMLIFrameElement,
-    document: doc,
-    window: globalThis,
-    IS_REACT_ACT_ENVIRONMENT: true,
-    sessionStorage: sessionStore,
-    localStorage: localStore,
-    navigator: { userAgent: "bun-test" },
-  });
-
-  root = createRoot(container as unknown as Element);
-});
-
-afterEach(async () => {
-  if (root) {
-    await act(async () => {
-      root?.unmount();
-    });
-    root = null;
-  }
-});
+const GLOBAL_KEYS = [
+  "HTMLIFrameElement",
+  "document",
+  "window",
+  "IS_REACT_ACT_ENVIRONMENT",
+  "sessionStorage",
+  "localStorage",
+  "navigator",
+] as const;
 
 describe("CopilotSessionProvider split completion context", () => {
+  let savedDescriptors: Partial<
+    Record<(typeof GLOBAL_KEYS)[number], PropertyDescriptor | undefined>
+  > = {};
+
+  beforeEach(() => {
+    savedDescriptors = {};
+    for (const key of GLOBAL_KEYS) {
+      savedDescriptors[key] = Object.getOwnPropertyDescriptor(globalThis, key);
+    }
+
+    const { doc, container } = createFakeDom();
+    sessionStore = createMemoryStorage();
+    const localStore = createMemoryStorage();
+
+    Object.assign(globalThis, {
+      HTMLIFrameElement: FakeHTMLIFrameElement,
+      document: doc,
+      window: globalThis,
+      IS_REACT_ACT_ENVIRONMENT: true,
+      sessionStorage: sessionStore,
+      localStorage: localStore,
+      navigator: { userAgent: "bun-test" },
+    });
+
+    root = createRoot(container as unknown as Element);
+  });
+
+  afterEach(async () => {
+    try {
+      if (root) {
+        await act(async () => {
+          root?.unmount();
+        });
+        root = null;
+      }
+    } finally {
+      for (const key of GLOBAL_KEYS) {
+        const prev = savedDescriptors[key];
+        if (prev) {
+          Object.defineProperty(globalThis, key, prev);
+        } else {
+          delete (globalThis as Record<string, unknown>)[key];
+        }
+      }
+      savedDescriptors = {};
+    }
+  });
   it("keeps AskChatProvider, ContextCard, TranscriptionCard, and CompactToolbar at zero renders during steady-state 30ms token streaming", async () => {
     const renderCounts = {
       AskChatProvider: 0,

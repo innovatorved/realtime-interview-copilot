@@ -385,6 +385,9 @@ describe("Electron BYOK IPC handlers bind stored credentials to provider origins
         },
         on: () => {},
       },
+      desktopCapturer: {
+        getSources: async () => [],
+      },
     };
 
     if (typeof (globalThis as { Bun?: unknown }).Bun !== "undefined") {

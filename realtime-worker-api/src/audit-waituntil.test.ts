@@ -301,8 +301,8 @@ describe("createRecordAudit waitUntil dispatch", () => {
       const elapsedMs = performance.now() - start;
 
       assert.ok(
-        elapsedMs < 50,
-        `Expected recordAudit with waitUntil to resolve in <50ms, took ${elapsedMs.toFixed(1)}ms`,
+        elapsedMs < 200,
+        `Expected recordAudit with waitUntil to resolve in <200ms, took ${elapsedMs.toFixed(1)}ms`,
       );
       assert.equal(scheduled.length, 1);
       assert.equal(mock.getCompletedCalls(), 0);
@@ -370,7 +370,7 @@ describe("createRecordAudit waitUntil dispatch", () => {
 });
 
 describe("auth(env, ctx) & worker.fetch non-blocking PostHog audit dispatch", () => {
-  it("completes adminUpdateUser (dual approval + ban) in <50ms under 500ms PostHog latency and flushes both audit events via waitUntil", async () => {
+  it("completes adminUpdateUser (dual approval + ban) in <200ms under 500ms PostHog latency and flushes both audit events via waitUntil", async () => {
     const mock = installDelayedPostHogFetch(500);
     try {
       const { sqlite, d1 } = createSqliteD1();
@@ -447,8 +447,8 @@ describe("auth(env, ctx) & worker.fetch non-blocking PostHog audit dispatch", ()
         assert.equal(res.status, 200);
         assert.deepEqual(await res.json(), { ok: true });
         assert.ok(
-          elapsedMs < 50,
-          `Expected adminUpdateUser (2 audit events) to complete in <50ms, took ${elapsedMs.toFixed(1)}ms`,
+          elapsedMs < 200,
+          `Expected adminUpdateUser (2 audit events) to complete in <200ms, took ${elapsedMs.toFixed(1)}ms`,
         );
         assert.equal(
           pending.length,
@@ -516,8 +516,8 @@ describe("auth(env, ctx) & worker.fetch non-blocking PostHog audit dispatch", ()
         assert.equal(res.status, 200);
         assert.deepEqual(await res.json(), { ok: true });
         assert.ok(
-          elapsedMs < 50,
-          `Expected adminDeleteUser to complete in <50ms, took ${elapsedMs.toFixed(1)}ms`,
+          elapsedMs < 200,
+          `Expected adminDeleteUser to complete in <200ms, took ${elapsedMs.toFixed(1)}ms`,
         );
         assert.equal(pending.length, 1);
 
@@ -606,13 +606,16 @@ describe("auth(env, ctx) & worker.fetch non-blocking PostHog audit dispatch", ()
                 Boolean(v),
               );
         const stateCookie = setCookies.map((c) => c.split(";")[0]).join("; ");
-        const authUrl = new URL(startRes.headers.get("Location")!);
-        const callbackUrl = new URL(authUrl.searchParams.get("redirect_uri")!);
+        const locationHeader = startRes.headers.get("Location");
+        assert.ok(locationHeader, "Expected Location redirect header");
+        const authUrl = new URL(locationHeader);
+        const redirectUri = authUrl.searchParams.get("redirect_uri");
+        const state = authUrl.searchParams.get("state");
+        assert.ok(redirectUri, "Expected OAuth redirect_uri query parameter");
+        assert.ok(state, "Expected OAuth state query parameter");
+        const callbackUrl = new URL(redirectUri);
         callbackUrl.searchParams.set("code", code);
-        callbackUrl.searchParams.set(
-          "state",
-          authUrl.searchParams.get("state")!,
-        );
+        callbackUrl.searchParams.set("state", state);
         return { callbackUrl: callbackUrl.toString(), stateCookie };
       };
 

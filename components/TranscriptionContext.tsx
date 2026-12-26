@@ -551,6 +551,12 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
   // Dual-channel toggle shortcuts: Ctrl/Cmd + Shift + S (System · Interviewer)
   // and Ctrl/Cmd + Shift + M (Mic · Me).
   useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.addEventListener !== "function"
+    ) {
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.altKey) return;
       if (isEditableTarget(e.target)) return;
@@ -564,7 +570,14 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      if (
+        typeof window !== "undefined" &&
+        typeof window.removeEventListener === "function"
+      ) {
+        window.removeEventListener("keydown", onKeyDown);
+      }
+    };
   }, [toggleMicChannel, toggleSystemChannel]);
 
   const lastFinalSignatureRef = useRef("");

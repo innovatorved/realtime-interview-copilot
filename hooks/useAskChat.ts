@@ -218,7 +218,12 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
   }, [messages, isLoading, storageKey]);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (
+      typeof window === "undefined" ||
+      typeof window.addEventListener !== "function"
+    ) {
+      return;
+    }
     const flush = () => {
       persistControllerRef.current?.flushIfDirty(
         optsRef.current.storageKey,
@@ -227,7 +232,12 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
     };
     window.addEventListener("pagehide", flush);
     return () => {
-      window.removeEventListener("pagehide", flush);
+      if (
+        typeof window !== "undefined" &&
+        typeof window.removeEventListener === "function"
+      ) {
+        window.removeEventListener("pagehide", flush);
+      }
       flush();
     };
   }, []);

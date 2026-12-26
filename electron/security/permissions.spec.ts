@@ -24,6 +24,18 @@ mock.module("electron", () => ({
   desktopCapturer: {
     getSources: mockGetSources,
   },
+  ipcMain: {
+    handle: () => {},
+    on: () => {},
+  },
+  safeStorage: {
+    isAsyncEncryptionAvailable: async () => false,
+    encryptStringAsync: async (s: string) => Buffer.from(s, "utf8"),
+    decryptStringAsync: async (b: Buffer) => ({
+      result: b.toString("utf8"),
+      shouldReEncrypt: false,
+    }),
+  },
 }));
 
 const { installDisplayMediaHandler, installPermissionRequestHandler } =
