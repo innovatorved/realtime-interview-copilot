@@ -33,6 +33,10 @@ import {
 } from "@/hooks/useCompactWindowSize";
 import { useMicPushToTalk } from "@/hooks/useMicPushToTalk";
 import { isSettingsRelatedError } from "@/lib/api-errors";
+import {
+  formatAskThreadForNote,
+  hasSaveableAskAnswer,
+} from "@/lib/ask-thread-format";
 import { authClient } from "@/lib/auth-client";
 import { isEditableTarget } from "@/lib/browser-utils";
 import { MAX_IMAGES } from "@/lib/constant";
@@ -453,8 +457,29 @@ export function CompactCopilot({
   ]);
 
   const handleSave = useCallback(async (): Promise<boolean> => {
+    if (outputMode === "chat") {
+      if (chatIsStreaming || !hasSaveableAskAnswer(chatMessages)) {
+        return false;
+      }
+      const formatted = formatAskThreadForNote(chatMessages);
+      if (!formatted) return false;
+      const ok = await addInSavedData({
+        data: formatted,
+        tag: "Ask AI",
+      });
+      if (ok !== false) {
+        trackAnalyticsEvent("completion_saved", {
+          mode: "ask_ai",
+          completion_length: formatted.length,
+          surface: "compact",
+        });
+        return true;
+      }
+      return false;
+    }
+
     const currentCompletion = getCompletion();
-    if (!currentCompletion.trim()) return false;
+    if (isLoading || !currentCompletion.trim()) return false;
     const modeFlag = activeFlag ?? sessionFlag;
     const tag = modeFlag === FLAGS.SUMMARIZER ? "Summarizer" : "Copilot";
     const ok = await addInSavedData({
@@ -470,7 +495,16 @@ export function CompactCopilot({
       return true;
     }
     return false;
-  }, [activeFlag, addInSavedData, getCompletion, sessionFlag]);
+  }, [
+    activeFlag,
+    addInSavedData,
+    chatIsStreaming,
+    chatMessages,
+    getCompletion,
+    isLoading,
+    outputMode,
+    sessionFlag,
+  ]);
 
   const handleToggleAutoAnswer = useCallback(() => {
     setAutoAnswer(!autoAnswer);
@@ -609,6 +643,11 @@ export function CompactCopilot({
     </>
   ) : undefined;
 
+  const canSave =
+    outputMode === "chat"
+      ? !chatIsStreaming && hasSaveableAskAnswer(chatMessages)
+      : !isLoading && hasCompletion;
+
   return (
     <div className="flex flex-col h-full min-h-0 bg-transparent">
       <CompactToolbar
@@ -628,13 +667,14 @@ export function CompactCopilot({
         activeProfileName={profileName}
         hasOutput={hasOutput}
         outputCollapsed={outputCollapsed}
-        hasCompletion={hasCompletion}
         showTranscriptPreview={transcriptCollapsed || !showLiveTranscript}
         onExpandTranscript={
           showLiveTranscript && transcriptCollapsed
             ? () => setTranscriptCollapsed(false)
             : undefined
         }
+        outputMode={outputMode}
+        canSave={canSave}
         autoAnswer={autoAnswer}
         autoAnswerStatus={autoAnswerStatus}
         onToggleAutoAnswer={handleToggleAutoAnswer}

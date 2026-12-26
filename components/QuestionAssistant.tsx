@@ -36,6 +36,11 @@ import { useAskMic } from "@/hooks/useAskMic";
 import { GLOBAL_SHORTCUT_DOM_EVENT } from "@/hooks/useGlobalShortcuts";
 import { useMicPushToTalk } from "@/hooks/useMicPushToTalk";
 import { useStealthLock } from "@/hooks/useStealthLock";
+import {
+  formatAskThreadForNote,
+  formatAskThreadMarkdown,
+  hasSaveableAskAnswer,
+} from "@/lib/ask-thread-format";
 import { sessionDisplayName } from "@/lib/session-display";
 import { authClient } from "@/lib/auth-client";
 import {
@@ -44,6 +49,7 @@ import {
   isEditableTarget,
 } from "@/lib/browser-utils";
 import { MAX_IMAGES } from "@/lib/constant";
+import type { HistoryData } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
   overlayErrorBlock,
@@ -53,16 +59,13 @@ import {
 import { VISION_FALLBACK_PROMPT } from "@/lib/vision-screenshot";
 
 interface QuestionAssistantProps {
+  addInSavedData?: (data: HistoryData) => Promise<boolean> | boolean | void;
   isActive?: boolean;
-  onSaveToNotes?: (
-    content: string,
-    tag: string,
-  ) => Promise<boolean> | boolean | void;
 }
 
 export function QuestionAssistant({
+  addInSavedData,
   isActive = false,
-  onSaveToNotes,
 }: QuestionAssistantProps) {
   const { data: session } = authClient.useSession();
   const { isElectron } = useAppBackdrop();
@@ -72,8 +75,7 @@ export function QuestionAssistant({
   const [contextOpen, setContextOpen] = useState(false);
   const contextDrawerId = useId();
   const [copiedThread, setCopiedThread] = useState(false);
-  const [savedThread, setSavedThread] = useState(false);
-  const [savingThread, setSavingThread] = useState(false);
+  const [savedNote, setSavedNote] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [showScrollTop, setShowScrollTop] = useState(false);
@@ -292,18 +294,29 @@ export function QuestionAssistant({
     trackAnalyticsEvent("ask_new_chat");
   }, [clearAttachedImages, reset]);
 
-  const formatThreadMarkdown = useCallback(() => {
-    return messages
-      .filter((m) => m.text.trim())
-      .map(
-        (m) =>
-          `### ${m.role === "user" ? "Question" : "Answer"}\n\n${m.text.trim()}`,
-      )
-      .join("\n\n---\n\n");
-  }, [messages]);
+  const canSaveNote =
+    Boolean(addInSavedData) && !isLoading && hasSaveableAskAnswer(messages);
+
+  const handleSaveNote = useCallback(async () => {
+    if (!addInSavedData || isLoading || !hasSaveableAskAnswer(messages)) {
+      return;
+    }
+    const md = formatAskThreadForNote(messages);
+    if (!md) return;
+    const ok = await addInSavedData({ data: md, tag: "Ask AI" });
+    if (ok !== false) {
+      trackAnalyticsEvent("completion_saved", {
+        mode: "ask_ai",
+        completion_length: md.length,
+        surface: "full",
+      });
+      setSavedNote(true);
+      setTimeout(() => setSavedNote(false), 1800);
+    }
+  }, [addInSavedData, isLoading, messages]);
 
   const handleCopyThread = useCallback(async () => {
-    const md = formatThreadMarkdown();
+    const md = formatAskThreadMarkdown(messages);
     if (!md) return;
     if (await copyToClipboard(md)) {
       trackAnalyticsEvent("ask_thread_copied", {
@@ -312,10 +325,10 @@ export function QuestionAssistant({
       setCopiedThread(true);
       setTimeout(() => setCopiedThread(false), 1800);
     }
-  }, [formatThreadMarkdown, messages.length]);
+  }, [messages]);
 
   const handleExportThread = useCallback(() => {
-    const md = formatThreadMarkdown();
+    const md = formatAskThreadMarkdown(messages);
     if (!md) return;
     const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
     downloadTextFile(md, `ask-ai-thread-${stamp}.md`);
@@ -323,27 +336,7 @@ export function QuestionAssistant({
       format: "markdown",
       turn_count: Math.floor(messages.length / 2),
     });
-  }, [formatThreadMarkdown, messages.length]);
-
-  const handleSaveThreadToNotes = useCallback(async () => {
-    if (!onSaveToNotes || savingThread) return;
-    const md = formatThreadMarkdown();
-    if (!md) return;
-    setSavingThread(true);
-    try {
-      const ok = await onSaveToNotes(md, "Ask AI");
-      if (ok !== false) {
-        trackAnalyticsEvent("ask_thread_saved", {
-          turn_count: Math.floor(messages.length / 2),
-          content_length: md.length,
-        });
-        setSavedThread(true);
-        window.setTimeout(() => setSavedThread(false), 1800);
-      }
-    } finally {
-      setSavingThread(false);
-    }
-  }, [formatThreadMarkdown, messages.length, onSaveToNotes, savingThread]);
+  }, [messages]);
 
   useAskKeyboard({
     enabled: isActive,
@@ -490,6 +483,33 @@ export function QuestionAssistant({
             </div>
             {messages.length > 0 && (
               <div className="flex shrink-0 items-center gap-1.5">
+                {addInSavedData && (
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveNote()}
+                    disabled={!canSaveNote}
+                    aria-label={
+                      savedNote
+                        ? "Saved to notes"
+                        : "Save Ask AI thread to notes"
+                    }
+                    title={
+                      savedNote
+                        ? "Saved to notes"
+                        : "Save Ask AI thread to notes"
+                    }
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border-subtle px-2 py-1 text-[10px] text-text-tertiary transition-colors hover:border-accent/30 hover:bg-accent-muted hover:text-accent-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45 disabled:pointer-events-none cursor-pointer"
+                  >
+                    {savedNote ? (
+                      <Check className="w-2.5 h-2.5 text-accent-text" />
+                    ) : (
+                      <BookmarkPlus className="w-2.5 h-2.5" />
+                    )}
+                    <span className="hidden sm:inline">
+                      {savedNote ? "Saved" : "Save note"}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => void handleCopyThread()}
@@ -506,25 +526,6 @@ export function QuestionAssistant({
                     {copiedThread ? "Copied" : "Copy"}
                   </span>
                 </button>
-                {onSaveToNotes && (
-                  <button
-                    type="button"
-                    onClick={() => void handleSaveThreadToNotes()}
-                    disabled={savingThread || isLoading}
-                    aria-label="Save thread to Notes"
-                    title="Save Ask AI thread to Notes"
-                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border-subtle px-2 py-1 text-[10px] text-text-tertiary transition-colors hover:border-accent/30 hover:bg-accent-muted hover:text-accent-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 cursor-pointer"
-                  >
-                    {savedThread ? (
-                      <Check className="w-2.5 h-2.5 text-accent-text" />
-                    ) : (
-                      <BookmarkPlus className="w-2.5 h-2.5" />
-                    )}
-                    <span className="hidden sm:inline">
-                      {savedThread ? "Saved" : "Save to Notes"}
-                    </span>
-                  </button>
-                )}
                 <Button
                   type="button"
                   variant="ghost"

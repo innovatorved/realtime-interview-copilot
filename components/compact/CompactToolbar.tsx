@@ -31,6 +31,7 @@ import type { useMicPushToTalk } from "@/hooks/useMicPushToTalk";
 import { FLAGS } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { LoadingDots } from "./LoadingDots";
+import type { CompactOutputMode } from "./OutputPanel";
 
 const RecorderTranscriber = dynamic(() => import("@/components/recorder"), {
   ssr: false,
@@ -56,9 +57,10 @@ interface CompactToolbarProps {
   activeProfileName?: string;
   hasOutput: boolean;
   outputCollapsed: boolean;
-  hasCompletion: boolean;
   showTranscriptPreview?: boolean;
   onExpandTranscript?: () => void;
+  outputMode?: CompactOutputMode;
+  canSave: boolean;
   autoAnswer: boolean;
   autoAnswerStatus: "off" | "listening" | "speaking" | "thinking";
   onToggleAutoAnswer: () => void;
@@ -91,9 +93,10 @@ export const CompactToolbar = memo(function CompactToolbar({
   activeProfileName,
   hasOutput,
   outputCollapsed,
-  hasCompletion,
   showTranscriptPreview,
   onExpandTranscript,
+  outputMode = "transcript",
+  canSave,
   autoAnswer,
   autoAnswerStatus,
   onToggleAutoAnswer,
@@ -110,13 +113,19 @@ export const CompactToolbar = memo(function CompactToolbar({
 }: CompactToolbarProps) {
   const [saved, setSaved] = useState(false);
   const handleSaveClick = useCallback(async () => {
-    if (!hasCompletion) return;
+    if (!canSave) return;
     const ok = await onSave();
     if (ok !== false) {
       setSaved(true);
       setTimeout(() => setSaved(false), 1800);
     }
-  }, [hasCompletion, onSave]);
+  }, [canSave, onSave]);
+
+  const saveLabel = saved
+    ? "Saved to notes"
+    : outputMode === "chat"
+      ? "Save Ask AI chat to notes"
+      : "Save answer to notes";
 
   const collapsedTranscript = useMemo(
     () => transcribedText.replace(/\s+/g, " ").trim(),
@@ -313,9 +322,9 @@ export const CompactToolbar = memo(function CompactToolbar({
         variant="ghost"
         size="sm"
         onClick={() => void handleSaveClick()}
-        disabled={!hasCompletion}
-        title={saved ? "Saved to notes" : "Save answer to notes"}
-        aria-label={saved ? "Saved to notes" : "Save answer to notes"}
+        disabled={!canSave}
+        title={saveLabel}
+        aria-label={saveLabel}
         className="h-7 w-7 rounded-md p-0 text-text-secondary hover:bg-accent-muted hover:text-accent-text disabled:opacity-35"
       >
         {saved ? (

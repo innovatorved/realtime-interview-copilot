@@ -196,10 +196,10 @@ export default function History({
     Sessions: "bg-accent-muted text-accent-text border-accent/30",
     Copilot: "bg-accent-muted text-accent-text border-accent/20",
     Summarizer: "bg-info/10 text-info border-info/20",
-    "Ask AI": "bg-info/10 text-info border-info/20",
+    "Ask AI": "bg-warning/10 text-warning border-warning/20",
   };
 
-  const tags = ["Sessions", "Copilot", "Summarizer"];
+  const tags = ["Sessions", "Copilot", "Summarizer", "Ask AI"];
   const totalSavedCount = pagination.total + archivedSessions.length;
   const hasAnyItems = filteredSessions.length > 0 || visibleNotes.length > 0;
 
@@ -234,7 +234,7 @@ export default function History({
             />
           </search>
 
-          <div className="flex items-center gap-1 overflow-x-auto pb-0.5 custom-scrollbar">
+          <div className="flex flex-wrap items-center gap-1">
             <button
               type="button"
               onClick={() => {
@@ -581,8 +581,8 @@ export default function History({
             </p>
             <p className="mt-1 text-xs text-text-tertiary">
               {totalSavedCount === 0
-                ? "Click Save note on any answer, or start a New session to auto-archive your transcript."
-                : "Select a note or archived session on the left to read, resume, or generate a debrief."}
+                ? "Click Save note on any Copilot or Ask AI answer, or start a New session to auto-archive your transcript."
+                : "Select a note or archived session on the left to read, resume, copy, or export."}
             </p>
           </div>
         )}
