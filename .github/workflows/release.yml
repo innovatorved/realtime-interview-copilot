@@ -108,8 +108,9 @@ jobs:
             dist/*.zip
             dist/*.exe
             dist/*.blockmap
-            dist/*.yml
-          if-no-files-found: warn
+            dist/latest-mac.yml
+            dist/latest.yml
+          if-no-files-found: error
           retention-days: 14
 
   release:
@@ -149,6 +150,73 @@ jobs:
       - name: List release assets
         run: ls -lh release-assets/
 
+      - name: Verify release assets
+        shell: bash
+        env:
+          TAG_NAME: ${{ steps.tag.outputs.name }}
+        run: |
+          set -euo pipefail
+
+          ASSETS_DIR="release-assets"
+          VERSION="${TAG_NAME#[vV]}"
+          if [ -z "$VERSION" ]; then
+            echo "Unable to resolve semver version from tag: '$TAG_NAME'" >&2
+            exit 1
+          fi
+
+          if [ ! -d "$ASSETS_DIR" ]; then
+            echo "Release assets directory not found: $ASSETS_DIR" >&2
+            exit 1
+          fi
+
+          missing=0
+
+          check_installer_and_blockmap() {
+            local suffix="$1"
+            local label="$2"
+            local space_path="$ASSETS_DIR/Realtime Interview Copilot Beta-${VERSION}-${suffix}"
+            local dot_path="$ASSETS_DIR/Realtime.Interview.Copilot.Beta-${VERSION}-${suffix}"
+            local matched=""
+
+            if [ -f "$space_path" ]; then
+              matched="$space_path"
+            elif [ -f "$dot_path" ]; then
+              matched="$dot_path"
+            else
+              echo "Missing required ${label} for version ${VERSION} (expected '${space_path}' or '${dot_path}')" >&2
+              missing=1
+              return
+            fi
+
+            if [ ! -f "${matched}.blockmap" ]; then
+              echo "Missing matching blockmap for ${label}: ${matched}.blockmap" >&2
+              missing=1
+            fi
+          }
+
+          check_installer_and_blockmap "mac-arm64.dmg" "macOS DMG installer"
+          check_installer_and_blockmap "mac-arm64.zip" "macOS ZIP archive"
+          check_installer_and_blockmap "win-x64.exe" "Windows EXE installer"
+
+          for manifest in "latest-mac.yml" "latest.yml"; do
+            if [ ! -f "$ASSETS_DIR/$manifest" ]; then
+              echo "Missing required updater manifest: $ASSETS_DIR/$manifest" >&2
+              missing=1
+            fi
+          done
+
+          if [ -e "$ASSETS_DIR/builder-debug.yml" ]; then
+            echo "Unexpected debug artifact found in $ASSETS_DIR: builder-debug.yml" >&2
+            missing=1
+          fi
+
+          if [ "$missing" -ne 0 ]; then
+            echo "Release asset verification failed for tag ${TAG_NAME}." >&2
+            exit 1
+          fi
+
+          echo "Verified all release assets for ${TAG_NAME} (semver ${VERSION})."
+
       - name: Create or update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -161,13 +229,14 @@ jobs:
           prerelease: ${{ contains(steps.tag.outputs.name, 'alpha') || contains(steps.tag.outputs.name, 'rc') }}
           make_latest: ${{ !(contains(steps.tag.outputs.name, 'alpha') || contains(steps.tag.outputs.name, 'rc')) }}
           generate_release_notes: true
-          fail_on_unmatched_files: false
+          fail_on_unmatched_files: true
           files: |
             release-assets/*.dmg
             release-assets/*.zip
             release-assets/*.exe
             release-assets/*.blockmap
-            release-assets/*.yml
+            release-assets/latest-mac.yml
+            release-assets/latest.yml
 
   sync-distribution:
     name: Sync Homebrew + WinGet hubs
