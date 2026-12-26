@@ -31,6 +31,8 @@ import { mergeSegments } from "@/lib/transcription/segmentMerger";
 import { isInterviewerSegment } from "@/lib/transcription/speakerRoles";
 import {
   clearPersistedSegments,
+  createDeferredPersistScheduler,
+  type DeferredPersistScheduler,
   loadPersistedSegments,
   loadPersistedSegmentsAsync,
   persistSegments,
@@ -546,15 +548,16 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [toggleMicChannel, toggleSystemChannel]);
 
-  const persistDirtyRef = useRef(false);
   const lastFinalSignatureRef = useRef("");
+  const persistSchedulerRef = useRef<DeferredPersistScheduler | null>(null);
+  if (persistSchedulerRef.current === null) {
+    persistSchedulerRef.current = createDeferredPersistScheduler(() => {
+      persistSegments(transcriptionSegmentsRef.current);
+    });
+  }
 
   const flushTranscriptPersist = useCallback(() => {
-    if (!persistDirtyRef.current) return;
-    persistDirtyRef.current = false;
-    persistSegments(
-      transcriptionSegmentsRef.current.filter((s) => s.isFinal !== false),
-    );
+    persistSchedulerRef.current?.flushNow();
   }, []);
 
   useEffect(() => {
@@ -569,17 +572,34 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     const signature = lastFinal
       ? `${finalCount}:${lastFinal.id}:${lastFinal.text}`
       : "";
+    if (!clearedOrStartedRef.current) {
+      lastFinalSignatureRef.current = signature;
+      return;
+    }
     if (signature && signature !== lastFinalSignatureRef.current) {
       lastFinalSignatureRef.current = signature;
-      persistDirtyRef.current = true;
+      persistSchedulerRef.current?.markDirtyAndSchedule();
     } else if (!signature) {
       lastFinalSignatureRef.current = "";
     }
   }, [transcriptionSegments]);
 
   useEffect(() => {
-    const id = setInterval(flushTranscriptPersist, 1000);
-    return () => clearInterval(id);
+    if (typeof window === "undefined") return;
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        flushTranscriptPersist();
+      }
+    };
+    const handlePageHide = () => {
+      flushTranscriptPersist();
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("pagehide", handlePageHide);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("pagehide", handlePageHide);
+    };
   }, [flushTranscriptPersist]);
 
   const stopSession = useCallback(() => {
@@ -594,7 +614,8 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
 
   const clearTranscription = useCallback(() => {
     clearedOrStartedRef.current = true;
-    persistDirtyRef.current = false;
+    lastFinalSignatureRef.current = "";
+    persistSchedulerRef.current?.cancel();
     lastSignaledSigRef.current = "";
     sessionHandleRef.current?.resetText();
     setTranscribedText("");
@@ -684,8 +705,9 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       // eslint-disable-next-line react-hooks/exhaustive-deps -- invalidate in-flight async on unmount
       sessionIdRef.current++;
       stopHandle();
+      flushTranscriptPersist();
     };
-  }, [stopHandle]);
+  }, [stopHandle, flushTranscriptPersist]);
 
   const isActive = sessionState !== "idle";
   const isReconnecting = sessionState === "reconnecting";
