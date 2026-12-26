@@ -1,7 +1,7 @@
 "use client";
 
-import { Minimize2, Settings } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { ListChecks, Minimize2, Settings } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppAnnouncements } from "@/components/announcements/AppAnnouncements";
 import { AppBackdrop, useAppBackdrop } from "@/components/AppBackdropContext";
 import { LogoMark } from "@/components/brand/v-logo";
@@ -15,8 +15,10 @@ import {
   hasTrackedCurrentTerms,
   markCurrentTermsTracked,
 } from "@/components/legal/TermsPrivacyModal";
+import { PreflightDrawer } from "@/components/PreflightDrawer";
 import { QuestionAssistant } from "@/components/QuestionAssistant";
 import { ScreenRecordingOnboard } from "@/components/ScreenRecordingOnboard";
+import type { SettingsSection } from "@/components/settings/constants";
 import SettingsPanel from "@/components/SettingsPanel";
 import { AlertBanner } from "@/components/shell/AlertBanner";
 import { SignalStrip } from "@/components/shell/SignalStrip";
@@ -35,8 +37,13 @@ import {
 import { useExport } from "@/hooks/useExport";
 import { useNotes } from "@/hooks/useNotes";
 import { authClient, signOutAndTrack } from "@/lib/auth-client";
-import { getByokStatus, isByokReady } from "@/lib/byok-local";
+import { type ByokStatus, getByokStatus, isByokReady } from "@/lib/byok-local";
 import { APP_DISPLAY_NAME } from "@/lib/constant";
+import {
+  detectPreflightPlatform,
+  isPreflightVerified,
+  PREFLIGHT_OPEN_EVENT,
+} from "@/lib/preflight";
 import { trackEvent } from "@/lib/session-tracking";
 import { cn } from "@/lib/utils";
 
@@ -50,10 +57,23 @@ export default function MainPage() {
     setCompactMode,
   } = useTab();
   const [byokReady, setByokReady] = useState(true);
+  const [byokStatus, setByokStatus] = useState<ByokStatus | null>(null);
+  const [preflightOpen, setPreflightOpen] = useState(false);
+  const [preflightVerified, setPreflightVerified] = useState(true);
+  const [settingsSection, setSettingsSection] =
+    useState<SettingsSection>("llm");
+  const preflightDismissedRef = useRef(false);
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
   const { isElectron } = useAppBackdrop();
   const { saveContext } = useInterviewContext();
-  const { errorMessage: sttError, dismissError: dismissSttError } =
-    useTranscription();
+  const {
+    errorMessage: sttError,
+    dismissError: dismissSttError,
+    startSession,
+    stopSession,
+    isActive: isTranscribing,
+  } = useTranscription();
   const { data: session } = authClient.useSession();
   const [compactHeight, setCompactHeight] = useState(COMPACT_HEIGHT_IDLE);
 
@@ -133,11 +153,21 @@ export default function MainPage() {
       void getByokStatus()
         .then((status) => {
           if (cancelled) return;
+          setByokStatus(status);
           const ready = isByokReady(status);
+          const platform = detectPreflightPlatform();
+          const verified = isPreflightVerified(status, platform);
           setByokReady(ready);
+          setPreflightVerified(verified);
           if (!ready) {
             setCompactMode(false);
-            setActiveTab("settings");
+          }
+          if (
+            (!ready || !verified) &&
+            !preflightDismissedRef.current &&
+            activeTabRef.current !== "settings"
+          ) {
+            setPreflightOpen(true);
           }
         })
         .catch(() => {
@@ -145,6 +175,11 @@ export default function MainPage() {
         });
     };
     syncByokGate();
+
+    const onOpenPreflight = () => {
+      setCompactMode(false);
+      setPreflightOpen(true);
+    };
 
     if (hasAcceptedCurrentTerms() && !hasTrackedCurrentTerms()) {
       trackEvent("terms_accepted", {
@@ -154,11 +189,13 @@ export default function MainPage() {
     }
 
     window.addEventListener("byok:updated", syncByokGate);
+    window.addEventListener(PREFLIGHT_OPEN_EVENT, onOpenPreflight);
     return () => {
       cancelled = true;
       window.removeEventListener("byok:updated", syncByokGate);
+      window.removeEventListener(PREFLIGHT_OPEN_EVENT, onOpenPreflight);
     };
-  }, [setActiveTab, setCompactMode]);
+  }, [setCompactMode]);
 
   const handleSaveNote = useCallback(
     async (content: string, tag: string): Promise<boolean> => {
@@ -214,6 +251,24 @@ export default function MainPage() {
                   className="hidden sm:flex"
                 />
               )}
+              <Button
+                type="button"
+                variant={preflightOpen ? "secondary" : "ghost"}
+                size="sm"
+                onClick={() => setPreflightOpen(true)}
+                title="Preflight Check — verify keys and system audio"
+                aria-label="Open Preflight Check"
+                className="relative gap-1.5"
+              >
+                <ListChecks className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                <span className="hidden md:inline">Preflight</span>
+                {(!byokReady || !preflightVerified) && !preflightOpen && (
+                  <span
+                    aria-hidden
+                    className="h-1.5 w-1.5 rounded-full bg-warning"
+                  />
+                )}
+              </Button>
               <Button
                 type="button"
                 variant={activeTab === "settings" ? "secondary" : "ghost"}
@@ -348,7 +403,11 @@ export default function MainPage() {
               )}
             >
               <div className="h-full min-h-0 flex-1 overflow-hidden">
-                <SettingsPanel onBack={exitSettings} />
+                <SettingsPanel
+                  onBack={exitSettings}
+                  initialSection={settingsSection}
+                  onOpenPreflight={() => setPreflightOpen(true)}
+                />
               </div>
             </div>
           </div>
@@ -366,7 +425,30 @@ export default function MainPage() {
         </main>
       </div>
 
-      <ScreenRecordingOnboard />
+      <PreflightDrawer
+        open={preflightOpen}
+        status={byokStatus}
+        isElectron={isElectron}
+        isTranscribing={isTranscribing}
+        onClose={() => {
+          preflightDismissedRef.current = true;
+          setPreflightOpen(false);
+        }}
+        onEditSettings={(section) => {
+          preflightDismissedRef.current = true;
+          setSettingsSection(section);
+          setActiveTab("settings");
+        }}
+        onStartLiveCopilot={async () => {
+          preflightDismissedRef.current = true;
+          setActiveTab("copilot");
+          await startSession();
+        }}
+        onStopLiveCopilot={stopSession}
+        onVerified={() => setPreflightVerified(true)}
+      />
+
+      <ScreenRecordingOnboard suppressed={preflightOpen} />
     </div>
   );
 }

@@ -99,6 +99,10 @@ export function registerScreenIpc(getWindow: WindowAccessor): void {
       );
       return true;
     }
+    if (process.platform === "win32") {
+      await shell.openExternal("ms-settings:sound");
+      return true;
+    }
     return false;
   });
 

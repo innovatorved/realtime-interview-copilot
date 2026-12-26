@@ -16,6 +16,11 @@ import {
 } from "lucide-react";
 import { useAppBackdrop } from "@/components/AppBackdropContext";
 import { useTab } from "@/components/TabContext";
+import {
+  detectPreflightPlatform,
+  getOsAudioGuidance,
+  type PreflightPlatform,
+} from "@/lib/preflight";
 
 const LS_DISMISSED_KEY = "screen-onboard-dismissed-v1";
 
@@ -29,10 +34,15 @@ type Status =
 const COMPACT_CHIP_TOOLTIP =
   "Screen Recording is only for system audio — open Settings to enable. Ask AI and mic still work without it.";
 
-export function ScreenRecordingOnboard() {
+export function ScreenRecordingOnboard({
+  suppressed = false,
+}: {
+  suppressed?: boolean;
+} = {}) {
   const { compactMode } = useTab();
   const { isElectron } = useAppBackdrop();
-  const [isMac, setIsMac] = useState(false);
+  const [platform, setPlatform] = useState<PreflightPlatform>("web");
+  const isMac = platform === "darwin";
   const [status, setStatus] = useState<Status | null>(null);
   const prevStatusRef = useRef<Status | null>(null);
   const [dismissedModal, setDismissedModal] = useState(false);
@@ -46,7 +56,7 @@ export function ScreenRecordingOnboard() {
     if (typeof window === "undefined") return;
     const api = window.electronAPI;
     if (!api) return;
-    setIsMac(api.platform === "darwin");
+    setPlatform(detectPreflightPlatform());
 
     try {
       const dismissed = localStorage.getItem(LS_DISMISSED_KEY) === "1";
@@ -210,8 +220,83 @@ export function ScreenRecordingOnboard() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isElectron, isMac, status, dismissedModal, dismiss]);
 
-  // Only relevant on macOS Electron builds.
-  if (!isElectron || !isMac) return null;
+  // Hide Electron-only OS onboarding in browser dev mode or while Preflight Drawer is open.
+  if (!isElectron || suppressed) return null;
+
+  // Cross-platform OS audio setup guidance for Windows (WASAPI) and Linux (PipeWire/PulseAudio).
+  if (!isMac) {
+    if (dismissedModal || compactMode) return null;
+    const guidance = getOsAudioGuidance(platform, true);
+    return (
+      <div
+        className="fixed bottom-4 right-4 z-[65] w-full max-w-sm animate-fade-in-scale"
+        role="region"
+        aria-label={guidance.title}
+      >
+        <div className="rounded-xl border border-border-default bg-surface-elevated/95 p-4 shadow-xl backdrop-blur-md">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-accent/25 bg-accent-muted">
+                <ShieldCheck className="h-3.5 w-3.5 text-accent-text" />
+              </div>
+              <div>
+                <h2 className="text-xs font-semibold text-text-primary">
+                  {guidance.title}
+                </h2>
+                <p className="text-[11px] text-text-secondary">
+                  {guidance.captureMethodLabel}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={dismiss}
+              aria-label="Dismiss OS audio guidance"
+              className="rounded p-1 text-text-secondary transition-colors hover:bg-surface-overlay hover:text-text-primary cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <ul className="mt-2.5 space-y-1.5 text-[11px] text-text-secondary">
+            {guidance.steps.map((step, i) => (
+              <li key={i} className="leading-snug">
+                <span className="font-medium text-text-primary">
+                  {step.title}:
+                </span>{" "}
+                {step.body}
+              </li>
+            ))}
+          </ul>
+
+          <div className="mt-3 flex items-center justify-end gap-2">
+            {guidance.settingsButtonLabel && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => void window.electronAPI?.screen.openSettings()}
+                className="h-7 gap-1 px-2.5 text-[11px]"
+              >
+                <ExternalLink className="h-3 w-3" />
+                {guidance.settingsButtonLabel}
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={dismiss}
+              className="h-7 px-2.5 text-[11px]"
+            >
+              Got it
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (status === null) return null;
   if (status === "granted" && !justGranted) return null;
 

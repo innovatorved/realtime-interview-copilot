@@ -3,10 +3,13 @@ import { ipcMain } from "electron";
 import type {
   ByokChatStreamArgs,
   ByokTestLlmArgs,
+  ByokTestSttArgs,
+  ByokTestSttResult,
   ByokTranscribeAudioArgs,
 } from "../types";
 import {
   ELECTRON_STORED_TOKEN_SENTINEL,
+  resolveStoredDeepgramToken,
   resolveStoredLlmToken,
   resolveStoredLlmTokenById,
   resolveStoredOpenAiSttToken,
@@ -17,20 +20,25 @@ const {
   scrubSecrets,
   sanitizeApiKey,
   joinOpenAiUrl,
+  buildDeepgramProjectsUrl,
   isOpenRouterHost,
   validateHttpUrl,
+  validateHttpOrWsUrl,
   formatProviderHttpError,
 } = require("../../lib/byok-shared.mjs") as {
   SSE_BUFFER_MAX: number;
   scrubSecrets: (msg: string) => string;
   sanitizeApiKey: (raw: unknown) => string;
   joinOpenAiUrl: (base: string, suffix: string) => string;
+  buildDeepgramProjectsUrl: (base: string) => string;
   isOpenRouterHost: (baseUrl: string) => boolean;
   validateHttpUrl: (raw: string) => boolean;
+  validateHttpOrWsUrl: (raw: string) => boolean;
   formatProviderHttpError: (status: number, rawBody: string) => string;
 };
 
 const TEST_LLM_TIMEOUT_MS = 15_000;
+const TEST_STT_TIMEOUT_MS = 15_000;
 
 type TranscribeAudioPayload = Omit<ByokTranscribeAudioArgs, "audioBytes"> & {
   audioBytes: Uint8Array | ArrayBuffer;
@@ -393,6 +401,101 @@ export function registerByokNetworkIpc(): void {
       clearTimeout(timer);
     }
   });
+
+  ipcMain.handle(
+    "byok:test-stt",
+    async (_e, args: ByokTestSttArgs): Promise<ByokTestSttResult> => {
+      const provider = args?.provider === "deepgram" ? "deepgram" : "openai";
+      const baseUrl = String(args?.baseUrl || "").trim();
+      const apiKey =
+        provider === "deepgram"
+          ? resolveEffectiveKey(args?.apiKey, resolveStoredDeepgramToken)
+          : resolveEffectiveKey(args?.apiKey, () =>
+              args?.useLlmKey
+                ? resolveStoredLlmToken()
+                : resolveStoredOpenAiSttToken(),
+            );
+
+      const urlValid =
+        provider === "deepgram"
+          ? validateHttpOrWsUrl(baseUrl)
+          : validateHttpUrl(baseUrl);
+
+      if (!apiKey || !urlValid) {
+        return {
+          ok: false,
+          message:
+            provider === "deepgram"
+              ? "Deepgram Base URL and API key are required."
+              : "OpenAI STT Base URL and API key are required.",
+        };
+      }
+
+      const targetUrl =
+        provider === "deepgram"
+          ? buildDeepgramProjectsUrl(baseUrl)
+          : joinOpenAiUrl(baseUrl, "/models");
+      const authHeader =
+        provider === "deepgram" ? `Token ${apiKey}` : `Bearer ${apiKey}`;
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), TEST_STT_TIMEOUT_MS);
+      const t0 = Date.now();
+
+      try {
+        const res = await fetch(targetUrl, {
+          method: "GET",
+          headers: {
+            Authorization: authHeader,
+          },
+          signal: controller.signal,
+        });
+        const latencyMs = Math.max(0, Date.now() - t0);
+
+        if (res.ok) {
+          await res.body?.cancel().catch(() => {});
+          return {
+            ok: true,
+            status: res.status,
+            latencyMs,
+            message: `Connected (${latencyMs}ms)`,
+          };
+        }
+
+        let bodyText = "";
+        try {
+          bodyText = await res.text();
+        } catch {
+          /* ignore */
+        }
+        return {
+          ok: false,
+          status: res.status,
+          latencyMs,
+          message: scrubSecrets(formatProviderHttpError(res.status, bodyText)),
+        };
+      } catch (err) {
+        const latencyMs = Math.max(0, Date.now() - t0);
+        if (controller.signal.aborted) {
+          return {
+            ok: false,
+            latencyMs,
+            message: "Speech-to-text connection test timed out after 15s.",
+          };
+        }
+        const msg = scrubSecrets(
+          err instanceof Error ? err.message : String(err),
+        );
+        return {
+          ok: false,
+          latencyMs,
+          message: msg || "Failed to reach speech-to-text provider.",
+        };
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+  );
 
   ipcMain.handle(
     "byok:transcribe-audio",
