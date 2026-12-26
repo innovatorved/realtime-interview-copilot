@@ -4,8 +4,10 @@
 
 - Package manager is **Bun** (`bun@1.3.10`); Node 22+ required. Use `bun install`, not npm/yarn.
 - `bun run lint` — ESLint (root). `bun run fix` — Biome format/write.
-- Root unit test: `lib/interview-memory.test.ts` (not wired to a root script). Worker tests: `cd realtime-worker-api && bun run test` (Node test runner + tsx).
-- Typecheck Electron code: `bun run build:electron` (runs `tsc -p tsconfig.electron.json`).
+- Typecheck UI: `bunx tsc -p tsconfig.json --noEmit`. Typecheck Electron: `bun run build:electron` (runs `tsc -p tsconfig.electron.json`).
+- Root unit tests: `bun test lib/interview-memory.test.ts` (not wired to a root script).
+- Production UI build (Next.js static export): `bun run build`.
+- Worker typecheck & tests: `cd realtime-worker-api && bunx tsc -p tsconfig.json --noEmit` and `cd realtime-worker-api && bun run test` (Node test runner + tsx).
 - Dev app: `bun run electron:dev` (builds electron, starts Next dev on PORT=3000, waits for it, then launches Electron).
 - Production package: `bun run electron:build` (must run in this order internally: `build:electron` → `next build` → `scripts/apply-app-constants.js` → `electron-builder`). `clean` removes `.next out dist electron/*.js`.
 
@@ -28,7 +30,7 @@ Key wiring:
 
 ## Release flow
 
-Pushing a tag `v*` triggers `.github/workflows/release.yml`: builds macOS + Windows with electron-builder (unsigned, `CSC_IDENTITY_AUTO_DISCOVERY=false`) and publishes to GitHub Releases. Version bumps happen in root `package.json`; artifact filenames are pinned for Homebrew/WinGet compatibility — don't change `artifactName` casually.
+Pushing a tag `v*` (or manually triggering via `workflow_dispatch`) runs `.github/workflows/release.yml`, which first executes the `verify` pre-release CI gate by calling the reusable `.github/workflows/ci.yml` workflow (`check` and `worker` jobs). Only after `verify` passes does it build macOS + Windows with electron-builder (unsigned, `CSC_IDENTITY_AUTO_DISCOVERY=false`), publish to GitHub Releases, and sync Homebrew/WinGet distribution hubs. Version bumps happen in root `package.json`; artifact filenames are pinned for Homebrew/WinGet compatibility — don't change `artifactName` casually.
 
 <!-- BEGIN:nextjs-agent-rules -->
 
