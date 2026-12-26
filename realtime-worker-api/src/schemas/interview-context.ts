@@ -6,9 +6,9 @@ export const MAX_RESUME_TEXT_CHARS = 6000;
 export const MAX_JD_TEXT_CHARS = 4000;
 export const MAX_INTERVIEW_NOTES_CHARS = 4000;
 export const MAX_PROFILES_PER_USER = 20;
-export const MAX_PROFILE_NAME_CHARS = 120;
-export const MAX_COMPANY_CHARS = 120;
-export const MAX_STAGE_CHARS = 80;
+const MAX_PROFILE_NAME_CHARS = 120;
+const MAX_COMPANY_CHARS = 120;
+const MAX_STAGE_CHARS = 80;
 
 export const interviewContextPatchSchema = z.object({
   interviewNotes: z
