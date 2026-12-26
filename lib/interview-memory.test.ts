@@ -5,6 +5,7 @@ import {
   buildAskLiveContext,
   buildSmartCopilotMessages,
   buildTranscriptContextWindow,
+  COMPACT_CONTEXT_TOKENS,
   countFinalizedPrefix,
   detectInterviewQuestion,
   extractFocusQuestion,
@@ -13,8 +14,30 @@ import {
   isSameInterviewQuestion,
   type CopilotTurn,
 } from "./interview-memory";
+import {
+  clearGroupedTurnsCache,
+  FINALIZED_TURNS_CACHE_MAX_ENTRIES,
+  getGroupedTurnsCacheStats,
+  groupIntoSpeakerTurns,
+} from "./memory/question-detector";
 import { buildAskThreadOpenAiMessages } from "./openai-stream";
-import { buildContextBlock, truncateContextForBudget } from "./prompt-context";
+import {
+  buildContextBlock,
+  clearTruncateContextCache,
+  getTruncateContextCacheStats,
+  TRUNCATE_CONTEXT_CACHE_MAX_BYTES,
+  TRUNCATE_CONTEXT_CACHE_MAX_ENTRIES,
+  truncateContextForBudget,
+} from "./prompt-context";
+import {
+  BoundedLruCache,
+  clearTokenCountCache,
+  countTokens,
+  getTokenCountCacheStats,
+  setTokenEncoderForTesting,
+  TOKEN_COUNT_CACHE_MAX_BYTES,
+  TOKEN_COUNT_CACHE_MAX_ENTRIES,
+} from "./token-cache";
 import type { TranscriptionSegment } from "./types";
 
 function seg(
@@ -590,5 +613,224 @@ describe("regression tests for real-world interview edge cases", () => {
       ),
       false,
     );
+  });
+});
+
+describe("bounded token caching and incremental turn windowing", () => {
+  it("invokes gpt-tokenizer encode only on newly added segments across repeat 600-segment submits", () => {
+    clearTokenCountCache();
+    clearTruncateContextCache();
+    clearGroupedTurnsCache();
+
+    const baseSegments: TranscriptionSegment[] = Array.from(
+      { length: 600 },
+      (_, i) =>
+        seg(
+          `seg-${i}`,
+          i % 30 === 0
+            ? `Constraint ${i}: p99 latency must stay under 20ms at 100k RPS. How would you handle failover?`
+            : `Transcript discussion segment number ${i} about distributed systems reliability and observability.`,
+          {
+            speaker: i % 2,
+            startTime: i * 2,
+            endTime: i * 2 + 1.5,
+            isFinal: true,
+          },
+        ),
+    );
+    const persona = buildContextBlock({
+      existingBg: "Focus on distributed systems and low-latency architectures.",
+      resumeText:
+        "Staff Engineer at Acme Corp. Built high-throughput Kafka and Postgres pipelines. ".repeat(
+          20,
+        ),
+      jobDescription:
+        "Principal Backend Engineer working on Go, Kubernetes, and multi-region failover. ".repeat(
+          10,
+        ),
+    });
+    const qaTurns: CopilotTurn[] = Array.from({ length: 6 }, (_, i) => ({
+      id: `qa-${i}`,
+      question: `Prior question ${i}: How did you optimize tail latency?`,
+      answer: `Prior answer ${i}: Added connection pooling and async batching.`,
+      createdAt: i + 1,
+      kind: "copilot",
+    }));
+
+    const encodedInputs: string[] = [];
+    setTokenEncoderForTesting((text) => {
+      encodedInputs.push(text);
+      return encode(text);
+    });
+
+    try {
+      // 1. Cold call for buildSmartCopilotMessages (default & compact) and buildAskLiveContext
+      const firstCopilot = buildSmartCopilotMessages({
+        personaPrompt: persona,
+        segments: baseSegments,
+        turns: qaTurns,
+        answerCursorIndex: 598,
+        flag: "copilot",
+      });
+      const firstCompact = buildSmartCopilotMessages({
+        personaPrompt: persona,
+        segments: baseSegments,
+        turns: qaTurns,
+        answerCursorIndex: 598,
+        maxContextTokens: COMPACT_CONTEXT_TOKENS,
+        flag: "copilot",
+      });
+      const firstAsk = buildAskLiveContext(baseSegments, qaTurns);
+
+      assert.ok(encodedInputs.length > 0);
+      assert.ok(firstCopilot.length >= 2);
+      assert.ok(firstCompact.length >= 2);
+      assert.ok(firstAsk.includes("[LIVE INTERVIEW TRANSCRIPT"));
+
+      // 2. Second call on the exact same 600-segment transcript: 0 encode calls
+      encodedInputs.length = 0;
+      const secondCopilot = buildSmartCopilotMessages({
+        personaPrompt: persona,
+        segments: baseSegments,
+        turns: qaTurns,
+        answerCursorIndex: 598,
+        flag: "copilot",
+      });
+      const secondCompact = buildSmartCopilotMessages({
+        personaPrompt: persona,
+        segments: baseSegments,
+        turns: qaTurns,
+        answerCursorIndex: 598,
+        maxContextTokens: COMPACT_CONTEXT_TOKENS,
+        flag: "copilot",
+      });
+      const secondAsk = buildAskLiveContext(baseSegments, qaTurns);
+
+      assert.equal(
+        encodedInputs.length,
+        0,
+        `expected 0 encode calls on identical 600-segment repeat, got ${encodedInputs.length}`,
+      );
+      assert.deepEqual(secondCopilot, firstCopilot);
+      assert.deepEqual(secondCompact, firstCompact);
+      assert.equal(secondAsk, firstAsk);
+
+      // 3. Append 2 new segments: encode is invoked ONLY for the newly added segments
+      const appendedSegments: TranscriptionSegment[] = [
+        ...baseSegments,
+        seg(
+          "seg-600",
+          "Brand new interviewer follow-up: how would you shard the write path?",
+          { speaker: 0, startTime: 1200, endTime: 1202, isFinal: true },
+        ),
+        seg(
+          "seg-601",
+          "Brand new candidate response: I would partition by tenant ID with consistent hashing.",
+          { speaker: 1, startTime: 1203, endTime: 1205, isFinal: true },
+        ),
+      ];
+
+      encodedInputs.length = 0;
+      buildSmartCopilotMessages({
+        personaPrompt: persona,
+        segments: appendedSegments,
+        turns: qaTurns,
+        answerCursorIndex: 600,
+        flag: "copilot",
+      });
+      buildAskLiveContext(appendedSegments, qaTurns);
+
+      assert.ok(
+        encodedInputs.length > 0,
+        "expected encode to run for newly added segments",
+      );
+      for (const input of encodedInputs) {
+        assert.ok(
+          input.includes("Brand new interviewer follow-up") ||
+            input.includes("Brand new candidate response"),
+          `unexpected encode call for previously cached text: ${input.slice(0, 80)}`,
+        );
+      }
+    } finally {
+      setTokenEncoderForTesting();
+    }
+  });
+
+  it("enforces entry-count and byte ceilings across token, context, and turn caches", () => {
+    // 1. Generic BoundedLruCache eviction on both maxEntries and maxBytes
+    const smallCache = new BoundedLruCache<number>({
+      maxEntries: 3,
+      maxBytes: 240,
+    });
+    smallCache.set("a", 1, 8);
+    smallCache.set("b", 2, 8);
+    smallCache.set("c", 3, 8);
+    assert.equal(smallCache.stats().entries, 3);
+    // Refresh "a" so "b" becomes least recently used
+    assert.equal(smallCache.get("a"), 1);
+    smallCache.set("d", 4, 8);
+    assert.equal(smallCache.stats().entries, 3);
+    assert.equal(smallCache.get("b"), undefined);
+    assert.equal(smallCache.get("a"), 1);
+    // Oversized single entry is not stored and never breaks byte ceiling
+    smallCache.set("x".repeat(500), 99, 8);
+    assert.ok(smallCache.stats().bytes <= 240);
+
+    // 2. Shared countTokens cache stays bounded after exceeding max entries
+    clearTokenCountCache();
+    const totalTokenInserts = TOKEN_COUNT_CACHE_MAX_ENTRIES + 250;
+    for (let i = 0; i < totalTokenInserts; i++) {
+      const sample = `Unique token cache sample entry number ${i}`;
+      const count = countTokens(sample);
+      if (i === 0 || i === totalTokenInserts - 1) {
+        assert.equal(count, encode(sample).length);
+      }
+    }
+    const tokenStats = getTokenCountCacheStats();
+    assert.ok(tokenStats.entries <= TOKEN_COUNT_CACHE_MAX_ENTRIES);
+    assert.ok(tokenStats.bytes <= TOKEN_COUNT_CACHE_MAX_BYTES);
+
+    // Fallback matches Math.ceil(text.length / 4) on tokenizer errors
+    setTokenEncoderForTesting(() => {
+      throw new Error("simulated tokenizer failure");
+    });
+    try {
+      assert.equal(countTokens("abcdefghij"), Math.ceil(10 / 4));
+    } finally {
+      setTokenEncoderForTesting();
+    }
+
+    // 3. truncateContextForBudget memoization cache stays bounded after exceeding max entries
+    clearTruncateContextCache();
+    const totalContextInserts = TRUNCATE_CONTEXT_CACHE_MAX_ENTRIES + 40;
+    for (let i = 0; i < totalContextInserts; i++) {
+      truncateContextForBudget(`Interview background notes ${i}`, 500);
+    }
+    const ctxStats = getTruncateContextCacheStats();
+    assert.ok(ctxStats.entries <= TRUNCATE_CONTEXT_CACHE_MAX_ENTRIES);
+    assert.ok(ctxStats.bytes <= TRUNCATE_CONTEXT_CACHE_MAX_BYTES);
+
+    // 4. Finalized speaker-turn prefix cache stays bounded and handles interim updates
+    clearGroupedTurnsCache();
+    for (let session = 0; session < FINALIZED_TURNS_CACHE_MAX_ENTRIES + 5; session++) {
+      const sessionSegs: TranscriptionSegment[] = [
+        seg(`s${session}-1`, `Session ${session} intro.`, { speaker: 0 }),
+        seg(`s${session}-2`, `Session ${session} follow-up.`, { speaker: 0 }),
+        seg(`s${session}-3`, `Interim words...`, { speaker: 1, isFinal: false }),
+      ];
+      const turnsWithInterim = groupIntoSpeakerTurns(sessionSegs, true);
+      assert.equal(turnsWithInterim.length, 2);
+      assert.equal(
+        turnsWithInterim[0].text,
+        `Session ${session} intro. Session ${session} follow-up.`,
+      );
+      assert.equal(turnsWithInterim[1].text, "Interim words...");
+
+      const turnsFinalOnly = groupIntoSpeakerTurns(sessionSegs, false);
+      assert.equal(turnsFinalOnly.length, 1);
+    }
+    const turnStats = getGroupedTurnsCacheStats();
+    assert.ok(turnStats.entries <= FINALIZED_TURNS_CACHE_MAX_ENTRIES);
+    assert.ok(turnStats.bytes <= turnStats.maxBytes);
   });
 });
