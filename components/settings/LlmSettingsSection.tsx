@@ -709,27 +709,7 @@ export function LlmSettingsSection({
         </div>
 
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
-            <Label htmlFor="oai-key">API Key</Label>
-            {testResult && (
-              <span
-                role="status"
-                className={cn(
-                  "inline-flex items-center gap-1.5 font-mono text-[11px]",
-                  testResult.ok ? "text-accent-text" : "text-destructive",
-                )}
-              >
-                <span
-                  aria-hidden
-                  className={cn(
-                    "h-1.5 w-1.5 rounded-full",
-                    testResult.ok ? "bg-accent" : "bg-destructive",
-                  )}
-                />
-                {testResult.message}
-              </span>
-            )}
-          </div>
+          <Label htmlFor="oai-key">API Key</Label>
           <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
             <div className="relative min-w-[200px] flex-1">
               <Input
