@@ -17,8 +17,13 @@ import {
   handleGetNotes,
 } from "./routes/notes";
 import {
+  handleActivateInterviewProfile,
+  handleCreateInterviewProfile,
+  handleDeleteInterviewProfile,
   handleGetInterviewContext,
+  handleListInterviewProfiles,
   handlePatchInterviewContext,
+  handleUpdateInterviewProfile,
 } from "./routes/interview-context";
 import { handleExport } from "./routes/export";
 import { handleUsageMe } from "./routes/usage-me";
@@ -85,6 +90,7 @@ export default {
       path === "/completion" ||
       path === "/api/notes" ||
       path === "/api/interview-context" ||
+      path === "/api/interview-profiles" ||
       path === "/api/export" ||
       path === "/api/usage/me" ||
       path === "/api/usage/report" ||
@@ -107,6 +113,8 @@ export default {
       isAuthRoute ||
       isSupportRoute ||
       /^\/api\/notes\/[^/]+$/.test(path) ||
+      /^\/api\/interview-profiles\/[^/]+$/.test(path) ||
+      /^\/api\/interview-profiles\/[^/]+\/activate$/.test(path) ||
       /^\/api\/announcements\/[^/]+\/(dismiss|ack)$/.test(path);
 
     if (!isKnownRoute) {
@@ -202,6 +210,28 @@ export default {
       }
       if (path === "/api/interview-context" && request.method === "PATCH") {
         return handlePatchInterviewContext(request, env, ctx);
+      }
+
+      if (path === "/api/interview-profiles" && request.method === "GET") {
+        return handleListInterviewProfiles(request, env, ctx);
+      }
+      if (path === "/api/interview-profiles" && request.method === "POST") {
+        return handleCreateInterviewProfile(request, env, ctx);
+      }
+      {
+        const m = path.match(/^\/api\/interview-profiles\/([^/]+)\/activate$/);
+        if (m && request.method === "POST") {
+          return handleActivateInterviewProfile(request, env, ctx, m[1]);
+        }
+      }
+      {
+        const m = path.match(/^\/api\/interview-profiles\/([^/]+)$/);
+        if (m && request.method === "PATCH") {
+          return handleUpdateInterviewProfile(request, env, ctx, m[1]);
+        }
+        if (m && request.method === "DELETE") {
+          return handleDeleteInterviewProfile(request, env, ctx, m[1]);
+        }
       }
 
       if (path === "/api/export" && request.method === "POST") {

@@ -29,16 +29,31 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
   const isClientReady = useClientReady();
   const { compactMode } = useTab();
   const {
+    profiles,
+    activeProfileId,
+    profileName,
+    company,
+    stage,
     interviewNotes,
     resumeText,
     resumeFileName,
     jobDescription,
+    setProfileName,
+    setCompany,
+    setStage,
     setInterviewNotes,
     setJobDescription,
     setResumeParsed,
     clearResume,
+    selectProfile,
+    createProfile,
+    duplicateProfile,
+    deleteProfile,
     isLoading: contextLoading,
     isSaving,
+    isSwitchingProfile,
+    isSynced,
+    maxProfiles,
     error: contextError,
   } = useInterviewContext();
 
@@ -257,6 +272,14 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
       )}
 
       <ContextCard
+        profiles={profiles}
+        activeProfileId={activeProfileId}
+        profileName={profileName}
+        onProfileNameChange={setProfileName}
+        company={company}
+        onCompanyChange={setCompany}
+        stage={stage}
+        onStageChange={setStage}
         interviewNotes={interviewNotes}
         onInterviewNotesChange={setInterviewNotes}
         resumeText={resumeText}
@@ -265,8 +288,15 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
         onJobDescriptionChange={setJobDescription}
         onResumeParsed={setResumeParsed}
         onClearResume={clearResume}
+        onSelectProfile={(id) => void selectProfile(id)}
+        onCreateProfile={() => void createProfile()}
+        onDuplicateProfile={() => void duplicateProfile()}
+        onDeleteProfile={(id) => void deleteProfile(id)}
         isSaving={isSaving}
         isLoading={contextLoading}
+        isSwitchingProfile={isSwitchingProfile}
+        isSynced={isSynced}
+        maxProfiles={maxProfiles}
         formRef={formRef}
         activeFlag={activeFlag}
         isLoadingGenerate={isLoading}

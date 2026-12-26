@@ -36,6 +36,26 @@ export interface UserInterviewContext {
   updatedAt: string | Date | null;
 }
 
+export interface InterviewProfile extends UserInterviewContext {
+  id: string;
+  name: string;
+  company: string | null;
+  stage: string | null;
+  isActive: boolean;
+  createdAt: string | Date;
+}
+
+export const MAX_INTERVIEW_PROFILES = 20;
+
+export const INTERVIEW_STAGE_OPTIONS = [
+  "Recruiter Screen",
+  "Hiring Manager",
+  "Technical",
+  "System Design",
+  "Behavioral",
+  "Final Round",
+] as const;
+
 export interface TranscriptionWord {
   word: string;
   punctuated_word?: string;
