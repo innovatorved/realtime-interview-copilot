@@ -8,6 +8,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - _No unreleased changes yet._
 
+## [v0.31.0] - 2026-12-27
+
+### Privacy & Security
+
+- **Local Prompt Privacy by Default**: Enforced local AI observability privacy defaults in `lib/ai-observability.ts` so prompts and responses are not logged unless explicitly opted in.
+- **Session Recording Disabled by Default**: Disabled PostHog session recording by default in `instrumentation-client.ts`.
+- **Aligned Policy Disclosures**: Updated `PRIVACY.md`, `TERMS.md`, `README.md`, and the in-app **Terms & Privacy** modal to match the shipped privacy defaults.
+
+### Bug Fixes
+
+- **Shortcut Cleanup & Alignment**: Removed shadowed `Mod+Shift+Enter` Summarize listeners in full and compact Copilot modes, extracted shared shortcut specs into `electron/ipc/shortcut-specs.ts`, and aligned shortcut labels in Settings and the Transcription card.
+
+### Documentation
+
+- **Getting Started & Guides**: Added First-Run Setup to `README.md` along with `docs/README.md`, `docs/getting-started.md`, `docs/troubleshooting.md`, and `docs/self-hosting.md`.
+- **Install Verification & UI Labels**: Aligned `README.md` and `docs/providers.md` with macOS 11+ Apple Silicon and Windows x64 release artifacts, PowerShell `Get-FileHash` checks, and current desktop UI labels.
+- **Contributor, Worker & Release Docs**: Updated `CONTRIBUTING.md`, `AGENTS.md`, and `realtime-worker-api/README.md`, and added curated changelog / release-notes automation (`.github/release.yml`, `CHANGELOG.md`, `scripts/prepare-release-notes.js`).
+
 ## [v0.30.0]
 
 ### New Features
@@ -66,6 +84,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `v0.29.0` predates `SHA256SUMS.txt` checksum manifests and GitHub build provenance attestations, which begin in `v0.30.0`.
 
-[Unreleased]: https://github.com/innovatorved/realtime-interview-copilot/compare/v0.30.0...HEAD
+[Unreleased]: https://github.com/innovatorved/realtime-interview-copilot/compare/v0.31.0...HEAD
+[v0.31.0]: https://github.com/innovatorved/realtime-interview-copilot/compare/v0.30.0...v0.31.0
 [v0.30.0]: https://github.com/innovatorved/realtime-interview-copilot/compare/v0.29.0...v0.30.0
 [v0.29.0]: https://github.com/innovatorved/realtime-interview-copilot/compare/v0.28.1...v0.29.0
