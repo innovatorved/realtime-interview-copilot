@@ -40,6 +40,7 @@ export interface DeepgramKeys {
   token: string;
   baseUrl: string;
   model?: string;
+  language?: string;
 }
 
 export interface OpenAIKeys {
@@ -113,6 +114,7 @@ export interface ByokStatus {
     baseUrl: string;
     host: string;
     model?: string;
+    language?: string;
   } | null;
   openai: {
     tokenMasked?: string;

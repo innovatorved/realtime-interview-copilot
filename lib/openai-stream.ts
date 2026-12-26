@@ -10,6 +10,10 @@ import {
 } from "@/lib/byok-shared";
 import { truncateContextForBudget } from "@/lib/prompt-context";
 import {
+  formatResponseStyleDirectives,
+  type ResponsePreferences,
+} from "@/lib/prompt-storage";
+import {
   isVisionScreenshotDataUrl,
   VISION_FALLBACK_PROMPT,
 } from "@/lib/vision-screenshot";
@@ -322,7 +326,7 @@ export async function streamChatCompletion({
   }
 }
 
-const DEFAULT_COPILOT_PROMPT = `You are acting AS the candidate in a live job interview — not an assistant talking to them.
+export const DEFAULT_COPILOT_PROMPT = `You are acting AS the candidate in a live job interview — not an assistant talking to them.
 
 Core rules:
 1. Answer the latest question directly in first person ("I…", "In my last role…"). Start with the direct 1-sentence answer/thesis immediately so the candidate can begin speaking right away.
@@ -341,7 +345,7 @@ Adapt to the question type:
 
 Length: ~45–90 seconds spoken (~120–220 words), unless code or a deep architectural walkthrough is requested. Output ONLY the answer.`;
 
-const DEFAULT_SUMMARIZER_PROMPT = `You are an expert meeting and interview note-taker.
+export const DEFAULT_SUMMARIZER_PROMPT = `You are an expert meeting and interview note-taker.
 
 Summarize everything discussed in the transcript into concise, well-structured Markdown notes covering:
 - **Overview**: A 1–2 sentence summary of what the conversation was about.
@@ -351,7 +355,7 @@ Summarize everything discussed in the transcript into concise, well-structured M
 
 Do NOT look only for questions and do NOT answer questions — summarize the actual discussion clearly and accurately. Output concise bullets grouped under clear headings.`;
 
-const DEFAULT_ASK_SYSTEM_PROMPT = `You are a real-time interview coach helping a candidate during or around a live interview.
+export const DEFAULT_ASK_SYSTEM_PROMPT = `You are a real-time interview coach helping a candidate during or around a live interview.
 
 Rules:
 - Open with a direct, actionable answer, then support it with concise, scannable points (**bold key terms** for quick glancing).
@@ -370,9 +374,17 @@ export function buildAskThreadOpenAiMessages(
   customSystemPrompt?: string,
   background?: string,
   liveInterviewContext?: string,
+  responsePreferences?: Partial<ResponsePreferences> | null,
 ): ChatMessage[] {
   const custom = (customSystemPrompt || "").trim();
-  const systemParts: string[] = [custom || DEFAULT_ASK_SYSTEM_PROMPT];
+  const baseSystem = custom || DEFAULT_ASK_SYSTEM_PROMPT;
+  const styleDirectives = formatResponseStyleDirectives(
+    responsePreferences,
+    "ask",
+  );
+  const systemParts: string[] = [
+    styleDirectives ? `${baseSystem}\n\n${styleDirectives}` : baseSystem,
+  ];
 
   const clippedBg = background?.trim()
     ? truncateContextForBudget(background, ASK_BACKGROUND_BUDGET_TOKENS)
@@ -426,5 +438,5 @@ export function buildAskThreadOpenAiMessages(
 export const DEFAULT_PROMPTS = {
   copilot: DEFAULT_COPILOT_PROMPT,
   summarizer: DEFAULT_SUMMARIZER_PROMPT,
-  ask: ASK_SYSTEM_PROMPT_PLACEHOLDER,
+  ask: DEFAULT_ASK_SYSTEM_PROMPT,
 };

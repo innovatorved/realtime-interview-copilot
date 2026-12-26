@@ -12,7 +12,9 @@ import { sanitizeApiKey } from "@/lib/byok-shared";
 import { cn } from "@/lib/utils";
 import {
   DG_DEFAULT_BASE,
+  DG_DEFAULT_LANGUAGE,
   DG_DEFAULT_MODEL,
+  DG_LANGUAGE_OPTIONS,
   DG_MODEL_OPTIONS,
   OAI_DEFAULT_BASE,
   OAI_STT_DEFAULT_MODEL,
@@ -44,6 +46,7 @@ export function SttSettingsSection({
   const [dgToken, setDgToken] = useState("");
   const [dgModelSelect, setDgModelSelect] = useState(DG_DEFAULT_MODEL);
   const [dgModelCustom, setDgModelCustom] = useState("");
+  const [dgLanguage, setDgLanguage] = useState(DG_DEFAULT_LANGUAGE);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -92,10 +95,12 @@ export function SttSettingsSection({
           setDgModelCustom(status.deepgram.model);
         }
       }
+      setDgLanguage(status.deepgram.language?.trim() || DG_DEFAULT_LANGUAGE);
     } else {
       setDgBase(DG_DEFAULT_BASE);
       setDgModelSelect(DG_DEFAULT_MODEL);
       setDgModelCustom("");
+      setDgLanguage(DG_DEFAULT_LANGUAGE);
     }
   }, [status]);
 
@@ -212,6 +217,7 @@ export function SttSettingsSection({
           token: cleanedDgToken,
           baseUrl: dgBase.trim(),
           model: resolvedDgModel(),
+          language: dgLanguage.trim() || DG_DEFAULT_LANGUAGE,
         },
       });
       if (!res.ok) {
@@ -457,32 +463,54 @@ export function SttSettingsSection({
               />
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="dg-model">Model</Label>
-              <select
-                id="dg-model"
-                name="dgModel"
-                value={dgModelSelect}
-                onChange={(e) => setDgModelSelect(e.target.value)}
-                className="flex h-9 w-full rounded-md border border-border-default bg-surface-elevated px-3 text-[13px] text-text-primary focus-visible:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                {DG_MODEL_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
-              {dgModelSelect === "__custom__" && (
-                <Input
-                  id="dg-model-custom"
-                  name="dgModelCustom"
-                  aria-label="Custom Deepgram model name"
-                  value={dgModelCustom}
-                  onChange={(e) => setDgModelCustom(e.target.value)}
-                  placeholder="e.g. nova-3-medical"
-                  className="mt-1.5"
-                />
-              )}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="dg-model">Model</Label>
+                <select
+                  id="dg-model"
+                  name="dgModel"
+                  value={dgModelSelect}
+                  onChange={(e) => setDgModelSelect(e.target.value)}
+                  className="flex h-9 w-full rounded-md border border-border-default bg-surface-elevated px-3 text-[13px] text-text-primary focus-visible:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {DG_MODEL_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+                {dgModelSelect === "__custom__" && (
+                  <Input
+                    id="dg-model-custom"
+                    name="dgModelCustom"
+                    aria-label="Custom Deepgram model name"
+                    value={dgModelCustom}
+                    onChange={(e) => setDgModelCustom(e.target.value)}
+                    placeholder="e.g. nova-3-medical"
+                    className="mt-1.5"
+                  />
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="dg-language">Language</Label>
+                <select
+                  id="dg-language"
+                  name="dgLanguage"
+                  value={dgLanguage}
+                  onChange={(e) => setDgLanguage(e.target.value)}
+                  className="flex h-9 w-full rounded-md border border-border-default bg-surface-elevated px-3 text-[13px] text-text-primary focus-visible:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {DG_LANGUAGE_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                  {!DG_LANGUAGE_OPTIONS.some((o) => o.value === dgLanguage) && (
+                    <option value={dgLanguage}>{dgLanguage}</option>
+                  )}
+                </select>
+              </div>
             </div>
 
             <div className="space-y-1.5">

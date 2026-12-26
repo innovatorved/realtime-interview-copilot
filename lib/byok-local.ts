@@ -35,6 +35,7 @@ export type ResolvedSttConfig =
       baseUrl: string;
       host: string;
       model: string;
+      language?: string;
     }
   | {
       provider: "openai";
@@ -105,6 +106,7 @@ function lsLoad(): ByokRuntime {
           token: d.token,
           baseUrl: d.baseUrl,
           model: typeof d.model === "string" ? d.model : undefined,
+          language: typeof d.language === "string" ? d.language : undefined,
         };
       }
     }
@@ -213,6 +215,7 @@ function runtimeFromElectronStatus(status: ByokStatus | null): ByokRuntime {
       token: ELECTRON_STORED_TOKEN,
       baseUrl: status.deepgram.baseUrl,
       model: status.deepgram.model,
+      language: status.deepgram.language,
     };
   }
   if (status.openaiStt) {
@@ -340,6 +343,7 @@ export function resolveSttConfig(cfg: ByokRuntime): ResolvedSttConfig {
       baseUrl: d.baseUrl,
       host: safeHost(d.baseUrl),
       model: d.model?.trim() || "nova-3",
+      language: d.language?.trim() || undefined,
     };
   }
 

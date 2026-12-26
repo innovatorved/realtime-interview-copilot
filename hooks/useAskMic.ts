@@ -289,6 +289,7 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
           baseUrl: stt.baseUrl,
           token: stt.token,
           model: stt.model,
+          language: stt.language,
           pipeline: "mic",
         });
       } catch (connectErr) {
