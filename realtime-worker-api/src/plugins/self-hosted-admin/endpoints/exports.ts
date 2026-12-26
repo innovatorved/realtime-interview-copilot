@@ -1,7 +1,7 @@
 /** System-level stats export (CSV + JSON). */
 
-import { count, eq, gte, sql } from "drizzle-orm";
 import { createAuthEndpoint, sessionMiddleware } from "better-auth/api";
+import { count, eq, gte, sql } from "drizzle-orm";
 import {
   savedNote,
   session,
@@ -41,9 +41,14 @@ export function exportsEndpoints(deps: AdminDeps) {
               bannedUsers: sql<number>`COALESCE(SUM(CASE WHEN ${eq(user.isBanned, true)} THEN 1 ELSE 0 END), 0)`,
             })
             .from(user),
-          db.select({ activeSessions: count() }).from(session).where(gte(session.expiresAt, now)),
+          db
+            .select({ activeSessions: count() })
+            .from(session)
+            .where(gte(session.expiresAt, now)),
           db.select({ totalNotes: count() }).from(savedNote),
-          db.select({ totalInterviewContexts: count() }).from(userInterviewContext),
+          db
+            .select({ totalInterviewContexts: count() })
+            .from(userInterviewContext),
           countPostHogAuditEvents(opts.env, 30).catch(() => 0),
         ]);
 

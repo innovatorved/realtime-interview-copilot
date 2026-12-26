@@ -1,9 +1,9 @@
 import {
+  index,
+  integer,
+  primaryKey,
   sqliteTable,
   text,
-  integer,
-  index,
-  primaryKey,
 } from "drizzle-orm/sqlite-core";
 
 export const user = sqliteTable(
@@ -93,7 +93,9 @@ export const account = sqliteTable(
     accessToken: text("accessToken"),
     refreshToken: text("refreshToken"),
     idToken: text("idToken"),
-    accessTokenExpiresAt: integer("accessTokenExpiresAt", { mode: "timestamp" }),
+    accessTokenExpiresAt: integer("accessTokenExpiresAt", {
+      mode: "timestamp",
+    }),
     refreshTokenExpiresAt: integer("refreshTokenExpiresAt", {
       mode: "timestamp",
     }),

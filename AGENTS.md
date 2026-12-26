@@ -3,7 +3,7 @@
 ## Commands
 
 - Package manager is **Bun** (`bun@1.3.10`); Node 22+ required. Use `bun install`, not npm/yarn.
-- `bun run lint` — ESLint (root). `bun run fix` — Biome format/write.
+- `bun run lint` — ESLint (root). `bun run fix` — Biome format/write (root). Worker lint/format: `cd realtime-worker-api && bun run lint` (Biome check) and `bun run fix` (Biome check + write).
 - Root unit test: `lib/interview-memory.test.ts` (not wired to a root script). Worker tests: `cd realtime-worker-api && bun run test` (Node test runner + tsx).
 - Typecheck Electron code: `bun run build:electron` (runs `tsc -p tsconfig.electron.json`).
 - Dev app: `bun run electron:dev` (builds electron, starts Next dev on PORT=3000, waits for it, then launches Electron).

@@ -3,15 +3,15 @@
 import { and, desc, eq, gte, inArray, isNull, lte, or } from "drizzle-orm";
 import { getDb } from "../db";
 import { appAnnouncement, appAnnouncementDismissal } from "../db/schema";
+import type { Env } from "../env";
+import { chunkArray } from "../lib/collections";
+import { jsonResponse } from "../lib/http";
+import { SAFE_RESOURCE_ID_RE } from "../lib/ids";
 import {
   authErrorResponse,
   getAuthenticatedUserAllowPending,
   isAuthed,
 } from "../middleware/auth";
-import { chunkArray } from "../lib/collections";
-import { jsonResponse } from "../lib/http";
-import { SAFE_RESOURCE_ID_RE } from "../lib/ids";
-import type { Env } from "../env";
 
 const ANNOUNCEMENT_KIND_VALUES = new Set(["banner", "popup", "toast"]);
 
@@ -25,7 +25,9 @@ interface ParsedSemver {
 function parseSemver(raw: string): ParsedSemver | null {
   const m = raw
     .trim()
-    .match(/^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/);
+    .match(
+      /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/,
+    );
   if (!m) return null;
   return {
     major: Number(m[1]),
@@ -99,8 +101,7 @@ export async function handleActiveAnnouncements(
   const kindRaw = url.searchParams.get("kind");
   const filterKind =
     kindRaw && ANNOUNCEMENT_KIND_VALUES.has(kindRaw) ? kindRaw : null;
-  const clientAppVersion =
-    url.searchParams.get("appVersion")?.trim() || null;
+  const clientAppVersion = url.searchParams.get("appVersion")?.trim() || null;
   const clientPlatform =
     normalizePlatform(url.searchParams.get("platform")) ??
     detectPlatformFromUserAgent(request.headers.get("User-Agent"));
@@ -113,18 +114,16 @@ export async function handleActiveAnnouncements(
 
   // Time window: a row matches when `startsAt IS NULL OR startsAt <= now`
   // AND `expiresAt IS NULL OR expiresAt > now`.
-  conditions.push(
-    or(
-      isNull(appAnnouncement.startsAt),
-      lte(appAnnouncement.startsAt, now),
-    )!,
+  const startsCondition = or(
+    isNull(appAnnouncement.startsAt),
+    lte(appAnnouncement.startsAt, now),
   );
-  conditions.push(
-    or(
-      isNull(appAnnouncement.expiresAt),
-      gte(appAnnouncement.expiresAt, now),
-    )!,
+  if (startsCondition) conditions.push(startsCondition);
+  const expiresCondition = or(
+    isNull(appAnnouncement.expiresAt),
+    gte(appAnnouncement.expiresAt, now),
   );
+  if (expiresCondition) conditions.push(expiresCondition);
 
   const candidates = await db
     .select()
@@ -284,7 +283,11 @@ function serializeAnnouncement(row: {
   updatedAt: Date;
 }) {
   const toIso = (d: Date | null | undefined) =>
-    d ? (d instanceof Date ? d.toISOString() : new Date(d).toISOString()) : null;
+    d
+      ? d instanceof Date
+        ? d.toISOString()
+        : new Date(d).toISOString()
+      : null;
   return {
     id: row.id,
     kind: row.kind,

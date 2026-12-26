@@ -6,42 +6,42 @@
  *  under `middleware/` and `lib/`. */
 
 import { auth } from "./auth";
+import type { Env } from "./env";
+import { jsonResponse } from "./lib/http";
+import { runScheduledMaintenance } from "./lib/maintenance";
 import { handleOptions, withCors } from "./middleware/cors";
 import { csrfCheck } from "./middleware/csrf";
-import { jsonResponse } from "./lib/http";
-import { handleHealth } from "./routes/health";
+import {
+  handleAckAnnouncement,
+  handleActiveAnnouncements,
+  handleDismissAnnouncement,
+} from "./routes/announcements";
 import { handleCompletion } from "./routes/completion";
+import { handleEventTrack } from "./routes/events";
+import { handleExport } from "./routes/export";
+import { handleHealth } from "./routes/health";
+import {
+  handleGetInterviewContext,
+  handlePatchInterviewContext,
+} from "./routes/interview-context";
 import {
   handleCreateNote,
   handleDeleteNote,
   handleGetNotes,
 } from "./routes/notes";
 import {
-  handleGetInterviewContext,
-  handlePatchInterviewContext,
-} from "./routes/interview-context";
-import { handleExport } from "./routes/export";
-import { handleUsageMe } from "./routes/usage-me";
-import { handleUsageReport } from "./routes/usage-report";
-import {
   handleSessionEnd,
   handleSessionEndAll,
   handleSessionHeartbeat,
   handleSessionStart,
 } from "./routes/sessions";
-import { handleEventTrack } from "./routes/events";
-import {
-  handleAckAnnouncement,
-  handleActiveAnnouncements,
-  handleDismissAnnouncement,
-} from "./routes/announcements";
 import {
   handleDesktopSsoComplete,
   handleDesktopSsoExchange,
   handleDesktopSsoStart,
 } from "./routes/sso-desktop";
-import type { Env } from "./env";
-import { runScheduledMaintenance } from "./lib/maintenance";
+import { handleUsageMe } from "./routes/usage-me";
+import { handleUsageReport } from "./routes/usage-report";
 
 export default {
   async scheduled(
@@ -192,9 +192,9 @@ export default {
       if (path === "/api/notes" && request.method === "POST") {
         return handleCreateNote(request, env, ctx);
       }
-      if (path.match(/^\/api\/notes\/[^/]+$/) && request.method === "DELETE") {
-        const noteId = path.split("/").pop()!;
-        return handleDeleteNote(request, env, ctx, noteId);
+      const deleteNoteMatch = path.match(/^\/api\/notes\/([^/]+)$/);
+      if (deleteNoteMatch && request.method === "DELETE") {
+        return handleDeleteNote(request, env, ctx, deleteNoteMatch[1]);
       }
 
       if (path === "/api/interview-context" && request.method === "GET") {

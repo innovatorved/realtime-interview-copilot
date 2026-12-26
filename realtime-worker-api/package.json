@@ -6,9 +6,12 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
+    "lint": "biome check .",
+    "fix": "biome check --write .",
     "test": "node --import tsx --test 'src/**/*.test.ts'"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
     "@cloudflare/workers-types": "^5.20261210.1",
     "@types/node": "^26.6.12",
     "drizzle-kit": "^0.31.11",
@@ -20,5 +23,8 @@
     "better-auth": "^1.7.30",
     "drizzle-orm": "^0.45.4",
     "zod": "^4.6.7"
-  }
+  },
+  "trustedDependencies": [
+    "@biomejs/biome"
+  ]
 }

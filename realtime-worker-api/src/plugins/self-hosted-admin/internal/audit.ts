@@ -1,8 +1,8 @@
 /** Audit event writer — forwards all audit events directly to PostHog
  *  (zero D1 writes). */
 
-import { capturePostHogAuditEvent } from "../../../lib/posthog-audit";
 import type { Env } from "../../../env";
+import { capturePostHogAuditEvent } from "../../../lib/posthog-audit";
 import type { AuditEventType } from "../types";
 
 export function createRecordAudit(env?: Env) {

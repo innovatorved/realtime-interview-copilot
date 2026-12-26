@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { APIError } from "better-auth/api";
+import { isVersionBelow, normalizePlatform } from "../../routes/announcements";
 import { parseAdminQuery } from "./helpers";
 import {
   importantEventsQuerySchema,
@@ -15,12 +16,16 @@ import {
   announcementUpdateSchema,
   updateUserSchema,
 } from "./schemas";
-import { isVersionBelow, normalizePlatform } from "../../routes/announcements";
 
 describe("admin query schemas", () => {
   it("parses list-users pagination and filter", () => {
     const url = new URL("http://localhost/list-users?limit=10&filter=pending");
-    const q = parseAdminQuery(url, listUsersQuerySchema, ["limit", "offset", "q", "filter"]);
+    const q = parseAdminQuery(url, listUsersQuerySchema, [
+      "limit",
+      "offset",
+      "q",
+      "filter",
+    ]);
     assert.equal(q.limit, 10);
     assert.equal(q.filter, "pending");
   });
@@ -67,11 +72,13 @@ describe("admin query schemas", () => {
 describe("admin body schemas", () => {
   it("validates updateUserSchema", () => {
     assert.equal(
-      updateUserSchema.safeParse({ userId: "user_1", isApproved: true }).success,
+      updateUserSchema.safeParse({ userId: "user_1", isApproved: true })
+        .success,
       true,
     );
     assert.equal(
-      updateUserSchema.safeParse({ userId: "bad/id", isApproved: true }).success,
+      updateUserSchema.safeParse({ userId: "bad/id", isApproved: true })
+        .success,
       false,
     );
   });
@@ -84,7 +91,8 @@ describe("admin body schemas", () => {
         title: "New version available",
         body: "Update to the latest release.",
         ctaLabel: "Download",
-        ctaUrl: "https://github.com/innovatorved/realtime-interview-copilot/releases/latest",
+        ctaUrl:
+          "https://github.com/innovatorved/realtime-interview-copilot/releases/latest",
         audience: "all",
         targetUserIds: null,
         status: "active",
@@ -143,11 +151,13 @@ describe("admin body schemas", () => {
       true,
     );
     assert.equal(
-      adminSignupSettingsSchema.safeParse({ autoApproveSignups: false }).success,
+      adminSignupSettingsSchema.safeParse({ autoApproveSignups: false })
+        .success,
       true,
     );
     assert.equal(
-      adminSignupSettingsSchema.safeParse({ autoApproveSignups: "yes" }).success,
+      adminSignupSettingsSchema.safeParse({ autoApproveSignups: "yes" })
+        .success,
       false,
     );
   });

@@ -1,7 +1,22 @@
 /** Filtered admin query over usage_event for the "important events" UI. */
 
-import { and, asc, count, desc, eq, gte, inArray, lte, or, sql } from "drizzle-orm";
-import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
+import {
+  APIError,
+  createAuthEndpoint,
+  sessionMiddleware,
+} from "better-auth/api";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gte,
+  inArray,
+  lte,
+  or,
+  sql,
+} from "drizzle-orm";
 import { usageEvent } from "../../../db/schema";
 import { DEFAULT_LIMIT, IMPORTANT_EVENT_ACTIONS } from "../constants";
 import { likeEscaped, parseAdminQuery, sanitizeSearch } from "../helpers";
@@ -44,7 +59,9 @@ export function importantEventsEndpoints(deps: AdminDeps) {
 
         const actions = resolveImportantEventActions(query.actions);
         if (actions.length === 0) {
-          throw new APIError("BAD_REQUEST", { message: "No valid actions in filter" });
+          throw new APIError("BAD_REQUEST", {
+            message: "No valid actions in filter",
+          });
         }
 
         const conditions: ReturnType<typeof eq>[] = [];
@@ -57,24 +74,30 @@ export function importantEventsEndpoints(deps: AdminDeps) {
           );
         }
         if (q) {
-          conditions.push(
-            or(
-              likeEscaped(usageEvent.userEmail, q),
-              likeEscaped(usageEvent.metadata, q),
-              likeEscaped(usageEvent.errorCode, q),
-              likeEscaped(usageEvent.model, q),
-            )!,
+          const searchCondition = or(
+            likeEscaped(usageEvent.userEmail, q),
+            likeEscaped(usageEvent.metadata, q),
+            likeEscaped(usageEvent.errorCode, q),
+            likeEscaped(usageEvent.model, q),
           );
+          if (searchCondition) conditions.push(searchCondition);
         }
         if (startRaw) {
-          conditions.push(gte(usageEvent.createdAt, new Date(Date.parse(startRaw))));
+          conditions.push(
+            gte(usageEvent.createdAt, new Date(Date.parse(startRaw))),
+          );
         }
         if (endRaw) {
-          conditions.push(lte(usageEvent.createdAt, new Date(Date.parse(endRaw))));
+          conditions.push(
+            lte(usageEvent.createdAt, new Date(Date.parse(endRaw))),
+          );
         }
 
         const where = and(...conditions);
-        const orderClause = sort === "asc" ? asc(usageEvent.createdAt) : desc(usageEvent.createdAt);
+        const orderClause =
+          sort === "asc"
+            ? asc(usageEvent.createdAt)
+            : desc(usageEvent.createdAt);
 
         const baseSelect = {
           id: usageEvent.id,
@@ -94,7 +117,13 @@ export function importantEventsEndpoints(deps: AdminDeps) {
         };
 
         const [rows, totalRows, perActionRows] = await Promise.all([
-          db.select(baseSelect).from(usageEvent).where(where).orderBy(orderClause).limit(limit).offset(offset),
+          db
+            .select(baseSelect)
+            .from(usageEvent)
+            .where(where)
+            .orderBy(orderClause)
+            .limit(limit)
+            .offset(offset),
           db.select({ total: count() }).from(usageEvent).where(where),
           db
             .select({

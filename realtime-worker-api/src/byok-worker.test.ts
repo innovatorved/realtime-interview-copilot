@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
+import type { Env } from "./env";
 import worker from "./index";
-import { handleCompletion } from "./routes/completion";
 import {
   CLIENT_TRACKED_ACTIONS,
   IMPORTANT_EVENT_ACTIONS,
 } from "./plugins/self-hosted-admin/constants";
-import type { Env } from "./env";
+import { handleCompletion } from "./routes/completion";
 
 function createSqliteD1(): { sqlite: DatabaseSync; d1: D1Database } {
   const sqlite = new DatabaseSync(":memory:");
@@ -109,12 +109,20 @@ function createSqliteD1(): { sqlite: DatabaseSync; d1: D1Database } {
 
   const wrapStmt = (sqlStr: string, boundArgs: unknown[] = []) => {
     const normalize = (v: unknown) => (v === undefined ? null : v);
-    const params = boundArgs.map(normalize) as (string | number | bigint | Uint8Array | null)[];
+    const params = boundArgs.map(normalize) as (
+      | string
+      | number
+      | bigint
+      | Uint8Array
+      | null
+    )[];
     return {
       bind(...args: unknown[]) {
         return wrapStmt(sqlStr, args);
       },
-      async first<T = Record<string, unknown>>(col?: string): Promise<T | null> {
+      async first<T = Record<string, unknown>>(
+        col?: string,
+      ): Promise<T | null> {
         const stmt = sqlite.prepare(sqlStr);
         const row = stmt.get(...params) as Record<string, unknown> | undefined;
         if (!row) return null;
@@ -217,10 +225,7 @@ function seedUserAndSession(
   }
 }
 
-function createTestEnv(
-  d1: D1Database,
-  overrides: Partial<Env> = {},
-): Env {
+function createTestEnv(d1: D1Database, overrides: Partial<Env> = {}): Env {
   return {
     DB: d1,
     BETTER_AUTH_SECRET: "test-secret-with-at-least-thirty-two-chars!!",
@@ -252,9 +257,12 @@ describe("retired server-paid AI endpoints (410 BYOK_REQUIRED)", () => {
       };
 
       const compRes = await handleCompletion(
-        new Request("https://realtime-worker-api-prod.vedgupta.in/api/completion", {
-          method: "POST",
-        }),
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/completion",
+          {
+            method: "POST",
+          },
+        ),
         env,
         ctx,
       );
@@ -262,9 +270,12 @@ describe("retired server-paid AI endpoints (410 BYOK_REQUIRED)", () => {
       assert.deepEqual(await compRes.json(), expected);
 
       const dgRes = await worker.fetch(
-        new Request("https://realtime-worker-api-prod.vedgupta.in/api/deepgram", {
-          method: "POST",
-        }),
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/deepgram",
+          {
+            method: "POST",
+          },
+        ),
         env,
         ctx,
       );
@@ -272,9 +283,12 @@ describe("retired server-paid AI endpoints (410 BYOK_REQUIRED)", () => {
       assert.deepEqual(await dgRes.json(), expected);
 
       const dgAskRes = await worker.fetch(
-        new Request("https://realtime-worker-api-prod.vedgupta.in/api/deepgram/ask", {
-          method: "GET",
-        }),
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/deepgram/ask",
+          {
+            method: "GET",
+          },
+        ),
         env,
         ctx,
       );
@@ -351,19 +365,22 @@ describe("POST /api/usage/report & GET /api/usage/me (quota-free)", () => {
     {
       const { ctx } = createExecCtx();
       const res = await worker.fetch(
-        new Request("https://realtime-worker-api-prod.vedgupta.in/api/usage/report", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Origin: "https://copilot.vedgupta.in",
-            "X-Requested-With": "RIC-Desktop",
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/usage/report",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Origin: "https://copilot.vedgupta.in",
+              "X-Requested-With": "RIC-Desktop",
+            },
+            body: JSON.stringify({
+              action: "completion",
+              provider: "openai",
+              model: "gpt-4o-mini",
+            }),
           },
-          body: JSON.stringify({
-            action: "completion",
-            provider: "openai",
-            model: "gpt-4o-mini",
-          }),
-        }),
+        ),
         env,
         ctx,
       );
@@ -381,16 +398,19 @@ describe("POST /api/usage/report & GET /api/usage/me (quota-free)", () => {
     ]) {
       const { ctx } = createExecCtx();
       const res = await worker.fetch(
-        new Request("https://realtime-worker-api-prod.vedgupta.in/api/usage/report", {
-          method: "POST",
-          headers: authedHeaders,
-          body: JSON.stringify({
-            action: "completion",
-            provider: "openai",
-            model: "gpt-4o-mini",
-            ...badPatch,
-          }),
-        }),
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/usage/report",
+          {
+            method: "POST",
+            headers: authedHeaders,
+            body: JSON.stringify({
+              action: "completion",
+              provider: "openai",
+              model: "gpt-4o-mini",
+              ...badPatch,
+            }),
+          },
+        ),
         env,
         ctx,
       );
@@ -401,24 +421,27 @@ describe("POST /api/usage/report & GET /api/usage/me (quota-free)", () => {
     {
       const { ctx, flush } = createExecCtx();
       const res = await worker.fetch(
-        new Request("https://realtime-worker-api-prod.vedgupta.in/api/usage/report", {
-          method: "POST",
-          headers: authedHeaders,
-          body: JSON.stringify({
-            action: "completion",
-            flag: "COPILOT",
-            provider: "openai",
-            model: "gpt-4o-mini",
-            host: "api.openai.com",
-            promptChars: 512,
-            responseChars: 240,
-            durationMs: 1450,
-            status: "ok",
-            hasImage: true,
-            imageCount: 1,
-            surface: "compact",
-          }),
-        }),
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/usage/report",
+          {
+            method: "POST",
+            headers: authedHeaders,
+            body: JSON.stringify({
+              action: "completion",
+              flag: "COPILOT",
+              provider: "openai",
+              model: "gpt-4o-mini",
+              host: "api.openai.com",
+              promptChars: 512,
+              responseChars: 240,
+              durationMs: 1450,
+              status: "ok",
+              hasImage: true,
+              imageCount: 1,
+              surface: "compact",
+            }),
+          },
+        ),
         env,
         ctx,
       );
@@ -431,21 +454,24 @@ describe("POST /api/usage/report & GET /api/usage/me (quota-free)", () => {
     {
       const { ctx, flush } = createExecCtx();
       const res = await worker.fetch(
-        new Request("https://realtime-worker-api-prod.vedgupta.in/api/usage/report", {
-          method: "POST",
-          headers: authedHeaders,
-          body: JSON.stringify({
-            action: "stt_session",
-            provider: "deepgram",
-            model: "nova-3",
-            host: "api.deepgram.com",
-            audioSeconds: 45,
-            durationMs: 45_000,
-            status: "ok",
-            sessionId: liveSessId,
-            surface: "electron",
-          }),
-        }),
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/usage/report",
+          {
+            method: "POST",
+            headers: authedHeaders,
+            body: JSON.stringify({
+              action: "stt_session",
+              provider: "deepgram",
+              model: "nova-3",
+              host: "api.deepgram.com",
+              audioSeconds: 45,
+              durationMs: 45_000,
+              status: "ok",
+              sessionId: liveSessId,
+              surface: "electron",
+            }),
+          },
+        ),
         env,
         ctx,
       );
@@ -456,7 +482,9 @@ describe("POST /api/usage/report & GET /api/usage/me (quota-free)", () => {
     assert.ok(limiterKeys.every((k) => k === `usage_report:${userId}`));
 
     const usageRows = sqlite
-      .prepare(`SELECT action, model, durationMs, status, metadata FROM usage_event ORDER BY rowid ASC`)
+      .prepare(
+        `SELECT action, model, durationMs, status, metadata FROM usage_event ORDER BY rowid ASC`,
+      )
       .all() as Array<{
       action: string;
       model: string;
@@ -483,10 +511,13 @@ describe("POST /api/usage/report & GET /api/usage/me (quota-free)", () => {
     {
       const { ctx } = createExecCtx();
       const res = await worker.fetch(
-        new Request("https://realtime-worker-api-prod.vedgupta.in/api/usage/me?window=30d", {
-          method: "GET",
-          headers: authedHeaders,
-        }),
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/usage/me?window=30d",
+          {
+            method: "GET",
+            headers: authedHeaders,
+          },
+        ),
         env,
         ctx,
       );
@@ -549,16 +580,34 @@ describe("self-hosted-admin BYOK control plane", () => {
       )
       .run(
         userId,
-        JSON.stringify({ keyMode: "byok_local", provider: "openai", host: "api.openai.com", audioSeconds: 30 }),
+        JSON.stringify({
+          keyMode: "byok_local",
+          provider: "openai",
+          host: "api.openai.com",
+          audioSeconds: 30,
+        }),
         nowSec - 10,
         userId,
-        JSON.stringify({ keyMode: "byok_local", provider: "deepgram", host: "api.deepgram.com", audioSeconds: 20 }),
+        JSON.stringify({
+          keyMode: "byok_local",
+          provider: "deepgram",
+          host: "api.deepgram.com",
+          audioSeconds: 20,
+        }),
         nowSec - 5,
         userId,
-        JSON.stringify({ keyMode: "byok_local", provider: "openai", host: "api.openai.com" }),
+        JSON.stringify({
+          keyMode: "byok_local",
+          provider: "openai",
+          host: "api.openai.com",
+        }),
         nowSec - 3,
         userId,
-        JSON.stringify({ keyMode: "byok_local", provider: "openai_compatible", host: "api.groq.com" }),
+        JSON.stringify({
+          keyMode: "byok_local",
+          provider: "openai_compatible",
+          host: "api.groq.com",
+        }),
         nowSec - 2,
       );
 
@@ -798,12 +847,10 @@ describe("self-hosted-admin BYOK control plane", () => {
 
   it("exposes only major actions in constants and drops legacy UI events + 404 probes without D1 writes", async () => {
     assert.deepEqual([...CLIENT_TRACKED_ACTIONS], ["terms_accepted"]);
-    assert.deepEqual([...IMPORTANT_EVENT_ACTIONS], [
-      "terms_accepted",
-      "completion",
-      "stt_session",
-      "ask_mic",
-    ]);
+    assert.deepEqual(
+      [...IMPORTANT_EVENT_ACTIONS],
+      ["terms_accepted", "completion", "stt_session", "ask_mic"],
+    );
 
     const { sqlite, d1 } = createSqliteD1();
     const userId = "user-events-1";
@@ -829,14 +876,17 @@ describe("self-hosted-admin BYOK control plane", () => {
     {
       const { ctx, flush } = createExecCtx();
       const res = await worker.fetch(
-        new Request("https://realtime-worker-api-prod.vedgupta.in/api/events/track", {
-          method: "POST",
-          headers,
-          body: JSON.stringify({
-            action: "mode_switched",
-            metadata: { mode: "summarizer" },
-          }),
-        }),
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/events/track",
+          {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              action: "mode_switched",
+              metadata: { mode: "summarizer" },
+            }),
+          },
+        ),
         env,
         ctx,
       );
@@ -851,14 +901,17 @@ describe("self-hosted-admin BYOK control plane", () => {
     {
       const { ctx, flush } = createExecCtx();
       const res = await worker.fetch(
-        new Request("https://realtime-worker-api-prod.vedgupta.in/api/events/track", {
-          method: "POST",
-          headers,
-          body: JSON.stringify({
-            action: "terms_accepted",
-            metadata: { termsVersion: "2026-04-20" },
-          }),
-        }),
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/events/track",
+          {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              action: "terms_accepted",
+              metadata: { termsVersion: "2026-04-20" },
+            }),
+          },
+        ),
         env,
         ctx,
       );
@@ -878,9 +931,12 @@ describe("self-hosted-admin BYOK control plane", () => {
     {
       const { ctx, flush } = createExecCtx();
       const res = await worker.fetch(
-        new Request("https://realtime-worker-api-prod.vedgupta.in/api/wp-admin/probe", {
-          method: "GET",
-        }),
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/wp-admin/probe",
+          {
+            method: "GET",
+          },
+        ),
         env,
         ctx,
       );
@@ -893,9 +949,12 @@ describe("self-hosted-admin BYOK control plane", () => {
     {
       const { ctx, flush } = createExecCtx();
       const res = await worker.fetch(
-        new Request("https://realtime-worker-api-prod.vedgupta.in/api/support/messages", {
-          method: "GET",
-        }),
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/support/messages",
+          {
+            method: "GET",
+          },
+        ),
         env,
         ctx,
       );
@@ -983,12 +1042,16 @@ describe("SSO auto_approve_signups end-to-end", () => {
     });
 
     const startRes = await worker.fetch(
-      new Request("https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/start"),
+      new Request(
+        "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/start",
+      ),
       env,
       ctx,
     );
     assert.equal(startRes.status, 302);
-    const authUrl = new URL(startRes.headers.get("Location")!);
+    const location = startRes.headers.get("Location");
+    assert.ok(location, "Expected Location header in redirect response");
+    const authUrl = new URL(location);
     const state = authUrl.searchParams.get("state");
     const redirectUri = authUrl.searchParams.get("redirect_uri");
     assert.ok(state, "Expected OAuth state in redirect URL");
@@ -1004,7 +1067,11 @@ describe("SSO auto_approve_signups end-to-end", () => {
       ctx,
     );
     await flush();
-    return { env, callbackRes, cookie: extractCookieHeader(callbackRes.headers) };
+    return {
+      env,
+      callbackRes,
+      cookie: extractCookieHeader(callbackRes.headers),
+    };
   }
 
   it("auto-approves new and existing non-banned users when enabled, skips banned users, and keeps new users pending when disabled", async () => {

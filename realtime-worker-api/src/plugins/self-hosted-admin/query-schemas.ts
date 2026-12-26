@@ -14,7 +14,9 @@ const paginationQuerySchema = z.object({
   q: z.string().max(120).optional(),
 });
 
-export const usageWindowQuerySchema = z.enum(["1h", "24h", "7d", "30d", "90d"]).optional();
+export const usageWindowQuerySchema = z
+  .enum(["1h", "24h", "7d", "30d", "90d"])
+  .optional();
 
 export const requiredUserIdQuerySchema = z.object({
   userId: safeIdSchema,
@@ -64,8 +66,14 @@ export const usageUserDetailQuerySchema = z.object({
 
 export const usageEventsQuerySchema = paginationQuerySchema.extend({
   userId: safeIdSchema.optional(),
-  action: z.string().regex(/^[a-z_]{1,40}$/).optional(),
-  status: z.string().regex(/^[a-z_]{1,20}$/).optional(),
+  action: z
+    .string()
+    .regex(/^[a-z_]{1,40}$/)
+    .optional(),
+  status: z
+    .string()
+    .regex(/^[a-z_]{1,20}$/)
+    .optional(),
 });
 
 export const usageTimeseriesQuerySchema = z.object({
@@ -84,7 +92,10 @@ const parseableDateSchema = z
 
 export const importantEventsQuerySchema = paginationQuerySchema.extend({
   userId: safeIdSchema.optional(),
-  status: z.string().regex(/^[a-z_]{1,20}$/).optional(),
+  status: z
+    .string()
+    .regex(/^[a-z_]{1,20}$/)
+    .optional(),
   sessionId: safeIdSchema.optional(),
   start: parseableDateSchema.optional(),
   end: parseableDateSchema.optional(),
@@ -93,12 +104,16 @@ export const importantEventsQuerySchema = paginationQuerySchema.extend({
 });
 
 /** Split comma-separated actions and keep only allow-listed values. */
-export function resolveImportantEventActions(raw: string | undefined): string[] {
+export function resolveImportantEventActions(
+  raw: string | undefined,
+): string[] {
   const actionsRaw = (raw ?? "")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
   return actionsRaw.length > 0
-    ? actionsRaw.filter((a) => (IMPORTANT_EVENT_ACTIONS as readonly string[]).includes(a))
+    ? actionsRaw.filter((a) =>
+        (IMPORTANT_EVENT_ACTIONS as readonly string[]).includes(a),
+      )
     : [...IMPORTANT_EVENT_ACTIONS];
 }

@@ -631,8 +631,7 @@ export async function handleDesktopSsoComplete(
   };
   const isPrimaryAdmin = isEnvAdminEmail(sessionUser.email, env.ADMIN_EMAILS);
 
-  let isBanned =
-    sessionUser.isBanned === true || sessionUser.banned === true;
+  let isBanned = sessionUser.isBanned === true || sessionUser.banned === true;
   let isApproved =
     isPrimaryAdmin ||
     sessionUser.role === "admin" ||
@@ -872,7 +871,10 @@ export async function handleDesktopSsoExchange(
   }
 
   if (!rawPayload) {
-    return jsonResponse({ error: "Sign-in ticket expired or already used" }, 401);
+    return jsonResponse(
+      { error: "Sign-in ticket expired or already used" },
+      401,
+    );
   }
 
   const parsed = JSON.parse(rawPayload) as { token: string; userId: string };

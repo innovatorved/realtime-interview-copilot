@@ -1,7 +1,11 @@
 /** Usage analytics endpoints (summary / by-user / detail / events / timeseries / CSV). */
 
+import {
+  APIError,
+  createAuthEndpoint,
+  sessionMiddleware,
+} from "better-auth/api";
 import { and, count, desc, eq, gte } from "drizzle-orm";
-import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import { usageEvent, user } from "../../../db/schema";
 import { escapeCsvCell } from "../../../lib/collections";
 import {
@@ -54,7 +58,11 @@ export function usageEndpoints(deps: AdminDeps) {
       async (ctx) => {
         const db = opts.getDb();
         const url = new URL(ctx.request?.url ?? "http://localhost");
-        const query = parseAdminQuery(url, usageByUserQuerySchema, ["window", "limit", "offset"]);
+        const query = parseAdminQuery(url, usageByUserQuerySchema, [
+          "window",
+          "limit",
+          "offset",
+        ]);
         const { since, window: w } = resolveUsageWindow(query.window ?? null);
         const limit = query.limit ?? DEFAULT_LIMIT;
         const offset = query.offset ?? 0;
@@ -70,7 +78,10 @@ export function usageEndpoints(deps: AdminDeps) {
       async (ctx) => {
         const db = opts.getDb();
         const url = new URL(ctx.request?.url ?? "http://localhost");
-        const query = parseAdminQuery(url, usageUserDetailQuerySchema, ["userId", "window"]);
+        const query = parseAdminQuery(url, usageUserDetailQuerySchema, [
+          "userId",
+          "window",
+        ]);
         const { userId } = query;
         const { since, window: w } = resolveUsageWindow(query.window ?? null);
 
@@ -92,7 +103,8 @@ export function usageEndpoints(deps: AdminDeps) {
           getUsageTimeseries(opts.d1, since, bucketSeconds, userId),
           getUsagePerModel(db, since, userId),
         ]);
-        if (!targetUser) throw new APIError("NOT_FOUND", { message: "User not found" });
+        if (!targetUser)
+          throw new APIError("NOT_FOUND", { message: "User not found" });
 
         return ctx.json({
           window: w,
@@ -150,8 +162,19 @@ export function usageEndpoints(deps: AdminDeps) {
 
         const [rows, [{ total }]] = await Promise.all([
           where
-            ? db.select(baseSelect).from(usageEvent).where(where).orderBy(desc(usageEvent.createdAt)).limit(limit).offset(offset)
-            : db.select(baseSelect).from(usageEvent).orderBy(desc(usageEvent.createdAt)).limit(limit).offset(offset),
+            ? db
+                .select(baseSelect)
+                .from(usageEvent)
+                .where(where)
+                .orderBy(desc(usageEvent.createdAt))
+                .limit(limit)
+                .offset(offset)
+            : db
+                .select(baseSelect)
+                .from(usageEvent)
+                .orderBy(desc(usageEvent.createdAt))
+                .limit(limit)
+                .offset(offset),
           where
             ? db.select({ total: count() }).from(usageEvent).where(where)
             : db.select({ total: count() }).from(usageEvent),
@@ -166,12 +189,20 @@ export function usageEndpoints(deps: AdminDeps) {
       { method: "GET", use: [sessionMiddleware, requireAdmin] },
       async (ctx) => {
         const url = new URL(ctx.request?.url ?? "http://localhost");
-        const query = parseAdminQuery(url, usageTimeseriesQuerySchema, ["window", "userId"]);
+        const query = parseAdminQuery(url, usageTimeseriesQuerySchema, [
+          "window",
+          "userId",
+        ]);
         const { since, window: w } = resolveUsageWindow(query.window ?? null);
         const userId = query.userId ?? null;
         const windowMs = Date.now() - since.getTime();
         const bucketSeconds = Math.max(60, Math.floor(windowMs / 1000 / 30));
-        const series = await getUsageTimeseries(opts.d1, since, bucketSeconds, userId);
+        const series = await getUsageTimeseries(
+          opts.d1,
+          since,
+          bucketSeconds,
+          userId,
+        );
         return ctx.json({
           window: w,
           since: since.toISOString(),
@@ -227,7 +258,10 @@ export function usageEndpoints(deps: AdminDeps) {
             r.createdAt ? new Date(r.createdAt).toISOString() : "",
           ].join(","),
         );
-        return ctx.json({ csv: [header, ...lines].join("\n"), total: rows.length });
+        return ctx.json({
+          csv: [header, ...lines].join("\n"),
+          total: rows.length,
+        });
       },
     ),
   };

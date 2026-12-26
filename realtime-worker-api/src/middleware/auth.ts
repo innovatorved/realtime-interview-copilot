@@ -11,10 +11,10 @@ import { eq } from "drizzle-orm";
 import { auth } from "../auth";
 import { getDb } from "../db";
 import { user as userTable } from "../db/schema";
+import type { Env } from "../env";
 import { KV, KV_TTL_SECONDS } from "../kv-keys";
 import { isEnvAdminEmail } from "../lib/admin-emails";
 import { jsonResponse } from "../lib/http";
-import type { Env } from "../env";
 
 export type AuthFailureReason = "unauthorized" | "pending_approval" | "banned";
 
@@ -29,7 +29,9 @@ export async function getAuthenticatedUser(
   env: Env,
   ctx: ExecutionContext,
 ): Promise<AuthedUser | { error: AuthFailureReason }> {
-  let session;
+  let session: Awaited<
+    ReturnType<ReturnType<typeof auth>["api"]["getSession"]>
+  >;
   try {
     session = await auth(env).api.getSession({ headers: request.headers });
   } catch (e) {
@@ -62,8 +64,7 @@ export async function getAuthenticatedUser(
     Boolean(sessionUser.approved) ||
     sessionUser.role === "admin" ||
     isEnvAdmin;
-  let isBanned =
-    Boolean(sessionUser.isBanned) || Boolean(sessionUser.banned);
+  let isBanned = Boolean(sessionUser.isBanned) || Boolean(sessionUser.banned);
 
   if (!hasApprovedFlag || !hasBannedFlag) {
     try {
@@ -137,7 +138,6 @@ export function authErrorResponse(reason: AuthFailureReason): Response {
         { error: "Account pending approval", code: "PENDING_APPROVAL" },
         403,
       );
-    case "unauthorized":
     default:
       return jsonResponse({ error: "Unauthorized" }, 401);
   }
@@ -158,7 +158,9 @@ export async function getAuthenticatedUserAllowPending(
   request: Request,
   env: Env,
 ): Promise<AuthedUser | { error: AuthFailureReason }> {
-  let session;
+  let session: Awaited<
+    ReturnType<ReturnType<typeof auth>["api"]["getSession"]>
+  >;
   try {
     session = await auth(env).api.getSession({ headers: request.headers });
   } catch (e) {
@@ -176,8 +178,7 @@ export async function getAuthenticatedUserAllowPending(
     banned?: boolean | null;
   };
 
-  let isBanned =
-    sessionUser.isBanned === true || sessionUser.banned === true;
+  let isBanned = sessionUser.isBanned === true || sessionUser.banned === true;
   if (sessionUser.isBanned === undefined && sessionUser.banned === undefined) {
     try {
       const rows = await getDb(env)

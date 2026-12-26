@@ -2,7 +2,7 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { bearer, genericOAuth } from "better-auth/plugins";
 import { eq } from "drizzle-orm";
-import { getDb, Env } from "./db";
+import { type Env, getDb } from "./db";
 import * as schema from "./db/schema";
 import { parseAdminEmails } from "./lib/admin-emails";
 import { selfHostedAdmin } from "./plugins/self-hosted-admin";
@@ -44,7 +44,9 @@ function decodeJwtClaims(jwt: string): Record<string, unknown> | null {
     const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
     const json = Buffer.from(padded, "base64").toString("utf-8");
     const parsed = JSON.parse(json);
-    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+    return parsed && typeof parsed === "object"
+      ? (parsed as Record<string, unknown>)
+      : null;
   } catch {
     return null;
   }
@@ -54,13 +56,19 @@ export const auth = (env: Env) => {
   const db = getDb(env);
   const adminEmails = parseAdminEmails(env.ADMIN_EMAILS);
 
-  const ssoBase = (env.SSO_BASE_URL || "https://sso.vedgupta.in").replace(/\/$/, "");
+  const ssoBase = (env.SSO_BASE_URL || "https://sso.vedgupta.in").replace(
+    /\/$/,
+    "",
+  );
   const ssoClientId = env.SSO_CLIENT_ID || "realtime-interview-copilot-app";
   const ssoClientSecret = env.SSO_CLIENT_SECRET?.trim() || "";
 
   // Route server-to-server SSO calls through Cloudflare Service Binding when available
   // to avoid Cloudflare same-zone Worker-to-Worker 522 errors and save a public network hop.
-  const ssoFetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const ssoFetch = (
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ): Promise<Response> => {
     const req = new Request(input, init);
     if (env.SSO_SERVICE) {
       return env.SSO_SERVICE.fetch(req);
@@ -69,7 +77,8 @@ export const auth = (env: Env) => {
   };
 
   return betterAuth({
-    baseURL: env.BETTER_AUTH_URL || "https://realtime-worker-api-prod.vedgupta.in",
+    baseURL:
+      env.BETTER_AUTH_URL || "https://realtime-worker-api-prod.vedgupta.in",
     database: drizzleAdapter(db, {
       provider: "sqlite",
       schema: schema,
@@ -96,7 +105,9 @@ export const auth = (env: Env) => {
           // Keep unexpired OAuth state rows alive briefly so duplicate browser
           // callbacks don't fail with state_mismatch; let expired rows delete immediately.
           before: async (record) => {
-            const exp = record?.expiresAt ? new Date(record.expiresAt).getTime() : 0;
+            const exp = record?.expiresAt
+              ? new Date(record.expiresAt).getTime()
+              : 0;
             return exp > 0 && exp <= Date.now();
           },
         },
@@ -172,7 +183,9 @@ export const auth = (env: Env) => {
 
                 const text = await res.text();
                 if (!res.ok) {
-                  throw new Error(`SSO token exchange failed (${res.status}): ${text}`);
+                  throw new Error(
+                    `SSO token exchange failed (${res.status}): ${text}`,
+                  );
                 }
                 const data = JSON.parse(text) as {
                   access_token?: string;
@@ -190,7 +203,9 @@ export const auth = (env: Env) => {
                     ? new Date(Date.now() + data.expires_in * 1000)
                     : undefined,
                   refreshTokenExpiresAt: data.refresh_token_expires_in
-                    ? new Date(Date.now() + data.refresh_token_expires_in * 1000)
+                    ? new Date(
+                        Date.now() + data.refresh_token_expires_in * 1000,
+                      )
                     : undefined,
                   scopes: data.scope ? data.scope.split(" ") : [],
                   raw: data as Record<string, unknown>,
@@ -201,7 +216,10 @@ export const auth = (env: Env) => {
               promise.catch(() => {
                 tokenExchangeCache.delete(code);
               });
-              const cleanupTimer = setTimeout(() => tokenExchangeCache.delete(code), 60_000);
+              const cleanupTimer = setTimeout(
+                () => tokenExchangeCache.delete(code),
+                60_000,
+              );
               (cleanupTimer as { unref?: () => void }).unref?.();
               return promise;
             },
@@ -244,12 +262,15 @@ export const auth = (env: Env) => {
               }
 
               if (!profile || (!profile.sub && !profile.id) || !profile.email) {
-                const res = await ssoFetch(`${ssoBase}/api/auth/oauth2/userinfo`, {
-                  headers: {
-                    authorization: `Bearer ${tokens.accessToken}`,
-                    accept: "application/json",
+                const res = await ssoFetch(
+                  `${ssoBase}/api/auth/oauth2/userinfo`,
+                  {
+                    headers: {
+                      authorization: `Bearer ${tokens.accessToken}`,
+                      accept: "application/json",
+                    },
                   },
-                });
+                );
                 if (!res.ok) return null;
                 profile = (await res.json()) as SsoUserInfoProfile | null;
               }
@@ -308,7 +329,10 @@ export const auth = (env: Env) => {
                   }
                 }
               } catch (e) {
-                console.warn("[SSO] Failed to lookup existing user approval status:", e);
+                console.warn(
+                  "[SSO] Failed to lookup existing user approval status:",
+                  e,
+                );
               }
 
               // Sync role and isApproved onto existing user rows in realtime-interview-copilot-db
@@ -324,7 +348,10 @@ export const auth = (env: Env) => {
                     })
                     .where(eq(schema.user.email, email));
                 } catch (e) {
-                  console.warn("[SSO] Failed to sync user role/approval on login:", e);
+                  console.warn(
+                    "[SSO] Failed to sync user role/approval on login:",
+                    e,
+                  );
                 }
               }
 
@@ -333,7 +360,8 @@ export const auth = (env: Env) => {
                 email,
                 name: profile?.name ?? email.split("@")[0] ?? "User",
                 image: profile?.picture ?? profile?.image ?? undefined,
-                emailVerified: profile?.email_verified ?? profile?.emailVerified ?? true,
+                emailVerified:
+                  profile?.email_verified ?? profile?.emailVerified ?? true,
                 role: isPrimaryAdmin ? "admin" : effectiveRole,
                 isApproved: resolvedApproved,
               };

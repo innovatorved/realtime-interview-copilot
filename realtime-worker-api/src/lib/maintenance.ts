@@ -1,10 +1,10 @@
 /** Shared DB maintenance invoked by admin POST and Cron Trigger. */
 
-import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { lt } from "drizzle-orm";
+import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { getDb } from "../db";
-import { session, verification } from "../db/schema";
 import type * as schemaTypes from "../db/schema";
+import { session, verification } from "../db/schema";
 import type { Env } from "../env";
 
 export async function runDbMaintenance(

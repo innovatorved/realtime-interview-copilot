@@ -32,9 +32,11 @@ bunx wrangler d1 migrations apply realtime-interview-copilot-db --local
 # Run dev server
 bun run dev
 
-# Run tests & typecheck
-bun run test
+# Lint, format, typecheck & test
+bun run lint
+bun run fix
 bunx tsc --noEmit
+bun run test
 
 # Deploy
 bun run deploy
@@ -44,39 +46,39 @@ bun run deploy
 
 ## Environment Variables (`src/env.ts`)
 
-| Variable | Required | Description |
-| --- | --- | --- |
-| `BETTER_AUTH_SECRET` | Yes | Secret for Better Auth session signing |
-| `BETTER_AUTH_URL` | Yes | Public base URL of this worker |
-| `ADMIN_EMAILS` | No | Comma-separated admin emails (`admin@vedgupta.in` always included) |
-| `SSO_BASE_URL` | No | VedGupta SSO base URL (default: `https://sso.vedgupta.in`) |
-| `SSO_CLIENT_ID` | No | OAuth 2.1 client ID (default: `realtime-interview-copilot-app`) |
-| `SSO_CLIENT_SECRET` | No | Optional OAuth 2.1 client secret |
-| `DB` | Yes | Cloudflare D1 binding (`realtime-interview-copilot-db`) |
-| `CONFIG_KV` | No | Cloudflare KV binding (activity throttle) |
-| `SSO_SERVICE` | No | Cloudflare Service Binding to `vedgupta-sso` |
-| `COMPLETION_LIMITER` | No | Cloudflare Rate Limiter binding for `/api/events/track` & `/api/usage/report` |
-| `POSTHOG_API_KEY` | No | PostHog project API key for server-side audit event capture |
-| `POSTHOG_PERSONAL_API_KEY` | No | PostHog personal API key for admin HogQL audit & insights queries |
-| `POSTHOG_PROJECT_ID` | No | PostHog project ID for admin HogQL queries |
-| `POSTHOG_HOST` / `POSTHOG_QUERY_HOST` | No | Optional PostHog ingest / query host overrides (default EU) |
+| Variable                              | Required | Description                                                                   |
+| ------------------------------------- | -------- | ----------------------------------------------------------------------------- |
+| `BETTER_AUTH_SECRET`                  | Yes      | Secret for Better Auth session signing                                        |
+| `BETTER_AUTH_URL`                     | Yes      | Public base URL of this worker                                                |
+| `ADMIN_EMAILS`                        | No       | Comma-separated admin emails (`admin@vedgupta.in` always included)            |
+| `SSO_BASE_URL`                        | No       | VedGupta SSO base URL (default: `https://sso.vedgupta.in`)                    |
+| `SSO_CLIENT_ID`                       | No       | OAuth 2.1 client ID (default: `realtime-interview-copilot-app`)               |
+| `SSO_CLIENT_SECRET`                   | No       | Optional OAuth 2.1 client secret                                              |
+| `DB`                                  | Yes      | Cloudflare D1 binding (`realtime-interview-copilot-db`)                       |
+| `CONFIG_KV`                           | No       | Cloudflare KV binding (activity throttle)                                     |
+| `SSO_SERVICE`                         | No       | Cloudflare Service Binding to `vedgupta-sso`                                  |
+| `COMPLETION_LIMITER`                  | No       | Cloudflare Rate Limiter binding for `/api/events/track` & `/api/usage/report` |
+| `POSTHOG_API_KEY`                     | No       | PostHog project API key for server-side audit event capture                   |
+| `POSTHOG_PERSONAL_API_KEY`            | No       | PostHog personal API key for admin HogQL audit & insights queries             |
+| `POSTHOG_PROJECT_ID`                  | No       | PostHog project ID for admin HogQL queries                                    |
+| `POSTHOG_HOST` / `POSTHOG_QUERY_HOST` | No       | Optional PostHog ingest / query host overrides (default EU)                   |
 
 ---
 
 ## Active Endpoints
 
-| Method & Path | Description |
-| --- | --- |
-| `GET /api/health` | Liveness + D1 connectivity check (`mode: "byok_local"`) |
-| `GET /api/sso/desktop/start` | Start VedGupta SSO OAuth flow |
-| `GET /api/sso/desktop/complete` | OAuth landing page; mints single-use desktop ticket |
-| `GET / POST /api/sso/desktop/exchange` | Poll or consume single-use desktop SSO ticket |
-| `GET / POST /api/notes`, `DELETE /api/notes/:id` | Per-user saved notes CRUD |
-| `GET / PATCH /api/interview-context` | Per-user resume, job description, and interview notes |
-| `POST /api/export` | Export saved notes as Markdown or printable HTML |
-| `GET /api/usage/me`, `POST /api/usage/report` | User usage summary and BYOK metadata telemetry |
-| `POST /api/events/track` | Compliance event tracking (`terms_accepted`) |
-| `GET /api/announcements/active`, `POST /api/announcements/:id/dismiss` | Active announcements and dismissals |
-| `* /api/auth/*` | Better Auth + `/api/auth/self-hosted-admin/*` endpoints |
+| Method & Path                                                          | Description                                             |
+| ---------------------------------------------------------------------- | ------------------------------------------------------- |
+| `GET /api/health`                                                      | Liveness + D1 connectivity check (`mode: "byok_local"`) |
+| `GET /api/sso/desktop/start`                                           | Start VedGupta SSO OAuth flow                           |
+| `GET /api/sso/desktop/complete`                                        | OAuth landing page; mints single-use desktop ticket     |
+| `GET / POST /api/sso/desktop/exchange`                                 | Poll or consume single-use desktop SSO ticket           |
+| `GET / POST /api/notes`, `DELETE /api/notes/:id`                       | Per-user saved notes CRUD                               |
+| `GET / PATCH /api/interview-context`                                   | Per-user resume, job description, and interview notes   |
+| `POST /api/export`                                                     | Export saved notes as Markdown or printable HTML        |
+| `GET /api/usage/me`, `POST /api/usage/report`                          | User usage summary and BYOK metadata telemetry          |
+| `POST /api/events/track`                                               | Compliance event tracking (`terms_accepted`)            |
+| `GET /api/announcements/active`, `POST /api/announcements/:id/dismiss` | Active announcements and dismissals                     |
+| `* /api/auth/*`                                                        | Better Auth + `/api/auth/self-hosted-admin/*` endpoints |
 
 Retired endpoints (`/api/completion`, `/api/deepgram`, `/api/deepgram/ask`) return `410 BYOK_REQUIRED`. Legacy email/password auth routes and `/api/support/messages*` return `403`.

@@ -17,12 +17,22 @@
  *   });
  */
 
+import {
+  and,
+  count,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  ne,
+  sql,
+} from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
-import { and, count, desc, eq, gte, inArray, isNotNull, ne, sql } from "drizzle-orm";
-import type { Env } from "./env";
 import { getDb } from "./db";
-import { usageEvent, user as userTable } from "./db/schema";
 import type * as schemaTypes from "./db/schema";
+import { usageEvent, user as userTable } from "./db/schema";
+import type { Env } from "./env";
 import { getClientIpFromHeaders } from "./lib/ip";
 
 export interface TrackedUser {
@@ -160,7 +170,12 @@ export async function getUserUsageSummary(db: Db, userId: string, since: Date) {
  * Joins `user` for email/name display. `userId` is nullable on usage_event
  * (anonymous actions) — we exclude those here.
  */
-export async function getTopUsersByUsage(db: Db, since: Date, limit: number, offset = 0) {
+export async function getTopUsersByUsage(
+  db: Db,
+  since: Date,
+  limit: number,
+  offset = 0,
+) {
   return await db
     .select({
       userId: usageEvent.userId,
@@ -175,7 +190,12 @@ export async function getTopUsersByUsage(db: Db, since: Date, limit: number, off
     })
     .from(usageEvent)
     .leftJoin(userTable, eq(userTable.id, usageEvent.userId))
-    .where(and(gte(usageEvent.createdAt, since), sql`${usageEvent.userId} IS NOT NULL`))
+    .where(
+      and(
+        gte(usageEvent.createdAt, since),
+        sql`${usageEvent.userId} IS NOT NULL`,
+      ),
+    )
     .groupBy(usageEvent.userId)
     .orderBy(desc(count()))
     .limit(limit)
@@ -264,7 +284,12 @@ export async function getUsagePerModel(
   userId?: string | null,
   limit = 25,
 ): Promise<
-  Array<{ action: string; model: string | null; events: number; errors: number }>
+  Array<{
+    action: string;
+    model: string | null;
+    events: number;
+    errors: number;
+  }>
 > {
   const baseConditions = [
     gte(usageEvent.createdAt, since),
@@ -365,8 +390,12 @@ export async function getByokUsage30d(
   db: Db,
   since: Date,
 ): Promise<ByokUsage30d> {
-  const providerExpr = sql<string | null>`CASE WHEN json_valid(${usageEvent.metadata}) THEN json_extract(${usageEvent.metadata}, '$.provider') ELSE NULL END`;
-  const hostExpr = sql<string | null>`CASE WHEN json_valid(${usageEvent.metadata}) THEN json_extract(${usageEvent.metadata}, '$.host') ELSE NULL END`;
+  const providerExpr = sql<
+    string | null
+  >`CASE WHEN json_valid(${usageEvent.metadata}) THEN json_extract(${usageEvent.metadata}, '$.provider') ELSE NULL END`;
+  const hostExpr = sql<
+    string | null
+  >`CASE WHEN json_valid(${usageEvent.metadata}) THEN json_extract(${usageEvent.metadata}, '$.host') ELSE NULL END`;
   const audioExpr = sql<number>`CASE WHEN json_valid(${usageEvent.metadata}) AND CAST(COALESCE(json_extract(${usageEvent.metadata}, '$.audioSeconds'), 0) AS INTEGER) > 0 THEN CAST(json_extract(${usageEvent.metadata}, '$.audioSeconds') AS INTEGER) ELSE 0 END`;
 
   const [groupedRows, [totalsRow], modelRows] = await Promise.all([
