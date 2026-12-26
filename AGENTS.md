@@ -3,10 +3,18 @@
 ## Commands
 
 - Package manager is **Bun** (`bun@1.3.10`); Node 22+ required. Use `bun install`, not npm/yarn.
+<<<<<<< HEAD
 - `bun run lint` — ESLint (root). `bun run fix` — Biome format/write (root). Worker lint/format: `cd realtime-worker-api && bun run lint` (Biome check) and `bun run fix` (Biome check + write).
 - Root unit tests: `bun run test` (discovers tests across root source directories, excluding `realtime-worker-api/`).
 - Worker checks (mirroring CI): `cd realtime-worker-api && bun run lint && bunx tsc -p tsconfig.json --noEmit && bun run test && bun run build:check` (`test` uses Node test runner + tsx; `build:check` runs `wrangler deploy --dry-run` without Cloudflare credentials).
 - Typecheck Electron code: `bun run build:electron` (runs `tsc -p tsconfig.electron.json`).
+=======
+- `bun run lint` — ESLint (root). `bun run fix` — Biome format/write.
+- Typecheck UI: `bunx tsc -p tsconfig.json --noEmit`. Typecheck Electron: `bun run build:electron` (runs `tsc -p tsconfig.electron.json`).
+- Root unit tests: `bun test lib/interview-memory.test.ts` (not wired to a root script).
+- Production UI build (Next.js static export): `bun run build`.
+- Worker typecheck & tests: `cd realtime-worker-api && bunx tsc -p tsconfig.json --noEmit` and `cd realtime-worker-api && bun run test` (Node test runner + tsx).
+>>>>>>> origin/stitch/gate-release-on-reusable-ci-jm1-797359c2-4479-41ac-9aa1-78dcb3f725ae
 - Dev app: `bun run electron:dev` (builds electron, starts Next dev on PORT=3000, waits for it, then launches Electron).
 - Production package: `bun run electron:build` (must run in this order internally: `build:electron` → `next build` → `scripts/apply-app-constants.js` → `electron-builder`). `clean` removes `.next out dist electron/*.js`.
 
@@ -29,7 +37,7 @@ Key wiring:
 
 ## Release flow
 
-- **Desktop app**: Pushing a tag `v*` triggers `.github/workflows/release.yml`: builds macOS + Windows with electron-builder (unsigned, `CSC_IDENTITY_AUTO_DISCOVERY=false`) and publishes to GitHub Releases. Version bumps happen in root `package.json`; artifact filenames are pinned for Homebrew/WinGet compatibility — don't change `artifactName` casually.
+- **Desktop app**: Pushing a tag `v*` (or manually triggering via `workflow_dispatch`) runs `.github/workflows/release.yml`, which first executes the `verify` pre-release CI gate by calling the reusable `.github/workflows/ci.yml` workflow (`check` and `worker` jobs). Only after `verify` passes does it build macOS + Windows with electron-builder (unsigned, `CSC_IDENTITY_AUTO_DISCOVERY=false`), publish to GitHub Releases, and sync Homebrew/WinGet distribution hubs. Version bumps happen in root `package.json`; artifact filenames are pinned for Homebrew/WinGet compatibility — don't change `artifactName` casually.
 - **Worker API (`realtime-worker-api`)**: Pushing to `main` with changes under `realtime-worker-api/**` (or manually triggering `workflow_dispatch`) runs `.github/workflows/deploy-worker.yml`. It re-runs typecheck, unit tests, and `bun run build:check`, waits for approval on the protected GitHub `production` environment (with `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets), applies pending remote D1 migrations to `realtime-interview-copilot-db`, deploys `realtime-worker-api-prod`, and verifies `GET /api/health` returns HTTP 200.
 
 <!-- BEGIN:nextjs-agent-rules -->

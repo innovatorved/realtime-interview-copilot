@@ -15,8 +15,15 @@ permissions:
   contents: read
 
 jobs:
+  verify:
+    name: Verify (CI)
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   build:
     name: Build ${{ matrix.os }}
+    needs: verify
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
