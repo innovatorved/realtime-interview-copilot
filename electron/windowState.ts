@@ -2,6 +2,10 @@ import { app, screen, BrowserWindow } from "electron";
 import * as fs from "fs";
 import * as path from "path";
 
+import { resolveSkipTaskbar } from "./stealthPolicy";
+
+export { resolveSkipTaskbar };
+
 /**
  * Persist window geometry and overlay preferences across launches.
  *
@@ -22,6 +26,7 @@ interface PersistedWindowState {
   bounds?: WindowBounds;
   alwaysOnTop?: boolean;
   visibleOnAllWorkspaces?: boolean;
+  skipTaskbar?: boolean;
   micSettingsNudgeAt?: string;
   globalShortcutsEnabled?: boolean;
 }

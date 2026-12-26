@@ -9,6 +9,12 @@ export type ScreenCaptureResult =
   | { success: true; dataUrl: string }
   | { success: false; error: string };
 
+export interface WindowStealthStatus {
+  contentProtectionEnabled: boolean;
+  platform: string;
+  skipTaskbar: boolean;
+}
+
 export type UpdaterStatusPayload =
   | { type: "idle" }
   | { type: "checking" }

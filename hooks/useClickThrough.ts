@@ -24,6 +24,8 @@
 
 import { useEffect } from "react";
 
+const STEALTH_CHROME_SELECTOR = ".titlebar-chrome, [data-window-chrome]";
+
 const CHROME_SELECTOR = ".titlebar-chrome, .app-toolbar, [data-window-chrome]";
 
 const INTERACTIVE_SELECTOR = [
@@ -48,6 +50,29 @@ const INTERACTIVE_SELECTOR = [
   "[data-radix-popper-content-wrapper]",
 ].join(", ");
 
+export function shouldIgnoreMouseEvent(params: {
+  compactMode: boolean;
+  stealthLocked: boolean;
+  isStealthChrome: boolean;
+  isInteractive: boolean;
+}): boolean {
+  if (params.stealthLocked) {
+    return !params.isStealthChrome;
+  }
+  if (!params.compactMode) {
+    return false;
+  }
+  return !params.isInteractive;
+}
+
+function isStealthChromeAt(clientX: number, clientY: number): boolean {
+  const target = document.elementFromPoint(clientX, clientY);
+  if (!(target instanceof Element)) {
+    return false;
+  }
+  return !!target.closest(STEALTH_CHROME_SELECTOR);
+}
+
 function isInteractiveAt(clientX: number, clientY: number): boolean {
   const target = document.elementFromPoint(clientX, clientY);
   if (!(target instanceof Element)) {
@@ -62,13 +87,14 @@ export function useClickThrough(
 ) {
   useEffect(() => {
     if (typeof window === "undefined") return;
-    if (!compactMode || !isElectron) return;
+    if (!isElectron) return;
     const api = window.electronAPI;
     if (!api?.windowSetIgnoreMouseEvents) return;
 
     const isWin32 = api.platform === "win32";
 
-    let lastIgnore: boolean | null = null;
+    let disposed = false;
+    let lastIgnore: boolean | null = compactMode ? null : false;
     let stealthLocked = false;
     let activePointers = 0;
     let hasPointer = false;
@@ -79,7 +105,6 @@ export function useClickThrough(
     let pendingMoveY = 0;
 
     const setIgnore = (ignore: boolean) => {
-      if (stealthLocked) return;
       if (lastIgnore === ignore) return;
       lastIgnore = ignore;
       api
@@ -91,25 +116,46 @@ export function useClickThrough(
       hasPointer = true;
       lastX = clientX;
       lastY = clientY;
-      if (stealthLocked) return;
-      const interactive = isInteractiveAt(clientX, clientY);
-      setIgnore(!interactive);
+      if (!stealthLocked && !compactMode) {
+        setIgnore(false);
+        return;
+      }
+      const nextIgnore = shouldIgnoreMouseEvent({
+        compactMode,
+        stealthLocked,
+        isStealthChrome: stealthLocked
+          ? isStealthChromeAt(clientX, clientY)
+          : false,
+        isInteractive: stealthLocked
+          ? false
+          : isInteractiveAt(clientX, clientY),
+      });
+      setIgnore(nextIgnore);
     };
 
     const resyncLastPoint = () => {
-      if (!hasPointer || stealthLocked) return;
+      if (!hasPointer) return;
       syncFromPoint(lastX, lastY);
     };
 
-    // Windows: start clickable so first click/hold/drag works. macOS/Linux:
-    // start click-through; forward mousemove flips ignore off over chrome.
+    // Sync initial stealth state. During Stealth Lock only window chrome is
+    // clickable; outside Stealth Lock, compact mode uses interactive hit-testing
+    // (starting clickable on Windows so the first click/drag lands).
     void api.windowIsStealth?.().then((locked) => {
+      if (disposed) return;
       stealthLocked = Boolean(locked);
-      if (!stealthLocked) {
+      if (stealthLocked) {
+        lastIgnore = true;
+        if (hasPointer) {
+          syncFromPoint(lastX, lastY);
+        }
+      } else if (compactMode) {
         setIgnore(!isWin32);
+      } else {
+        setIgnore(false);
       }
     });
-    if (!api.windowIsStealth) {
+    if (!api.windowIsStealth && compactMode) {
       setIgnore(!isWin32);
     }
 
@@ -181,17 +227,25 @@ export function useClickThrough(
 
     const unsubscribeStealth = api.onWindowStealthChanged?.((locked) => {
       stealthLocked = locked;
-      if (!locked) {
-        lastIgnore = null;
+      if (locked) {
+        lastIgnore = true;
         if (hasPointer) {
           syncFromPoint(lastX, lastY);
-        } else {
-          setIgnore(!isWin32);
+        }
+      } else {
+        lastIgnore = false;
+        if (compactMode) {
+          if (hasPointer) {
+            syncFromPoint(lastX, lastY);
+          } else {
+            setIgnore(!isWin32);
+          }
         }
       }
     });
 
     return () => {
+      disposed = true;
       if (moveRafId !== null) cancelAnimationFrame(moveRafId);
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("pointerdown", onPointerDown, true);

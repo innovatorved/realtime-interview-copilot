@@ -26,6 +26,8 @@ import {
   attachWindowFocusNotifier,
   registerWindowIpc,
   revealWindowInactive,
+  setContentProtectionState,
+  setSkipTaskbarState,
 } from "./ipc/window";
 import {
   installCsp,
@@ -43,6 +45,7 @@ import {
   loadRestoredBounds,
   loadWindowState,
   readStateValue,
+  resolveSkipTaskbar,
   trackWindowState,
   writeStateValue,
 } from "./windowState";
@@ -116,7 +119,13 @@ async function createWindow() {
   // doesn't override it) and overlay pin preference. Falls back to the
   // historical top-center default on first run.
   const restored = loadRestoredBounds();
-  const savedAlwaysOnTop = loadWindowState().alwaysOnTop;
+  const windowState = loadWindowState();
+  const savedAlwaysOnTop = windowState.alwaysOnTop;
+  const initialSkipTaskbar = resolveSkipTaskbar(
+    process.platform,
+    windowState.skipTaskbar,
+  );
+  setSkipTaskbarState(initialSkipTaskbar);
   const defaultWidth = 1000;
   const defaultHeight = 600;
 
@@ -141,7 +150,7 @@ async function createWindow() {
       sandbox: true,
       backgroundThrottling: false,
     },
-    skipTaskbar: false,
+    skipTaskbar: initialSkipTaskbar,
     show: false,
   });
   mainWindow = win;
@@ -151,11 +160,15 @@ async function createWindow() {
 
   const isDev = !app.isPackaged && Boolean(process.env.DEV_PORT);
 
+  let contentProtectionOk = false;
   try {
     win.setContentProtection(true);
+    contentProtectionOk = true;
   } catch {
     // Content protection not available on this platform
+    contentProtectionOk = false;
   }
+  setContentProtectionState(contentProtectionOk);
 
   if (process.platform === "darwin") {
     win.setWindowButtonVisibility(false);
