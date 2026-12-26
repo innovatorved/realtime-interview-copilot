@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import {
-  type SessionState,
-  startDeepgramSession,
-} from "./deepgramSession";
+import { type SessionState, startDeepgramSession } from "./deepgramSession";
 
 class FakeMediaRecorder {
   static instances: FakeMediaRecorder[] = [];
@@ -31,7 +28,9 @@ class FakeMediaRecorder {
     if (this.state === "inactive") return;
     this.state = "inactive";
     this.stopCalls++;
-    this.ondataavailable?.({ data: new Blob(["audio-bytes"], { type: this.mimeType }) });
+    this.ondataavailable?.({
+      data: new Blob(["audio-bytes"], { type: this.mimeType }),
+    });
     this.onstop?.();
   }
 }

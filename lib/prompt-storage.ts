@@ -197,9 +197,7 @@ export function formatResponseStyleDirectives(
   }
 
   if (normalized.answerLanguage !== "auto") {
-    lines.push(
-      `- Output language: Respond in ${normalized.answerLanguage}.`,
-    );
+    lines.push(`- Output language: Respond in ${normalized.answerLanguage}.`);
   }
 
   if (normalized.codingLanguage !== "auto") {

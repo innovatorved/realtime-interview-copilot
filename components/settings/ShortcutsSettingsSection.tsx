@@ -117,8 +117,9 @@ export function ShortcutsSettingsSection({
   );
   const [previewKeys, setPreviewKeys] = useState<string[] | null>(null);
   const [recordingError, setRecordingError] = useState<string | null>(null);
-  const [savingAction, setSavingAction] =
-    useState<GlobalShortcutAction | null>(null);
+  const [savingAction, setSavingAction] = useState<GlobalShortcutAction | null>(
+    null,
+  );
 
   const capturePillRef = useRef<HTMLDivElement | null>(null);
   const recordingActiveRef = useRef(false);
@@ -219,7 +220,9 @@ export function ShortcutsSettingsSection({
     async (action: GlobalShortcutAction, accelerator: string) => {
       const api = window.electronAPI?.shortcuts;
       if (!api?.setShortcut) {
-        setRecordingError("Shortcut remapping requires an updated desktop build.");
+        setRecordingError(
+          "Shortcut remapping requires an updated desktop build.",
+        );
         return;
       }
       onError(null);
@@ -416,9 +419,7 @@ export function ShortcutsSettingsSection({
       displaysState.preference.startsWith("display:") &&
       displaysState.effectivePreference === "cursor",
   );
-  const hasCustomShortcuts = Boolean(
-    status?.shortcuts.some((s) => s.isCustom),
-  );
+  const hasCustomShortcuts = Boolean(status?.shortcuts.some((s) => s.isCustom));
   const stealthAccelerator =
     status?.shortcuts.find((s) => s.action === "toggle-stealth")?.accelerator ??
     "CommandOrControl+Shift+E";
@@ -518,7 +519,9 @@ export function ShortcutsSettingsSection({
                     role="radio"
                     aria-checked={selected}
                     disabled={savingDisplay}
-                    onClick={() => void handleSelectCaptureDisplay(option.value)}
+                    onClick={() =>
+                      void handleSelectCaptureDisplay(option.value)
+                    }
                     className={cn(
                       "flex w-full items-start gap-3 px-4 py-3 text-left transition-colors cursor-pointer disabled:opacity-60",
                       selected
@@ -650,8 +653,8 @@ export function ShortcutsSettingsSection({
                   const isConflict =
                     Boolean(status?.enabled) && !entry.registered;
                   return (
-                  <div
-                    key={entry.action}
+                    <div
+                      key={entry.action}
                       className={cn(
                         "group flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 transition-colors",
                         isRowRecording
@@ -660,8 +663,8 @@ export function ShortcutsSettingsSection({
                             ? "bg-accent-muted/20 hover:bg-surface-overlay/40"
                             : "hover:bg-surface-overlay/40",
                       )}
-                  >
-                    <div className="min-w-0 flex-1">
+                    >
+                      <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span
                             aria-hidden
@@ -674,9 +677,9 @@ export function ShortcutsSettingsSection({
                                   : "bg-warning",
                             )}
                           />
-                        <span className="text-xs font-medium text-text-primary">
-                          {entry.label}
-                        </span>
+                          <span className="text-xs font-medium text-text-primary">
+                            {entry.label}
+                          </span>
                           {isNew && (
                             <span className="rounded bg-accent-muted px-1.5 py-0.5 font-mono text-[10px] font-medium text-accent-text">
                               New
@@ -687,32 +690,29 @@ export function ShortcutsSettingsSection({
                               Custom
                             </span>
                           )}
-                        {status?.enabled &&
-                          (entry.registered ? (
-                            <span className="inline-flex items-center gap-1 font-mono text-[10px] text-accent-text">
-                                <CheckCircle2
-                                  className="h-3 w-3"
-                                  aria-hidden
-                                />
-                              OS-active
-                            </span>
-                          ) : (
-                            <span
+                          {status?.enabled &&
+                            (entry.registered ? (
+                              <span className="inline-flex items-center gap-1 font-mono text-[10px] text-accent-text">
+                                <CheckCircle2 className="h-3 w-3" aria-hidden />
+                                OS-active
+                              </span>
+                            ) : (
+                              <span
                                 className="inline-flex items-center gap-1 rounded bg-warning/15 px-1.5 py-0.5 font-mono text-[10px] text-warning"
-                              title="Another application has already registered this shortcut"
-                            >
+                                title="Another application has already registered this shortcut"
+                              >
                                 <AlertTriangle
                                   className="h-3 w-3"
                                   aria-hidden
                                 />
-                              Conflict
-                            </span>
-                          ))}
-                      </div>
+                                Conflict
+                              </span>
+                            ))}
+                        </div>
                         <p className="mt-0.5 pl-4 text-[11px] text-text-tertiary">
-                        {entry.description}
-                      </p>
-                    </div>
+                          {entry.description}
+                        </p>
+                      </div>
 
                       {isRowRecording ? (
                         <div className="flex shrink-0 items-start gap-2">
@@ -815,13 +815,13 @@ export function ShortcutsSettingsSection({
                                 : "border-border-default bg-surface-overlay text-text-primary hover:border-accent/60",
                             )}
                           >
-                    <Kbd
-                      keys={acceleratorToKbdKeys(entry.accelerator)}
-                      size="sm"
+                            <Kbd
+                              keys={acceleratorToKbdKeys(entry.accelerator)}
+                              size="sm"
                               className="text-current"
-                    />
+                            />
                           </button>
-                  </div>
+                        </div>
                       )}
                     </div>
                   );

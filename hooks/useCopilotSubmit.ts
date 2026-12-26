@@ -107,13 +107,10 @@ export function useCopilotSubmit({
   const [errorKind, setErrorKind] = useState<CopilotErrorKind>(null);
   const [canRegenerate, setCanRegenerate] = useState(false);
 
-  const setError = useCallback(
-    (err: Error | null, kind?: CopilotErrorKind) => {
-      setErrorState(err);
-      setErrorKind(err ? (kind ?? "generic") : null);
-    },
-    [],
-  );
+  const setError = useCallback((err: Error | null, kind?: CopilotErrorKind) => {
+    setErrorState(err);
+    setErrorKind(err ? (kind ?? "generic") : null);
+  }, []);
 
   const controller = useRef<AbortController | null>(null);
   const lastFailedRef = useRef<{

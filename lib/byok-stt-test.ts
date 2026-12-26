@@ -41,9 +41,7 @@ export async function testSttConnection(
     } catch (err) {
       return {
         ok: false,
-        message: scrubSecrets(
-          err instanceof Error ? err.message : String(err),
-        ),
+        message: scrubSecrets(err instanceof Error ? err.message : String(err)),
       };
     }
   }
@@ -142,9 +140,7 @@ export async function testLlmConnection(
     } catch (err) {
       return {
         ok: false,
-        message: scrubSecrets(
-          err instanceof Error ? err.message : String(err),
-        ),
+        message: scrubSecrets(err instanceof Error ? err.message : String(err)),
       };
     }
   }

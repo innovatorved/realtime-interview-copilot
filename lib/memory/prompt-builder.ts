@@ -537,7 +537,10 @@ export function buildDebriefPromptMessages({
     extraParts.push(
       `[ASK AI THREAD]:\n${askWithText
         .slice(-12)
-        .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.text.trim()}`)
+        .map(
+          (m) =>
+            `${m.role === "user" ? "User" : "Assistant"}: ${m.text.trim()}`,
+        )
         .join("\n")}`,
     );
   }

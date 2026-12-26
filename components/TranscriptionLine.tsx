@@ -56,8 +56,7 @@ export function TranscriptionLine({
         "group flex items-start justify-between gap-2.5 rounded-lg px-2.5 py-2 text-sm leading-relaxed break-words transition-colors hover:bg-surface-overlay/45",
         overlayTextBlock,
         overlayTextShadow,
-        isFocused &&
-          "border border-border-default bg-surface-overlay/65",
+        isFocused && "border border-border-default bg-surface-overlay/65",
         finalized
           ? isCandidate
             ? "text-text-secondary"

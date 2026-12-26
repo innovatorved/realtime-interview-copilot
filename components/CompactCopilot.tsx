@@ -396,7 +396,10 @@ export function CompactCopilot({
       if (action === "solve-ask") {
         if (chatIsStreaming) {
           chatAbort();
-        } else if (!isLoading && (askInput.trim() || attachedImages.length > 0)) {
+        } else if (
+          !isLoading &&
+          (askInput.trim() || attachedImages.length > 0)
+        ) {
           setAskMode(true);
           void submitAskInput();
         }

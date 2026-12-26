@@ -660,21 +660,24 @@ export function PreflightDrawer({
               </ul>
             )}
 
-            {isElectron && platform === "darwin" && showMacRelaunch && !osAudioReady && (
-              <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-info/30 bg-info/10 px-3 py-2 text-xs text-text-primary">
-                <span>Toggled it on? Relaunch to apply permission.</span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => void handleRelaunch()}
-                  className="h-7 shrink-0 gap-1 px-2.5 text-xs"
-                >
-                  <RotateCcw className="h-3 w-3" aria-hidden />
-                  Relaunch
-                </Button>
-              </div>
-            )}
+            {isElectron &&
+              platform === "darwin" &&
+              showMacRelaunch &&
+              !osAudioReady && (
+                <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-info/30 bg-info/10 px-3 py-2 text-xs text-text-primary">
+                  <span>Toggled it on? Relaunch to apply permission.</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => void handleRelaunch()}
+                    className="h-7 shrink-0 gap-1 px-2.5 text-xs"
+                  >
+                    <RotateCcw className="h-3 w-3" aria-hidden />
+                    Relaunch
+                  </Button>
+                </div>
+              )}
           </div>
 
           {/* Card 4: System Audio Self-Test */}
@@ -736,7 +739,10 @@ export function PreflightDrawer({
                         : "bg-accent"
                       : "bg-warning/70";
                   const barHeight = active
-                    ? Math.min(12, 5 + Math.round((i / TOTAL_METER_SEGMENTS) * 7))
+                    ? Math.min(
+                        12,
+                        5 + Math.round((i / TOTAL_METER_SEGMENTS) * 7),
+                      )
                     : 4;
                   return (
                     <div

@@ -216,9 +216,7 @@ export function PrivacySettingsSection({
             <span
               className={cn(
                 "eco-pill",
-                contentProtectionActive
-                  ? "eco-pill--green"
-                  : "eco-pill--amber",
+                contentProtectionActive ? "eco-pill--green" : "eco-pill--amber",
               )}
             >
               <span
@@ -309,7 +307,11 @@ export function PrivacySettingsSection({
                     </div>
                     <p className="flex flex-wrap items-center gap-1 text-[11px] text-text-secondary">
                       <span>Use</span>
-                      <Kbd keys="Ctrl" size="xs" className="text-text-primary" />
+                      <Kbd
+                        keys="Ctrl"
+                        size="xs"
+                        className="text-text-primary"
+                      />
                       <span>+</span>
                       <Kbd
                         keys="Shift"

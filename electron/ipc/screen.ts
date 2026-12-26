@@ -69,7 +69,9 @@ function getCursorDisplaySafe(): Electron.Display | null {
   }
 }
 
-function getOverlayDisplaySafe(w: BrowserWindow | null): Electron.Display | null {
+function getOverlayDisplaySafe(
+  w: BrowserWindow | null,
+): Electron.Display | null {
   if (!w || w.isDestroyed()) return null;
   try {
     return screen.getDisplayMatching(w.getBounds());

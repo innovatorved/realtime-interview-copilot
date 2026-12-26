@@ -251,55 +251,55 @@ export const ContextCard = memo(function ContextCard({
 
             <span className="h-4 w-px shrink-0 bg-border-subtle" aria-hidden />
 
-          {/* Primary answer + session reset */}
+            {/* Primary answer + session reset */}
             <div className="flex shrink-0 items-center gap-1.5">
-            {onNewSession && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={onNewSession}
-                disabled={!hasSessionData && !isLoadingGenerate}
-                title="Start a new session (clears transcript, outputs, history & Ask AI chat)"
-                aria-label="Start a new session"
-                className="h-8 gap-1.5 px-2.5 text-xs text-text-secondary hover:bg-destructive-muted hover:text-destructive disabled:opacity-40"
+              {onNewSession && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={onNewSession}
+                  disabled={!hasSessionData && !isLoadingGenerate}
+                  title="Start a new session (clears transcript, outputs, history & Ask AI chat)"
+                  aria-label="Start a new session"
+                  className="h-8 gap-1.5 px-2.5 text-xs text-text-secondary hover:bg-destructive-muted hover:text-destructive disabled:opacity-40"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span className="hidden lg:inline">New</span>
+                </Button>
+              )}
+              <button
+                type={isCopilotGenerating ? "button" : "submit"}
+                disabled={isSummarizing}
+                onClick={isCopilotGenerating ? onStop : undefined}
+                title={
+                  isCopilotGenerating
+                    ? "Stop generating"
+                    : hasTranscript
+                      ? "Answer the latest question (Enter)"
+                      : "Answer the latest question (Enter) — start listening first"
+                }
+                className={cn(
+                  "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-3 text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45 cursor-pointer",
+                  isCopilotGenerating
+                    ? "border-destructive/30 bg-destructive-muted text-destructive hover:bg-destructive/20"
+                    : "border-accent/30 bg-accent-muted text-accent-text hover:bg-accent/20",
+                )}
               >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span className="hidden lg:inline">New</span>
-              </Button>
-            )}
-            <button
-              type={isCopilotGenerating ? "button" : "submit"}
-              disabled={isSummarizing}
-              onClick={isCopilotGenerating ? onStop : undefined}
-              title={
-                isCopilotGenerating
-                  ? "Stop generating"
-                  : hasTranscript
-                    ? "Answer the latest question (Enter)"
-                    : "Answer the latest question (Enter) — start listening first"
-              }
-              className={cn(
-                "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-3 text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45 cursor-pointer",
-                isCopilotGenerating
-                  ? "border-destructive/30 bg-destructive-muted text-destructive hover:bg-destructive/20"
-                  : "border-accent/30 bg-accent-muted text-accent-text hover:bg-accent/20",
-              )}
-            >
-              {isCopilotGenerating ? (
-                <>
-                  <Square className="h-2.5 w-2.5 fill-current" />
-                  <span>Stop</span>
-                </>
-              ) : (
-                <>
-                  <span>Answer</span>
-                  <ArrowRight className="h-3.5 w-3.5" aria-hidden />
-                </>
-              )}
-            </button>
+                {isCopilotGenerating ? (
+                  <>
+                    <Square className="h-2.5 w-2.5 fill-current" />
+                    <span>Stop</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Answer</span>
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+                  </>
+                )}
+              </button>
+            </div>
           </div>
-        </div>
         </div>
 
         {detailsOpen && (

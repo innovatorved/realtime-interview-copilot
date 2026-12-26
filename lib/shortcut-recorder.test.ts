@@ -162,7 +162,10 @@ describe("validateAndNormalizeAccelerator", () => {
 
   it("rejects bare keys, Escape, and 4-key combos", () => {
     assert.equal(validateAndNormalizeAccelerator("G").ok, false);
-    assert.equal(validateAndNormalizeAccelerator("CommandOrControl+Escape").ok, false);
+    assert.equal(
+      validateAndNormalizeAccelerator("CommandOrControl+Escape").ok,
+      false,
+    );
     assert.equal(
       validateAndNormalizeAccelerator("CommandOrControl+Alt+Shift+G").ok,
       false,

@@ -66,19 +66,21 @@ export default function GlobalError({
             local notes are safe.
           </p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-          <button
-            type="button"
-            onClick={() => reset()}
+            <button
+              type="button"
+              onClick={() => reset()}
               className="inline-flex h-9 items-center justify-center rounded-md bg-[#3c9a6a] px-4 text-xs font-semibold text-white transition-opacity hover:opacity-90 cursor-pointer"
-          >
-            Reload workspace
-          </button>
+            >
+              Reload workspace
+            </button>
             <button
               type="button"
               onClick={() => void handleCopyDiagnostics()}
               className="inline-flex h-9 items-center justify-center rounded-md border border-white/15 bg-white/5 px-3.5 text-xs font-medium text-[#ebe9e5] transition-colors hover:bg-white/10 cursor-pointer"
             >
-              {copyState === "copied" ? "Copied diagnostics" : "Copy diagnostics"}
+              {copyState === "copied"
+                ? "Copied diagnostics"
+                : "Copy diagnostics"}
             </button>
             <button
               type="button"

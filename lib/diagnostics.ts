@@ -48,8 +48,7 @@ function formatPlatform(rawPlatform?: string, userAgent?: string): string {
   if (rawPlatform && rawPlatform.trim()) return rawPlatform.trim();
 
   const ua =
-    userAgent ??
-    (typeof navigator !== "undefined" ? navigator.userAgent : "");
+    userAgent ?? (typeof navigator !== "undefined" ? navigator.userAgent : "");
   if (/Mac OS X|Macintosh/i.test(ua)) return "macOS (browser)";
   if (/Windows/i.test(ua)) return "Windows (browser)";
   if (/Linux/i.test(ua)) return "Linux (browser)";
@@ -90,7 +89,8 @@ export function extractSafeErrorText(error: unknown): string {
   if (error instanceof Error) {
     const msg = error.message?.trim() || "";
     const name = error.name?.trim() || "";
-    raw = name && msg && !msg.startsWith(name) ? `${name}: ${msg}` : msg || name;
+    raw =
+      name && msg && !msg.startsWith(name) ? `${name}: ${msg}` : msg || name;
   } else if (typeof error === "string") {
     raw = error;
   } else {

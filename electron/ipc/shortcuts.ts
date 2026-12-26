@@ -180,15 +180,15 @@ function buildStatus(): GlobalShortcutsStatus {
   const shortcuts: GlobalShortcutEntry[] = SHORTCUT_SPECS.map((spec) => {
     const accelerator = getEffectiveAccelerator(spec);
     return {
-    action: spec.action,
+      action: spec.action,
       accelerator,
       defaultAccelerator: spec.accelerator,
       isCustom: accelerator !== spec.accelerator,
-    label: spec.label,
-    description: spec.description,
-    registered: shortcutsEnabled
-      ? Boolean(registeredMap.get(spec.action))
-      : false,
+      label: spec.label,
+      description: spec.description,
+      registered: shortcutsEnabled
+        ? Boolean(registeredMap.get(spec.action))
+        : false,
     };
   });
   return {
@@ -205,17 +205,17 @@ function broadcastStatus(getWindow: WindowAccessor): void {
 
 function unregisterAllManaged(options?: { preserveStatus?: boolean }): void {
   for (const [, acc] of registeredAccelerators.entries()) {
-      try {
+    try {
       globalShortcut.unregister(acc);
-      } catch {
-        /* best-effort */
-      }
+    } catch {
+      /* best-effort */
     }
+  }
   registeredAccelerators.clear();
   if (!options?.preserveStatus) {
     for (const spec of SHORTCUT_SPECS) {
-    registeredMap.set(spec.action, false);
-  }
+      registeredMap.set(spec.action, false);
+    }
   }
 }
 

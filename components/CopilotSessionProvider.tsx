@@ -335,7 +335,8 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
     (snapshot: ArchivedSessionSnapshot) => {
       clearedBeforeHydrateRef.current = true;
       restoreSegments(snapshot.segments, {
-        answerCursorIndex: snapshot.answerCursorIndex ?? snapshot.segments.length,
+        answerCursorIndex:
+          snapshot.answerCursorIndex ?? snapshot.segments.length,
         hasRestoredTranscript: false,
       });
 
@@ -353,7 +354,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
 
       const restoredCompletion =
         snapshot.completion ||
-        (lastIdx >= 0 ? restoredTurns[lastIdx]?.answer ?? "" : "");
+        (lastIdx >= 0 ? (restoredTurns[lastIdx]?.answer ?? "") : "");
       completionRef.current = restoredCompletion;
       setCompletion(restoredCompletion);
       writeAppSession(APP_SESSION_KEYS.completion, restoredCompletion);
@@ -361,7 +362,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
       const restoredQuestion =
         snapshot.focusedQuestion ??
         (lastIdx >= 0 && restoredTurns[lastIdx]?.kind !== "summarizer"
-          ? restoredTurns[lastIdx]?.question ?? ""
+          ? (restoredTurns[lastIdx]?.question ?? "")
           : "");
       focusedQuestionRef.current = restoredQuestion;
       setFocusedQuestion(restoredQuestion);

@@ -1,11 +1,6 @@
 import type { GlobalShortcutAction } from "../types";
 
-const MODIFIER_ORDER = [
-  "CommandOrControl",
-  "Control",
-  "Alt",
-  "Shift",
-] as const;
+const MODIFIER_ORDER = ["CommandOrControl", "Control", "Alt", "Shift"] as const;
 
 type CanonicalModifier = (typeof MODIFIER_ORDER)[number];
 

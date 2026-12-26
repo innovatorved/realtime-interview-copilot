@@ -75,7 +75,9 @@ function createTestD1() {
       bind(...args: unknown[]) {
         return wrapStmt(sqlStr, args);
       },
-      async first<T = Record<string, unknown>>(col?: string): Promise<T | null> {
+      async first<T = Record<string, unknown>>(
+        col?: string,
+      ): Promise<T | null> {
         const stmt = sqlite.prepare(sqlStr);
         const row = stmt.get(...params) as Record<string, unknown> | undefined;
         if (!row) return null;
@@ -209,7 +211,14 @@ describe("interview profiles D1 service & migration", () => {
       .prepare(
         `INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)`,
       )
-      .run("u-legacy", "Legacy User", "legacy@example.com", 1, 1700000000, 1700000000);
+      .run(
+        "u-legacy",
+        "Legacy User",
+        "legacy@example.com",
+        1,
+        1700000000,
+        1700000000,
+      );
     sqlite
       .prepare(
         `INSERT INTO user_interview_context (userId, interviewNotes, resumeText, resumeFileName, jobDescription, updatedAt) VALUES (?, ?, ?, ?, ?, ?)`,
@@ -289,12 +298,9 @@ describe("interview profiles D1 service & migration", () => {
     });
     assert.equal(patchedCtx.interviewNotes, "Updated Stripe notes");
 
-    const updatedCf = await updateUserProfile(
-      db,
-      "user-1",
-      cfRes.profile.id,
-      { stage: "Final Round" },
-    );
+    const updatedCf = await updateUserProfile(db, "user-1", cfRes.profile.id, {
+      stage: "Final Round",
+    });
     assert.equal(updatedCf?.stage, "Final Round");
 
     // Cross-user isolation: user-2 cannot update or activate user-1's profile.
@@ -340,7 +346,9 @@ describe("interview profiles D1 service & migration", () => {
     assert.equal(p2.ok, true);
     if (!p2.ok) return;
 
-    const p3 = await createUserProfile(db, "user-1", { name: "Active Profile" });
+    const p3 = await createUserProfile(db, "user-1", {
+      name: "Active Profile",
+    });
     assert.equal(p3.ok, true);
     if (!p3.ok) return;
 

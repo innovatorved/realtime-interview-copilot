@@ -49,8 +49,13 @@ export function resolveCaptureDisplay<T extends DisplayLike>(args: {
   overlayDisplay: T | null;
   primaryDisplay: T;
 }): T {
-  const { preference, displays, cursorDisplay, overlayDisplay, primaryDisplay } =
-    args;
+  const {
+    preference,
+    displays,
+    cursorDisplay,
+    overlayDisplay,
+    primaryDisplay,
+  } = args;
 
   if (preference === "overlay") {
     return overlayDisplay ?? primaryDisplay;
@@ -73,7 +78,8 @@ export function formatDisplayInfo(
   overlayDisplayId: number | null,
 ): DisplayInfo {
   const isPrimary = display.id === primaryDisplayId;
-  const rawLabel = typeof display.label === "string" ? display.label.trim() : "";
+  const rawLabel =
+    typeof display.label === "string" ? display.label.trim() : "";
   const label =
     rawLabel || (isPrimary ? "Primary Display" : `Display ${index + 1}`);
   const scale =
@@ -88,7 +94,8 @@ export function formatDisplayInfo(
     width: Math.max(1, Math.round(display.size.width * scale)),
     height: Math.max(1, Math.round(display.size.height * scale)),
     isPrimary,
-    isOverlayDisplay: overlayDisplayId !== null && display.id === overlayDisplayId,
+    isOverlayDisplay:
+      overlayDisplayId !== null && display.id === overlayDisplayId,
   };
 }
 

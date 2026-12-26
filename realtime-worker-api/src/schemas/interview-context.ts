@@ -22,12 +22,7 @@ export const interviewContextPatchSchema = z.object({
 });
 
 export const interviewProfileCreateSchema = z.object({
-  name: z
-    .string()
-    .trim()
-    .min(1)
-    .max(MAX_PROFILE_NAME_CHARS)
-    .optional(),
+  name: z.string().trim().min(1).max(MAX_PROFILE_NAME_CHARS).optional(),
   company: z.string().trim().max(MAX_COMPANY_CHARS).nullable().optional(),
   stage: z.string().trim().max(MAX_STAGE_CHARS).nullable().optional(),
   interviewNotes: z
@@ -42,12 +37,7 @@ export const interviewProfileCreateSchema = z.object({
 });
 
 export const interviewProfilePatchSchema = z.object({
-  name: z
-    .string()
-    .trim()
-    .min(1)
-    .max(MAX_PROFILE_NAME_CHARS)
-    .optional(),
+  name: z.string().trim().min(1).max(MAX_PROFILE_NAME_CHARS).optional(),
   company: z.string().trim().max(MAX_COMPANY_CHARS).nullable().optional(),
   stage: z.string().trim().max(MAX_STAGE_CHARS).nullable().optional(),
   interviewNotes: z

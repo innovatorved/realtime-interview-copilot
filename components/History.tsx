@@ -86,7 +86,7 @@ export default function History({
       if (s.title.toLowerCase().includes(q)) return true;
       if (s.segments.some((seg) => seg.text.toLowerCase().includes(q))) {
         return true;
-    }
+      }
       if (
         s.turns.some(
           (t) =>
@@ -95,7 +95,7 @@ export default function History({
         )
       ) {
         return true;
-    }
+      }
       if (s.askMessages.some((m) => m.text.toLowerCase().includes(q))) {
         return true;
       }
@@ -111,9 +111,7 @@ export default function History({
 
   const activeSession = useMemo(() => {
     if (activeSelection?.kind === "session") {
-      return (
-        filteredSessions.find((s) => s.id === activeSelection.id) ?? null
-      );
+      return filteredSessions.find((s) => s.id === activeSelection.id) ?? null;
     }
     if (activeTag === "Sessions") {
       return filteredSessions[0] ?? null;
@@ -203,8 +201,7 @@ export default function History({
 
   const tags = ["Sessions", "Copilot", "Summarizer"];
   const totalSavedCount = pagination.total + archivedSessions.length;
-  const hasAnyItems =
-    filteredSessions.length > 0 || visibleNotes.length > 0;
+  const hasAnyItems = filteredSessions.length > 0 || visibleNotes.length > 0;
 
   return (
     <div className="flex h-full min-h-0 w-full overflow-hidden bg-surface-base text-text-primary">
@@ -268,7 +265,7 @@ export default function History({
                       });
                     }
                   } else {
-                  onSearch(searchQuery, next);
+                    onSearch(searchQuery, next);
                   }
                 }}
                 className={cn(
@@ -361,64 +358,64 @@ export default function History({
               })}
 
               {visibleNotes.map((note) => {
-              const isActive = activeNote?.id === note.id;
-              const isSelected = selectedNotes.has(note.id);
-              const firstLine =
-                note.content
-                  .split("\n")
-                  .map((l) => l.replace(/^#+\s*/, "").trim())
-                  .find(Boolean) ?? "Untitled note";
+                const isActive = activeNote?.id === note.id;
+                const isSelected = selectedNotes.has(note.id);
+                const firstLine =
+                  note.content
+                    .split("\n")
+                    .map((l) => l.replace(/^#+\s*/, "").trim())
+                    .find(Boolean) ?? "Untitled note";
 
-              return (
-                <div
-                  key={note.id}
-                  className={cn(
-                    "relative group flex items-start gap-2 px-3.5 py-3 transition-colors",
-                    isActive
-                      ? "bg-surface-active before:absolute before:left-0 before:top-2 before:bottom-2 before:w-0.5 before:rounded-full before:bg-accent"
-                      : "hover:bg-surface-overlay",
-                  )}
-                >
-                  <button
-                    type="button"
+                return (
+                  <div
+                    key={note.id}
+                    className={cn(
+                      "relative group flex items-start gap-2 px-3.5 py-3 transition-colors",
+                      isActive
+                        ? "bg-surface-active before:absolute before:left-0 before:top-2 before:bottom-2 before:w-0.5 before:rounded-full before:bg-accent"
+                        : "hover:bg-surface-overlay",
+                    )}
+                  >
+                    <button
+                      type="button"
                       onClick={() =>
                         setActiveSelection({ kind: "note", id: note.id })
                       }
-                    className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded cursor-pointer"
-                  >
-                    <div className="mb-1.5 flex items-center gap-1.5">
-                      <span
-                        className={cn(
-                          "inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-[10px] font-medium",
-                          tagColors[note.tag] ??
-                            "border-border-default bg-surface-overlay text-text-secondary",
-                        )}
-                      >
-                        {note.tag}
-                      </span>
-                      <span className="truncate font-mono text-[10px] text-text-tertiary">
-                        {formatDate(note.createdAt)}
-                      </span>
-                    </div>
-                    <p className="line-clamp-2 text-xs leading-relaxed text-text-primary">
-                      {firstLine}
-                    </p>
-                  </button>
-                  <input
-                    type="checkbox"
-                    checked={isSelected}
-                    onChange={() => toggleSelect(note.id)}
-                    aria-label="Select note for export"
-                    title="Select for export"
-                    className={cn(
-                      "mt-0.5 h-3.5 w-3.5 shrink-0 cursor-pointer accent-accent transition-opacity",
-                      isSelected
-                        ? "opacity-100"
-                        : "opacity-0 group-hover:opacity-100 focus:opacity-100",
-                    )}
-                  />
-                </div>
-              );
+                      className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded cursor-pointer"
+                    >
+                      <div className="mb-1.5 flex items-center gap-1.5">
+                        <span
+                          className={cn(
+                            "inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-[10px] font-medium",
+                            tagColors[note.tag] ??
+                              "border-border-default bg-surface-overlay text-text-secondary",
+                          )}
+                        >
+                          {note.tag}
+                        </span>
+                        <span className="truncate font-mono text-[10px] text-text-tertiary">
+                          {formatDate(note.createdAt)}
+                        </span>
+                      </div>
+                      <p className="line-clamp-2 text-xs leading-relaxed text-text-primary">
+                        {firstLine}
+                      </p>
+                    </button>
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onChange={() => toggleSelect(note.id)}
+                      aria-label="Select note for export"
+                      title="Select for export"
+                      className={cn(
+                        "mt-0.5 h-3.5 w-3.5 shrink-0 cursor-pointer accent-accent transition-opacity",
+                        isSelected
+                          ? "opacity-100"
+                          : "opacity-0 group-hover:opacity-100 focus:opacity-100",
+                      )}
+                    />
+                  </div>
+                );
               })}
             </>
           )}

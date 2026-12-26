@@ -102,7 +102,9 @@ type InterviewContextValue = {
 
 const InterviewContext = createContext<InterviewContextValue | null>(null);
 
-function toLegacyContext(profile: InterviewProfile | null): UserInterviewContext {
+function toLegacyContext(
+  profile: InterviewProfile | null,
+): UserInterviewContext {
   if (!profile) return EMPTY;
   return {
     interviewNotes: profile.interviewNotes,
@@ -405,7 +407,7 @@ export function InterviewContextProvider({
           const res = await ricFetch(
             `/api/interview-profiles/${encodeURIComponent(activeProfileId)}`,
             {
-          method: "PATCH",
+              method: "PATCH",
               body: JSON.stringify(payload),
             },
           );
@@ -425,18 +427,18 @@ export function InterviewContextProvider({
               resumeText: data.profile.resumeText,
               resumeFileName: data.profile.resumeFileName,
               jobDescription: data.profile.jobDescription ?? "",
-        });
+            });
             trackAnalyticsEvent("interview_context_updated", {
               has_resume: Boolean(data.profile.resumeText?.trim()),
               has_jd: Boolean(data.profile.jobDescription?.trim()),
               has_notes: Boolean(data.profile.interviewNotes?.trim()),
               has_company: Boolean(data.profile.company?.trim()),
               has_stage: Boolean(data.profile.stage?.trim()),
-          });
-        } else {
-          await fetchContext();
-        }
-        setIsHydrated(true);
+            });
+          } else {
+            await fetchContext();
+          }
+          setIsHydrated(true);
           return true;
         }
 

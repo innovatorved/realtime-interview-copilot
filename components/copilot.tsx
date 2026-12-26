@@ -188,14 +188,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     window.addEventListener(GLOBAL_SHORTCUT_DOM_EVENT, onGlobalAction);
     return () =>
       window.removeEventListener(GLOBAL_SHORTCUT_DOM_EVENT, onGlobalAction);
-  }, [
-    activeFlag,
-    compactMode,
-    generate,
-    handleSummarize,
-    isLoading,
-    stop,
-  ]);
+  }, [activeFlag, compactMode, generate, handleSummarize, isLoading, stop]);
 
   const handleSave = async (): Promise<boolean> => {
     const activeTurn =

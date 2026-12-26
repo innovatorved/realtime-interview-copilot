@@ -75,7 +75,7 @@ export function getOsAudioGuidance(
       readySummary:
         'Select your meeting tab or window and enable "Share audio"',
       actionSummary:
-        'Browser dev mode captures audio from the shared tab or window',
+        "Browser dev mode captures audio from the shared tab or window",
       steps: [
         {
           title: "Pick the meeting tab or window",
@@ -312,5 +312,8 @@ export function rmsToDbLabel(rms: number): string {
 
 export function levelToSegmentCount(level: number, totalSegments = 16): number {
   if (!Number.isFinite(level) || level <= 0) return 0;
-  return Math.max(0, Math.min(totalSegments, Math.round(level * totalSegments)));
+  return Math.max(
+    0,
+    Math.min(totalSegments, Math.round(level * totalSegments)),
+  );
 }

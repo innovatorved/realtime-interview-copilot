@@ -246,10 +246,7 @@ export async function startDeepgramSession(
     rt.interimId = null;
   }
 
-  function teardownMicChannel(
-    nextStatus: MicChannelStatus,
-    message?: string,
-  ) {
+  function teardownMicChannel(nextStatus: MicChannelStatus, message?: string) {
     teardownChannelTransport(micRt);
     onMicMediaStream?.(null);
     stopMediaStreamSafe(micRt.stream);
@@ -292,15 +289,17 @@ export async function startDeepgramSession(
     }
     trackAnalyticsEvent("recording_started", {
       platform: isElectron ? "electron" : "browser",
-      capture_mode: micRt.stream ? "dual_channel_system_mic" : "system_audio_loopback",
+      capture_mode: micRt.stream
+        ? "dual_channel_system_mic"
+        : "system_audio_loopback",
       stt_provider: provider,
     });
   }
 
   function currentElapsedSec(): number {
     return recordingStartedAtMs !== null
-        ? Math.max(0, (Date.now() - recordingStartedAtMs) / 1000)
-        : 0;
+      ? Math.max(0, (Date.now() - recordingStartedAtMs) / 1000)
+      : 0;
   }
 
   function emitInterimText(rt: ChannelRuntime, caption: string) {
@@ -363,8 +362,8 @@ export async function startDeepgramSession(
 
       if (isDeepgramUtteranceEndMessage(data)) {
         if (isSystem) {
-        onSpeechActivity?.(false);
-        onUtteranceEnd?.();
+          onSpeechActivity?.(false);
+          onUtteranceEnd?.();
         }
         return;
       }
@@ -465,10 +464,10 @@ export async function startDeepgramSession(
     });
     if (!started) {
       if (rt.channel === "system") {
-      onError(
-        "Browser cannot start the audio recorder. Try restarting the app.",
-      );
-      teardown("error", "recorder_start_failed");
+        onError(
+          "Browser cannot start the audio recorder. Try restarting the app.",
+        );
+        teardown("error", "recorder_start_failed");
       } else {
         teardownMicChannel(
           "unavailable",
@@ -490,7 +489,7 @@ export async function startDeepgramSession(
       }
     };
     if (rt.channel === "system") {
-    markRecordingStarted("deepgram");
+      markRecordingStarted("deepgram");
     }
     return true;
   }
@@ -530,7 +529,10 @@ export async function startDeepgramSession(
       language: stt.language,
       pipeline: isSystem ? "system" : "mic",
     });
-    if (stale || (isSystem ? !systemRt.stream : !micRt.enabled || !micRt.stream)) {
+    if (
+      stale ||
+      (isSystem ? !systemRt.stream : !micRt.enabled || !micRt.stream)
+    ) {
       closeDeepgramLive(conn);
       return;
     }
@@ -543,10 +545,10 @@ export async function startDeepgramSession(
         return;
       }
       if (isSystem) {
-      reconnectAttempt = 0;
+        reconnectAttempt = 0;
         if (startDeepgramRecorder(rt, media, conn)) {
-        setState("live");
-      }
+          setState("live");
+        }
       } else {
         startDeepgramRecorder(rt, media, conn);
       }
@@ -617,9 +619,9 @@ export async function startDeepgramSession(
           return;
         }
         if (isSystem) {
-        reconnectAttempt = 0;
-        setState("live");
-        markRecordingStarted("openai");
+          reconnectAttempt = 0;
+          setState("live");
+          markRecordingStarted("openai");
         }
         void startOpenAiAudioPcm(media, (base64Chunk, rms) => {
           if (stale || rt.openAiRt !== rtHandle || !rt.enabled) return;
@@ -638,8 +640,8 @@ export async function startDeepgramSession(
               pcmErr instanceof Error ? pcmErr.message : String(pcmErr),
             );
             if (isSystem) {
-            onError(`Audio capture failed: ${msg}`);
-            teardown("error", classifyErrorCode(pcmErr));
+              onError(`Audio capture failed: ${msg}`);
+              teardown("error", classifyErrorCode(pcmErr));
             } else {
               teardownMicChannel(
                 "unavailable",
@@ -656,8 +658,8 @@ export async function startDeepgramSession(
         if (stale || rt.openAiRt !== rtHandle) return;
         emitFinalText(rt, text);
         if (isSystem && rt.enabled) {
-        onSpeechActivity?.(false);
-        onUtteranceEnd?.();
+          onSpeechActivity?.(false);
+          onUtteranceEnd?.();
         }
       },
       onSpeechStarted: () => {

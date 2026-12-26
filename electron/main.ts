@@ -352,7 +352,7 @@ if (installSingleInstanceAndDeepLinks(getMainWindow)) {
       initAutoUpdater(getMainWindow);
 
       initGlobalShortcuts(getMainWindow);
-    initScreenDisplayListeners(getMainWindow);
+      initScreenDisplayListeners(getMainWindow);
 
       app.on("activate", () => {
         if (BrowserWindow.getAllWindows().length === 0) {

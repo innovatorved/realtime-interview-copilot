@@ -53,9 +53,12 @@ describe("humanizeHttpStatus & humanizeError scopes", () => {
     assert.match(byok401, /API key/i);
     assert.doesNotMatch(byok401, /signed out/i);
 
-    const byok404 = humanizeError(new Error("Request failed with status: 404"), {
-      scope: "byok",
-    });
+    const byok404 = humanizeError(
+      new Error("Request failed with status: 404"),
+      {
+        scope: "byok",
+      },
+    );
     assert.match(byok404, /Base URL/i);
     assert.match(byok404, /Model/i);
 
@@ -117,10 +120,16 @@ describe("resolveCompactHeight with hasTopError", () => {
   };
 
   it("expands idle compact height when hasTopError is true and returns to idle height when cleared", () => {
-    const idleHeight = resolveCompactHeight({ ...idleBase, hasTopError: false });
+    const idleHeight = resolveCompactHeight({
+      ...idleBase,
+      hasTopError: false,
+    });
     assert.equal(idleHeight, COMPACT_HEIGHT_IDLE);
 
-    const errorHeight = resolveCompactHeight({ ...idleBase, hasTopError: true });
+    const errorHeight = resolveCompactHeight({
+      ...idleBase,
+      hasTopError: true,
+    });
     assert.ok(
       errorHeight > COMPACT_HEIGHT_IDLE,
       `expected expanded height > ${COMPACT_HEIGHT_IDLE}, got ${errorHeight}`,

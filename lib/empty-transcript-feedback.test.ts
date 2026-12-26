@@ -43,7 +43,10 @@ describe("AlertBanner warning variant with recovery actions", () => {
   it("renders warning copy, recovery actions, and Dismiss control", () => {
     const html = renderToStaticMarkup(
       React.createElement(AlertBanner, {
-        message: humanizeHttpStatus(0, { kind: "no-input", isListening: false }),
+        message: humanizeHttpStatus(0, {
+          kind: "no-input",
+          isListening: false,
+        }),
         variant: "warning",
         onDismiss: () => {},
         action: React.createElement(
@@ -68,7 +71,10 @@ describe("AlertBanner warning variant with recovery actions", () => {
   it("renders disabled Start Listening button while connecting or reconnecting", () => {
     const html = renderToStaticMarkup(
       React.createElement(AlertBanner, {
-        message: humanizeHttpStatus(0, { kind: "no-input", isListening: false }),
+        message: humanizeHttpStatus(0, {
+          kind: "no-input",
+          isListening: false,
+        }),
         variant: "warning",
         onDismiss: () => {},
         action: React.createElement(

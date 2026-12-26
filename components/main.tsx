@@ -397,7 +397,7 @@ export default function MainPage() {
               >
                 <QuestionAssistant
                   isActive={activeTab === "ask-ai" && !compactMode}
-                onSaveToNotes={handleSaveNote}
+                  onSaveToNotes={handleSaveNote}
                 />
               </div>
 
@@ -415,15 +415,15 @@ export default function MainPage() {
                 <div className="h-full min-h-0 flex-1 overflow-hidden">
                   <History
                     notes={notes}
-                  archivedSessions={archivedSessions}
+                    archivedSessions={archivedSessions}
                     pagination={pagination}
                     isLoading={notesLoading}
                     onPageChange={(page) => fetchNotes(page)}
                     onSearch={(q, tag) => fetchNotes(1, q, tag)}
                     onDelete={deleteNote}
-                  onDeleteSession={deleteSessionArchive}
-                  onResumeSession={handleResumeSession}
-                  onUpdateSessionDebrief={updateSessionDebrief}
+                    onDeleteSession={deleteSessionArchive}
+                    onResumeSession={handleResumeSession}
+                    onUpdateSessionDebrief={updateSessionDebrief}
                     onExport={exportNotes}
                     isExporting={isExporting}
                   />
@@ -442,11 +442,11 @@ export default function MainPage() {
                 )}
               >
                 <div className="h-full min-h-0 flex-1 overflow-hidden">
-                <SettingsPanel
-                  onBack={exitSettings}
-                  initialSection={settingsSection}
-                  onOpenPreflight={() => setPreflightOpen(true)}
-                />
+                  <SettingsPanel
+                    onBack={exitSettings}
+                    initialSection={settingsSection}
+                    onOpenPreflight={() => setPreflightOpen(true)}
+                  />
                 </div>
               </div>
             </div>
@@ -457,10 +457,10 @@ export default function MainPage() {
                   addInSavedData={({ data, tag }) => handleSaveNote(data, tag)}
                   onExitCompact={() => setCompactModePersisted(false)}
                   onCompactHeightChange={setCompactHeight}
-                topError={visibleTopError}
-                isSttError={isTopErrorStt}
-                onDismissTopError={handleDismissTopError}
-                onOpenSettings={handleOpenSettingsFromCompact}
+                  topError={visibleTopError}
+                  isSttError={isTopErrorStt}
+                  onDismissTopError={handleDismissTopError}
+                  onOpenSettings={handleOpenSettingsFromCompact}
                 />
               </div>
             )}

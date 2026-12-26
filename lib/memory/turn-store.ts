@@ -368,7 +368,9 @@ export function deserializeSessionSnapshot(
         : "Interview Session",
     archivedAt,
     reason,
-    segments: Array.isArray(obj.segments) ? normalizeSegments(obj.segments) : [],
+    segments: Array.isArray(obj.segments)
+      ? normalizeSegments(obj.segments)
+      : [],
     turns: Array.isArray(obj.turns) ? normalizeTurns(obj.turns) : [],
     askMessages: Array.isArray(obj.askMessages)
       ? normalizeAskMessages(obj.askMessages)
@@ -418,7 +420,11 @@ export async function saveArchivedSession(
   ].slice(0, MAX_ARCHIVED_SESSIONS);
 
   if (!canUseDefaultStorage(storage)) {
-    return { ok: false, sessions: next, error: new Error("Storage unavailable") };
+    return {
+      ok: false,
+      sessions: next,
+      error: new Error("Storage unavailable"),
+    };
   }
   const adapter = storage ?? defaultStorageAdapter;
   try {
@@ -445,7 +451,11 @@ export async function updateArchivedSession(
       : item,
   );
   if (!canUseDefaultStorage(storage)) {
-    return { ok: false, sessions: next, error: new Error("Storage unavailable") };
+    return {
+      ok: false,
+      sessions: next,
+      error: new Error("Storage unavailable"),
+    };
   }
   const adapter = storage ?? defaultStorageAdapter;
   try {
@@ -463,7 +473,11 @@ export async function deleteArchivedSession(
   const existing = await loadArchivedSessions(storage);
   const next = existing.filter((item) => item.id !== id);
   if (!canUseDefaultStorage(storage)) {
-    return { ok: false, sessions: next, error: new Error("Storage unavailable") };
+    return {
+      ok: false,
+      sessions: next,
+      error: new Error("Storage unavailable"),
+    };
   }
   const adapter = storage ?? defaultStorageAdapter;
   try {
@@ -495,7 +509,11 @@ export function parseDebriefMarkdown(
     const headingMatch = trimmed.match(/^(?:#{1,4}\s+|\*\*)(.+?)(?:\*\*)?:?$/);
     if (headingMatch) {
       const heading = headingMatch[1].toLowerCase().trim();
-      if (heading.includes("key moment") || heading.includes("overview") || heading.includes("highlight")) {
+      if (
+        heading.includes("key moment") ||
+        heading.includes("overview") ||
+        heading.includes("highlight")
+      ) {
         current = "keyMoments";
         continue;
       }
@@ -602,7 +620,10 @@ export interface UndoRollbackManager {
 /** Deterministic 8-second rollback controller for safe session resets. */
 export function createUndoRollbackManager(
   now: () => number = () => Date.now(),
-  scheduleTimeout: (fn: () => void, ms: number) => ReturnType<typeof setTimeout> = setTimeout,
+  scheduleTimeout: (
+    fn: () => void,
+    ms: number,
+  ) => ReturnType<typeof setTimeout> = setTimeout,
   cancelTimeout: (id: ReturnType<typeof setTimeout>) => void = clearTimeout,
 ): UndoRollbackManager {
   let pending: PendingUndoRecord | null = null;
@@ -616,7 +637,15 @@ export function createUndoRollbackManager(
   };
 
   return {
-    schedule(snapshot, { scope, persistedToArchive, windowMs = SESSION_UNDO_WINDOW_MS, onExpire }) {
+    schedule(
+      snapshot,
+      {
+        scope,
+        persistedToArchive,
+        windowMs = SESSION_UNDO_WINDOW_MS,
+        onExpire,
+      },
+    ) {
       clearTimer();
       const record: PendingUndoRecord = {
         snapshot,
@@ -657,4 +686,3 @@ export function createUndoRollbackManager(
     },
   };
 }
-

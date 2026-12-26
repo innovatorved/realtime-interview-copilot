@@ -229,7 +229,10 @@ export default function SettingsPanel({
               onClick={onOpenPreflight}
               className="flex w-full items-center justify-center gap-1.5 rounded-md border border-border-default bg-surface-elevated px-2.5 py-1.5 text-xs font-medium text-text-primary transition-colors hover:bg-surface-overlay cursor-pointer"
             >
-              <ListChecks className="h-3.5 w-3.5 text-accent-text" aria-hidden />
+              <ListChecks
+                className="h-3.5 w-3.5 text-accent-text"
+                aria-hidden
+              />
               Preflight Check
             </button>
           )}

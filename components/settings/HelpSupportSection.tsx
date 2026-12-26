@@ -1,11 +1,6 @@
 "use client";
 
-import {
-  Check,
-  Copy,
-  ExternalLink,
-  RefreshCw,
-} from "lucide-react";
+import { Check, Copy, ExternalLink, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import {
   PROVIDER_DOCS_URL,
@@ -139,7 +134,9 @@ export function HelpSupportSection({
     }
   };
 
-  const screenTone = snapshot ? getStatusDotTone(snapshot.screenAccess) : "neutral";
+  const screenTone = snapshot
+    ? getStatusDotTone(snapshot.screenAccess)
+    : "neutral";
   const shortcutsTone = snapshot
     ? getStatusDotTone(snapshot.globalShortcuts)
     : "neutral";
@@ -362,7 +359,10 @@ export function HelpSupportSection({
               className="shrink-0 cursor-pointer"
             >
               {checkingAccess && (
-                <RefreshCw className="mr-1.5 h-3 w-3 animate-spin" aria-hidden />
+                <RefreshCw
+                  className="mr-1.5 h-3 w-3 animate-spin"
+                  aria-hidden
+                />
               )}
               Check Access
             </Button>

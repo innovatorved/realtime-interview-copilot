@@ -202,8 +202,7 @@ export function groupIntoSpeakerTurns(
     for (const run of runs) {
       const prev = turns[turns.length - 1];
 
-      const hasRole =
-        run.speakerRole !== undefined && run.speakerRole !== null;
+      const hasRole = run.speakerRole !== undefined && run.speakerRole !== null;
       const prevHasRole =
         prev !== undefined &&
         prev.speakerRole !== undefined &&
@@ -243,9 +242,7 @@ export function formatTurnSpeakerPrefix(turn: DiarizedTurn): string {
 }
 
 export function formatTurnsToText(turns: readonly DiarizedTurn[]): string {
-  return turns
-    .map((t) => `${formatTurnSpeakerPrefix(t)}${t.text}`)
-    .join("\n");
+  return turns.map((t) => `${formatTurnSpeakerPrefix(t)}${t.text}`).join("\n");
 }
 
 /** Format transcription segments into speaker-attributed dialogue lines

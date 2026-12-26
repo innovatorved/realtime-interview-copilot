@@ -76,19 +76,19 @@ export function TranscriptionCard({
     >
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-border-default px-3 custom-scrollbar">
         <div className="flex shrink-0 items-center gap-2.5">
-        <span
-            className={`flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-text-tertiary whitespace-nowrap ${overlayTextShadow}`}
-        >
           <span
-            className={cn(
-              "h-1.5 w-1.5 rounded-full",
-              isRecording
-                ? "animate-recording-pulse bg-signal-copilot"
-                : "bg-text-tertiary/40",
-            )}
-          />
-          Live transcript
-        </span>
+            className={`flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-text-tertiary whitespace-nowrap ${overlayTextShadow}`}
+          >
+            <span
+              className={cn(
+                "h-1.5 w-1.5 rounded-full",
+                isRecording
+                  ? "animate-recording-pulse bg-signal-copilot"
+                  : "bg-text-tertiary/40",
+              )}
+            />
+            Live transcript
+          </span>
           <div
             role="group"
             aria-label="Filter transcript by speaker"

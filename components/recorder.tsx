@@ -77,12 +77,12 @@ export default function RecorderTranscriber({
 
   if (compact) {
     const label = isLive
-        ? "Stop"
-        : isReconnecting
-          ? "Reconnecting"
-          : isBusy
-            ? "Starting"
-            : "Start";
+      ? "Stop"
+      : isReconnecting
+        ? "Reconnecting"
+        : isBusy
+          ? "Starting"
+          : "Start";
     const tooltip = errorMessage
       ? errorMessage
       : isReconnecting
@@ -98,42 +98,42 @@ export default function RecorderTranscriber({
 
     return (
       <div className="inline-flex shrink-0 items-center gap-1">
-      <Button
-        type="button"
-        size="sm"
-        title={tooltip}
-        aria-label={tooltip}
-        onClick={canClickStop ? stopSession : startSession}
-        disabled={isStarting || !isClientReady}
-        className={cn(
-          "h-7 gap-1.5 px-2.5 text-[11px] font-semibold rounded-md border transition-all",
+        <Button
+          type="button"
+          size="sm"
+          title={tooltip}
+          aria-label={tooltip}
+          onClick={canClickStop ? stopSession : startSession}
+          disabled={isStarting || !isClientReady}
+          className={cn(
+            "h-7 gap-1.5 px-2.5 text-[11px] font-semibold rounded-md border transition-all",
             isLive
-            ? "bg-destructive-muted text-destructive border-destructive/30 hover:bg-destructive/20"
-            : isBusy
-              ? "bg-info/10 text-info border-info/25"
-              : errorMessage
-                ? "bg-destructive-muted/60 text-destructive border-destructive/40 hover:bg-destructive/20"
-                : "bg-accent-muted text-accent-text border-accent/30 hover:bg-accent/20",
-        )}
-      >
-        {isBusy ? (
-          <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
+              ? "bg-destructive-muted text-destructive border-destructive/30 hover:bg-destructive/20"
+              : isBusy
+                ? "bg-info/10 text-info border-info/25"
+                : errorMessage
+                  ? "bg-destructive-muted/60 text-destructive border-destructive/40 hover:bg-destructive/20"
+                  : "bg-accent-muted text-accent-text border-accent/30 hover:bg-accent/20",
+          )}
+        >
+          {isBusy ? (
+            <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
           ) : isLive ? (
-          <MicOffIcon className="h-3 w-3" aria-hidden />
-        ) : (
-          <Mic className="h-3 w-3" aria-hidden />
-        )}
-        <span className="hidden sm:inline">{label}</span>
+            <MicOffIcon className="h-3 w-3" aria-hidden />
+          ) : (
+            <Mic className="h-3 w-3" aria-hidden />
+          )}
+          <span className="hidden sm:inline">{label}</span>
           {isLive && systemEnabled && (
-          <LevelMeter
-            level={audioLevel}
-            bars={3}
-            activeClassName={isSpeaking ? "bg-accent" : "bg-destructive/80"}
-            inactiveClassName="bg-destructive/25"
-            className="h-3"
-          />
-        )}
-      </Button>
+            <LevelMeter
+              level={audioLevel}
+              bars={3}
+              activeClassName={isSpeaking ? "bg-accent" : "bg-destructive/80"}
+              inactiveClassName="bg-destructive/25"
+              className="h-3"
+            />
+          )}
+        </Button>
 
         {isLive && (
           <>
@@ -197,45 +197,45 @@ export default function RecorderTranscriber({
 
   return (
     <div className="inline-flex shrink-0 items-center gap-1.5">
-    <Button
-      type="button"
-      size="sm"
-      title={errorMessage ?? listenTitle}
-      aria-label={listenTitle}
-      onClick={canClickStop ? stopSession : startSession}
-      disabled={isStarting || !isClientReady}
-      className={cn(
-        "h-8 px-3 text-xs font-semibold shrink-0 gap-1.5 rounded-md whitespace-nowrap border",
+      <Button
+        type="button"
+        size="sm"
+        title={errorMessage ?? listenTitle}
+        aria-label={listenTitle}
+        onClick={canClickStop ? stopSession : startSession}
+        disabled={isStarting || !isClientReady}
+        className={cn(
+          "h-8 px-3 text-xs font-semibold shrink-0 gap-1.5 rounded-md whitespace-nowrap border",
           isLive || isReconnecting
-          ? "bg-destructive-muted text-destructive border-destructive/30 hover:bg-destructive/20"
-          : "bg-accent-muted text-accent-text border-accent/30 hover:bg-accent/20",
-      )}
-    >
-      {isReconnecting ? (
-        <>
-          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-          Reconnecting (Stop)
-        </>
-      ) : isBusy ? (
-        <>
-          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-          Starting…
-        </>
+            ? "bg-destructive-muted text-destructive border-destructive/30 hover:bg-destructive/20"
+            : "bg-accent-muted text-accent-text border-accent/30 hover:bg-accent/20",
+        )}
+      >
+        {isReconnecting ? (
+          <>
+            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+            Reconnecting (Stop)
+          </>
+        ) : isBusy ? (
+          <>
+            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+            Starting…
+          </>
         ) : isLive ? (
-        <>
+          <>
             <span
               className="h-2 w-2 rounded-[2px] bg-destructive animate-pulse"
               aria-hidden
-          />
+            />
             <span>Stop</span>
-        </>
-      ) : (
-        <>
-          <Mic className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          Start Listening
-        </>
-      )}
-    </Button>
+          </>
+        ) : (
+          <>
+            <Mic className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            Start Listening
+          </>
+        )}
+      </Button>
 
       {/* System · Interviewer channel toggle */}
       <button

@@ -66,8 +66,12 @@ function seg(
     endTime: opts.endTime ?? 1,
     isFinal: opts.isFinal ?? true,
     speaker: opts.speaker,
-    audioChannel: opts.audioChannel,
-    speakerRole: opts.speakerRole,
+    ...(opts.audioChannel !== undefined
+      ? { audioChannel: opts.audioChannel }
+      : {}),
+    ...(opts.speakerRole !== undefined
+      ? { speakerRole: opts.speakerRole }
+      : {}),
     timestamp: opts.timestamp ?? "2026-01-01T00:00:00.000Z",
   };
 }
@@ -634,7 +638,9 @@ describe("regression tests for real-world interview edge cases", () => {
 describe("response style preferences & inspectable prompt templates", () => {
   it("exports built-in default prompts for Copilot, Summarizer, and Ask AI", () => {
     assert.ok(DEFAULT_COPILOT_PROMPT.includes("acting AS the candidate"));
-    assert.ok(DEFAULT_SUMMARIZER_PROMPT.includes("meeting and interview note-taker"));
+    assert.ok(
+      DEFAULT_SUMMARIZER_PROMPT.includes("meeting and interview note-taker"),
+    );
     assert.ok(DEFAULT_ASK_SYSTEM_PROMPT.includes("real-time interview coach"));
     assert.equal(DEFAULT_PROMPTS.copilot, DEFAULT_COPILOT_PROMPT);
     assert.equal(DEFAULT_PROMPTS.summarizer, DEFAULT_SUMMARIZER_PROMPT);
@@ -809,14 +815,22 @@ describe("Deepgram language persistence & query string forwarding", () => {
 
 describe("dual-channel speaker roles & Auto-Answer filtering", () => {
   it("resolves Interviewer and Me roles deterministically from audioChannel and speakerRole", () => {
-    const interviewerSeg = seg("sys-1", "How would you design a rate limiter?", {
-      audioChannel: "system",
-      speakerRole: "interviewer",
-    });
-    const candidateSeg = seg("mic-1", "Should I optimize for latency or consistency?", {
-      audioChannel: "mic",
-      speakerRole: "candidate",
-    });
+    const interviewerSeg = seg(
+      "sys-1",
+      "How would you design a rate limiter?",
+      {
+        audioChannel: "system",
+        speakerRole: "interviewer",
+      },
+    );
+    const candidateSeg = seg(
+      "mic-1",
+      "Should I optimize for latency or consistency?",
+      {
+        audioChannel: "mic",
+        speakerRole: "candidate",
+      },
+    );
     const channelOnlyMic = seg("mic-2", "Let me clarify the requirements.", {
       audioChannel: "mic",
     });
@@ -866,10 +880,14 @@ describe("dual-channel speaker roles & Auto-Answer filtering", () => {
         audioChannel: "mic",
         speakerRole: "candidate",
       }),
-      seg("2", "How would you handle cross-region failover without data loss?", {
-        audioChannel: "system",
-        speakerRole: "interviewer",
-      }),
+      seg(
+        "2",
+        "How would you handle cross-region failover without data loss?",
+        {
+          audioChannel: "system",
+          speakerRole: "interviewer",
+        },
+      ),
     ];
 
     const question = extractAutoAnswerQuestion(segments, 0);
@@ -914,10 +932,14 @@ describe("dual-channel speaker roles & Auto-Answer filtering", () => {
     );
 
     const md = formatTranscriptMarkdown(segments);
-    assert.ok(md.includes("- `00:14` **Interviewer**: Thanks for joining today."));
+    assert.ok(
+      md.includes("- `00:14` **Interviewer**: Thanks for joining today."),
+    );
     assert.ok(md.includes("- `00:22` **Me**: Happy to be here."));
     assert.ok(
-      md.includes("- `00:45` **Interviewer**: How would you design a rate limiter?"),
+      md.includes(
+        "- `00:45` **Interviewer**: How would you design a rate limiter?",
+      ),
     );
   });
 });
@@ -1035,7 +1057,9 @@ describe("session snapshot archiving, 8-second undo rollback, and debrief", () =
       id: "sess-old",
       title: "Behavioral Loop - Hiring Manager",
       archivedAt: 1700000001000,
-      segments: [seg("s1", "Tell me about a conflict you resolved.", { speaker: 0 })],
+      segments: [
+        seg("s1", "Tell me about a conflict you resolved.", { speaker: 0 }),
+      ],
       turns: [],
       askMessages: [],
       completion: "",

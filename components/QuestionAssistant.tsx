@@ -375,8 +375,8 @@ export function QuestionAssistant({
     if (isActive && !isStealthRef.current) {
       const timer = window.setTimeout(() => {
         if (!isStealthRef.current) {
-        inputRef.current?.focus();
-    }
+          inputRef.current?.focus();
+        }
       }, 10);
       return () => window.clearTimeout(timer);
     }
@@ -521,9 +521,9 @@ export function QuestionAssistant({
               </div>
               <div className="flex shrink-0 items-center gap-1.5 pr-0.5">
                 <p className="flex items-center gap-1 text-[10px] font-medium tabular-nums text-accent-text">
-                <ImageIcon className="w-3 h-3" />
-                {attachedImages.length}/{MAX_IMAGES}
-              </p>
+                  <ImageIcon className="w-3 h-3" />
+                  {attachedImages.length}/{MAX_IMAGES}
+                </p>
                 {isElectron && (
                   <>
                     <button

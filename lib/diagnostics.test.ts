@@ -134,6 +134,8 @@ describe("diagnostics collection and formatting", () => {
               {
                 action: "generate-answer",
                 accelerator: "CommandOrControl+Shift+G",
+                defaultAccelerator: "CommandOrControl+Shift+G",
+                isCustom: false,
                 label: "Answer",
                 description: "Generate answer",
                 registered: true,
@@ -141,6 +143,8 @@ describe("diagnostics collection and formatting", () => {
               {
                 action: "toggle-stealth",
                 accelerator: "CommandOrControl+Shift+E",
+                defaultAccelerator: "CommandOrControl+Shift+E",
+                isCustom: false,
                 label: "Stealth",
                 description: "Toggle stealth",
                 registered: true,

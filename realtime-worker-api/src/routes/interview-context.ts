@@ -60,7 +60,9 @@ export function toLegacyContext(row: InterviewProfileRow | null) {
   };
 }
 
-function normalizeOptionalText(value: string | null | undefined): string | null | undefined {
+function normalizeOptionalText(
+  value: string | null | undefined,
+): string | null | undefined {
   if (value === undefined) return undefined;
   if (value === null) return null;
   const trimmed = value.trim();
@@ -69,8 +71,10 @@ function normalizeOptionalText(value: string | null | undefined): string | null 
 
 function sortByCreatedDesc(rows: InterviewProfileRow[]): InterviewProfileRow[] {
   return [...rows].sort((a, b) => {
-    const aTime = a.createdAt instanceof Date ? a.createdAt.getTime() : Number(a.createdAt);
-    const bTime = b.createdAt instanceof Date ? b.createdAt.getTime() : Number(b.createdAt);
+    const aTime =
+      a.createdAt instanceof Date ? a.createdAt.getTime() : Number(a.createdAt);
+    const bTime =
+      b.createdAt instanceof Date ? b.createdAt.getTime() : Number(b.createdAt);
     if (bTime !== aTime) return bTime - aTime;
     return a.id.localeCompare(b.id);
   });
@@ -78,8 +82,10 @@ function sortByCreatedDesc(rows: InterviewProfileRow[]): InterviewProfileRow[] {
 
 function sortByUpdatedDesc(rows: InterviewProfileRow[]): InterviewProfileRow[] {
   return [...rows].sort((a, b) => {
-    const aTime = a.updatedAt instanceof Date ? a.updatedAt.getTime() : Number(a.updatedAt);
-    const bTime = b.updatedAt instanceof Date ? b.updatedAt.getTime() : Number(b.updatedAt);
+    const aTime =
+      a.updatedAt instanceof Date ? a.updatedAt.getTime() : Number(a.updatedAt);
+    const bTime =
+      b.updatedAt instanceof Date ? b.updatedAt.getTime() : Number(b.updatedAt);
     if (bTime !== aTime) return bTime - aTime;
     return a.id.localeCompare(b.id);
   });
@@ -656,7 +662,7 @@ export async function handleActivateInterviewProfile(
     ok: true,
     profile: formatProfile(activated),
     activeProfileId: activated.id,
-    });
+  });
 }
 
 export async function handleDeleteInterviewProfile(

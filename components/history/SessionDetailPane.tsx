@@ -51,7 +51,9 @@ function formatClock(seconds: number): string {
   return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
 }
 
-function formatTranscriptDuration(session: ArchivedSessionSnapshot): string | null {
+function formatTranscriptDuration(
+  session: ArchivedSessionSnapshot,
+): string | null {
   if (session.segments.length === 0) return null;
   let maxEnd = 0;
   for (const s of session.segments) {
@@ -62,7 +64,9 @@ function formatTranscriptDuration(session: ArchivedSessionSnapshot): string | nu
   return `${mins}m transcript`;
 }
 
-function formatArchiveReason(reason: ArchivedSessionSnapshot["reason"]): string {
+function formatArchiveReason(
+  reason: ArchivedSessionSnapshot["reason"],
+): string {
   if (reason === "clear-transcript") return "Auto-archived on Clear";
   if (reason === "manual") return "Saved session";
   return "Auto-archived on New Session";
@@ -220,7 +224,9 @@ export function SessionDetailPane({
         return;
       }
       const message = scrubSecrets(humanizeError(err));
-      setDebriefError(message || "Failed to generate debrief. Please try again.");
+      setDebriefError(
+        message || "Failed to generate debrief. Please try again.",
+      );
     } finally {
       if (controllerRef.current === controller) {
         controllerRef.current = null;
@@ -228,7 +234,13 @@ export function SessionDetailPane({
         setStreamingText("");
       }
     }
-  }, [handleStopDebrief, isGenerating, onUpdateDebrief, personaPrompt, session]);
+  }, [
+    handleStopDebrief,
+    isGenerating,
+    onUpdateDebrief,
+    personaPrompt,
+    session,
+  ]);
 
   const handleToggleFollowUp = useCallback(
     (index: number) => {
@@ -244,12 +256,16 @@ export function SessionDetailPane({
     [onUpdateDebrief, session.debrief, session.id],
   );
 
-  const qaTurnCount = session.turns.filter((t) => t.kind !== "summarizer").length;
+  const qaTurnCount = session.turns.filter(
+    (t) => t.kind !== "summarizer",
+  ).length;
   const durationLabel = formatTranscriptDuration(session);
   const metadataParts = [
     formatArchiveReason(session.reason),
     durationLabel,
-    qaTurnCount > 0 ? `${qaTurnCount} Q&A turn${qaTurnCount === 1 ? "" : "s"}` : null,
+    qaTurnCount > 0
+      ? `${qaTurnCount} Q&A turn${qaTurnCount === 1 ? "" : "s"}`
+      : null,
     session.askMessages.length > 0
       ? `${session.askMessages.length} Ask AI message${session.askMessages.length === 1 ? "" : "s"}`
       : null,
@@ -301,7 +317,9 @@ export function SessionDetailPane({
             ) : (
               <>
                 <Sparkles className="h-3.5 w-3.5" />
-                <span>{debrief ? "Regenerate Debrief" : "Generate Debrief"}</span>
+                <span>
+                  {debrief ? "Regenerate Debrief" : "Generate Debrief"}
+                </span>
               </>
             )}
           </Button>
@@ -388,7 +406,10 @@ export function SessionDetailPane({
               </h2>
               <ul className="space-y-2.5 text-xs leading-relaxed text-text-primary/90">
                 {debrief.keyMoments.map((moment, idx) => (
-                  <li key={`${idx}-${moment.slice(0, 24)}`} className="flex items-start gap-2.5">
+                  <li
+                    key={`${idx}-${moment.slice(0, 24)}`}
+                    className="flex items-start gap-2.5"
+                  >
                     <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
                     <span>{moment}</span>
                   </li>
@@ -409,7 +430,10 @@ export function SessionDetailPane({
                 {debrief.strengths.length > 0 ? (
                   <ul className="space-y-2 text-xs leading-relaxed text-text-secondary">
                     {debrief.strengths.map((item, idx) => (
-                      <li key={`${idx}-${item.slice(0, 24)}`} className="flex items-start gap-2">
+                      <li
+                        key={`${idx}-${item.slice(0, 24)}`}
+                        className="flex items-start gap-2"
+                      >
                         <span className="mt-0.5 text-accent-text">•</span>
                         <span>{item}</span>
                       </li>
@@ -432,7 +456,10 @@ export function SessionDetailPane({
                 {debrief.gaps.length > 0 ? (
                   <ul className="space-y-2 text-xs leading-relaxed text-text-secondary">
                     {debrief.gaps.map((item, idx) => (
-                      <li key={`${idx}-${item.slice(0, 24)}`} className="flex items-start gap-2">
+                      <li
+                        key={`${idx}-${item.slice(0, 24)}`}
+                        className="flex items-start gap-2"
+                      >
                         <span className="mt-0.5 text-info">•</span>
                         <span>{item}</span>
                       </li>

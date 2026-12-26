@@ -232,12 +232,12 @@ export function useClickThrough(compactMode: boolean, isElectron: boolean) {
       } else {
         lastIgnore = false;
         if (compactMode) {
-        if (hasPointer) {
-          syncFromPoint(lastX, lastY);
-        } else {
-          setIgnore(!isWin32);
+          if (hasPointer) {
+            syncFromPoint(lastX, lastY);
+          } else {
+            setIgnore(!isWin32);
+          }
         }
-      }
       }
     });
 

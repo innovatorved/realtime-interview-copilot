@@ -92,33 +92,33 @@ export function CompactAskComposer({
       {attachedImages.length > 0 && (
         <div className="flex items-center gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto custom-scrollbar">
-          {attachedImages.map((src, idx) => (
-            <div
-              key={`${src.length}-${src.slice(-32)}`}
-              className="relative shrink-0"
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={src}
-                alt={`Attached screenshot ${idx + 1}`}
-                className="h-8 w-12 rounded border border-border-subtle object-cover"
-              />
-              <button
-                type="button"
-                onClick={() => removeImageAt(idx)}
-                aria-label={`Remove screenshot ${idx + 1}`}
-                className="absolute -right-1 -top-1 rounded-full border border-border-subtle bg-surface-raised p-0.5 text-text-tertiary hover:text-text-primary"
+            {attachedImages.map((src, idx) => (
+              <div
+                key={`${src.length}-${src.slice(-32)}`}
+                className="relative shrink-0"
               >
-                <X className="h-2.5 w-2.5" />
-              </button>
-            </div>
-          ))}
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={src}
+                  alt={`Attached screenshot ${idx + 1}`}
+                  className="h-8 w-12 rounded border border-border-subtle object-cover"
+                />
+                <button
+                  type="button"
+                  onClick={() => removeImageAt(idx)}
+                  aria-label={`Remove screenshot ${idx + 1}`}
+                  className="absolute -right-1 -top-1 rounded-full border border-border-subtle bg-surface-raised p-0.5 text-text-tertiary hover:text-text-primary"
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              </div>
+            ))}
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             <span className="inline-flex items-center gap-1 text-[10px] tabular-nums text-accent-text">
-            <ImageIcon className="h-3 w-3" />
-            {attachedImages.length}/{maxImages}
-          </span>
+              <ImageIcon className="h-3 w-3" />
+              {attachedImages.length}/{maxImages}
+            </span>
             {isElectron && (
               <>
                 <button

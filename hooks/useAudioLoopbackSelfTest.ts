@@ -106,7 +106,8 @@ export function useAudioLoopbackSelfTest() {
         ...INITIAL_STATE,
         status: "error",
         silentWarning: true,
-        errorMessage: "System audio capture is not supported in this environment.",
+        errorMessage:
+          "System audio capture is not supported in this environment.",
       });
       return;
     }
@@ -273,7 +274,8 @@ export function useAudioLoopbackSelfTest() {
         }
 
         const silentForMs = now - lastSpeechAt;
-        const silentWarning = !detected && silentForMs >= PREFLIGHT_SILENCE_WARNING_MS;
+        const silentWarning =
+          !detected && silentForMs >= PREFLIGHT_SILENCE_WARNING_MS;
 
         setState({
           status: "running",
