@@ -7,7 +7,6 @@ import {
   ChevronDown,
   FileText,
   Loader2,
-  RotateCcw,
   Square,
   Upload,
   X,
@@ -21,6 +20,7 @@ import {
   useState,
 } from "react";
 import { AutoAnswerToggle } from "@/components/copilot/AutoAnswerToggle";
+import { InlineConfirmReset } from "@/components/copilot/InlineConfirmReset";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -177,19 +177,13 @@ export const ContextCard = memo(function ContextCard({
           {/* Primary answer + session reset */}
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
             {onNewSession && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={onNewSession}
+              <InlineConfirmReset
+                size="default"
+                onConfirm={onNewSession}
                 disabled={!hasSessionData && !isLoadingGenerate}
                 title="Start a new session (clears transcript, outputs, history & Ask AI chat)"
-                aria-label="Start a new session"
-                className="h-8 gap-1.5 px-2.5 text-xs text-text-secondary hover:bg-destructive-muted hover:text-destructive disabled:opacity-40"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span className="hidden lg:inline">New</span>
-              </Button>
+                ariaLabel="Start a new session"
+              />
             )}
             <button
               type={isCopilotGenerating ? "button" : "submit"}
