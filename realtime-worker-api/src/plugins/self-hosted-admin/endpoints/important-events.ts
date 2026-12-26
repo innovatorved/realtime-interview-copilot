@@ -19,7 +19,12 @@ import {
 } from "drizzle-orm";
 import { usageEvent } from "../../../db/schema";
 import { DEFAULT_LIMIT, IMPORTANT_EVENT_ACTIONS } from "../constants";
-import { likeEscaped, parseAdminQuery, sanitizeSearch } from "../helpers";
+import {
+  likeEscaped,
+  parseAdminQuery,
+  sanitizeSearch,
+  USAGE_EVENT_BASE_SELECT,
+} from "../helpers";
 import {
   importantEventsQuerySchema,
   resolveImportantEventActions,
@@ -100,20 +105,8 @@ export function importantEventsEndpoints(deps: AdminDeps) {
             : desc(usageEvent.createdAt);
 
         const baseSelect = {
-          id: usageEvent.id,
-          userId: usageEvent.userId,
-          userEmail: usageEvent.userEmail,
-          action: usageEvent.action,
-          flag: usageEvent.flag,
-          model: usageEvent.model,
-          promptChars: usageEvent.promptChars,
-          responseChars: usageEvent.responseChars,
-          durationMs: usageEvent.durationMs,
-          status: usageEvent.status,
-          errorCode: usageEvent.errorCode,
-          ipAddress: usageEvent.ipAddress,
+          ...USAGE_EVENT_BASE_SELECT,
           metadata: usageEvent.metadata,
-          createdAt: usageEvent.createdAt,
         };
 
         const [rows, totalRows, perActionRows] = await Promise.all([

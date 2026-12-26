@@ -51,6 +51,29 @@ async function fetchAskMicStt(): Promise<ResolvedSttConfig> {
   return resolved;
 }
 
+async function stopMediaRecorderWithTimeout(
+  recorder: MediaRecorder | null,
+  timeoutMs: number,
+): Promise<void> {
+  if (!recorder || recorder.state === "inactive") return;
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    recorder.addEventListener("stop", finish, { once: true });
+    try {
+      recorder.stop();
+    } catch {
+      finish();
+    }
+  });
+}
+
 interface UseAskMicOptions {
   /**
    * Called every time the in-progress transcript changes (interim + finals
@@ -195,6 +218,69 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
     return finals || interim;
   }, []);
 
+  const startRecorderOrFail = useCallback(
+    (
+      media: MediaStream,
+      timesliceMs: number,
+      reportTelemetryOnFailure: boolean,
+    ): MediaRecorder | null => {
+      const startResult = tryStartMediaRecorder(
+        media,
+        timesliceMs,
+        (candidate, err) => {
+          console.warn(
+            "[useAskMic] MediaRecorder rejected mimeType",
+            candidate ?? "(default)",
+            "—",
+            err instanceof Error ? err.message : err,
+          );
+        },
+      );
+      if (!startResult) {
+        setError(
+          "Browser cannot start the microphone recorder. Try restarting the app.",
+        );
+        if (reportTelemetryOnFailure) {
+          reportMicTelemetry("error", "recorder_start_failed");
+        }
+        teardown();
+        setState("idle");
+        return null;
+      }
+      return startResult.recorder;
+    },
+    [reportMicTelemetry, teardown],
+  );
+
+  const handleSocketError = useCallback(
+    (err: unknown, errorMessage?: string) => {
+      const code = classifyErrorCode(err);
+      reportMicTelemetry(
+        code === "rate_limited" ? "rate_limited" : "error",
+        code,
+      );
+      setError(errorMessage || "Transcription connection error. Try again.");
+      teardown();
+      setState("idle");
+    },
+    [reportMicTelemetry, teardown],
+  );
+
+  const handleSocketClose = useCallback(
+    (thisSession: number) => {
+      if (sessionIdRef.current !== thisSession) return;
+      const wasRecording =
+        stateRef.current === "recording" || stateRef.current === "connecting";
+      if (wasRecording) {
+        reportMicTelemetry("error", "websocket_error");
+        setError("Transcription connection closed unexpectedly. Try again.");
+      }
+      teardown();
+      setState("idle");
+    },
+    [reportMicTelemetry, teardown],
+  );
+
   const start = useCallback(async () => {
     teardown();
     finalTextRef.current = "";
@@ -320,28 +406,8 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
         recordingStartedAtRef.current = Date.now();
         setState("recording");
 
-        const startResult = tryStartMediaRecorder(
-          media,
-          250,
-          (candidate, err) => {
-            console.warn(
-              "[useAskMic] MediaRecorder rejected mimeType",
-              candidate ?? "(default)",
-              "—",
-              err instanceof Error ? err.message : err,
-            );
-          },
-        );
-        if (!startResult) {
-          setError(
-            "Browser cannot start the microphone recorder. Try restarting the app.",
-          );
-          reportMicTelemetry("error", "recorder_start_failed");
-          teardown();
-          setState("idle");
-          return;
-        }
-        const mic = startResult.recorder;
+        const mic = startRecorderOrFail(media, 250, true);
+        if (!mic) return;
         mediaRecorderRef.current = mic;
         mic.ondataavailable = (e) => {
           if (isStale() || !deepgramConnRef.current) return;
@@ -361,31 +427,12 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
           scrubSecrets(err instanceof Error ? err.message : String(err)),
         );
         if (deepgramConnRef.current !== conn) return;
-        const code = classifyErrorCode(err);
-        reportMicTelemetry(
-          code === "rate_limited" ? "rate_limited" : "error",
-          code,
-        );
-        setError("Transcription connection error. Try again.");
-        teardown();
-        setState("idle");
+        handleSocketError(err);
       });
 
       conn.on("close", () => {
         if (deepgramConnRef.current !== conn) return;
-        if (sessionIdRef.current === thisSession) {
-          const wasRecording =
-            stateRef.current === "recording" ||
-            stateRef.current === "connecting";
-          if (wasRecording) {
-            reportMicTelemetry("error", "websocket_error");
-            setError(
-              "Transcription connection closed unexpectedly. Try again.",
-            );
-          }
-          teardown();
-          setState("idle");
-        }
+        handleSocketClose(thisSession);
       });
 
       conn.on("message", (data: unknown) => {
@@ -469,30 +516,11 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
           if (openAiRtRef.current !== rt) return;
           const msg = scrubSecrets(err.message);
           console.error("[useAskMic] OpenAI Realtime STT error:", msg);
-          const code = classifyErrorCode(err);
-          reportMicTelemetry(
-            code === "rate_limited" ? "rate_limited" : "error",
-            code,
-          );
-          setError(msg || "Transcription connection error. Try again.");
-          teardown();
-          setState("idle");
+          handleSocketError(err, msg);
         },
         onClose: () => {
           if (openAiRtRef.current !== rt) return;
-          if (sessionIdRef.current === thisSession) {
-            const wasRecording =
-              stateRef.current === "recording" ||
-              stateRef.current === "connecting";
-            if (wasRecording) {
-              reportMicTelemetry("error", "websocket_error");
-              setError(
-                "Transcription connection closed unexpectedly. Try again.",
-              );
-            }
-            teardown();
-            setState("idle");
-          }
+          handleSocketClose(thisSession);
         },
       });
       openAiRtRef.current = rt;
@@ -501,23 +529,8 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
 
     // Branch 3: OpenAI-compatible HTTP `/audio/transcriptions` (single blob on stop)
     recordedChunksRef.current = [];
-    const startResult = tryStartMediaRecorder(media, 1000, (candidate, err) => {
-      console.warn(
-        "[useAskMic] MediaRecorder rejected mimeType",
-        candidate ?? "(default)",
-        "—",
-        err instanceof Error ? err.message : err,
-      );
-    });
-    if (!startResult) {
-      setError(
-        "Browser cannot start the microphone recorder. Try restarting the app.",
-      );
-      teardown();
-      setState("idle");
-      return;
-    }
-    const mic = startResult.recorder;
+    const mic = startRecorderOrFail(media, 1000, false);
+    if (!mic) return;
     mediaRecorderRef.current = mic;
     recordedMimeRef.current = mic.mimeType || "audio/webm";
     mic.ondataavailable = (e) => {
@@ -527,7 +540,15 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
     };
     recordingStartedAtRef.current = Date.now();
     setState("recording");
-  }, [teardown, composeText, startLevelMeter, reportMicTelemetry]);
+  }, [
+    teardown,
+    composeText,
+    startLevelMeter,
+    reportMicTelemetry,
+    startRecorderOrFail,
+    handleSocketError,
+    handleSocketClose,
+  ]);
 
   const waitForTrailingFinal = useCallback(
     async (
@@ -568,24 +589,7 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
     if (stt && stt.provider === "openai" && !shouldUseOpenAiRealtimeStt(stt)) {
       const mic = mediaRecorderRef.current;
       mediaRecorderRef.current = null;
-      if (mic && mic.state !== "inactive") {
-        await new Promise<void>((resolve) => {
-          let settled = false;
-          const finish = () => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            resolve();
-          };
-          const timer = setTimeout(finish, 400);
-          mic.addEventListener("stop", finish, { once: true });
-          try {
-            mic.stop();
-          } catch {
-            finish();
-          }
-        });
-      }
+      await stopMediaRecorderWithTimeout(mic, 400);
       if (!isStillStopping()) return "";
       if (mediaStreamRef.current) {
         mediaStreamRef.current.getTracks().forEach((t) => {
@@ -688,28 +692,9 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
     }
 
     // Deepgram WS stop
-    if (mediaRecorderRef.current) {
-      const rec = mediaRecorderRef.current;
-      mediaRecorderRef.current = null;
-      if (rec.state !== "inactive") {
-        await new Promise<void>((resolve) => {
-          let settled = false;
-          const finish = () => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            resolve();
-          };
-          const timer = setTimeout(finish, 250);
-          rec.addEventListener("stop", finish, { once: true });
-          try {
-            rec.stop();
-          } catch {
-            finish();
-          }
-        });
-      }
-    }
+    const rec = mediaRecorderRef.current;
+    mediaRecorderRef.current = null;
+    await stopMediaRecorderWithTimeout(rec, 250);
     if (!isStillStopping()) return "";
     if (mediaStreamRef.current) {
       mediaStreamRef.current.getTracks().forEach((t) => {

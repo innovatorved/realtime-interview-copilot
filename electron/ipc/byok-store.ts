@@ -281,10 +281,6 @@ export function ensureByokConfigLoaded(): Promise<void> {
   return initByokConfig();
 }
 
-export function getCachedByokConfig(): ByokRuntime {
-  return cachedConfig;
-}
-
 export async function getMaskedByokStatus(): Promise<ByokStatus> {
   await ensureByokConfigLoaded();
   const keychainActive =
@@ -343,16 +339,8 @@ export function resolveStoredLlmToken(): string {
   return resolveStoredLlmConfig()?.token || "";
 }
 
-export function resolveStoredLlmTokenById(providerId?: string): string {
-  return resolveStoredLlmConfigById(providerId)?.token || "";
-}
-
 export function resolveStoredDeepgramToken(): string {
   return resolveStoredDeepgramConfig()?.token || "";
-}
-
-export function resolveStoredOpenAiSttToken(): string {
-  return resolveStoredOpenAiSttConfig()?.token || "";
 }
 
 export async function setByokConfig(

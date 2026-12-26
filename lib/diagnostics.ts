@@ -83,7 +83,7 @@ function formatScreenAccess(raw?: string | null): string {
   }
 }
 
-export function extractSafeErrorText(error: unknown): string {
+function extractSafeErrorText(error: unknown): string {
   if (error === null || error === undefined) return "";
   let raw = "";
   if (error instanceof Error) {

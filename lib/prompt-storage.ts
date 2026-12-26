@@ -3,7 +3,7 @@
 export const COPILOT_SYSTEM_PROMPT_KEY = "rcl-copilot-system-prompt";
 export const SUMMARIZER_SYSTEM_PROMPT_KEY = "rcl-summarizer-system-prompt";
 export const ASK_SYSTEM_PROMPT_KEY = "rcl-ask-system-prompt";
-export const RESPONSE_PREFERENCES_KEY = "rcl-response-preferences";
+const RESPONSE_PREFERENCES_KEY = "rcl-response-preferences";
 
 export type AnswerLength = "concise" | "default" | "detailed";
 export type ResponseTone = "direct" | "conversational" | "executive";
@@ -124,9 +124,7 @@ export function normalizeResponsePreferences(
   };
 }
 
-export function isDefaultResponsePreferences(
-  prefs: ResponsePreferences,
-): boolean {
+function isDefaultResponsePreferences(prefs: ResponsePreferences): boolean {
   return (
     prefs.answerLength === DEFAULT_RESPONSE_PREFERENCES.answerLength &&
     prefs.tone === DEFAULT_RESPONSE_PREFERENCES.tone &&

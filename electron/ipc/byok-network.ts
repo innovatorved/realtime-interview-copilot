@@ -6,6 +6,7 @@ import type {
   ByokTestSttArgs,
   ByokTestSttResult,
   ByokTranscribeAudioArgs,
+  ReasoningEffort,
 } from "../types";
 import {
   ELECTRON_STORED_TOKEN_SENTINEL,
@@ -18,24 +19,22 @@ import {
 } from "./byok-store";
 
 const {
-  SSE_BUFFER_MAX,
   scrubSecrets,
   sanitizeApiKey,
   joinOpenAiUrl,
   buildDeepgramProjectsUrl,
-  isOpenRouterHost,
   validateHttpUrl,
   validateHttpOrWsUrl,
   matchesHttpBaseUrl,
   formatProviderHttpError,
   fetchWithTokenParamFallback,
+  streamOpenAiChatCompletion,
+  transcribeOpenAiAudio,
 } = require("../../lib/byok-shared.mjs") as {
-  SSE_BUFFER_MAX: number;
   scrubSecrets: (msg: string) => string;
   sanitizeApiKey: (raw: unknown) => string;
   joinOpenAiUrl: (base: string, suffix: string) => string;
   buildDeepgramProjectsUrl: (base: string) => string;
-  isOpenRouterHost: (baseUrl: string) => boolean;
   validateHttpUrl: (raw: string) => boolean;
   validateHttpOrWsUrl: (raw: string) => boolean;
   matchesHttpBaseUrl: (candidateUrl: string, storedBaseUrl: string) => boolean;
@@ -48,6 +47,27 @@ const {
       tokenField: "max_completion_tokens" | "max_tokens" | null,
     ) => Promise<Response>;
   }) => Promise<{ response: Response; errorText?: string }>;
+  streamOpenAiChatCompletion: (options: {
+    baseUrl: string;
+    apiKey: string;
+    model: string;
+    messages: unknown[];
+    onDelta: (delta: string) => void;
+    maxTokens?: number;
+    reasoningEffort?: ReasoningEffort;
+    signal?: AbortSignal;
+    redirect?: "follow" | "error" | "manual";
+  }) => Promise<void>;
+  transcribeOpenAiAudio: (options: {
+    baseUrl: string;
+    apiKey: string;
+    model: string;
+    blob: Blob;
+    fileName?: string;
+    language?: string;
+    signal?: AbortSignal;
+    redirect?: "follow" | "error" | "manual";
+  }) => Promise<string>;
 };
 
 const TEST_LLM_TIMEOUT_MS = 15_000;
@@ -178,124 +198,18 @@ export function registerByokNetworkIpc(): void {
         }
       };
 
-      const url = joinOpenAiUrl(baseUrl, "/chat/completions");
-      const openRouter = isOpenRouterHost(baseUrl);
-
-      const buildBody = (
-        tokenField: "max_completion_tokens" | "max_tokens" | null,
-      ): Record<string, unknown> => {
-        const b: Record<string, unknown> = { model, messages, stream: true };
-        if (tokenField && typeof maxTokens === "number" && maxTokens > 0) {
-          b[tokenField] = maxTokens;
-        }
-        if (reasoningEffort && reasoningEffort !== "off") {
-          b.reasoning_effort = reasoningEffort;
-          if (openRouter) {
-            b.reasoning = { effort: reasoningEffort };
-          }
-        }
-        return b;
-      };
-
-      const post = (body: Record<string, unknown>) =>
-        fetch(url, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${apiKey}`,
-          },
-          body: JSON.stringify(body),
+      try {
+        await streamOpenAiChatCompletion({
+          baseUrl,
+          apiKey,
+          model,
+          messages,
+          maxTokens,
+          reasoningEffort,
           redirect: "error",
           signal: controller.signal,
+          onDelta: (delta) => sendChunk({ streamId, delta }),
         });
-
-      try {
-        const { response: res, errorText } = await fetchWithTokenParamFallback({
-          url,
-          model,
-          maxTokens,
-          send: (tokenField) => post(buildBody(tokenField)),
-        });
-
-        if (!res.ok || !res.body) {
-          let text = errorText ?? "";
-          if (errorText === undefined) {
-            try {
-              text = await res.text();
-            } catch {
-              /* ignore */
-            }
-          }
-          const msg = formatProviderHttpError(res.status, text);
-          sendChunk({ streamId, done: true, error: msg });
-          return { ok: false as const, error: msg, aborted: false };
-        }
-
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-
-        const processEvent = (eventStr: string): boolean => {
-          if (!eventStr.trim()) return false;
-          const lines = eventStr.split("\n");
-          const dataLines = lines
-            .filter((l) => l.startsWith("data:"))
-            .map((l) => l.slice(5).replace(/^ /, ""));
-          if (dataLines.length === 0) return false;
-          const data = dataLines.join("\n").trim();
-          if (data === "[DONE]") return true;
-          try {
-            const parsed = JSON.parse(data);
-            const delta =
-              parsed?.choices?.[0]?.delta?.content ??
-              parsed?.choices?.[0]?.message?.content ??
-              "";
-            if (typeof delta === "string" && delta.length > 0) {
-              sendChunk({ streamId, delta });
-            }
-          } catch {
-            /* ignore non-JSON SSE keepalives */
-          }
-          return false;
-        };
-
-        try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) {
-              const tail = decoder.decode().replace(/\r\n/g, "\n");
-              if (tail) buffer += tail;
-              if (buffer.trim()) {
-                processEvent(buffer);
-              }
-              break;
-            }
-
-            const chunkText = decoder
-              .decode(value, { stream: true })
-              .replace(/\r\n/g, "\n");
-            buffer =
-              buffer.endsWith("\r") && chunkText.startsWith("\n")
-                ? `${buffer.slice(0, -1)}${chunkText}`
-                : `${buffer}${chunkText}`;
-            if (buffer.length > SSE_BUFFER_MAX) {
-              throw new Error("SSE buffer overflow");
-            }
-
-            let sepIdx: number;
-            while ((sepIdx = buffer.indexOf("\n\n")) !== -1) {
-              const eventStr = buffer.slice(0, sepIdx);
-              buffer = buffer.slice(sepIdx + 2);
-              if (processEvent(eventStr)) {
-                await reader.cancel().catch(() => {});
-                sendChunk({ streamId, done: true });
-                return { ok: true as const };
-              }
-            }
-          }
-        } finally {
-          reader.releaseLock();
-        }
 
         sendChunk({ streamId, done: true });
         return { ok: true as const };
@@ -571,27 +485,20 @@ export function registerByokNetworkIpc(): void {
               : new Uint8Array(0);
       const blob = new Blob([view], { type: mimeType || "audio/webm" });
 
-      const form = new FormData();
-      form.append("file", blob, fileName || "audio.webm");
-      form.append("model", model);
-      if (language) {
-        form.append("language", language);
-      }
-
-      const url = joinOpenAiUrl(baseUrl, "/audio/transcriptions");
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 30_000);
-      let res: Response;
       try {
-        res = await fetch(url, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-          },
-          body: form,
+        const text = await transcribeOpenAiAudio({
+          baseUrl,
+          apiKey,
+          model,
+          language,
+          blob,
+          fileName: fileName || "audio.webm",
           redirect: "error",
           signal: controller.signal,
         });
+        return { text };
       } catch (err) {
         if (controller.signal.aborted) {
           throw new Error("Transcription request timed out after 30s.");
@@ -602,36 +509,6 @@ export function registerByokNetworkIpc(): void {
       } finally {
         clearTimeout(timeout);
       }
-
-      if (!res.ok) {
-        let detail = "";
-        try {
-          detail = await res.text();
-        } catch {
-          /* ignore */
-        }
-        const clean = scrubSecrets(detail).trim().slice(0, 180);
-        if (res.status === 401 || res.status === 403) {
-          throw new Error(
-            `Transcription API rejected your key (HTTP ${res.status}). Check Settings.`,
-          );
-        }
-        throw new Error(
-          clean
-            ? `Transcription error (HTTP ${res.status}): ${clean}`
-            : `Transcription error (HTTP ${res.status}).`,
-        );
-      }
-
-      const ct = res.headers.get("content-type") || "";
-      if (ct.includes("application/json")) {
-        const data = (await res.json()) as { text?: string };
-        return {
-          text: typeof data.text === "string" ? data.text.trim() : "",
-        };
-      }
-      const text = await res.text();
-      return { text: text.trim() };
     },
   );
 }

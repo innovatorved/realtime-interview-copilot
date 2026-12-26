@@ -28,7 +28,7 @@ export function setSkipTaskbarState(enabled: boolean): void {
   skipTaskbarEnabled = Boolean(enabled);
 }
 
-export function getStealthStatus(): WindowStealthStatus {
+function getStealthStatus(): WindowStealthStatus {
   return {
     contentProtectionEnabled,
     platform: process.platform,
@@ -278,13 +278,6 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
   ipcMain.handle("window-is-maximized", () => {
     const w = getWindow();
     return w && !w.isDestroyed() ? w.isMaximized() : false;
-  });
-
-  ipcMain.handle("window-focus", () => {
-    const w = getWindow();
-    if (!w || w.isDestroyed() || stealthActive) return;
-    revealWindowInactive(w);
-    w.focus();
   });
 
   ipcMain.handle("window-is-stealth", () => stealthActive);

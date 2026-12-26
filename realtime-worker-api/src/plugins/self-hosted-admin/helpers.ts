@@ -1,7 +1,8 @@
 /** Pure helpers (no closure deps) used across endpoints. */
 
 import { APIError } from "better-auth/api";
-import { type AnyColumn, type SQL, sql } from "drizzle-orm";
+import { type AnyColumn, count, eq, gte, type SQL, sql } from "drizzle-orm";
+import { usageEvent, user } from "../../db/schema";
 import { chunkArray, escapeLikePattern } from "../../lib/collections";
 import { MAX_QUERY_LEN, USAGE_WINDOW_MS } from "./constants";
 
@@ -49,7 +50,7 @@ function formatZodError(error: import("zod").ZodError): string {
 }
 
 /** Parse and validate admin GET query params with Zod. Throws BAD_REQUEST on failure. */
-export function parseAdminQuery<T extends import("zod").ZodTypeAny>(
+export function parseAdminQuery<T extends import("zod").ZodType>(
   url: URL,
   schema: T,
   fields: readonly string[],
@@ -66,4 +67,44 @@ export function parseAdminQuery<T extends import("zod").ZodTypeAny>(
     });
   }
   return parsed.data;
+}
+
+/** Shared 13-column projection for admin usage_event listings (omits metadata by default). */
+export const USAGE_EVENT_BASE_SELECT = {
+  id: usageEvent.id,
+  userId: usageEvent.userId,
+  userEmail: usageEvent.userEmail,
+  action: usageEvent.action,
+  flag: usageEvent.flag,
+  model: usageEvent.model,
+  promptChars: usageEvent.promptChars,
+  responseChars: usageEvent.responseChars,
+  durationMs: usageEvent.durationMs,
+  status: usageEvent.status,
+  errorCode: usageEvent.errorCode,
+  ipAddress: usageEvent.ipAddress,
+  createdAt: usageEvent.createdAt,
+};
+
+/** Shared conditional user count expressions for admin overview and export queries. */
+export function buildUserStatsSelect(dayAgo: Date, weekAgo: Date) {
+  return {
+    totalUsers: count(),
+    pendingApproval:
+      sql<number>`COALESCE(SUM(CASE WHEN COALESCE(${user.isApproved}, 0) = 0 AND COALESCE(${user.isBanned}, 0) = 0 THEN 1 ELSE 0 END), 0)`.as(
+        "pendingApproval",
+      ),
+    bannedUsers:
+      sql<number>`COALESCE(SUM(CASE WHEN ${eq(user.isBanned, true)} THEN 1 ELSE 0 END), 0)`.as(
+        "bannedUsers",
+      ),
+    newUsers24h:
+      sql<number>`COALESCE(SUM(CASE WHEN ${gte(user.createdAt, dayAgo)} THEN 1 ELSE 0 END), 0)`.as(
+        "newUsers24h",
+      ),
+    newUsersWeek:
+      sql<number>`COALESCE(SUM(CASE WHEN ${gte(user.createdAt, weekAgo)} THEN 1 ELSE 0 END), 0)`.as(
+        "newUsersWeek",
+      ),
+  };
 }

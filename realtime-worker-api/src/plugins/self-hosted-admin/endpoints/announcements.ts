@@ -24,6 +24,34 @@ import {
 } from "../schemas";
 import type { AdminDeps } from "../types";
 
+type AdminDb = ReturnType<AdminDeps["opts"]["getDb"]>;
+
+/**
+ * Deduplicates targetUserIds, verifies existence in D1 in chunks, preserves
+ * input order, and throws BAD_REQUEST if none of the IDs exist.
+ */
+export async function verifyTargetUserIds(
+  db: AdminDb,
+  targetUserIds: readonly string[],
+): Promise<string[]> {
+  const uniqueTargetIds = Array.from(new Set(targetUserIds));
+  const existing = (
+    await Promise.all(
+      chunkArray(uniqueTargetIds).map((chunk) =>
+        db.select({ id: user.id }).from(user).where(inArray(user.id, chunk)),
+      ),
+    )
+  ).flat();
+  const found = new Set(existing.map((r) => r.id));
+  const valid = uniqueTargetIds.filter((id) => found.has(id));
+  if (valid.length === 0) {
+    throw new APIError("BAD_REQUEST", {
+      message: "None of targetUserIds exist",
+    });
+  }
+  return valid;
+}
+
 export function announcementEndpoints(deps: AdminDeps) {
   const { requireAdmin, opts, recordAudit } = deps;
   return {
@@ -99,24 +127,7 @@ export function announcementEndpoints(deps: AdminDeps) {
           v.targetUserIds &&
           v.targetUserIds.length > 0
         ) {
-          const uniqueTargetIds = Array.from(new Set(v.targetUserIds));
-          const existing = (
-            await Promise.all(
-              chunkArray(uniqueTargetIds).map((chunk) =>
-                db
-                  .select({ id: user.id })
-                  .from(user)
-                  .where(inArray(user.id, chunk)),
-              ),
-            )
-          ).flat();
-          const found = new Set(existing.map((r) => r.id));
-          const valid = uniqueTargetIds.filter((id) => found.has(id));
-          if (valid.length === 0) {
-            throw new APIError("BAD_REQUEST", {
-              message: "None of targetUserIds exist",
-            });
-          }
+          const valid = await verifyTargetUserIds(db, v.targetUserIds);
           targetUserIdsJson = JSON.stringify(valid);
         }
 
@@ -266,23 +277,7 @@ export function announcementEndpoints(deps: AdminDeps) {
                 message: "audience='users' requires non-empty targetUserIds",
               });
             }
-            const verified = (
-              await Promise.all(
-                chunkArray(ids).map((chunk) =>
-                  db
-                    .select({ id: user.id })
-                    .from(user)
-                    .where(inArray(user.id, chunk)),
-                ),
-              )
-            ).flat();
-            const valid = new Set(verified.map((r) => r.id));
-            const filtered = ids.filter((u) => valid.has(u));
-            if (filtered.length === 0) {
-              throw new APIError("BAD_REQUEST", {
-                message: "None of targetUserIds exist",
-              });
-            }
+            const filtered = await verifyTargetUserIds(db, ids);
             updates.audience = "users";
             updates.targetUserIds = JSON.stringify(filtered);
           } else if (newAudience === "all") {

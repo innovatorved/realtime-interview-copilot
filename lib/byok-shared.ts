@@ -1,4 +1,9 @@
-import type { ByokRuntime, ByokStatus, SttProvider } from "@/electron";
+import type {
+  ByokRuntime,
+  ByokStatus,
+  ReasoningEffort,
+  SttProvider,
+} from "@/electron";
 import * as shared from "./byok-shared.mjs";
 
 export const DEFAULT_OPENAI_BASE_URL: string = shared.DEFAULT_OPENAI_BASE_URL;
@@ -22,6 +27,31 @@ export interface FetchWithTokenParamFallbackResult {
   tokenParamMode?: TokenParamMode;
 }
 
+export interface StreamOpenAiChatCompletionOptions {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  messages: unknown[];
+  onDelta: (delta: string) => void;
+  maxTokens?: number;
+  reasoningEffort?: ReasoningEffort;
+  signal?: AbortSignal;
+  redirect?: RequestRedirect;
+  fetchImpl?: typeof fetch;
+}
+
+export interface TranscribeOpenAiAudioOptions {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  blob: Blob;
+  fileName?: string;
+  language?: string;
+  signal?: AbortSignal;
+  redirect?: RequestRedirect;
+  fetchImpl?: typeof fetch;
+}
+
 export const getCachedTokenParamMode: (
   completionsUrl: string,
   model: string,
@@ -36,6 +66,12 @@ export const fetchWithTokenParamFallback =
   shared.fetchWithTokenParamFallback as (
     options: FetchWithTokenParamFallbackOptions,
   ) => Promise<FetchWithTokenParamFallbackResult>;
+export const streamOpenAiChatCompletion = shared.streamOpenAiChatCompletion as (
+  options: StreamOpenAiChatCompletionOptions,
+) => Promise<void>;
+export const transcribeOpenAiAudio = shared.transcribeOpenAiAudio as (
+  options: TranscribeOpenAiAudioOptions,
+) => Promise<string>;
 
 export const scrubSecrets: (msg: string) => string = shared.scrubSecrets;
 export const sanitizeApiKey: (raw: unknown) => string = shared.sanitizeApiKey;
@@ -43,8 +79,6 @@ export const safeHost: (url: string) => string = shared.safeHost;
 export const validateHttpUrl: (raw: string) => boolean = shared.validateHttpUrl;
 export const normalizeUrlOrigin: (raw: string) => string =
   shared.normalizeUrlOrigin;
-export const normalizeBasePath: (pathname: string) => string =
-  shared.normalizeBasePath;
 export const isLoopbackHost: (hostname: string) => boolean =
   shared.isLoopbackHost;
 export const matchesHttpBaseUrl: (
@@ -57,8 +91,6 @@ export const joinOpenAiUrl: (base: string, suffix: string) => string =
   shared.joinOpenAiUrl;
 export const buildDeepgramProjectsUrl: (base: string) => string =
   shared.buildDeepgramProjectsUrl;
-export const isOpenRouterHost: (baseUrl: string) => boolean =
-  shared.isOpenRouterHost;
 export const inferProviderName: (baseUrl: string) => string =
   shared.inferProviderName;
 export const formatProviderHttpError: (

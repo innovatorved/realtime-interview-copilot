@@ -37,7 +37,7 @@ interface ContextCardProps {
   autoAnswer: boolean;
   autoAnswerStatus: "off" | "listening" | "speaking" | "thinking";
   onToggleAutoAnswer: () => void;
-  onSubmit: (e: React.FormEvent<HTMLFormElement>) => void;
+  onSubmit: (e: React.SubmitEvent<HTMLFormElement>) => void;
   onStop: (e?: React.MouseEvent<HTMLButtonElement>) => void;
   onNewSession?: () => void;
   hasSessionData?: boolean;

@@ -11,12 +11,7 @@ import {
   rmsToDisplayLevel,
 } from "@/lib/preflight";
 
-export type SelfTestStatus =
-  | "idle"
-  | "running"
-  | "passed"
-  | "warning"
-  | "error";
+type SelfTestStatus = "idle" | "running" | "passed" | "warning" | "error";
 
 export interface AudioLoopbackSelfTestState {
   status: SelfTestStatus;

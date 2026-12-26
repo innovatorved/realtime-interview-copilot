@@ -5,19 +5,10 @@ import {
   createAndStoreAiSessionId,
   getOrCreateAiSessionId,
 } from "@/lib/ai-observability";
-import { trackAnalyticsException } from "@/lib/analytics";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  classifyErrorCode,
-  humanizeError,
-  scrubSecrets,
-} from "@/lib/api-errors";
-import { getByok, safeHost } from "@/lib/byok-local";
-import { isContextLengthError } from "@/lib/interview-memory";
-import {
-  buildAskThreadOpenAiMessages,
-  streamChatCompletion,
-} from "@/lib/openai-stream";
+import { humanizeError, scrubSecrets } from "@/lib/api-errors";
+import { runByokCompletion } from "@/lib/byok-completion";
+import { buildAskThreadOpenAiMessages } from "@/lib/openai-stream";
 import { truncateContextForBudget } from "@/lib/prompt-context";
 import {
   ASK_SYSTEM_PROMPT_KEY,
@@ -28,8 +19,6 @@ import {
   type ChatPersistenceController,
   createChatPersistenceController,
 } from "@/lib/session-persist";
-import { reportUsageTelemetry } from "@/lib/session-tracking";
-import { createStreamFlusher } from "@/lib/stream-flush";
 
 /**
  * One turn in an Ask AI conversation.
@@ -354,93 +343,50 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
       const controller = new AbortController();
       controllerRef.current = controller;
 
-      const t0 = performance.now();
       const surface =
         typeof window !== "undefined" && window.electronAPI
           ? "electron"
           : "web";
 
-      let configuredModel = "";
-      let configuredHost = "";
-      let configuredProvider: "openai" | "openai_compatible" = "openai";
-      let hasConfig = false;
-      let full = "";
-
       try {
-        const cfg = await getByok();
-        const o = cfg.openai;
-        if (!o?.token || !o.baseUrl || !o.modelName) {
-          throw new Error(
-            "Configure your OpenAI-compatible API key, base URL, and model in Settings.",
-          );
-        }
-
-        hasConfig = true;
-        configuredModel = o.modelName;
-        configuredHost = safeHost(o.baseUrl);
-        configuredProvider =
-          configuredHost === "api.openai.com" ? "openai" : "openai_compatible";
-
         const customAskPrompt = readPrompt(ASK_SYSTEM_PROMPT_KEY);
         const responsePreferences = readResponsePreferences();
-        const buildMessages = (compact: boolean) => {
-          const hist = compact
-            ? trimForServer(trimmedHistory, Math.min(cap, 6))
-            : trimmedHistory;
-          const effectiveBg = compact ? truncateContextForBudget(bg, 1500) : bg;
-          const liveContext =
-            readLiveContext?.(compact ? 1500 : undefined) || undefined;
-          return buildAskThreadOpenAiMessages(
-            hist,
-            customAskPrompt || undefined,
-            effectiveBg,
-            liveContext,
-            responsePreferences,
-          );
-        };
 
-        const aiTraceId = createAiObservabilityId("ask-trace");
-        const flusher = createStreamFlusher(() => {
-          setMessages((prev) =>
-            prev.map((msg) =>
-              msg.id === assistantMsg.id ? { ...msg, text: full } : msg,
-            ),
-          );
+        await runByokCompletion({
+          buildMessages: (compact) => {
+            const hist = compact
+              ? trimForServer(trimmedHistory, Math.min(cap, 6))
+              : trimmedHistory;
+            const effectiveBg = compact
+              ? truncateContextForBudget(bg, 1500)
+              : bg;
+            const liveContext =
+              readLiveContext?.(compact ? 1500 : undefined) || undefined;
+            return buildAskThreadOpenAiMessages(
+              hist,
+              customAskPrompt || undefined,
+              effectiveBg,
+              liveContext,
+              responsePreferences,
+            );
+          },
+          onUpdate: (full) => {
+            setMessages((prev) =>
+              prev.map((msg) =>
+                msg.id === assistantMsg.id ? { ...msg, text: full } : msg,
+              ),
+            );
+          },
+          aiSessionId: aiSessionIdRef.current,
+          aiTraceId: createAiObservabilityId("ask-trace"),
+          aiSpanName: "ask_ai_completion",
+          signal: controller.signal,
+          flag: "ASK_AI",
+          promptChars: trimmed.length,
+          hasImage: hasImages,
+          imageCount,
+          surface,
         });
-        const runStream = (openAiMessages: ReturnType<typeof buildMessages>) =>
-          streamChatCompletion({
-            baseUrl: o.baseUrl,
-            apiKey: o.token,
-            model: o.modelName,
-            messages: openAiMessages,
-            aiSessionId: aiSessionIdRef.current,
-            aiTraceId,
-            aiSpanName: "ask_ai_completion",
-            signal: controller.signal,
-            maxTokens: o.maxTokens,
-            reasoningEffort: o.reasoningEffort,
-            onDelta: (delta) => {
-              if (delta) {
-                full += delta;
-                flusher.schedule();
-              }
-            },
-          });
-
-        try {
-          try {
-            await runStream(buildMessages(false));
-          } catch (streamErr) {
-            if (full.length === 0 && isContextLengthError(streamErr)) {
-              await runStream(buildMessages(true));
-            } else {
-              throw streamErr;
-            }
-          }
-        } finally {
-          flusher.flush();
-          flusher.dispose();
-        }
 
         setMessages((prev) =>
           prev.map((msg) =>
@@ -449,22 +395,6 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
         );
         lastFailedSendRef.current = null;
         setCanRegenerate(false);
-
-        reportUsageTelemetry({
-          action: "completion",
-          flag: "ASK_AI",
-          provider: configuredProvider,
-          model: configuredModel,
-          host: configuredHost || null,
-          promptChars: trimmed.length,
-          responseChars: full.length,
-          durationMs: Math.round(performance.now() - t0),
-          status: "ok",
-          errorCode: null,
-          hasImage: hasImages,
-          imageCount,
-          surface,
-        });
       } catch (err) {
         if (err instanceof Error && err.name === "AbortError") {
           setMessages((prev) => {
@@ -489,34 +419,6 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
           };
           setCanRegenerate(true);
           setMessages((prev) => prev.filter((m) => m.id !== assistantMsg.id));
-          try {
-            const safeErr =
-              err instanceof Error
-                ? new Error(scrubSecrets(err.message))
-                : new Error(humanized);
-            trackAnalyticsException(safeErr);
-          } catch {
-            // Never let telemetry failures bubble back into the chat flow.
-          }
-
-          if (hasConfig) {
-            const code = classifyErrorCode(err);
-            reportUsageTelemetry({
-              action: "completion",
-              flag: "ASK_AI",
-              provider: configuredProvider,
-              model: configuredModel,
-              host: configuredHost || null,
-              promptChars: trimmed.length,
-              responseChars: full.length,
-              durationMs: Math.round(performance.now() - t0),
-              status: code === "rate_limited" ? "rate_limited" : "error",
-              errorCode: code,
-              hasImage: hasImages,
-              imageCount,
-              surface,
-            });
-          }
         }
       } finally {
         if (controllerRef.current === controller) {

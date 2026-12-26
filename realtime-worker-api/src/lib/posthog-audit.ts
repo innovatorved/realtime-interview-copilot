@@ -11,9 +11,9 @@ import type { AuditEventType } from "../plugins/self-hosted-admin/types";
 
 export const POSTHOG_AUDIT_EVENT_NAME = "audit_event";
 
-export type AuditWindow = "24h" | "7d" | "30d" | "90d" | "all";
+type AuditWindow = "24h" | "7d" | "30d" | "90d" | "all";
 
-export interface AuditEventRecord {
+interface AuditEventRecord {
   id: string;
   eventType: string;
   userId: string | null;
@@ -24,7 +24,7 @@ export interface AuditEventRecord {
   createdAt: string;
 }
 
-export interface AuditCaptureParams {
+interface AuditCaptureParams {
   eventType: AuditEventType;
   userId?: string | null;
   userEmail?: string | null;
@@ -33,7 +33,7 @@ export interface AuditCaptureParams {
   metadata?: Record<string, unknown>;
 }
 
-export interface AuditQueryParams {
+interface AuditQueryParams {
   limit?: number;
   /** Keyset pagination cursor: "<isoTimestamp>|<uuid>" from previous response's `nextCursor`. */
   cursor?: string;
@@ -44,7 +44,7 @@ export interface AuditQueryParams {
   includeTotal?: boolean;
 }
 
-export interface AuditQueryResult {
+interface AuditQueryResult {
   events: AuditEventRecord[];
   total: number;
   hasMore: boolean;
@@ -415,7 +415,7 @@ export async function countPostHogAuditEvents(
   return Number.isFinite(n) ? n : 0;
 }
 
-export interface PostHogInsightsResult {
+interface PostHogInsightsResult {
   configured: boolean;
   window: "24h" | "7d" | "30d";
   projectId: string | null;
@@ -727,7 +727,7 @@ export async function queryPostHogInsights(
   };
 }
 
-export interface PostHogUserProfile {
+interface PostHogUserProfile {
   configured: boolean;
   personUrl: string | null;
   lastSeenAt: string | null;

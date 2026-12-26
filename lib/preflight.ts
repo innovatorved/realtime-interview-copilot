@@ -20,7 +20,7 @@ export interface OsAudioGuidance {
   settingsButtonLabel: string | null;
 }
 
-export const PREFLIGHT_STORAGE_KEY = "preflight.verified.v1";
+const PREFLIGHT_STORAGE_KEY = "preflight.verified.v1";
 export const PREFLIGHT_OPEN_EVENT = "preflight:open";
 export const PREFLIGHT_SPEECH_THRESHOLD = 0.045;
 export const PREFLIGHT_SILENCE_WARNING_MS = 3_000;
@@ -34,32 +34,6 @@ export function detectPreflightPlatform(): PreflightPlatform {
   if (electronPlatform === "linux") return "linux";
   if (electronPlatform) return "linux";
   return "web";
-}
-
-export function getPlatformLabel(platform: PreflightPlatform): string {
-  switch (platform) {
-    case "darwin":
-      return "macOS";
-    case "win32":
-      return "Windows";
-    case "linux":
-      return "Linux";
-    case "web":
-      return "Browser";
-  }
-}
-
-export function getCaptureMethodLabel(platform: PreflightPlatform): string {
-  switch (platform) {
-    case "darwin":
-      return "CoreAudio System Capture";
-    case "win32":
-      return "WASAPI Loopback";
-    case "linux":
-      return "PipeWire / PulseAudio";
-    case "web":
-      return "Tab / Window Audio";
-  }
 }
 
 export function getOsAudioGuidance(
@@ -194,7 +168,7 @@ export function computeByokFingerprint(status: ByokStatus | null): string {
   return `${llmPart}::${sttPart}`;
 }
 
-export function loadPreflightVerification(
+function loadPreflightVerification(
   storage?: Pick<Storage, "getItem">,
 ): PreflightVerificationRecord | null {
   const store =

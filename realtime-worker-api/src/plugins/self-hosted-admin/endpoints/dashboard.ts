@@ -5,6 +5,7 @@ import { and, count, desc, eq, gte, sql } from "drizzle-orm";
 import { session, user } from "../../../db/schema";
 import { countPostHogAuditEvents } from "../../../lib/posthog-audit";
 import { getByokUsage30d } from "../../../usage";
+import { buildUserStatsSelect } from "../helpers";
 import type { AdminDeps } from "../types";
 
 export function dashboardEndpoints(deps: AdminDeps) {
@@ -38,12 +39,8 @@ export function dashboardEndpoints(deps: AdminDeps) {
         ] = await Promise.all([
           db
             .select({
-              totalUsers: count(),
+              ...buildUserStatsSelect(dayAgo, weekAgo),
               approvedUsers: sql<number>`COALESCE(SUM(CASE WHEN ${eq(user.isApproved, true)} THEN 1 ELSE 0 END), 0)`,
-              pendingApproval: sql<number>`COALESCE(SUM(CASE WHEN COALESCE(${user.isApproved}, 0) = 0 AND COALESCE(${user.isBanned}, 0) = 0 THEN 1 ELSE 0 END), 0)`,
-              bannedUsers: sql<number>`COALESCE(SUM(CASE WHEN ${eq(user.isBanned, true)} THEN 1 ELSE 0 END), 0)`,
-              newUsers24h: sql<number>`COALESCE(SUM(CASE WHEN ${gte(user.createdAt, dayAgo)} THEN 1 ELSE 0 END), 0)`,
-              newUsersWeek: sql<number>`COALESCE(SUM(CASE WHEN ${gte(user.createdAt, weekAgo)} THEN 1 ELSE 0 END), 0)`,
             })
             .from(user),
           db

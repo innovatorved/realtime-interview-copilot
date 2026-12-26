@@ -2,7 +2,7 @@
 
 import { cn } from "@/lib/utils";
 
-export type AutoAnswerStatus = "off" | "listening" | "speaking" | "thinking";
+type AutoAnswerStatus = "off" | "listening" | "speaking" | "thinking";
 
 interface AutoAnswerToggleProps {
   enabled: boolean;

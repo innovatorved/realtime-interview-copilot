@@ -5,19 +5,20 @@
  */
 
 import { scrubSecrets } from "@/lib/api-errors";
-import { joinUrl, safeHost } from "@/lib/byok-local";
+import { safeHost } from "@/lib/byok-local";
+import { transcribeOpenAiAudio } from "@/lib/byok-shared";
 import {
   DEEPGRAM_RECONNECT_MAX_ATTEMPTS,
   deepgramReconnectDelayMs,
 } from "./deepgramLiveConnection";
 import { openSttSocket } from "./sttSocket";
 
-export function isLiveTranscribeModel(model: string): boolean {
+function isLiveTranscribeModel(model: string): boolean {
   const m = model.trim().toLowerCase();
   return m === "gpt-live-transcribe" || m.startsWith("gpt-live-transcribe-");
 }
 
-export function isBatchOnlyOpenAiSttModel(model: string): boolean {
+function isBatchOnlyOpenAiSttModel(model: string): boolean {
   const m = model.trim().toLowerCase();
   return m === "gpt-transcribe" || m.startsWith("gpt-transcribe-");
 }
@@ -34,7 +35,7 @@ export function shouldUseOpenAiRealtimeStt(stt: {
   );
 }
 
-export interface OpenAiRealtimeSttOptions {
+interface OpenAiRealtimeSttOptions {
   token: string;
   model: string;
   language?: string;
@@ -292,7 +293,7 @@ export function startOpenAiRealtimeStt(
   };
 }
 
-export interface TranscribeAudioBlobArgs {
+interface TranscribeAudioBlobArgs {
   baseUrl: string;
   apiKey: string;
   model: string;
@@ -344,49 +345,15 @@ export async function transcribeAudioBlob({
     return typeof res.text === "string" ? res.text.trim() : "";
   }
 
-  const url = joinUrl(baseUrl, "/audio/transcriptions");
-  const form = new FormData();
-  form.append("file", blob, filename);
-  form.append("model", effectiveModel);
-  if (language?.trim()) {
-    form.append("language", language.trim());
-  }
-
-  const res = await fetch(url, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: form,
+  return transcribeOpenAiAudio({
+    baseUrl,
+    apiKey,
+    model: effectiveModel,
+    language,
+    blob,
+    fileName: filename,
     signal,
   });
-
-  if (!res.ok) {
-    let detail = "";
-    try {
-      detail = await res.text();
-    } catch {
-      /* ignore */
-    }
-    const clean = scrubSecrets(detail).trim().slice(0, 180);
-    const message =
-      res.status === 401 || res.status === 403
-        ? `Transcription API rejected your key (HTTP ${res.status}). Check Settings.`
-        : clean
-          ? `Transcription error (HTTP ${res.status}): ${clean}`
-          : `Transcription error (HTTP ${res.status}).`;
-    const err = new Error(message) as Error & { status?: number };
-    err.status = res.status;
-    throw err;
-  }
-
-  const ct = res.headers.get("content-type") || "";
-  if (ct.includes("application/json")) {
-    const data = (await res.json()) as { text?: string };
-    return typeof data.text === "string" ? data.text.trim() : "";
-  }
-  const text = await res.text();
-  return text.trim();
 }
 
 export type SlicedSttErrorKind = "fatal" | "transient";
@@ -502,7 +469,7 @@ export function classifySlicedSttError(
   };
 }
 
-export interface SlicedAudioTranscriptionOptions {
+interface SlicedAudioTranscriptionOptions {
   stream: MediaStream;
   baseUrl: string;
   apiKey: string;
