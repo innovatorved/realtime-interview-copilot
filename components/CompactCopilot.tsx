@@ -69,19 +69,8 @@ export function CompactCopilot({
   const { compactMode, setActiveTab } = useTab();
   const { isElectron } = useAppBackdrop();
   const { isStealth, isStealthRef } = useStealthLock();
-  const {
-    profiles,
-    activeProfileId,
-    profileName,
-    interviewNotes,
-    resumeText,
-    resumeFileName,
-    jobDescription,
-    setInterviewNotes,
-    selectProfile,
-    isSaving,
-    isSwitchingProfile,
-  } = useInterviewContext();
+  const { profileName, interviewNotes, resumeText, jobDescription } =
+    useInterviewContext();
   const { transcribedText } = useTranscriptionData();
   const { sessionState } = useTranscriptionSession();
   const { startSession, getTranscribedText, clearTranscription } =
@@ -695,20 +684,7 @@ export function CompactCopilot({
 
       {showLiveTranscript && <CompactLiveTranscript text={transcribedText} />}
 
-      {showContext && (
-        <CompactContextDrawer
-          profiles={profiles}
-          activeProfileId={activeProfileId}
-          activeProfileName={profileName}
-          onSelectProfile={(id) => void selectProfile(id)}
-          bg={interviewNotes}
-          onChange={setInterviewNotes}
-          resumeFileName={resumeFileName}
-          hasJobDescription={Boolean(jobDescription.trim())}
-          isSwitchingProfile={isSwitchingProfile}
-          isSaving={isSaving}
-        />
-      )}
+      {showContext && <CompactContextDrawer />}
 
       {askMode && (
         <CompactAskComposer

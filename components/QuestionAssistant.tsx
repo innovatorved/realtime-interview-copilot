@@ -5,21 +5,24 @@ import {
   BookmarkPlus,
   Camera,
   Check,
+  ChevronDown,
   Copy,
   FileDown,
   Image as ImageIcon,
   Mic,
   Plus,
+  SlidersHorizontal,
   Sparkles,
   Square,
   X,
 } from "lucide-react";
 import { trackAnalyticsEvent } from "@/lib/analytics";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useAppBackdrop } from "@/components/AppBackdropContext";
 import { AskListeningBanner } from "@/components/ask/AskListeningBanner";
 import { useAskAttachments } from "@/components/ask/useAskAttachments";
 import { useAskKeyboard } from "@/components/ask/useAskKeyboard";
+import { InterviewContextEditor } from "@/components/InterviewContextEditor";
 import { Button } from "@/components/ui/button";
 import { ChatThread } from "@/components/ui/ChatThread";
 import { Input } from "@/components/ui/input";
@@ -33,7 +36,6 @@ import { useAskMic } from "@/hooks/useAskMic";
 import { GLOBAL_SHORTCUT_DOM_EVENT } from "@/hooks/useGlobalShortcuts";
 import { useMicPushToTalk } from "@/hooks/useMicPushToTalk";
 import { useStealthLock } from "@/hooks/useStealthLock";
-import { hasAttachedContext } from "@/lib/prompt-context";
 import { sessionDisplayName } from "@/lib/session-display";
 import { authClient } from "@/lib/auth-client";
 import {
@@ -65,8 +67,10 @@ export function QuestionAssistant({
   const { data: session } = authClient.useSession();
   const { isElectron } = useAppBackdrop();
   const { isStealthRef } = useStealthLock();
-  const { compactMode, setActiveTab } = useTab();
+  const { compactMode } = useTab();
   const [question, setQuestion] = useState("");
+  const [contextOpen, setContextOpen] = useState(false);
+  const contextDrawerId = useId();
   const [copiedThread, setCopiedThread] = useState(false);
   const [savedThread, setSavedThread] = useState(false);
   const [savingThread, setSavingThread] = useState(false);
@@ -79,8 +83,13 @@ export function QuestionAssistant({
   const { messages, isLoading, send, abort, reset, regenerate, canRegenerate } =
     chat;
   const { resumeText, jobDescription, interviewNotes } = useInterviewContext();
-  const contextAttached = hasAttachedContext({ resumeText, jobDescription });
-  const hasNotes = !!interviewNotes.trim();
+  const hasResume = Boolean(resumeText?.trim());
+  const hasJd = Boolean(jobDescription.trim());
+  const hasNotes = Boolean(interviewNotes.trim());
+  const hasAnyContext = hasResume || hasJd || hasNotes;
+  const toggleContextDrawer = useCallback(() => {
+    setContextOpen((open) => !open);
+  }, []);
   const [captureError, setCaptureError] = useState<string | null>(null);
   const error = chat.error ?? captureError;
 
@@ -399,23 +408,77 @@ export function QuestionAssistant({
         <div className="w-full max-w-3xl mx-auto px-3 pt-2 pb-2">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
             <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-              {resumeText?.trim() && (
-                <span className="eco-pill eco-pill--blue">Resume</span>
-              )}
-              {jobDescription.trim() && <span className="eco-pill">JD</span>}
-              {hasNotes && !contextAttached && (
-                <span className="eco-pill eco-pill--green">Notes</span>
-              )}
-              {!contextAttached && !hasNotes && (
+              <button
+                type="button"
+                onClick={toggleContextDrawer}
+                aria-expanded={contextOpen}
+                aria-controls={contextDrawerId}
+                title={
+                  contextOpen
+                    ? "Hide interview context"
+                    : hasAnyContext
+                      ? "Edit interview notes, resume, or job description"
+                      : "Add interview notes, resume, or job description"
+                }
+                className={cn(
+                  "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  contextOpen
+                    ? "border-accent/30 bg-accent-muted text-accent-text"
+                    : "border-border-default bg-surface-overlay/60 text-text-secondary hover:bg-surface-overlay hover:text-text-primary",
+                )}
+              >
+                <SlidersHorizontal
+                  className={cn(
+                    "h-3 w-3 shrink-0",
+                    contextOpen || hasAnyContext
+                      ? "text-accent-text"
+                      : "text-text-tertiary",
+                  )}
+                  aria-hidden
+                />
+                <span>Context</span>
+                <ChevronDown
+                  className={cn(
+                    "h-3 w-3 shrink-0 transition-transform duration-150",
+                    contextOpen && "rotate-180",
+                  )}
+                  aria-hidden
+                />
+              </button>
+              {hasResume && (
                 <button
                   type="button"
-                  onClick={() => setActiveTab("copilot")}
-                  className="text-[11px] text-text-tertiary transition-colors hover:text-text-secondary cursor-pointer"
+                  onClick={toggleContextDrawer}
+                  aria-expanded={contextOpen}
+                  aria-controls={contextDrawerId}
+                  title="Edit attached resume"
+                  className="eco-pill eco-pill--blue cursor-pointer transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  No saved context ·{" "}
-                  <span className="underline underline-offset-2">
-                    Add in Copilot
-                  </span>
+                  Resume
+                </button>
+              )}
+              {hasJd && (
+                <button
+                  type="button"
+                  onClick={toggleContextDrawer}
+                  aria-expanded={contextOpen}
+                  aria-controls={contextDrawerId}
+                  title="Edit job description"
+                  className="eco-pill cursor-pointer transition-colors hover:border-border-strong hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  JD
+                </button>
+              )}
+              {hasNotes && (
+                <button
+                  type="button"
+                  onClick={toggleContextDrawer}
+                  aria-expanded={contextOpen}
+                  aria-controls={contextDrawerId}
+                  title="Edit interview notes"
+                  className="eco-pill eco-pill--green cursor-pointer transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  Notes
                 </button>
               )}
               {messages.length > 0 && (
@@ -492,6 +555,16 @@ export function QuestionAssistant({
               </div>
             )}
           </div>
+
+          {contextOpen && (
+            <section
+              id={contextDrawerId}
+              aria-label="Interview context"
+              className="mb-2.5 rounded-lg border border-border-default bg-surface-raised/85 p-3 animate-fade-in-scale"
+            >
+              <InterviewContextEditor variant="drawer" />
+            </section>
+          )}
 
           {/* Attached screenshots: horizontal row of thumbnails with a per-thumb
               remove button. Cap is MAX_IMAGES; the small counter on the right
