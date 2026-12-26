@@ -12,6 +12,7 @@ import {
   CONSTRAINT_OR_METRIC_RE,
   detectInterviewQuestion,
   extractFocusQuestion,
+  formatTurnSpeakerPrefix,
   formatTurnsToText,
   groupIntoSpeakerTurns,
 } from "./question-detector";
@@ -147,9 +148,7 @@ export function buildTranscriptContextWindow(
   let tailTokens = 0;
   let tailStartIdx = turns.length;
   for (let i = turns.length - 1; i >= 0; i--) {
-    const spk = turns[i].speaker;
-    const line =
-      spk !== null ? `[Speaker ${spk + 1}]: ${turns[i].text}` : turns[i].text;
+    const line = `${formatTurnSpeakerPrefix(turns[i])}${turns[i].text}`;
     const cost = countTokens(line) + 1;
     if (tailTokens + cost > tailBudget && tailLinesReversed.length > 0) {
       break;
@@ -170,9 +169,7 @@ export function buildTranscriptContextWindow(
   let headTokens = 0;
   let headEndIdx = 0;
   for (let i = 0; i < tailStartIdx; i++) {
-    const spk = turns[i].speaker;
-    const line =
-      spk !== null ? `[Speaker ${spk + 1}]: ${turns[i].text}` : turns[i].text;
+    const line = `${formatTurnSpeakerPrefix(turns[i])}${turns[i].text}`;
     const cost = countTokens(line) + 1;
     if (headTokens + cost > headBudget) {
       if (headLines.length === 0 && headBudget >= 80) {
@@ -197,7 +194,7 @@ export function buildTranscriptContextWindow(
           CONSTRAINT_OR_METRIC_RE.test(t.text),
       )
       .map((t) => {
-        const prefix = t.speaker !== null ? `[Speaker ${t.speaker + 1}]: ` : "";
+        const prefix = formatTurnSpeakerPrefix(t);
         return `- ${prefix}${t.text}`;
       });
     if (salient.length > 0) {

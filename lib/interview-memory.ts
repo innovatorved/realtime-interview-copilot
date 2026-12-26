@@ -18,6 +18,7 @@ export {
 export {
   countFinalizedPrefix,
   detectInterviewQuestion,
+  extractAutoAnswerQuestion,
   extractFocusQuestion,
   formatDiarizedTranscript,
   isSameInterviewQuestion,

@@ -65,6 +65,9 @@ export interface TranscriptionWord {
   speaker?: number;
 }
 
+export type AudioChannel = "system" | "mic";
+export type SpeakerRole = "interviewer" | "candidate";
+
 export interface TranscriptionSegment {
   id: string;
   text: string;
@@ -73,6 +76,8 @@ export interface TranscriptionSegment {
   endTime: number;
   confidence?: number;
   speaker?: number;
+  audioChannel?: AudioChannel;
+  speakerRole?: SpeakerRole;
   isFinal: boolean;
   timestamp: string;
 }

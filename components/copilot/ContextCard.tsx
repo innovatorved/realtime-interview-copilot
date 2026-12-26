@@ -201,10 +201,9 @@ export const ContextCard = memo(function ContextCard({
             />
           </div>
 
-          <span className="h-4 w-px shrink-0 bg-border-subtle" aria-hidden />
-
           {/* Secondary context & profile switcher toggle */}
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <span className="h-4 w-px shrink-0 bg-border-subtle" aria-hidden />
             <button
               type="button"
               onClick={() => setDetailsOpen((open) => !open)}
@@ -226,11 +225,13 @@ export const ContextCard = memo(function ContextCard({
               <span className="max-w-[160px] truncate text-text-primary">
                 {activeDisplayName}
               </span>
-              {attached && (
+              {attached ? (
                 <span
                   aria-hidden
                   className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
                 />
+              ) : (
+                <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden />
               )}
               <ChevronDown
                 className={cn(
@@ -247,10 +248,11 @@ export const ContextCard = memo(function ContextCard({
                 </span>
               </span>
             )}
-          </div>
+
+            <span className="h-4 w-px shrink-0 bg-border-subtle" aria-hidden />
 
           {/* Primary answer + session reset */}
-          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1.5">
             {onNewSession && (
               <Button
                 type="button"
@@ -297,6 +299,7 @@ export const ContextCard = memo(function ContextCard({
               )}
             </button>
           </div>
+        </div>
         </div>
 
         {detailsOpen && (

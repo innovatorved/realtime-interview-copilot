@@ -8,6 +8,7 @@
 
 import { del, get, set } from "idb-keyval";
 import { downloadTextFile } from "@/lib/browser-utils";
+import { getSegmentSpeakerLabel } from "@/lib/transcription/speakerRoles";
 import type { TranscriptionSegment } from "@/lib/types";
 
 const STORAGE_KEY = "ric.transcript.v1";
@@ -97,13 +98,17 @@ function formatClock(seconds: number): string {
   return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
 }
 
-/** Render segments as a Markdown document with timestamped lines. */
+/** Render segments as a Markdown document with timestamped lines and speaker prefixes. */
 export function formatTranscriptMarkdown(
   segments: TranscriptionSegment[],
 ): string {
   const lines = segments
     .filter((s) => s.text.trim().length > 0)
-    .map((s) => `- \`${formatClock(s.startTime)}\` ${s.text.trim()}`);
+    .map((s) => {
+      const label = getSegmentSpeakerLabel(s);
+      const prefix = label ? `**${label}**: ` : "";
+      return `- \`${formatClock(s.startTime)}\` ${prefix}${s.text.trim()}`;
+    });
   const date = new Date();
   const header = `# Transcript\n\nExported ${date.toLocaleString()}\n`;
   return `${header}\n${lines.join("\n")}\n`;
