@@ -12,6 +12,7 @@
     "test": "bun test ./lib ./app ./components ./electron ./hooks ./scripts",
     "format:check": "bunx @biomejs/biome format .",
     "fix": "bunx @biomejs/biome format --write .",
+    "prepare": "node -e \"if (!process.env.CI && require('fs').existsSync('.git')) require('child_process').execSync('lefthook install', { stdio: 'inherit' })\"",
     "build:electron": "tsc -p tsconfig.electron.json",
     "electron:dev": "bun run build:electron && concurrently \"PORT=3000 bun run dev\" \"wait-on http://localhost:3000 && DEV_PORT=3000 electron .\"",
     "electron:build": "bun run build:electron && bun run build && node scripts/apply-app-constants.js && electron-builder",
@@ -39,6 +40,7 @@
     "eslint-config-next": "16.5.1",
     "gpt-tokenizer": "^4.1.2",
     "idb-keyval": "^6.2.2",
+    "lefthook": "^2.3.3",
     "lucide-react": "^1.91.0",
     "mammoth": "^1.13.1",
     "next": "16.5.1",
@@ -64,7 +66,8 @@
     "@tailwindcss/oxide",
     "sharp",
     "core-js",
-    "unrs-resolver"
+    "unrs-resolver",
+    "lefthook"
   ],
   "build": {
     "appId": "com.realtime.interview.copilot.beta",

@@ -3,11 +3,25 @@
 ## Commands
 
 - Package manager is **Bun** (`bun@1.3.10`); Node 22+ required. Use `bun install`, not npm/yarn.
-- `bun run lint` — ESLint (root). `bun run format:check` — Biome format check (read-only, matches CI). `bun run fix` — Biome format/write (root). Worker lint/format: `cd realtime-worker-api && bun run lint` (Biome check) and `bun run fix` (Biome check + write).
-- Typecheck UI: `bunx tsc -p tsconfig.json --noEmit`. Typecheck Electron: `bun run build:electron` (runs `tsc -p tsconfig.electron.json`).
-- Root unit tests: `bun run test` (discovers tests across root source directories, excluding `realtime-worker-api/`).
-- Production UI build (Next.js static export): `bun run build`.
-- Worker checks (mirroring CI): `cd realtime-worker-api && bun run lint && bunx tsc -p tsconfig.json --noEmit && bun run test && bun run build:check` (`test` uses Node test runner + tsx; `build:check` runs `wrangler deploy --dry-run` without Cloudflare credentials).
+- **Pre-commit hooks (Lefthook)**: `bun install` automatically runs the `prepare` script to install `.git/hooks/pre-commit` locally (skipped when `CI` is set or `.git` is absent). On `git commit`, Lefthook runs in parallel on staged files:
+  - Biome format check on staged root files (excluding `realtime-worker-api/**` and `electron/**/*.js`).
+  - ESLint on staged root JS/TS files (excluding `realtime-worker-api/**` and `electron/**/*.js`).
+  - Electron typecheck (`bun run build:electron`) when `electron/**/*.ts` files are staged.
+  - Worker typecheck (`bun x tsc -p tsconfig.json --noEmit` in `realtime-worker-api/`) when `realtime-worker-api/**/*.ts` files are staged.
+- **Manual root checks**:
+  - `bun run format:check` — Biome read-only format check (strict, exits non-zero on formatting diffs).
+  - `bun run fix` — Biome format/write.
+  - `bun run lint` — ESLint (root).
+  - `bunx tsc -p tsconfig.json --noEmit` — Typecheck Next.js UI.
+  - `bun run build:electron` — Typecheck/compile Electron code (`tsc -p tsconfig.electron.json`).
+  - `bun run test` — Root unit tests (discovers tests across root source directories, excluding `realtime-worker-api/`).
+  - `bun run build` — Production UI build (Next.js static export).
+- **Manual worker checks (`realtime-worker-api/`)**:
+  - `cd realtime-worker-api && bun install` — Install worker dependencies.
+  - `cd realtime-worker-api && bun run lint` — Biome check (and `bun run fix` to auto-fix).
+  - `cd realtime-worker-api && bunx tsc -p tsconfig.json --noEmit` — Typecheck Cloudflare Worker.
+  - `cd realtime-worker-api && bun run test` — Worker tests (Node test runner + tsx).
+  - `cd realtime-worker-api && bun run build:check` — Bundle dry-run (`wrangler deploy --dry-run`, no Cloudflare credentials required).
 - Dev app: `bun run electron:dev` (builds electron, starts Next dev on PORT=3000, waits for it, then launches Electron).
 - Production package: `bun run electron:build` (must run in this order internally: `build:electron` → `next build` → `scripts/apply-app-constants.js` → `electron-builder`). `clean` removes `.next out dist electron/*.js`.
 
