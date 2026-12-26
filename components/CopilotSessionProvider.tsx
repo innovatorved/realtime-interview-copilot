@@ -28,7 +28,7 @@ import {
   loadPersistedTurns,
   persistTurns,
   type CopilotTurn,
-} from "@/lib/interview-memory";
+} from "@/lib/memory/turn-store";
 import { FLAGS } from "@/lib/types";
 import {
   createAndStoreAiSessionId,

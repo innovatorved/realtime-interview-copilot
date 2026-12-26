@@ -1,8 +1,8 @@
 /** Token-budgeted rolling prompt assembly for Copilot, Summarizer, and Ask AI. */
 
-import { encode } from "gpt-tokenizer";
 import { DEFAULT_PROMPTS } from "@/lib/openai-stream";
-import { truncateContextForBudget } from "@/lib/prompt-context";
+import { truncateContextForBudget } from "@/lib/prompt-context-budget";
+import { loadTokenizer, type TokenizerEncode } from "@/lib/tokenizer";
 import type { TranscriptionSegment } from "@/lib/types";
 import {
   CONSTRAINT_OR_METRIC_RE,
@@ -35,8 +35,9 @@ export function isContextLengthError(err: unknown): boolean {
   return CONTEXT_LENGTH_ERROR_RE.test(msg);
 }
 
-function countTokens(text: string): number {
+function countTokens(text: string, encode: TokenizerEncode | null): number {
   if (!text) return 0;
+  if (!encode) return Math.ceil(text.length / 4);
   try {
     return encode(text).length;
   } catch {
@@ -47,11 +48,12 @@ function countTokens(text: string): number {
 function clipTextToTokenBudget(
   text: string,
   maxTokens: number,
+  encode: TokenizerEncode | null,
   fromEnd = false,
 ): string {
   const trimmed = text.trim();
   if (!trimmed || maxTokens <= 0) return "";
-  const totalTokens = countTokens(trimmed);
+  const totalTokens = countTokens(trimmed, encode);
   if (totalTokens <= maxTokens) return trimmed;
 
   const contentBudget = maxTokens > 2 ? maxTokens - 1 : maxTokens;
@@ -74,7 +76,7 @@ function clipTextToTokenBudget(
           ? `…${candidate}`
           : `${candidate}…`
         : candidate;
-    const tok = countTokens(withEllipsis);
+    const tok = countTokens(withEllipsis, encode);
     if (tok <= maxTokens) {
       return withEllipsis;
     }
@@ -93,7 +95,7 @@ function clipTextToTokenBudget(
       ? trimmed.slice(Math.max(0, trimmed.length - charLimit))
       : trimmed.slice(0, charLimit)
   ).trim();
-  return countTokens(fallback) <= maxTokens ? fallback : "";
+  return countTokens(fallback, encode) <= maxTokens ? fallback : "";
 }
 
 export interface TranscriptContextWindow {
@@ -103,10 +105,10 @@ export interface TranscriptContextWindow {
   transcriptWindow: string;
 }
 
-/** Build a token-budgeted diarized transcript window. */
-export function buildTranscriptContextWindow(
+function buildTranscriptContextWindowWithEncoder(
   segments: readonly TranscriptionSegment[],
   budgetTokens: number,
+  encode: TokenizerEncode | null,
 ): TranscriptContextWindow {
   const turns = groupIntoSpeakerTurns(segments, true);
   if (turns.length === 0 || budgetTokens <= 0) {
@@ -119,7 +121,7 @@ export function buildTranscriptContextWindow(
   }
 
   const fullText = formatTurnsToText(turns);
-  if (countTokens(fullText) <= budgetTokens) {
+  if (countTokens(fullText, encode) <= budgetTokens) {
     return {
       isTruncated: false,
       openingContext: "",
@@ -146,12 +148,14 @@ export function buildTranscriptContextWindow(
     const spk = turns[i].speaker;
     const line =
       spk !== null ? `[Speaker ${spk + 1}]: ${turns[i].text}` : turns[i].text;
-    const cost = countTokens(line) + 1;
+    const cost = countTokens(line, encode) + 1;
     if (tailTokens + cost > tailBudget && tailLinesReversed.length > 0) {
       break;
     }
     if (cost > tailBudget && tailLinesReversed.length === 0) {
-      tailLinesReversed.push(clipTextToTokenBudget(line, tailBudget, true));
+      tailLinesReversed.push(
+        clipTextToTokenBudget(line, tailBudget, encode, true),
+      );
       tailStartIdx = i;
       break;
     }
@@ -169,10 +173,10 @@ export function buildTranscriptContextWindow(
     const spk = turns[i].speaker;
     const line =
       spk !== null ? `[Speaker ${spk + 1}]: ${turns[i].text}` : turns[i].text;
-    const cost = countTokens(line) + 1;
+    const cost = countTokens(line, encode) + 1;
     if (headTokens + cost > headBudget) {
       if (headLines.length === 0 && headBudget >= 80) {
-        headLines.push(clipTextToTokenBudget(line, headBudget, false));
+        headLines.push(clipTextToTokenBudget(line, headBudget, encode, false));
         headEndIdx = i + 1;
       }
       break;
@@ -200,6 +204,7 @@ export function buildTranscriptContextWindow(
       middleDigest = clipTextToTokenBudget(
         salient.join("\n"),
         middleBudget,
+        encode,
         true,
       );
     }
@@ -213,9 +218,31 @@ export function buildTranscriptContextWindow(
   };
 }
 
+/** Build a token-budgeted diarized transcript window. */
+export async function buildTranscriptContextWindow(
+  segments: readonly TranscriptionSegment[],
+  budgetTokens: number,
+): Promise<TranscriptContextWindow> {
+  if (segments.length === 0 || budgetTokens <= 0) {
+    return {
+      isTruncated: false,
+      openingContext: "",
+      middleDigest: "",
+      transcriptWindow: "",
+    };
+  }
+  const encode = await loadTokenizer();
+  return buildTranscriptContextWindowWithEncoder(
+    segments,
+    budgetTokens,
+    encode,
+  );
+}
+
 function summarizeDroppedTurns(
   droppedTurns: readonly CopilotTurn[],
   budgetTokens: number,
+  encode: TokenizerEncode | null,
 ): string {
   if (droppedTurns.length === 0 || budgetTokens < 40) return "";
   const lines = droppedTurns.slice(-10).map((t) => {
@@ -223,7 +250,7 @@ function summarizeDroppedTurns(
     const a = t.answer.replace(/\s+/g, " ").trim().slice(0, 200);
     return `- Q: ${q} -> A: ${a}`;
   });
-  return clipTextToTokenBudget(lines.join("\n"), budgetTokens, true);
+  return clipTextToTokenBudget(lines.join("\n"), budgetTokens, encode, true);
 }
 
 export interface BuildSmartCopilotMessagesArgs {
@@ -237,8 +264,8 @@ export interface BuildSmartCopilotMessagesArgs {
   flag?: "copilot" | "summarizer";
 }
 
-/** Full-context diarized prompt builder using `gpt-tokenizer`. */
-export function buildSmartCopilotMessages({
+/** Full-context diarized prompt builder using lazily loaded `gpt-tokenizer`. */
+export async function buildSmartCopilotMessages({
   systemPrompt,
   personaPrompt,
   segments,
@@ -247,7 +274,8 @@ export function buildSmartCopilotMessages({
   explicitQuestion,
   maxContextTokens = DEFAULT_MAX_CONTEXT_TOKENS,
   flag = "copilot",
-}: BuildSmartCopilotMessagesArgs): SmartMemoryMessage[] {
+}: BuildSmartCopilotMessagesArgs): Promise<SmartMemoryMessage[]> {
+  const encode = await loadTokenizer();
   const totalBudget = Math.max(1500, maxContextTokens);
   const baseSystem =
     systemPrompt?.trim() ||
@@ -257,7 +285,7 @@ export function buildSmartCopilotMessages({
 
   const personaBudget = Math.min(6000, Math.floor(totalBudget * 0.28));
   const clippedPersona = personaPrompt?.trim()
-    ? truncateContextForBudget(personaPrompt, personaBudget)
+    ? await truncateContextForBudget(personaPrompt, personaBudget)
     : "";
 
   const focusQuestion =
@@ -272,8 +300,8 @@ export function buildSmartCopilotMessages({
     const tier2Budget = Math.min(5000, Math.floor(totalBudget * 0.22));
     for (let i = qaTurns.length - 1; i >= 0; i--) {
       const turn = qaTurns[i];
-      const qTokens = countTokens(turn.question);
-      const aTokens = countTokens(turn.answer);
+      const qTokens = countTokens(turn.question, encode);
+      const aTokens = countTokens(turn.answer, encode);
       const pairCost = qTokens + aTokens + 12;
       if (usedTier2 + pairCost > tier2Budget && selectedTurnsReversed.length > 0) {
         break;
@@ -284,10 +312,12 @@ export function buildSmartCopilotMessages({
           question: clipTextToTokenBudget(
             turn.question,
             Math.floor(tier2Budget * 0.35),
+            encode,
           ),
           answer: clipTextToTokenBudget(
             turn.answer,
             Math.floor(tier2Budget * 0.6),
+            encode,
           ),
         });
         usedTier2 = tier2Budget;
@@ -305,7 +335,7 @@ export function buildSmartCopilotMessages({
       : qaTurns.slice(0, qaTurns.length - selectedTurns.length);
 
   const systemBaseTokens =
-    countTokens(baseSystem) + countTokens(clippedPersona) + 40;
+    countTokens(baseSystem, encode) + countTokens(clippedPersona, encode) + 40;
   const remainingAfterSystemAndTurns = Math.max(
     800,
     totalBudget - systemBaseTokens - usedTier2,
@@ -318,6 +348,7 @@ export function buildSmartCopilotMessages({
   const droppedTurnsSummary = summarizeDroppedTurns(
     droppedTurns,
     droppedTurnsBudget,
+    encode,
   );
 
   const focusBudget =
@@ -327,19 +358,20 @@ export function buildSmartCopilotMessages({
   const clippedFocus =
     flag === "summarizer"
       ? ""
-      : clipTextToTokenBudget(focusQuestion, focusBudget, true);
+      : clipTextToTokenBudget(focusQuestion, focusBudget, encode, true);
 
   const transcriptBudget = Math.max(
     500,
     remainingAfterSystemAndTurns -
-      countTokens(droppedTurnsSummary) -
-      countTokens(clippedFocus) -
+      countTokens(droppedTurnsSummary, encode) -
+      countTokens(clippedFocus, encode) -
       140,
   );
 
-  const transcriptCtx = buildTranscriptContextWindow(
+  const transcriptCtx = buildTranscriptContextWindowWithEncoder(
     segments,
     transcriptBudget,
+    encode,
   );
 
   const systemParts: string[] = [baseSystem];
@@ -415,17 +447,18 @@ export function buildSmartCopilotMessages({
 
 /** Build a token-budgeted snapshot of the live interview transcript and recent
  *  Copilot Q&A turns for Ask AI. */
-export function buildAskLiveContext(
+export async function buildAskLiveContext(
   segments: readonly TranscriptionSegment[],
   turns: readonly CopilotTurn[] = [],
   maxTokens = 6000,
-): string {
+): Promise<string> {
   if (maxTokens < 120) return "";
   const qaTurns = turns.filter((t) => t.kind !== "summarizer");
   const hasSegments = segments.some((s) => s.text?.trim());
   const hasTurns = qaTurns.length > 0;
   if (!hasSegments && !hasTurns) return "";
 
+  const encode = await loadTokenizer();
   const parts: string[] = [];
   const turnsBudget = hasTurns
     ? Math.min(1200, Math.floor(maxTokens * 0.2))
@@ -433,7 +466,11 @@ export function buildAskLiveContext(
   const transcriptBudget = Math.max(200, maxTokens - turnsBudget - 60);
 
   if (hasSegments) {
-    const win = buildTranscriptContextWindow(segments, transcriptBudget);
+    const win = buildTranscriptContextWindowWithEncoder(
+      segments,
+      transcriptBudget,
+      encode,
+    );
     const blocks: string[] = [];
     if (win.openingContext) {
       blocks.push(`Opening:\n${win.openingContext}`);
@@ -464,6 +501,7 @@ export function buildAskLiveContext(
     const clippedTurns = clipTextToTokenBudget(
       recentTurns.join("\n"),
       turnsBudget,
+      encode,
       true,
     );
     if (clippedTurns) {

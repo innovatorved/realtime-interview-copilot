@@ -20,7 +20,6 @@ import { useInterviewContext } from "@/components/InterviewContextProvider";
 import { useTranscription } from "@/components/TranscriptionContext";
 import { useAskChat, type UseAskChatHandle } from "@/hooks/useAskChat";
 import { APP_SESSION_KEYS } from "@/lib/app-session-storage";
-import { buildAskLiveContext } from "@/lib/interview-memory";
 import { buildContextBlock } from "@/lib/prompt-context";
 
 const ASK_AI_BACKGROUND =
@@ -49,12 +48,16 @@ export function AskChatProvider({ children }: { children: ReactNode }) {
   );
 
   const getLiveContext = useCallback(
-    (maxTokens?: number) =>
-      buildAskLiveContext(
+    async (maxTokens?: number) => {
+      const { buildAskLiveContext } = await import(
+        "@/lib/memory/prompt-builder"
+      );
+      return buildAskLiveContext(
         getTranscriptionSegments(),
         turnsRef.current,
         maxTokens,
-      ),
+      );
+    },
     [getTranscriptionSegments],
   );
 

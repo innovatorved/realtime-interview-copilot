@@ -8,7 +8,7 @@ import {
   isOpenRouterHost,
   SSE_BUFFER_MAX,
 } from "@/lib/byok-shared";
-import { truncateContextForBudget } from "@/lib/prompt-context";
+import { truncateContextForBudget } from "@/lib/prompt-context-budget";
 import {
   isVisionScreenshotDataUrl,
   VISION_FALLBACK_PROMPT,
@@ -365,17 +365,17 @@ export const ASK_SYSTEM_PROMPT_PLACEHOLDER =
 
 const ASK_BACKGROUND_BUDGET_TOKENS = 5000;
 
-export function buildAskThreadOpenAiMessages(
+export async function buildAskThreadOpenAiMessages(
   history: AskThreadMessage[],
   customSystemPrompt?: string,
   background?: string,
   liveInterviewContext?: string,
-): ChatMessage[] {
+): Promise<ChatMessage[]> {
   const custom = (customSystemPrompt || "").trim();
   const systemParts: string[] = [custom || DEFAULT_ASK_SYSTEM_PROMPT];
 
   const clippedBg = background?.trim()
-    ? truncateContextForBudget(background, ASK_BACKGROUND_BUDGET_TOKENS)
+    ? await truncateContextForBudget(background, ASK_BACKGROUND_BUDGET_TOKENS)
     : "";
   if (clippedBg) {
     systemParts.push(`[INTERVIEW CONTEXT]:\n${clippedBg}`);

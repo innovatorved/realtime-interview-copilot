@@ -13,12 +13,12 @@ import {
   scrubSecrets,
 } from "@/lib/api-errors";
 import { getByok, safeHost } from "@/lib/byok-local";
-import { isContextLengthError } from "@/lib/interview-memory";
+import { isContextLengthError } from "@/lib/memory/prompt-builder";
 import {
   buildAskThreadOpenAiMessages,
   streamChatCompletion,
 } from "@/lib/openai-stream";
-import { truncateContextForBudget } from "@/lib/prompt-context";
+import { truncateContextForBudget } from "@/lib/prompt-context-budget";
 import { ASK_SYSTEM_PROMPT_KEY, readPrompt } from "@/lib/prompt-storage";
 import { reportUsageTelemetry } from "@/lib/session-tracking";
 import { createStreamFlusher } from "@/lib/stream-flush";
@@ -59,7 +59,7 @@ interface UseAskChatOptions {
    * Evaluated only when sending a message so interim STT updates never
    * trigger chat re-renders.
    */
-  getLiveContext?: (maxTokens?: number) => string;
+  getLiveContext?: (maxTokens?: number) => Promise<string> | string;
   /**
    * Cap on the number of messages sent in the request payload. Older
    * entries are dropped pair-wise (always starting from a user message).
@@ -350,13 +350,15 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
           configuredHost === "api.openai.com" ? "openai" : "openai_compatible";
 
         const customAskPrompt = readPrompt(ASK_SYSTEM_PROMPT_KEY);
-        const buildMessages = (compact: boolean) => {
+        const buildMessages = async (compact: boolean) => {
           const hist = compact
             ? trimForServer(trimmedHistory, Math.min(cap, 6))
             : trimmedHistory;
-          const effectiveBg = compact ? truncateContextForBudget(bg, 1500) : bg;
+          const effectiveBg = compact
+            ? await truncateContextForBudget(bg, 1500)
+            : bg;
           const liveContext =
-            readLiveContext?.(compact ? 1500 : undefined) || undefined;
+            (await readLiveContext?.(compact ? 1500 : undefined)) || undefined;
           return buildAskThreadOpenAiMessages(
             hist,
             customAskPrompt || undefined,
@@ -373,7 +375,9 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
             ),
           );
         });
-        const runStream = (openAiMessages: ReturnType<typeof buildMessages>) =>
+        const runStream = (
+          openAiMessages: Awaited<ReturnType<typeof buildMessages>>,
+        ) =>
           streamChatCompletion({
             baseUrl: o.baseUrl,
             apiKey: o.token,
@@ -395,10 +399,10 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
 
         try {
           try {
-            await runStream(buildMessages(false));
+            await runStream(await buildMessages(false));
           } catch (streamErr) {
             if (full.length === 0 && isContextLengthError(streamErr)) {
-              await runStream(buildMessages(true));
+              await runStream(await buildMessages(true));
             } else {
               throw streamErr;
             }

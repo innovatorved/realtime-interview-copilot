@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import { encode } from "gpt-tokenizer";
 import {
   buildAskLiveContext,
@@ -14,7 +16,13 @@ import {
   type CopilotTurn,
 } from "./interview-memory";
 import { buildAskThreadOpenAiMessages } from "./openai-stream";
-import { buildContextBlock, truncateContextForBudget } from "./prompt-context";
+import { buildContextBlock, hasAttachedContext } from "./prompt-context";
+import { truncateContextForBudget } from "./prompt-context-budget";
+import {
+  getLoadedTokenizer,
+  loadTokenizer,
+  resetTokenizerForTesting,
+} from "./tokenizer";
 import type { TranscriptionSegment } from "./types";
 
 function seg(
@@ -35,17 +43,17 @@ function seg(
 }
 
 describe("prompt-context section-aware budgeting", () => {
-  it("preserves full notes, resume, and JD when under budget", () => {
+  it("preserves full notes, resume, and JD when under budget", async () => {
     const bg = buildContextBlock({
       existingBg: "Focus on distributed systems leadership.",
       resumeText: "Senior Engineer at Acme Corp. Built Kafka pipelines.",
       jobDescription: "Staff Backend Engineer working on Go and Postgres.",
     });
-    const out = truncateContextForBudget(bg, 2000);
+    const out = await truncateContextForBudget(bg, 2000);
     assert.equal(out, bg);
   });
 
-  it("never drops Job Description or Interview Notes when Resume is huge", () => {
+  it("never drops Job Description or Interview Notes when Resume is huge", async () => {
     const hugeResume = Array.from(
       { length: 400 },
       (_, i) =>
@@ -59,16 +67,16 @@ describe("prompt-context section-aware budgeting", () => {
         "Role requires strong Kubernetes, Postgres, and multi-region failover.",
     });
 
-    const out = truncateContextForBudget(bg, 500);
+    const out = await truncateContextForBudget(bg, 500);
     assert.ok(out.includes("p99 latency drop from 400ms to 35ms"));
     assert.ok(out.includes("--- RESUME ---"));
     assert.ok(out.includes("--- JOB DESCRIPTION ---"));
     assert.ok(out.includes("multi-region failover"));
   });
 
-  it("handles empty or zero-budget inputs cleanly", () => {
-    assert.equal(truncateContextForBudget("", 500), "");
-    assert.equal(truncateContextForBudget("hello", 0), "");
+  it("handles empty or zero-budget inputs cleanly", async () => {
+    assert.equal(await truncateContextForBudget("", 500), "");
+    assert.equal(await truncateContextForBudget("hello", 0), "");
   });
 });
 
@@ -164,7 +172,7 @@ describe("detectInterviewQuestion & extractFocusQuestion", () => {
 });
 
 describe("buildSmartCopilotMessages full context", () => {
-  it("sends the ENTIRE diarized transcript (not just last 6 segments) plus notes/resume/JD", () => {
+  it("sends the ENTIRE diarized transcript (not just last 6 segments) plus notes/resume/JD", async () => {
     const segments: TranscriptionSegment[] = [
       seg("1", "Welcome! Our platform team uses Kafka, Go, and Postgres.", {
         speaker: 0,
@@ -200,7 +208,7 @@ describe("buildSmartCopilotMessages full context", () => {
       jobDescription: "Build high-throughput Go services.",
     });
 
-    const messages = buildSmartCopilotMessages({
+    const messages = await buildSmartCopilotMessages({
       personaPrompt: persona,
       segments,
       turns,
@@ -232,7 +240,7 @@ describe("buildSmartCopilotMessages full context", () => {
     assert.ok(finalUser.content.includes("do you have any questions for us?"));
   });
 
-  it("summarizer mode receives the full session transcript regardless of answerCursorIndex", () => {
+  it("summarizer mode receives the full session transcript regardless of answerCursorIndex", async () => {
     const segments: TranscriptionSegment[] = [
       seg("1", "Opening: We are hiring for the Payments Core team.", {
         speaker: 0,
@@ -245,7 +253,7 @@ describe("buildSmartCopilotMessages full context", () => {
       seg("17", "Next step is a panel interview on Friday.", { speaker: 0 }),
     ];
 
-    const messages = buildSmartCopilotMessages({
+    const messages = await buildSmartCopilotMessages({
       segments,
       answerCursorIndex: 16,
       flag: "summarizer",
@@ -257,7 +265,7 @@ describe("buildSmartCopilotMessages full context", () => {
     assert.ok(userMsg.content.includes("Summarize everything discussed"));
   });
 
-  it("excludes stored summarizer turns from Tier-2 Copilot Q&A history", () => {
+  it("excludes stored summarizer turns from Tier-2 Copilot Q&A history", async () => {
     const segments: TranscriptionSegment[] = [
       seg("1", "How does Postgres MVCC avoid read locks?", { speaker: 0 }),
     ];
@@ -278,7 +286,7 @@ describe("buildSmartCopilotMessages full context", () => {
       },
     ];
 
-    const messages = buildSmartCopilotMessages({
+    const messages = await buildSmartCopilotMessages({
       segments,
       turns,
       flag: "copilot",
@@ -289,7 +297,7 @@ describe("buildSmartCopilotMessages full context", () => {
     assert.ok(!serialized.includes("## Overview"));
   });
 
-  it("preserves head + salient middle + recent tail when transcript exceeds budget", () => {
+  it("preserves head + salient middle + recent tail when transcript exceeds budget", async () => {
     const segments: TranscriptionSegment[] = [
       seg("0", "Intro: We are building a global payments ledger in Rust.", {
         speaker: 0,
@@ -306,7 +314,7 @@ describe("buildSmartCopilotMessages full context", () => {
       seg("last", "Final question: how do you test failover?", { speaker: 0 }),
     ];
 
-    const win = buildTranscriptContextWindow(segments, 600);
+    const win = await buildTranscriptContextWindow(segments, 600);
     assert.equal(win.isTruncated, true);
     assert.ok(win.openingContext.includes("global payments ledger in Rust"));
     assert.ok(win.middleDigest.includes("p99 latency must stay under 20ms"));
@@ -315,11 +323,11 @@ describe("buildSmartCopilotMessages full context", () => {
 });
 
 describe("Ask AI live interview context injection", () => {
-  it("injects interview context and live transcript into system message even with custom prompt", () => {
+  it("injects interview context and live transcript into system message even with custom prompt", async () => {
     const segments: TranscriptionSegment[] = [
       seg("1", "Implement an LRU cache with O(1) get and put.", { speaker: 0 }),
     ];
-    const liveContext = buildAskLiveContext(segments, [
+    const liveContext = await buildAskLiveContext(segments, [
       {
         id: "t1",
         question: "What data structures would you use?",
@@ -334,7 +342,7 @@ describe("Ask AI live interview context injection", () => {
       jobDescription: "Strong algorithms and TypeScript.",
     });
 
-    const msgs = buildAskThreadOpenAiMessages(
+    const msgs = await buildAskThreadOpenAiMessages(
       [
         {
           role: "user",
@@ -361,13 +369,13 @@ describe("Ask AI live interview context injection", () => {
     );
   });
 
-  it("returns empty live context when no transcript or turns exist", () => {
-    assert.equal(buildAskLiveContext([], []), "");
+  it("returns empty live context when no transcript or turns exist", async () => {
+    assert.equal(await buildAskLiveContext([], []), "");
   });
 });
 
 describe("regression tests for real-world interview edge cases", () => {
-  it("preserves Notes, Resume, and JD even under a tight 120-token budget without overflowing", () => {
+  it("preserves Notes, Resume, and JD even under a tight 120-token budget without overflowing", async () => {
     const bg = buildContextBlock({
       existingBg: "Candidate prep notes with key latency metrics. ".repeat(40),
       resumeText:
@@ -378,7 +386,7 @@ describe("regression tests for real-world interview edge cases", () => {
         "Requirements: Go, Kubernetes, Postgres, high throughput. ".repeat(80),
     });
 
-    const out = truncateContextForBudget(bg, 120);
+    const out = await truncateContextForBudget(bg, 120);
     assert.ok(
       encode(out).length <= 120,
       `expected <= 120 tokens, got ${encode(out).length}`,
@@ -590,5 +598,99 @@ describe("regression tests for real-world interview edge cases", () => {
       ),
       false,
     );
+  });
+});
+
+describe("lazy gpt-tokenizer loading & pure context helper isolation", () => {
+  it("keeps lib/prompt-context.ts free of tokenizer imports and does not load gpt-tokenizer", () => {
+    resetTokenizerForTesting();
+    try {
+      const source = readFileSync(
+        fileURLToPath(new URL("./prompt-context.ts", import.meta.url)),
+        "utf8",
+      );
+      assert.ok(
+        !source.includes("gpt-tokenizer"),
+        "lib/prompt-context.ts must not reference gpt-tokenizer",
+      );
+      assert.ok(
+        !source.includes("./tokenizer") && !source.includes("@/lib/tokenizer"),
+        "lib/prompt-context.ts must not import lib/tokenizer",
+      );
+
+      const block = buildContextBlock({
+        existingBg: "Notes",
+        resumeText: "Resume",
+        jobDescription: "JD",
+      });
+      assert.ok(block.includes("--- RESUME ---"));
+      assert.equal(hasAttachedContext({ resumeText: "Resume" }), true);
+      assert.equal(hasAttachedContext({}), false);
+      assert.equal(getLoadedTokenizer(), null);
+    } finally {
+      resetTokenizerForTesting();
+    }
+  });
+
+  it("caches the dynamically loaded tokenizer across concurrent and subsequent calls", async () => {
+    let importCalls = 0;
+    resetTokenizerForTesting(async () => {
+      importCalls += 1;
+      return { encode };
+    });
+    try {
+      const [first, second] = await Promise.all([
+        loadTokenizer(),
+        loadTokenizer(),
+      ]);
+      const third = await loadTokenizer();
+      assert.equal(first, encode);
+      assert.equal(second, encode);
+      assert.equal(third, encode);
+      assert.equal(importCalls, 1);
+    } finally {
+      resetTokenizerForTesting();
+    }
+  });
+
+  it("falls back to character-based budgeting when dynamic tokenizer import fails and recovers later", async () => {
+    resetTokenizerForTesting(async () => {
+      throw new Error("Simulated chunk load failure");
+    });
+    try {
+      const bg = buildContextBlock({
+        existingBg: "Key notes: p99 under 20ms. ".repeat(20),
+        resumeText: "Built distributed Go services. ".repeat(120),
+        jobDescription: "Looking for Kubernetes and Postgres expertise. ".repeat(
+          40,
+        ),
+      });
+
+      const truncated = await truncateContextForBudget(bg, 120);
+      assert.ok(truncated.length > 0);
+      assert.ok(truncated.includes("Key notes"));
+      assert.ok(truncated.includes("--- RESUME ---"));
+      assert.ok(truncated.includes("--- JOB DESCRIPTION ---"));
+      assert.equal(getLoadedTokenizer(), null);
+
+      const messages = await buildSmartCopilotMessages({
+        personaPrompt: bg,
+        segments: [
+          seg("1", "How would you scale Postgres writes?", { speaker: 0 }),
+        ],
+        maxContextTokens: 2000,
+      });
+      assert.equal(messages[0].role, "system");
+      assert.ok(
+        messages[messages.length - 1].content.includes("scale Postgres writes"),
+      );
+
+      // Verify recovery once the chunk becomes loadable again.
+      resetTokenizerForTesting(async () => ({ encode }));
+      const loaded = await loadTokenizer();
+      assert.equal(loaded, encode);
+    } finally {
+      resetTokenizerForTesting();
+    }
   });
 });

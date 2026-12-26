@@ -238,7 +238,9 @@ export function useCopilotSubmit({
 
         const aiTraceId = createAiObservabilityId("copilot-trace");
         const flusher = createStreamFlusher(() => setCompletion(acc));
-        const runStream = (messages: ReturnType<typeof buildMessages>) =>
+        const runStream = (
+          messages: Awaited<ReturnType<typeof buildMessages>>,
+        ) =>
           streamChatCompletion({
             baseUrl: o.baseUrl,
             apiKey: o.token,
@@ -260,10 +262,10 @@ export function useCopilotSubmit({
 
         try {
           try {
-            await runStream(buildMessages());
+            await runStream(await buildMessages());
           } catch (streamErr) {
             if (acc.length === 0 && isContextLengthError(streamErr)) {
-              await runStream(buildMessages(COMPACT_CONTEXT_TOKENS));
+              await runStream(await buildMessages(COMPACT_CONTEXT_TOKENS));
             } else {
               throw streamErr;
             }
