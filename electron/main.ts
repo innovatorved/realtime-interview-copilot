@@ -274,7 +274,12 @@ async function createWindow() {
 if (installSingleInstanceAndDeepLinks(getMainWindow)) {
   app.whenReady().then(async () => {
     app.setName(loadDisplayName());
-    await initByokConfig();
+    void initByokConfig().catch((error) => {
+      console.error(
+        "Failed to initialize BYOK config:",
+        error instanceof Error ? error.message : error,
+      );
+    });
     logDesktopLifecycle("desktop_app_ready", { is_packaged: app.isPackaged });
     if (process.platform === "darwin") {
       // Run as a macOS accessory/LSUIElement overlay so pinned windows stay

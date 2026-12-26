@@ -33,6 +33,17 @@ let cachedConfig: ByokRuntime = {};
 let cachedDerivedKey: Buffer | null = null;
 let inflightDeriveKey: Promise<Buffer> | null = null;
 let configWriteQueue: Promise<unknown> = Promise.resolve();
+let initPromise: Promise<void> | null = null;
+let configMutated = false;
+
+function isEnoent(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "code" in err &&
+    (err as NodeJS.ErrnoException).code === "ENOENT"
+  );
+}
 
 function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
   const next = configWriteQueue.then(fn, fn);
@@ -58,24 +69,32 @@ function legacyMachineSalt(): Buffer {
 }
 
 async function writeMasterSecret(file: string, secret: Buffer): Promise<void> {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  await fs.promises.mkdir(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString("hex")}.tmp`;
   if (USE_OS_KEYCHAIN && (await safeStorage.isAsyncEncryptionAvailable())) {
     const encrypted = await safeStorage.encryptStringAsync(
       secret.toString("base64"),
     );
     const payload = `${SAFE_KEY_PREFIX}${encrypted.toString("base64")}`;
-    fs.writeFileSync(tmp, payload, { encoding: "utf8", mode: 0o600 });
+    await fs.promises.writeFile(tmp, payload, {
+      encoding: "utf8",
+      mode: 0o600,
+    });
   } else {
-    fs.writeFileSync(tmp, secret, { mode: 0o600 });
+    await fs.promises.writeFile(tmp, secret, { mode: 0o600 });
   }
-  fs.renameSync(tmp, file);
+  await fs.promises.rename(tmp, file);
 }
 
 async function loadOrCreateSecret(): Promise<Buffer> {
   const file = KEY_FILE();
-  if (fs.existsSync(file)) {
-    const raw = fs.readFileSync(file);
+  let raw: Buffer | null = null;
+  try {
+    raw = await fs.promises.readFile(file);
+  } catch (err) {
+    if (!isEnoent(err)) throw err;
+  }
+  if (raw !== null) {
     const asUtf8 = raw.toString("utf8");
     if (asUtf8.startsWith(SAFE_KEY_PREFIX)) {
       if (!(await safeStorage.isAsyncEncryptionAvailable())) {
@@ -197,41 +216,68 @@ async function decryptJson(
 
 async function saveConfig(cfg: ByokRuntime): Promise<void> {
   const file = BYOK_FILE();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
+  await fs.promises.mkdir(path.dirname(file), { recursive: true });
   const buf = await encryptJson(cfg);
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, buf, { mode: 0o600 });
-  fs.renameSync(tmp, file);
+  const tmp = `${file}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+  await fs.promises.writeFile(tmp, buf, { mode: 0o600 });
+  await fs.promises.rename(tmp, file);
 }
 
-async function loadConfig(): Promise<ByokRuntime> {
+async function loadConfig(): Promise<{
+  cfg: ByokRuntime;
+  migratedFromLegacy: boolean;
+}> {
   try {
     const file = BYOK_FILE();
-    if (!fs.existsSync(file)) return {};
-    const raw = fs.readFileSync(file);
+    let raw: Buffer;
+    try {
+      raw = await fs.promises.readFile(file);
+    } catch (err) {
+      if (isEnoent(err)) return { cfg: {}, migratedFromLegacy: false };
+      throw err;
+    }
     const { data, migratedFromLegacy } = await decryptJson(raw);
     const cfg = (data && typeof data === "object" ? data : {}) as ByokRuntime;
-    if (migratedFromLegacy) {
-      // Transparently re-encrypt with the hostname-independent stable salt.
-      void saveConfig(cfg).catch((err) =>
-        console.error(
-          "[byok] legacy salt migration re-encrypt failed:",
-          err instanceof Error ? err.message : err,
-        ),
-      );
-    }
-    return cfg;
+    return { cfg, migratedFromLegacy };
   } catch (err) {
     console.error(
       "[byok] load failed:",
       err instanceof Error ? err.message : err,
     );
-    return {};
+    return { cfg: {}, migratedFromLegacy: false };
   }
 }
 
-export async function initByokConfig(): Promise<void> {
-  cachedConfig = await loadConfig();
+export function initByokConfig(): Promise<void> {
+  if (!initPromise) {
+    initPromise = (async () => {
+      const { cfg, migratedFromLegacy } = await loadConfig();
+      await runSerialized(async () => {
+        if (!configMutated) {
+          cachedConfig = cfg;
+        }
+      });
+      if (migratedFromLegacy) {
+        // Transparently re-encrypt with the hostname-independent stable salt,
+        // serialized so it can never overwrite a newer set or clear.
+        void runSerialized(async () => {
+          if (!configMutated) {
+            await saveConfig(cfg);
+          }
+        }).catch((err) =>
+          console.error(
+            "[byok] legacy salt migration re-encrypt failed:",
+            err instanceof Error ? err.message : err,
+          ),
+        );
+      }
+    })();
+  }
+  return initPromise;
+}
+
+export function ensureByokConfigLoaded(): Promise<void> {
+  return initByokConfig();
 }
 
 export function getCachedByokConfig(): ByokRuntime {
@@ -239,6 +285,7 @@ export function getCachedByokConfig(): ByokRuntime {
 }
 
 export async function getMaskedByokStatus(): Promise<ByokStatus> {
+  await ensureByokConfigLoaded();
   const keychainActive =
     USE_OS_KEYCHAIN && (await safeStorage.isAsyncEncryptionAvailable());
   return buildMaskedByokStatus(cachedConfig, keychainActive);
@@ -271,9 +318,10 @@ export function resolveStoredOpenAiSttToken(): string {
   return (useLlmKey ? cachedConfig.openai?.token : stt?.token)?.trim() || "";
 }
 
-export function setByokConfig(
+export async function setByokConfig(
   partial: ByokSetPayload,
 ): Promise<{ ok: true; status: ByokStatus } | { ok: false; error: string }> {
+  await ensureByokConfigLoaded();
   return runSerialized(async () => {
     const merged = mergeByokPartial(cachedConfig, partial);
     if (!merged.ok) {
@@ -288,28 +336,43 @@ export function setByokConfig(
         error: `failed to persist: ${err instanceof Error ? err.message : String(err)}`,
       };
     }
+    configMutated = true;
     cachedConfig = next;
     return { ok: true as const, status: await getMaskedByokStatus() };
   });
 }
 
-export function clearByokConfig(): Promise<{ ok: true }> {
+export async function clearByokConfig(): Promise<{ ok: true }> {
+  await ensureByokConfigLoaded();
   return runSerialized(async () => {
+    configMutated = true;
     cachedConfig = {};
     cachedDerivedKey = null;
     inflightDeriveKey = null;
     try {
-      const file = BYOK_FILE();
-      if (fs.existsSync(file)) fs.unlinkSync(file);
-    } catch {
-      /* ignore */
+      await fs.promises.unlink(BYOK_FILE());
+    } catch (err) {
+      if (!isEnoent(err)) {
+        /* ignore */
+      }
     }
     try {
-      const keyFile = KEY_FILE();
-      if (fs.existsSync(keyFile)) fs.unlinkSync(keyFile);
-    } catch {
-      /* ignore */
+      await fs.promises.unlink(KEY_FILE());
+    } catch (err) {
+      if (!isEnoent(err)) {
+        /* ignore */
+      }
     }
     return { ok: true as const };
   });
+}
+
+/** @internal Reset module-level cache state between unit tests. */
+export function _resetByokStoreForTests(): void {
+  cachedConfig = {};
+  cachedDerivedKey = null;
+  inflightDeriveKey = null;
+  configWriteQueue = Promise.resolve();
+  initPromise = null;
+  configMutated = false;
 }

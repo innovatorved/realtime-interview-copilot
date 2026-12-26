@@ -7,6 +7,7 @@ import { ipcMain } from "electron";
 
 import type { ByokWsEvent, ByokWsOpenArgs, ByokWsSendArgs } from "../types";
 import {
+  ensureByokConfigLoaded,
   resolveStoredDeepgramToken,
   resolveStoredOpenAiSttToken,
 } from "./byok-store";
@@ -59,7 +60,7 @@ function validateWsUrl(
 }
 
 export function registerByokWsIpc(): void {
-  ipcMain.handle("byok:ws-open", (event, args: ByokWsOpenArgs) => {
+  ipcMain.handle("byok:ws-open", async (event, args: ByokWsOpenArgs) => {
     const wsId = String(args?.wsId || "").trim();
     const provider = args?.provider;
     const url = String(args?.url || "").trim();
@@ -70,6 +71,11 @@ export function registerByokWsIpc(): void {
       !validateWsUrl(url, provider)
     ) {
       return { ok: false as const, error: "Invalid WebSocket STT request." };
+    }
+
+    await ensureByokConfigLoaded();
+    if (event.sender.isDestroyed()) {
+      return { ok: false as const, error: "Window closed." };
     }
 
     const token =

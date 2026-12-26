@@ -7,6 +7,7 @@ import type {
 } from "../types";
 import {
   ELECTRON_STORED_TOKEN_SENTINEL,
+  ensureByokConfigLoaded,
   resolveStoredLlmToken,
   resolveStoredLlmTokenById,
   resolveStoredOpenAiSttToken,
@@ -81,6 +82,7 @@ export function registerByokNetworkIpc(): void {
   ipcMain.handle(
     "byok:chat-stream",
     async (event, args: ByokChatStreamArgs) => {
+      await ensureByokConfigLoaded();
       const streamId = String(args?.streamId || "").trim();
       const baseUrl = String(args?.baseUrl || "").trim();
       const apiKey = resolveEffectiveKey(args?.apiKey, resolveStoredLlmToken);
@@ -293,6 +295,7 @@ export function registerByokNetworkIpc(): void {
   );
 
   ipcMain.handle("byok:test-llm", async (_e, args: ByokTestLlmArgs) => {
+    await ensureByokConfigLoaded();
     const baseUrl = String(args?.baseUrl || "").trim();
     const apiKey = resolveEffectiveKey(args?.apiKey, () =>
       resolveStoredLlmTokenById(args?.providerId),
@@ -397,6 +400,7 @@ export function registerByokNetworkIpc(): void {
   ipcMain.handle(
     "byok:transcribe-audio",
     async (_e, args: TranscribeAudioPayload) => {
+      await ensureByokConfigLoaded();
       const baseUrl = String(args?.baseUrl || "").trim();
       const apiKey = resolveEffectiveKey(
         args?.apiKey,
