@@ -15,6 +15,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { trackAnalyticsEvent } from "@/lib/analytics";
 import { SessionDetailPane } from "@/components/history/SessionDetailPane";
 import SafeMarkdown from "@/components/SafeMarkdown";
+import {
+  ResponsiveSplitView,
+  type SplitViewPane,
+} from "@/components/shell/ResponsiveSplitView";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
@@ -70,6 +74,7 @@ export default function History({
     kind: "note" | "session";
     id: string;
   } | null>(null);
+  const [activePane, setActivePane] = useState<SplitViewPane>("secondary");
   const [selectedNotes, setSelectedNotes] = useState<Set<string>>(new Set());
   const [activeTag, setActiveTag] = useState<string>("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -242,404 +247,428 @@ export default function History({
     visibleNotes.length,
   ]);
 
+  const activeDetailTitle = activeSession
+    ? activeSession.title
+    : activeNote
+      ? activeNote.tag
+      : undefined;
+
   return (
-    <div className="flex h-full min-h-0 w-full overflow-hidden bg-surface-base text-text-primary">
-      {/* Full-Height Fixed Left Notes Sidebar */}
-      <aside
-        aria-label="Saved notes list"
-        className="flex h-full w-[280px] shrink-0 flex-col border-r border-border-default bg-surface-raised"
-      >
-        <div className="shrink-0 space-y-2.5 border-b border-border-subtle px-3.5 py-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <h1 className="text-[15px] font-semibold tracking-[-0.02em] text-text-primary">
-              Notes
-            </h1>
-            <span
-              role="status"
-              aria-live="polite"
-              className="font-mono text-[10px] text-text-tertiary"
-            >
-              {totalSavedCount} saved
-            </span>
-          </div>
-
-          <search className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-tertiary" />
-            <Input
-              id="notes-search"
-              name="notesSearch"
-              type="search"
-              aria-label="Search saved notes"
-              value={searchQuery}
-              onChange={(e) => handleSearchChange(e.target.value)}
-              placeholder="Search notes…"
-              className="h-8 pl-8 text-xs"
-            />
-          </search>
-
-          <div className="flex flex-wrap items-center gap-1">
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTag("");
-                onSearch(searchQuery, "");
-              }}
-              className={cn(
-                "shrink-0 rounded-md border px-2 py-1 text-[10px] font-medium transition-colors cursor-pointer",
-                activeTag === ""
-                  ? "border-border-default bg-surface-active text-text-primary"
-                  : "border-transparent text-text-tertiary hover:bg-surface-overlay hover:text-text-secondary",
-              )}
-            >
-              All
-            </button>
-            {tags.map((tag) => (
-              <button
-                key={tag}
-                type="button"
-                onClick={() => {
-                  const next = activeTag === tag ? "" : tag;
-                  setActiveTag(next);
-                  if (next === "Sessions") {
-                    if (archivedSessions[0]) {
-                      setActiveSelection({
-                        kind: "session",
-                        id: archivedSessions[0].id,
-                      });
-                    }
-                  } else {
-                    onSearch(searchQuery, next);
-                  }
-                }}
-                className={cn(
-                  "shrink-0 rounded-md border px-2 py-1 text-[10px] font-medium transition-colors cursor-pointer",
-                  activeTag === tag
-                    ? (tagColors[tag] ??
-                        "border-border-default bg-surface-active text-text-primary")
-                    : "border-transparent text-text-tertiary hover:bg-surface-overlay hover:text-text-secondary",
-                )}
-              >
-                {tag}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Scrollable Note & Session List */}
-        <div className="flex-1 overflow-y-auto custom-scrollbar divide-y divide-border-subtle">
-          {isLoading && !hasAnyItems && showNotes ? (
-            <div role="status" aria-live="polite" className="space-y-3 p-3.5">
-              <span className="sr-only">Loading saved notes…</span>
-              {[0, 1, 2, 3].map((i) => (
-                <div
-                  key={i}
-                  aria-hidden
-                  className="animate-skeleton space-y-2 rounded-md p-2.5"
+    <div className="flex min-h-0 w-full flex-1 flex-col bg-surface-base text-text-primary md:h-full md:overflow-hidden">
+      <ResponsiveSplitView
+        mode="master-detail"
+        activePane={activePane}
+        onActivePaneChange={setActivePane}
+        primaryAriaLabel="Saved notes list"
+        backLabel="Back to notes"
+        detailTitle={activeDetailTitle}
+        primaryClassName="border-border-default bg-surface-raised md:w-[280px] md:border-r"
+        primaryPane={
+          <>
+            <div className="shrink-0 space-y-2.5 border-b border-border-subtle px-3.5 py-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <h1 className="text-[15px] font-semibold tracking-[-0.02em] text-text-primary">
+                  Notes
+                </h1>
+                <span
+                  role="status"
+                  aria-live="polite"
+                  className="font-mono text-[10px] text-text-tertiary"
                 >
-                  <div className="h-3 w-16 rounded bg-surface-active/70" />
-                  <div className="h-3 w-full rounded bg-surface-overlay/70" />
-                  <div className="h-3 w-3/4 rounded bg-surface-overlay/70" />
-                </div>
-              ))}
-            </div>
-          ) : !hasAnyItems ? (
-            searchQuery.trim() || activeTag ? (
-              <div
-                role="status"
-                aria-live="polite"
-                className="px-4 py-8 text-center"
-              >
-                <p className="text-xs font-medium text-text-secondary">
-                  {activeTag === "Sessions"
-                    ? "No archived sessions"
-                    : "No matching notes"}
-                </p>
-                <p className="mt-1 text-[11px] text-text-tertiary">
-                  {activeTag === "Sessions"
-                    ? "Sessions are automatically archived here when you click New or Clear."
-                    : "Try clearing your search or tag filter."}
-                </p>
+                  {totalSavedCount} saved
+                </span>
               </div>
-            ) : null
-          ) : (
-            <>
-              {filteredSessions.map((session) => {
-                const isActive = activeSession?.id === session.id;
-                const turnCount = session.turns.filter(
-                  (t) => t.kind !== "summarizer",
-                ).length;
-                const metaParts = [
-                  "Session",
-                  formatDate(session.archivedAt),
-                  turnCount > 0
-                    ? `${turnCount} turn${turnCount === 1 ? "" : "s"}`
-                    : session.segments.length > 0
-                      ? `${session.segments.length} lines`
-                      : null,
-                ].filter(Boolean);
 
-                return (
-                  <div
-                    key={`session-${session.id}`}
+              <search className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-tertiary" />
+                <Input
+                  id="notes-search"
+                  name="notesSearch"
+                  type="search"
+                  aria-label="Search saved notes"
+                  value={searchQuery}
+                  onChange={(e) => handleSearchChange(e.target.value)}
+                  placeholder="Search notes…"
+                  className="h-8 pl-8 text-xs"
+                />
+              </search>
+
+              <div className="flex flex-wrap items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTag("");
+                    onSearch(searchQuery, "");
+                  }}
+                  className={cn(
+                    "shrink-0 rounded-md border px-2 py-1 text-[10px] font-medium transition-colors cursor-pointer",
+                    activeTag === ""
+                      ? "border-border-default bg-surface-active text-text-primary"
+                      : "border-transparent text-text-tertiary hover:bg-surface-overlay hover:text-text-secondary",
+                  )}
+                >
+                  All
+                </button>
+                {tags.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => {
+                      const next = activeTag === tag ? "" : tag;
+                      setActiveTag(next);
+                      if (next === "Sessions") {
+                        if (archivedSessions[0]) {
+                          setActiveSelection({
+                            kind: "session",
+                            id: archivedSessions[0].id,
+                          });
+                        }
+                      } else {
+                        onSearch(searchQuery, next);
+                      }
+                    }}
                     className={cn(
-                      "relative group flex items-start gap-2 px-3.5 py-3 transition-colors",
-                      isActive
-                        ? "bg-surface-active before:absolute before:left-0 before:top-2 before:bottom-2 before:w-0.5 before:rounded-full before:bg-accent"
-                        : "hover:bg-surface-overlay",
+                      "shrink-0 rounded-md border px-2 py-1 text-[10px] font-medium transition-colors cursor-pointer",
+                      activeTag === tag
+                        ? (tagColors[tag] ??
+                            "border-border-default bg-surface-active text-text-primary")
+                        : "border-transparent text-text-tertiary hover:bg-surface-overlay hover:text-text-secondary",
                     )}
                   >
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setActiveSelection({ kind: "session", id: session.id })
-                      }
-                      className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded cursor-pointer"
+                    {tag}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Scrollable Note & Session List */}
+            <div className="flex-1 overflow-y-auto custom-scrollbar divide-y divide-border-subtle">
+              {isLoading && !hasAnyItems && showNotes ? (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="space-y-3 p-3.5"
+                >
+                  <span className="sr-only">Loading saved notes…</span>
+                  {[0, 1, 2, 3].map((i) => (
+                    <div
+                      key={i}
+                      aria-hidden
+                      className="animate-skeleton space-y-2 rounded-md p-2.5"
                     >
-                      <p className="truncate text-xs font-medium text-text-primary">
-                        {session.title}
-                      </p>
-                      <p className="mt-1 truncate font-mono text-[10px] text-text-tertiary">
-                        {metaParts.join(" · ")}
-                      </p>
-                    </button>
+                      <div className="h-3 w-16 rounded bg-surface-active/70" />
+                      <div className="h-3 w-full rounded bg-surface-overlay/70" />
+                      <div className="h-3 w-3/4 rounded bg-surface-overlay/70" />
+                    </div>
+                  ))}
+                </div>
+              ) : !hasAnyItems ? (
+                searchQuery.trim() || activeTag ? (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="px-4 py-8 text-center"
+                  >
+                    <p className="text-xs font-medium text-text-secondary">
+                      {activeTag === "Sessions"
+                        ? "No archived sessions"
+                        : "No matching notes"}
+                    </p>
+                    <p className="mt-1 text-[11px] text-text-tertiary">
+                      {activeTag === "Sessions"
+                        ? "Sessions are automatically archived here when you click New or Clear."
+                        : "Try clearing your search or tag filter."}
+                    </p>
                   </div>
-                );
-              })}
+                ) : null
+              ) : (
+                <>
+                  {filteredSessions.map((session) => {
+                    const isActive = activeSession?.id === session.id;
+                    const turnCount = session.turns.filter(
+                      (t) => t.kind !== "summarizer",
+                    ).length;
+                    const metaParts = [
+                      "Session",
+                      formatDate(session.archivedAt),
+                      turnCount > 0
+                        ? `${turnCount} turn${turnCount === 1 ? "" : "s"}`
+                        : session.segments.length > 0
+                          ? `${session.segments.length} lines`
+                          : null,
+                    ].filter(Boolean);
 
-              {visibleNotes.map((note) => {
-                const isActive = activeNote?.id === note.id;
-                const isSelected = selectedNotes.has(note.id);
-                const firstLine =
-                  note.content
-                    .split("\n")
-                    .map((l) => l.replace(/^#+\s*/, "").trim())
-                    .find(Boolean) ?? "Untitled note";
+                    return (
+                      <div
+                        key={`session-${session.id}`}
+                        className={cn(
+                          "relative group flex items-start gap-2 px-3.5 py-3 transition-colors",
+                          isActive
+                            ? "bg-surface-active before:absolute before:left-0 before:top-2 before:bottom-2 before:w-0.5 before:rounded-full before:bg-accent"
+                            : "hover:bg-surface-overlay",
+                        )}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveSelection({
+                              kind: "session",
+                              id: session.id,
+                            });
+                            setActivePane("secondary");
+                          }}
+                          className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded cursor-pointer"
+                        >
+                          <p className="truncate text-xs font-medium text-text-primary">
+                            {session.title}
+                          </p>
+                          <p className="mt-1 truncate font-mono text-[10px] text-text-tertiary">
+                            {metaParts.join(" · ")}
+                          </p>
+                        </button>
+                      </div>
+                    );
+                  })}
 
-                return (
-                  <div
-                    key={note.id}
-                    className={cn(
-                      "relative group flex items-start gap-2 px-3.5 py-3 transition-colors",
-                      isActive
-                        ? "bg-surface-active before:absolute before:left-0 before:top-2 before:bottom-2 before:w-0.5 before:rounded-full before:bg-accent"
-                        : "hover:bg-surface-overlay",
-                    )}
-                  >
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setActiveSelection({ kind: "note", id: note.id })
-                      }
-                      className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded cursor-pointer"
-                    >
-                      <div className="mb-1.5 flex items-center gap-1.5">
-                        <span
+                  {visibleNotes.map((note) => {
+                    const isActive = activeNote?.id === note.id;
+                    const isSelected = selectedNotes.has(note.id);
+                    const firstLine =
+                      note.content
+                        .split("\n")
+                        .map((l) => l.replace(/^#+\s*/, "").trim())
+                        .find(Boolean) ?? "Untitled note";
+
+                    return (
+                      <div
+                        key={note.id}
+                        className={cn(
+                          "relative group flex items-start gap-2 px-3.5 py-3 transition-colors",
+                          isActive
+                            ? "bg-surface-active before:absolute before:left-0 before:top-2 before:bottom-2 before:w-0.5 before:rounded-full before:bg-accent"
+                            : "hover:bg-surface-overlay",
+                        )}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveSelection({ kind: "note", id: note.id });
+                            setActivePane("secondary");
+                          }}
+                          className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded cursor-pointer"
+                        >
+                          <div className="mb-1.5 flex items-center gap-1.5">
+                            <span
+                              className={cn(
+                                "inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-[10px] font-medium",
+                                tagColors[note.tag] ??
+                                  "border-border-default bg-surface-overlay text-text-secondary",
+                              )}
+                            >
+                              {note.tag}
+                            </span>
+                            <span className="truncate font-mono text-[10px] text-text-tertiary">
+                              {formatDate(note.createdAt)}
+                            </span>
+                          </div>
+                          <p className="line-clamp-2 text-xs leading-relaxed text-text-primary">
+                            {firstLine}
+                          </p>
+                        </button>
+                        <label
+                          title="Select for export"
                           className={cn(
-                            "inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-[10px] font-medium",
-                            tagColors[note.tag] ??
-                              "border-border-default bg-surface-overlay text-text-secondary",
+                            "-mr-1 -mt-0.5 inline-flex min-h-6 min-w-6 shrink-0 cursor-pointer items-center justify-center rounded transition-opacity focus-within:ring-2 focus-within:ring-ring",
+                            isSelected
+                              ? "opacity-100"
+                              : "opacity-0 group-hover:opacity-100 focus-within:opacity-100",
                           )}
                         >
-                          {note.tag}
-                        </span>
-                        <span className="truncate font-mono text-[10px] text-text-tertiary">
-                          {formatDate(note.createdAt)}
-                        </span>
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggleSelect(note.id)}
+                            aria-label="Select note for export"
+                            className="h-3.5 w-3.5 cursor-pointer accent-accent focus-visible:outline-none"
+                          />
+                        </label>
                       </div>
-                      <p className="line-clamp-2 text-xs leading-relaxed text-text-primary">
-                        {firstLine}
-                      </p>
-                    </button>
-                    <label
-                      title="Select for export"
+                    );
+                  })}
+                </>
+              )}
+            </div>
+
+            {/* Footer: Pagination + Export */}
+            <div className="mt-auto shrink-0 space-y-2 border-t border-border-subtle px-3.5 py-2.5">
+              {showNotes && pagination.totalPages > 1 && (
+                <div className="flex items-center justify-between gap-2">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 w-7 p-0"
+                    disabled={pagination.page <= 1}
+                    onClick={() => onPageChange(pagination.page - 1)}
+                    aria-label="Previous page"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  </Button>
+                  <span className="font-mono text-[10px] text-text-tertiary">
+                    {pagination.page} / {pagination.totalPages}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 w-7 p-0"
+                    disabled={pagination.page >= pagination.totalPages}
+                    onClick={() => onPageChange(pagination.page + 1)}
+                    aria-label="Next page"
+                  >
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              )}
+
+              {(notes.length > 0 || archivedSessions.length > 0) && (
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    className="h-7 flex-1 gap-1.5 text-[11px]"
+                    onClick={() => handleExport("markdown")}
+                    disabled={isExporting || notes.length === 0}
+                    title={
+                      selectedNotes.size > 0
+                        ? `Export ${selectedNotes.size} selected as Markdown (.md)`
+                        : "Export all notes as Markdown (.md)"
+                    }
+                  >
+                    <FileDown className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      {selectedNotes.size > 0
+                        ? `.md (${selectedNotes.size})`
+                        : "Export .md"}
+                    </span>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    className="h-7 flex-1 gap-1.5 text-[11px]"
+                    onClick={() => handleExport("pdf")}
+                    disabled={isExporting || notes.length === 0}
+                    title={
+                      selectedNotes.size > 0
+                        ? `Export ${selectedNotes.size} selected as PDF`
+                        : "Export all notes as PDF"
+                    }
+                  >
+                    <Download className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      {selectedNotes.size > 0
+                        ? `PDF (${selectedNotes.size})`
+                        : "Export PDF"}
+                    </span>
+                  </Button>
+                </div>
+              )}
+            </div>
+          </>
+        }
+        secondaryPane={
+          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto custom-scrollbar md:h-full">
+            {activeSession ? (
+              <SessionDetailPane
+                session={activeSession}
+                formatRelativeTime={formatDate}
+                onResumeSession={(s) => onResumeSession?.(s)}
+                onUpdateDebrief={(id, debrief) =>
+                  onUpdateSessionDebrief?.(id, debrief)
+                }
+                onRequestDelete={(id) =>
+                  setPendingDelete({ kind: "session", id })
+                }
+              />
+            ) : activeNote ? (
+              <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-4 sm:px-7 sm:py-6 md:px-10 md:py-7">
+                <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-4">
+                  <div className="flex items-center gap-2.5">
+                    <span
                       className={cn(
-                        "-mr-1 -mt-0.5 inline-flex min-h-6 min-w-6 shrink-0 cursor-pointer items-center justify-center rounded transition-opacity focus-within:ring-2 focus-within:ring-ring",
-                        isSelected
-                          ? "opacity-100"
-                          : "opacity-0 group-hover:opacity-100 focus-within:opacity-100",
+                        "inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-medium",
+                        tagColors[activeNote.tag] ??
+                          "border-border-default bg-surface-overlay text-text-secondary",
                       )}
                     >
-                      <input
-                        type="checkbox"
-                        checked={isSelected}
-                        onChange={() => toggleSelect(note.id)}
-                        aria-label="Select note for export"
-                        className="h-3.5 w-3.5 cursor-pointer accent-accent focus-visible:outline-none"
-                      />
-                    </label>
+                      {activeNote.tag}
+                    </span>
+                    <span className="font-mono text-xs text-text-tertiary">
+                      {formatDate(activeNote.createdAt)}
+                    </span>
                   </div>
-                );
-              })}
-            </>
-          )}
-        </div>
 
-        {/* Footer: Pagination + Export */}
-        <div className="mt-auto shrink-0 space-y-2 border-t border-border-subtle px-3.5 py-2.5">
-          {showNotes && pagination.totalPages > 1 && (
-            <div className="flex items-center justify-between gap-2">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-7 w-7 p-0"
-                disabled={pagination.page <= 1}
-                onClick={() => onPageChange(pagination.page - 1)}
-                aria-label="Previous page"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-              </Button>
-              <span className="font-mono text-[10px] text-text-tertiary">
-                {pagination.page} / {pagination.totalPages}
-              </span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-7 w-7 p-0"
-                disabled={pagination.page >= pagination.totalPages}
-                onClick={() => onPageChange(pagination.page + 1)}
-                aria-label="Next page"
-              >
-                <ChevronRight className="h-3.5 w-3.5" />
-              </Button>
-            </div>
-          )}
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      className="h-7 gap-1.5 text-xs"
+                      onClick={() => void handleCopy(activeNote)}
+                    >
+                      {copiedId === activeNote.id ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-accent-text" />
+                          Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" />
+                          Copy
+                        </>
+                      )}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 gap-1.5 text-xs text-destructive hover:bg-destructive-muted hover:text-destructive"
+                      onClick={() =>
+                        setPendingDelete({ kind: "note", id: activeNote.id })
+                      }
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Delete
+                    </Button>
+                  </div>
+                </header>
 
-          {(notes.length > 0 || archivedSessions.length > 0) && (
-            <div className="flex items-center gap-1.5">
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                className="h-7 flex-1 gap-1.5 text-[11px]"
-                onClick={() => handleExport("markdown")}
-                disabled={isExporting || notes.length === 0}
-                title={
-                  selectedNotes.size > 0
-                    ? `Export ${selectedNotes.size} selected as Markdown (.md)`
-                    : "Export all notes as Markdown (.md)"
-                }
-              >
-                <FileDown className="h-3.5 w-3.5 shrink-0" />
-                <span>
-                  {selectedNotes.size > 0
-                    ? `.md (${selectedNotes.size})`
-                    : "Export .md"}
-                </span>
-              </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                className="h-7 flex-1 gap-1.5 text-[11px]"
-                onClick={() => handleExport("pdf")}
-                disabled={isExporting || notes.length === 0}
-                title={
-                  selectedNotes.size > 0
-                    ? `Export ${selectedNotes.size} selected as PDF`
-                    : "Export all notes as PDF"
-                }
-              >
-                <Download className="h-3.5 w-3.5 shrink-0" />
-                <span>
-                  {selectedNotes.size > 0
-                    ? `PDF (${selectedNotes.size})`
-                    : "Export PDF"}
-                </span>
-              </Button>
-            </div>
-          )}
-        </div>
-      </aside>
-
-      {/* Full-Height Full-Width Borderless Reading Pane */}
-      <div className="h-full min-h-0 min-w-0 flex-1 overflow-y-auto custom-scrollbar">
-        {activeSession ? (
-          <SessionDetailPane
-            session={activeSession}
-            formatRelativeTime={formatDate}
-            onResumeSession={(s) => onResumeSession?.(s)}
-            onUpdateDebrief={(id, debrief) =>
-              onUpdateSessionDebrief?.(id, debrief)
-            }
-            onRequestDelete={(id) => setPendingDelete({ kind: "session", id })}
-          />
-        ) : activeNote ? (
-          <div className="mx-auto w-full max-w-3xl space-y-6 px-7 py-6 sm:px-10 sm:py-7">
-            <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-4">
-              <div className="flex items-center gap-2.5">
-                <span
-                  className={cn(
-                    "inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-medium",
-                    tagColors[activeNote.tag] ??
-                      "border-border-default bg-surface-overlay text-text-secondary",
-                  )}
-                >
-                  {activeNote.tag}
-                </span>
-                <span className="font-mono text-xs text-text-tertiary">
-                  {formatDate(activeNote.createdAt)}
-                </span>
+                <article className="prose prose-invert prose-sm max-w-3xl leading-relaxed text-text-primary">
+                  <SafeMarkdown>{activeNote.content}</SafeMarkdown>
+                </article>
               </div>
-
-              <div className="flex items-center gap-1.5">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  className="h-7 gap-1.5 text-xs"
-                  onClick={() => void handleCopy(activeNote)}
-                >
-                  {copiedId === activeNote.id ? (
-                    <>
-                      <Check className="h-3.5 w-3.5 text-accent-text" />
-                      Copied
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3.5 w-3.5" />
-                      Copy
-                    </>
-                  )}
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 gap-1.5 text-xs text-destructive hover:bg-destructive-muted hover:text-destructive"
-                  onClick={() =>
-                    setPendingDelete({ kind: "note", id: activeNote.id })
-                  }
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Delete
-                </Button>
+            ) : (
+              <div className="flex h-full flex-col items-center justify-center px-6 text-center">
+                <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-border-default bg-surface-raised">
+                  <BookOpen className="h-4 w-4 text-text-tertiary" />
+                </div>
+                <p className="text-sm font-medium text-text-secondary">
+                  {totalSavedCount === 0
+                    ? "Your saved notes & archived sessions appear here"
+                    : "No item selected"}
+                </p>
+                <p className="mt-1 text-xs text-text-tertiary">
+                  {totalSavedCount === 0
+                    ? "Click Save note on any Copilot or Ask AI answer, or start a New session to auto-archive your transcript."
+                    : "Select a note or archived session on the left to read, resume, copy, or export."}
+                </p>
               </div>
-            </header>
-
-            <article className="prose prose-invert prose-sm max-w-3xl leading-relaxed text-text-primary">
-              <SafeMarkdown>{activeNote.content}</SafeMarkdown>
-            </article>
+            )}
           </div>
-        ) : (
-          <div className="flex h-full flex-col items-center justify-center px-6 text-center">
-            <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-border-default bg-surface-raised">
-              <BookOpen className="h-4 w-4 text-text-tertiary" />
-            </div>
-            <p className="text-sm font-medium text-text-secondary">
-              {totalSavedCount === 0
-                ? "Your saved notes & archived sessions appear here"
-                : "No item selected"}
-            </p>
-            <p className="mt-1 text-xs text-text-tertiary">
-              {totalSavedCount === 0
-                ? "Click Save note on any Copilot or Ask AI answer, or start a New session to auto-archive your transcript."
-                : "Select a note or archived session on the left to read, resume, copy, or export."}
-            </p>
-          </div>
-        )}
-      </div>
+        }
+      />
 
       <Modal
         isOpen={pendingDelete !== null}

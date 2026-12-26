@@ -26,10 +26,10 @@
   --info: oklch(0.65 0.12 240);
 
   --app-backdrop-opacity: 1;
-
   --scroll-offset-top: 4rem;
   --scroll-offset-bottom: 11rem;
   --scroll-offset-overlay-bottom: 4.5rem;
+  --titlebar-height: 2rem;
 }
 
 @theme {

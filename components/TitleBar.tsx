@@ -14,7 +14,7 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppBackdrop } from "@/components/AppBackdropContext";
 import { LogoMark } from "@/components/brand/v-logo";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
@@ -40,6 +40,7 @@ export default function TitleBar() {
   const [isStealth, setIsStealth] = useState(false);
   const [updateStateType, setUpdateStateType] = useState<string | null>(null);
   const [updateToast, setUpdateToast] = useState<string | null>(null);
+  const titleBarRef = useRef<HTMLElement>(null);
   const { backdropOpacity, adjustBackdropOpacity, isElectron } =
     useAppBackdrop();
   const { data: session } = authClient.useSession();
@@ -197,6 +198,37 @@ export default function TitleBar() {
     dismissUpdateToast,
   );
 
+  useEffect(() => {
+    if (!isElectron || typeof document === "undefined") return;
+    const node = titleBarRef.current;
+    if (!node) return;
+
+    const syncHeight = () => {
+      const height = Math.ceil(node.getBoundingClientRect().height);
+      if (height > 0) {
+        document.documentElement.style.setProperty(
+          "--titlebar-height",
+          `${height}px`,
+        );
+      }
+    };
+
+    syncHeight();
+
+    if (typeof ResizeObserver === "undefined") {
+      return () => {
+        document.documentElement.style.removeProperty("--titlebar-height");
+      };
+    }
+
+    const observer = new ResizeObserver(syncHeight);
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      document.documentElement.style.removeProperty("--titlebar-height");
+    };
+  }, [isElectron]);
+
   if (!isElectron) {
     return null;
   }
@@ -211,11 +243,12 @@ export default function TitleBar() {
   return (
     <>
       <header
+        ref={titleBarRef}
         data-clickable
         data-window-chrome
         onMouseDown={handleStealthDragMouseDown}
         className={cn(
-          "titlebar-chrome fixed left-0 right-0 top-0 z-50 flex h-8 select-none flex-col",
+          "titlebar-chrome fixed left-0 right-0 top-0 z-50 flex min-h-8 select-none flex-col",
           isStealth && "cursor-grab active:cursor-grabbing",
         )}
         style={
@@ -227,8 +260,8 @@ export default function TitleBar() {
         {isApprovedUser && !compactMode && (
           <SignalStrip activeTab={activeTab} />
         )}
-        <div className="flex min-h-0 flex-1 items-center justify-between px-3">
-          <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex min-h-8 flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 py-0.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <LogoMark size="xs" />
             <span
               className={cn(
@@ -246,14 +279,14 @@ export default function TitleBar() {
                   onTabChange={setActiveTab}
                   variant="titlebar"
                   style={noDragStyle}
-                  className="flex"
+                  className="flex flex-wrap"
                 />
               </nav>
             )}
           </div>
 
           <div
-            className="flex items-center gap-1"
+            className="ml-auto flex flex-wrap items-center gap-1"
             style={noDragStyle}
             data-no-drag
           >
@@ -262,7 +295,7 @@ export default function TitleBar() {
                 user={session.user}
                 onLogout={() => void handleLogout()}
                 variant="titlebar"
-                className="mr-0.5 hidden sm:flex"
+                className="mr-0.5"
               />
             )}
 
