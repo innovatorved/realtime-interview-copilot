@@ -30,7 +30,7 @@
 Two packages in one repo:
 
 1. **Root** — Next.js 16 static-export UI (`output: "export"`, relative `assetPrefix: "./"` for Electron file:// loading) wrapped in an Electron desktop shell (macOS + Windows).
-2. **`realtime-worker-api/`** — separate Cloudflare Worker backend (own `package.json`, own lockfile, D1 + Drizzle, Better Auth, Gemini streaming, Deepgram keys). Run local wrangler commands from that directory (`bun run dev`, `bun run build:check`); production deploys and remote D1 migrations are automated via `.github/workflows/deploy-worker.yml`. Migrations live in `realtime-worker-api/drizzle/` managed by drizzle-kit.
+2. **`realtime-worker-api/`** — separate Cloudflare Worker backend (own `package.json`, own lockfile, D1 + Drizzle, Better Auth, Gemini streaming, Deepgram keys). Run local wrangler commands from that directory (`bun run dev`, `bun run build:check`); production deploys are handled by Cloudflare Workers Builds, and remote D1 migrations are applied via Wrangler (`bunx wrangler d1 migrations apply realtime-interview-copilot-db --remote`). Migrations live in `realtime-worker-api/drizzle/` managed by drizzle-kit.
 
 Key wiring:
 
@@ -47,7 +47,7 @@ Key wiring:
 ## Release flow
 
 - **Desktop app**: Pushing a tag `v*` (or manually triggering via `workflow_dispatch`) runs `.github/workflows/release.yml`, which first executes the `verify` pre-release CI gate by calling the reusable `.github/workflows/ci.yml` workflow (`check` and `worker` jobs). Only after `verify` passes does it build macOS + Windows with electron-builder (unsigned, `CSC_IDENTITY_AUTO_DISCOVERY=false`), publish to GitHub Releases, and sync Homebrew/WinGet distribution hubs. Version bumps happen in root `package.json`; artifact filenames are pinned for Homebrew/WinGet compatibility — don't change `artifactName` casually.
-- **Worker API (`realtime-worker-api`)**: Pushing to `main` with changes under `realtime-worker-api/**` (or manually triggering `workflow_dispatch`) runs `.github/workflows/deploy-worker.yml`. It re-runs typecheck, unit tests, and `bun run build:check`, waits for approval on the protected GitHub `production` environment (with `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets), applies pending remote D1 migrations to `realtime-interview-copilot-db`, deploys `realtime-worker-api-prod`, and verifies `GET /api/health` returns HTTP 200.
+- **Worker API (`realtime-worker-api`)**: Deployed automatically via Cloudflare Workers Builds (`realtime-worker-api-prod`). Apply pending remote D1 migrations manually with `cd realtime-worker-api && bunx wrangler d1 migrations apply realtime-interview-copilot-db --remote`.
 
 <!-- BEGIN:nextjs-agent-rules -->
 
