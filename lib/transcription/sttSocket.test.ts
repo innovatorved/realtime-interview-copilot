@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterEach, before, beforeEach, describe, it } from "node:test";
+import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import type {
   ByokWsEvent,
   ByokWsOpenArgs,
@@ -172,92 +172,132 @@ const mockIpcRenderer = {
 };
 
 let registerByokWsIpc: () => void;
-const originalWebSocket = globalThis.WebSocket;
-const originalWindow = (globalThis as { window?: unknown }).window;
-
-before(async () => {
-  const bunTestModule = "bun:test";
-  const bunTest = (await import(bunTestModule)) as {
-    mock: {
-      module: (id: string, factory: () => Record<string, unknown>) => void;
-    };
-  };
-
-  bunTest.mock.module("electron", () => ({
-    ipcMain: mockIpcMain,
-    app: { getPath: () => "/tmp" },
-    safeStorage: { isEncryptionAvailable: () => false },
-  }));
-
-  bunTest.mock.module("../../electron/ipc/byok-store", () => ({
-    ensureByokConfigLoaded: async () => {},
-    resolveStoredDeepgramToken: () => "dg-test-token",
-    resolveStoredOpenAiSttToken: () => "sk-test-token",
-    resolveStoredDeepgramConfig: () => ({
-      token: "dg-test-token",
-      baseUrl: "wss://api.deepgram.com",
-    }),
-    resolveStoredOpenAiSttConfig: () => ({
-      token: "sk-test-token",
-      baseUrl: "wss://api.openai.com",
-    }),
-  }));
-
-  const byokWsPath = "../../electron/ipc/byok-ws";
-  const byokWsModule = (await import(byokWsPath)) as {
-    registerByokWsIpc: () => void;
-  };
-  registerByokWsIpc = byokWsModule.registerByokWsIpc;
-});
-
-beforeEach(() => {
-  handleRegistry.clear();
-  onRegistry.clear();
-  wsEventListeners = [];
-  MockWebSocket.instances = [];
-  sendCount = 0;
-  replyCount = 0;
-  sendDelayMs = 0;
-  pendingMainTimers = [];
-
-  (globalThis as { WebSocket: unknown }).WebSocket = MockWebSocket;
-  registerByokWsIpc();
-
-  (globalThis as { window?: unknown }).window = {
-    electronAPI: {
-      byok: {
-        wsOpen: (args: ByokWsOpenArgs) =>
-          mockIpcRenderer.invoke("byok:ws-open", args),
-        wsSend: (args: ByokWsSendArgs): void => {
-          mockIpcRenderer.send("byok:ws-send", args);
-        },
-        wsClose: (wsId: string, code?: number, reason?: string) =>
-          mockIpcRenderer.invoke("byok:ws-close", wsId, code, reason),
-        onWsEvent: (cb: (ev: ByokWsEvent) => void) => {
-          wsEventListeners.push(cb);
-          return () => {
-            wsEventListeners = wsEventListeners.filter((fn) => fn !== cb);
-          };
-        },
-      },
-    },
-  };
-});
-
-afterEach(() => {
-  for (const timer of pendingMainTimers) {
-    clearTimeout(timer);
-  }
-  pendingMainTimers = [];
-  (globalThis as { WebSocket: unknown }).WebSocket = originalWebSocket;
-  if (originalWindow === undefined) {
-    delete (globalThis as { window?: unknown }).window;
-  } else {
-    (globalThis as { window?: unknown }).window = originalWindow;
-  }
-});
+let originalWebSocket = globalThis.WebSocket;
+let originalWindowDescriptor: PropertyDescriptor | undefined;
+let sttSocketMocksActive = false;
 
 describe("one-way IPC for transcription WebSocket sends", () => {
+  before(async () => {
+    const bunTestModule = "bun:test";
+    const bunTest = (await import(bunTestModule)) as {
+      mock: {
+        module: (id: string, factory: () => Record<string, unknown>) => void;
+      };
+    };
+
+    bunTest.mock.module("electron", () => ({
+      ipcMain: mockIpcMain,
+      app: { getPath: () => "/tmp" },
+      desktopCapturer: { getSources: async () => [] },
+      safeStorage: {
+        isEncryptionAvailable: () => false,
+        isAsyncEncryptionAvailable: async () => false,
+        encryptStringAsync: async (s: string) => Buffer.from(s, "utf8"),
+        decryptStringAsync: async (b: Buffer) => ({
+          result: b.toString("utf8"),
+          shouldReEncrypt: false,
+        }),
+      },
+    }));
+
+    const byokStorePath = "../../electron/ipc/byok-store";
+    const realByokStore = {
+      ...(await import(byokStorePath)),
+    } as Record<string, (...args: unknown[]) => unknown>;
+
+    sttSocketMocksActive = true;
+    bunTest.mock.module(byokStorePath, () => ({
+      ...realByokStore,
+      ensureByokConfigLoaded: (...args: unknown[]) =>
+        sttSocketMocksActive
+          ? Promise.resolve()
+          : realByokStore.ensureByokConfigLoaded(...args),
+      resolveStoredDeepgramToken: (...args: unknown[]) =>
+        sttSocketMocksActive
+          ? "dg-test-token"
+          : realByokStore.resolveStoredDeepgramToken(...args),
+      resolveStoredOpenAiSttToken: (...args: unknown[]) =>
+        sttSocketMocksActive
+          ? "sk-test-token"
+          : realByokStore.resolveStoredOpenAiSttToken(...args),
+      resolveStoredDeepgramConfig: (...args: unknown[]) =>
+        sttSocketMocksActive
+          ? {
+              token: "dg-test-token",
+              baseUrl: "wss://api.deepgram.com",
+            }
+          : realByokStore.resolveStoredDeepgramConfig(...args),
+      resolveStoredOpenAiSttConfig: (...args: unknown[]) =>
+        sttSocketMocksActive
+          ? {
+              token: "sk-test-token",
+              baseUrl: "wss://api.openai.com",
+            }
+          : realByokStore.resolveStoredOpenAiSttConfig(...args),
+    }));
+
+    const byokWsPath = "../../electron/ipc/byok-ws";
+    const byokWsModule = (await import(byokWsPath)) as {
+      registerByokWsIpc: () => void;
+    };
+    registerByokWsIpc = byokWsModule.registerByokWsIpc;
+  });
+
+  after(() => {
+    sttSocketMocksActive = false;
+  });
+
+  beforeEach(() => {
+    originalWebSocket = globalThis.WebSocket;
+    originalWindowDescriptor = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "window",
+    );
+    handleRegistry.clear();
+    onRegistry.clear();
+    wsEventListeners = [];
+    MockWebSocket.instances = [];
+    sendCount = 0;
+    replyCount = 0;
+    sendDelayMs = 0;
+    pendingMainTimers = [];
+
+    (globalThis as { WebSocket: unknown }).WebSocket = MockWebSocket;
+    registerByokWsIpc();
+
+    (globalThis as { window?: unknown }).window = {
+      electronAPI: {
+        byok: {
+          wsOpen: (args: ByokWsOpenArgs) =>
+            mockIpcRenderer.invoke("byok:ws-open", args),
+          wsSend: (args: ByokWsSendArgs): void => {
+            mockIpcRenderer.send("byok:ws-send", args);
+          },
+          wsClose: (wsId: string, code?: number, reason?: string) =>
+            mockIpcRenderer.invoke("byok:ws-close", wsId, code, reason),
+          onWsEvent: (cb: (ev: ByokWsEvent) => void) => {
+            wsEventListeners.push(cb);
+            return () => {
+              wsEventListeners = wsEventListeners.filter((fn) => fn !== cb);
+            };
+          },
+        },
+      },
+    };
+  });
+
+  afterEach(() => {
+    for (const timer of pendingMainTimers) {
+      clearTimeout(timer);
+    }
+    pendingMainTimers = [];
+    (globalThis as { WebSocket: unknown }).WebSocket = originalWebSocket;
+    if (originalWindowDescriptor) {
+      Object.defineProperty(globalThis, "window", originalWindowDescriptor);
+    } else {
+      delete (globalThis as { window?: unknown }).window;
+    }
+  });
   it("registers byok:ws-send on ipcMain.on (not ipcMain.handle) and dispatches sendText synchronously without replies", async () => {
     assert.equal(onRegistry.has("byok:ws-send"), true);
     assert.equal(handleRegistry.has("byok:ws-send"), false);

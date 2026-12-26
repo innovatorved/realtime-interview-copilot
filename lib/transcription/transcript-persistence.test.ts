@@ -130,31 +130,45 @@ async function flushMicrotasks(ticks = 6): Promise<void> {
   }
 }
 
-beforeEach(() => {
-  localStorageMap = new Map();
-  localStorageThrowOnSet = false;
-  idbStore = new Map();
-  idbSetImpl = async (key, value) => {
-    idbStore.set(key, value);
-  };
-  idbGetImpl = async (key) => idbStore.get(key);
-  idbDelImpl = async (key) => {
-    idbStore.delete(key);
-  };
-  setIdbAdapterForTesting({
-    get: async <T>(key: IDBValidKey) => (await idbGetImpl(String(key))) as T,
-    set: (key: IDBValidKey, value: unknown) => idbSetImpl(String(key), value),
-    del: (key: IDBValidKey) => idbDelImpl(String(key)),
-  });
-  installMockWindow();
-});
+let origWindowDescriptor: PropertyDescriptor | undefined;
 
-afterEach(async () => {
-  await flushMicrotasks();
-  setIdbAdapterForTesting(null);
-});
+function registerPersistenceHooks(): void {
+  beforeEach(() => {
+    origWindowDescriptor = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "window",
+    );
+    localStorageMap = new Map();
+    localStorageThrowOnSet = false;
+    idbStore = new Map();
+    idbSetImpl = async (key, value) => {
+      idbStore.set(key, value);
+    };
+    idbGetImpl = async (key) => idbStore.get(key);
+    idbDelImpl = async (key) => {
+      idbStore.delete(key);
+    };
+    setIdbAdapterForTesting({
+      get: async <T>(key: IDBValidKey) => (await idbGetImpl(String(key))) as T,
+      set: (key: IDBValidKey, value: unknown) => idbSetImpl(String(key), value),
+      del: (key: IDBValidKey) => idbDelImpl(String(key)),
+    });
+    installMockWindow();
+  });
+
+  afterEach(async () => {
+    await flushMicrotasks();
+    setIdbAdapterForTesting(null);
+    if (origWindowDescriptor) {
+      Object.defineProperty(globalThis, "window", origWindowDescriptor);
+    } else {
+      delete (globalThis as { window?: unknown }).window;
+    }
+  });
+}
 
 describe("transcript-persistence word stripping and payload compaction", () => {
+  registerPersistenceHooks();
   it("strips words arrays in persisted localStorage and IDB copies without mutating in-memory segments", async () => {
     const multiSpeakerSeg: TranscriptionSegment = {
       id: "seg-multi",
@@ -383,6 +397,7 @@ describe("transcript-persistence word stripping and payload compaction", () => {
 });
 
 describe("serialized latest-wins IndexedDB write queue", () => {
+  registerPersistenceHooks();
   it("never launches overlapping idb-keyval set() calls and coalesces intermediate snapshots", async () => {
     let activeWrites = 0;
     let maxConcurrentWrites = 0;
@@ -491,6 +506,7 @@ describe("serialized latest-wins IndexedDB write queue", () => {
 });
 
 describe("createDeferredPersistScheduler", () => {
+  registerPersistenceHooks();
   it("runs zero timers while idle and schedules debounced requestIdleCallback flushes when dirty", async () => {
     let flushCount = 0;
     const idleCallbacks: Array<{
@@ -581,6 +597,7 @@ describe("createDeferredPersistScheduler", () => {
 });
 
 describe("backward compatibility", () => {
+  registerPersistenceHooks();
   it("loads from ric.transcript.v1 and ric.transcript.idb.v1 and formats markdown", async () => {
     const segs = makeWordHeavySegments(4, 4);
     persistSegments(segs);

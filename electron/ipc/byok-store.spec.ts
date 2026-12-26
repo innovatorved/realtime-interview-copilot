@@ -17,6 +17,13 @@ mock.module("electron", () => ({
       return currentUserDataDir;
     },
   },
+  desktopCapturer: {
+    getSources: async () => [],
+  },
+  ipcMain: {
+    handle: () => {},
+    on: () => {},
+  },
   safeStorage: {
     isAsyncEncryptionAvailable: async () => mockEncryptionAvailable,
     encryptStringAsync: async (plain: string) =>

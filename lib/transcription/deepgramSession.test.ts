@@ -56,13 +56,45 @@ function createFakeMediaStream() {
   };
 }
 
-const origWindow = globalThis.window;
-const origLocalStorage = globalThis.localStorage;
-const origNavigator = globalThis.navigator;
-const origMediaRecorder = globalThis.MediaRecorder;
-const origFetch = globalThis.fetch;
+let origWindowDescriptor: PropertyDescriptor | undefined;
+let origLocalStorageDescriptor: PropertyDescriptor | undefined;
+let origNavigatorDescriptor: PropertyDescriptor | undefined;
+let origMediaRecorderDescriptor: PropertyDescriptor | undefined;
+let origFetchDescriptor: PropertyDescriptor | undefined;
+let mocksInstalled = false;
+
+function restoreGlobal(
+  key: string,
+  descriptor: PropertyDescriptor | undefined,
+) {
+  if (descriptor) {
+    Object.defineProperty(globalThis, key, descriptor);
+  } else {
+    delete (globalThis as Record<string, unknown>)[key];
+  }
+}
 
 function installBrowserMocks(fetchImpl: typeof fetch) {
+  if (!mocksInstalled) {
+    origWindowDescriptor = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "window",
+    );
+    origLocalStorageDescriptor = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "localStorage",
+    );
+    origNavigatorDescriptor = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "navigator",
+    );
+    origMediaRecorderDescriptor = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "MediaRecorder",
+    );
+    origFetchDescriptor = Object.getOwnPropertyDescriptor(globalThis, "fetch");
+    mocksInstalled = true;
+  }
   const storage = new Map<string, string>();
   storage.set(
     "byok.runtime.v1",
@@ -130,34 +162,6 @@ function installBrowserMocks(fetchImpl: typeof fetch) {
   return { fakeStream };
 }
 
-afterEach(() => {
-  Object.defineProperty(globalThis, "window", {
-    configurable: true,
-    writable: true,
-    value: origWindow,
-  });
-  Object.defineProperty(globalThis, "localStorage", {
-    configurable: true,
-    writable: true,
-    value: origLocalStorage,
-  });
-  Object.defineProperty(globalThis, "navigator", {
-    configurable: true,
-    writable: true,
-    value: origNavigator,
-  });
-  Object.defineProperty(globalThis, "MediaRecorder", {
-    configurable: true,
-    writable: true,
-    value: origMediaRecorder,
-  });
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    writable: true,
-    value: origFetch,
-  });
-});
-
 async function flushMicrotasks() {
   for (let i = 0; i < 6; i++) {
     await new Promise((resolve) => setTimeout(resolve, 5));
@@ -165,6 +169,15 @@ async function flushMicrotasks() {
 }
 
 describe("openOpenAiSlicedTransport permanent error teardown", () => {
+  afterEach(() => {
+    if (!mocksInstalled) return;
+    restoreGlobal("window", origWindowDescriptor);
+    restoreGlobal("localStorage", origLocalStorageDescriptor);
+    restoreGlobal("navigator", origNavigatorDescriptor);
+    restoreGlobal("MediaRecorder", origMediaRecorderDescriptor);
+    restoreGlobal("fetch", origFetchDescriptor);
+    mocksInstalled = false;
+  });
   for (const status of [401, 403, 404] as const) {
     it(`immediately tears down sliced STT on HTTP ${status} and stops polling`, async () => {
       let transcriptionFetchCalls = 0;

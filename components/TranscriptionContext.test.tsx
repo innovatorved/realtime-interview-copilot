@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, before, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import React, {
   act,
   Profiler,
@@ -377,24 +377,83 @@ const miniWindow = {
 
 miniDocument.defaultView = miniWindow;
 
-Object.assign(globalThis, {
-  IS_REACT_ACT_ENVIRONMENT: true,
-  window: miniWindow,
-  document: miniDocument,
-  localStorage: storageShim,
-  sessionStorage: storageShim,
-  HTMLElement: MiniElement,
-  Element: MiniElement,
-  Node: MiniNode,
-  Text: MiniText,
-  Comment: MiniComment,
-});
+const GLOBAL_SHIM_KEYS = [
+  "IS_REACT_ACT_ENVIRONMENT",
+  "window",
+  "document",
+  "localStorage",
+  "sessionStorage",
+  "HTMLElement",
+  "Element",
+  "Node",
+  "Text",
+  "Comment",
+] as const;
+
+let savedGlobalDescriptors: Partial<
+  Record<(typeof GLOBAL_SHIM_KEYS)[number], PropertyDescriptor | undefined>
+> = {};
+
+function installMiniDomGlobals() {
+  savedGlobalDescriptors = {};
+  for (const key of GLOBAL_SHIM_KEYS) {
+    savedGlobalDescriptors[key] = Object.getOwnPropertyDescriptor(
+      globalThis,
+      key,
+    );
+  }
+  Object.assign(globalThis, {
+    IS_REACT_ACT_ENVIRONMENT: true,
+    window: miniWindow,
+    document: miniDocument,
+    localStorage: storageShim,
+    sessionStorage: storageShim,
+    HTMLElement: MiniElement,
+    Element: MiniElement,
+    Node: MiniNode,
+    Text: MiniText,
+    Comment: MiniComment,
+  });
+}
+
+function restoreMiniDomGlobals() {
+  for (const key of GLOBAL_SHIM_KEYS) {
+    const prev = savedGlobalDescriptors[key];
+    if (prev) {
+      Object.defineProperty(globalThis, key, prev);
+    } else {
+      delete (globalThis as Record<string, unknown>)[key];
+    }
+  }
+  savedGlobalDescriptors = {};
+}
 
 // ---------------------------------------------------------------------------
 // Mock Deepgram session + persistence so TranscriptionProvider runs purely
-// in-memory and exposes its live callbacks to the test.
+// in-memory and exposes its live callbacks to the test, without leaking mocks
+// into other test files in the same bun test process.
 // ---------------------------------------------------------------------------
 let activeDeepgramCallbacks: DeepgramSessionCallbacks | null = null;
+let suiteMocksActive = false;
+
+const realDeepgramSession = {
+  ...(await import("@/lib/transcription/deepgramSession")),
+};
+const realTranscriptPersistence = {
+  ...(await import("@/lib/transcription/transcript-persistence")),
+};
+const realPosthog = {
+  ...(await import("posthog-js")),
+};
+const realAnalytics = {
+  ...(await import("@/lib/analytics")),
+};
+const realInterviewContext = {
+  ...(await import("@/components/InterviewContextProvider")),
+};
+const realAppBackdrop = {
+  ...(await import("@/components/AppBackdropContext")),
+};
 
 const { mock } = (await import("bun:test" as string)) as {
   mock: {
@@ -403,9 +462,19 @@ const { mock } = (await import("bun:test" as string)) as {
 };
 
 mock.module("@/lib/transcription/deepgramSession", () => ({
+  ...realDeepgramSession,
   startDeepgramSession: async (
     callbacks: DeepgramSessionCallbacks,
+    ...rest: unknown[]
   ): Promise<DeepgramSessionHandle> => {
+    if (!suiteMocksActive) {
+      return (
+        realDeepgramSession.startDeepgramSession as (
+          cb: DeepgramSessionCallbacks,
+          ...args: unknown[]
+        ) => Promise<DeepgramSessionHandle>
+      )(callbacks, ...rest);
+    }
     activeDeepgramCallbacks = callbacks;
     callbacks.onState("live");
     return {
@@ -420,48 +489,103 @@ mock.module("@/lib/transcription/deepgramSession", () => ({
 }));
 
 mock.module("@/lib/transcription/transcript-persistence", () => ({
-  loadPersistedSegments: () => [],
-  loadPersistedSegmentsAsync: async () => [],
-  persistSegments: () => {},
-  clearPersistedSegments: () => {},
+  ...realTranscriptPersistence,
+  loadPersistedSegments: () =>
+    suiteMocksActive ? [] : realTranscriptPersistence.loadPersistedSegments(),
+  loadPersistedSegmentsAsync: async () =>
+    suiteMocksActive
+      ? []
+      : realTranscriptPersistence.loadPersistedSegmentsAsync(),
+  persistSegments: (segments: TranscriptionSegment[]) => {
+    if (!suiteMocksActive) {
+      realTranscriptPersistence.persistSegments(segments);
+    }
+  },
+  clearPersistedSegments: () => {
+    if (!suiteMocksActive) {
+      realTranscriptPersistence.clearPersistedSegments();
+    }
+  },
+  createDeferredPersistScheduler: (
+    ...args: Parameters<
+      typeof realTranscriptPersistence.createDeferredPersistScheduler
+    >
+  ) =>
+    suiteMocksActive
+      ? {
+          markDirtyAndSchedule: () => {},
+          flushNow: () => {},
+          dispose: () => {},
+        }
+      : realTranscriptPersistence.createDeferredPersistScheduler(...args),
 }));
 
 mock.module("posthog-js", () => ({
-  default: {
-    capture: () => {},
-    captureException: () => {},
-    init: () => {},
-    identify: () => {},
-    reset: () => {},
-  },
+  ...realPosthog,
+  default: new Proxy(realPosthog.default, {
+    get(target, prop, receiver) {
+      if (
+        suiteMocksActive &&
+        (prop === "capture" ||
+          prop === "captureException" ||
+          prop === "init" ||
+          prop === "identify" ||
+          prop === "reset")
+      ) {
+        return () => {};
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  }),
 }));
 
 mock.module("@/lib/analytics", () => ({
-  trackAnalyticsEvent: () => {},
-  trackAnalyticsException: () => {},
+  ...realAnalytics,
+  trackAnalyticsEvent: (
+    ...args: Parameters<typeof realAnalytics.trackAnalyticsEvent>
+  ) => {
+    if (!suiteMocksActive) {
+      realAnalytics.trackAnalyticsEvent(...args);
+    }
+  },
+  trackAnalyticsException: (
+    ...args: Parameters<typeof realAnalytics.trackAnalyticsException>
+  ) => {
+    if (!suiteMocksActive) {
+      realAnalytics.trackAnalyticsException(...args);
+    }
+  },
 }));
 
 mock.module("@/components/InterviewContextProvider", () => ({
-  useInterviewContext: () => ({
-    interviewNotes: "",
-    resumeText: null,
-    resumeFileName: null,
-    jobDescription: "",
-    setInterviewNotes: () => {},
-    setJobDescription: () => {},
-    setResumeParsed: () => {},
-    clearResume: () => {},
-    saveContext: async () => {},
-    isLoading: false,
-    isSaving: false,
-    error: null,
-  }),
+  ...realInterviewContext,
+  useInterviewContext: () =>
+    suiteMocksActive
+      ? {
+          interviewNotes: "",
+          resumeText: null,
+          resumeFileName: null,
+          jobDescription: "",
+          setInterviewNotes: () => {},
+          setJobDescription: () => {},
+          setResumeParsed: () => {},
+          clearResume: () => {},
+          saveContext: async () => {},
+          isLoading: false,
+          isSaving: false,
+          error: null,
+        }
+      : realInterviewContext.useInterviewContext(),
 }));
 
 mock.module("@/components/AppBackdropContext", () => ({
-  useAppBackdrop: () => ({
-    isElectron: false,
-  }),
+  ...realAppBackdrop,
+  useAppBackdrop: () =>
+    suiteMocksActive
+      ? {
+          isElectron: false,
+        }
+      : realAppBackdrop.useAppBackdrop(),
 }));
 
 // Dynamically import after globals & mocks are registered.
@@ -507,385 +631,391 @@ function instrumentMemoComponent<P extends object>(
 }
 
 describe("TranscriptionContext split & callback memoization", () => {
-  let container: MiniElement;
-  let root: Root;
-
-  before(() => {
-    container = miniDocument.createElement("div");
-    miniDocument.body.appendChild(container);
-    root = createRoot(container as unknown as HTMLElement);
-  });
-
-  after(async () => {
-    await act(async () => {
-      root.unmount();
-    });
-  });
-
   it("isolates 20 consecutive interim speech updates from non-transcript consumers, handles isSpeaking toggles, and dismisses errors", async () => {
-    const counts: Record<string, number> = {
-      MainPage: 0,
-      AskChatProvider: 0,
-      CopilotSessionProvider: 0,
-      RecorderTranscriber: 0,
-      History: 0,
-      QuestionAssistant: 0,
-      SettingsPanel: 0,
-      OutputCard: 0,
-      SafeMarkdownOutput: 0,
-      SafeMarkdownHistory: 0,
-      TranscriptDataConsumer: 0,
-      LegacyCombinedConsumer: 0,
-    };
+    suiteMocksActive = true;
+    installMiniDomGlobals();
+    const container = miniDocument.createElement("div");
+    miniDocument.body.appendChild(container);
+    const root: Root = createRoot(container as unknown as HTMLElement);
+    try {
+      const counts: Record<string, number> = {
+        MainPage: 0,
+        AskChatProvider: 0,
+        CopilotSessionProvider: 0,
+        RecorderTranscriber: 0,
+        History: 0,
+        QuestionAssistant: 0,
+        SettingsPanel: 0,
+        OutputCard: 0,
+        SafeMarkdownOutput: 0,
+        SafeMarkdownHistory: 0,
+        TranscriptDataConsumer: 0,
+        LegacyCombinedConsumer: 0,
+      };
 
-    const bump = (id: string) => () => {
-      counts[id] = (counts[id] ?? 0) + 1;
-    };
+      const bump = (id: string) => () => {
+        counts[id] = (counts[id] ?? 0) + 1;
+      };
 
-    let actionsRef: ReturnType<typeof useTranscriptionActions> | null = null;
-    let latestTranscribedText = "";
-    let latestSegmentCount = 0;
+      let actionsRef: ReturnType<typeof useTranscriptionActions> | null = null;
+      let latestTranscribedText = "";
+      let latestSegmentCount = 0;
 
-    function ActionsCapture() {
-      const actions = useTranscriptionActions();
-      actionsRef = actions;
-      return null;
-    }
+      function ActionsCapture() {
+        const actions = useTranscriptionActions();
+        actionsRef = actions;
+        return null;
+      }
 
-    // Represents the pre-split combined subscription behavior ("before").
-    function LegacyCombinedConsumer() {
-      counts.LegacyCombinedConsumer += 1;
-      const ctx = useTranscription();
-      return React.createElement("span", null, ctx.transcribedText.length);
-    }
+      // Represents the pre-split combined subscription behavior ("before").
+      function LegacyCombinedConsumer() {
+        counts.LegacyCombinedConsumer += 1;
+        const ctx = useTranscription();
+        return React.createElement("span", null, ctx.transcribedText.length);
+      }
 
-    function TranscriptDataConsumer() {
-      counts.TranscriptDataConsumer += 1;
-      const { transcribedText, transcriptionSegments } = useTranscriptionData();
-      latestTranscribedText = transcribedText;
-      latestSegmentCount = transcriptionSegments.length;
-      return React.createElement(
-        "div",
-        { "data-testid": "transcript" },
-        transcribedText,
+      function TranscriptDataConsumer() {
+        counts.TranscriptDataConsumer += 1;
+        const { transcribedText, transcriptionSegments } =
+          useTranscriptionData();
+        latestTranscribedText = transcribedText;
+        latestSegmentCount = transcriptionSegments.length;
+        return React.createElement(
+          "div",
+          { "data-testid": "transcript" },
+          transcribedText,
+        );
+      }
+
+      const InstrumentedRecorder = instrumentMemoComponent<{
+        compact?: boolean;
+      }>(
+        RecorderTranscriber,
+        bump("RecorderTranscriber"),
+        "RecorderTranscriber",
       );
-    }
+      const InstrumentedOutputCard = instrumentMemoComponent<
+        React.ComponentProps<typeof OutputCard>
+      >(OutputCard, bump("OutputCard"), "OutputCard");
+      const InstrumentedSafeMarkdownHistory = instrumentMemoComponent<
+        React.ComponentProps<typeof SafeMarkdown>
+      >(SafeMarkdown, bump("SafeMarkdownHistory"), "SafeMarkdown");
+      const InstrumentedSafeMarkdownOutput = instrumentMemoComponent<
+        React.ComponentProps<typeof SafeMarkdown>
+      >(SafeMarkdown, bump("SafeMarkdownOutput"), "SafeMarkdown");
 
-    const InstrumentedRecorder = instrumentMemoComponent<{ compact?: boolean }>(
-      RecorderTranscriber,
-      bump("RecorderTranscriber"),
-      "RecorderTranscriber",
-    );
-    const InstrumentedOutputCard = instrumentMemoComponent<
-      React.ComponentProps<typeof OutputCard>
-    >(OutputCard, bump("OutputCard"), "OutputCard");
-    const InstrumentedSafeMarkdownHistory = instrumentMemoComponent<
-      React.ComponentProps<typeof SafeMarkdown>
-    >(SafeMarkdown, bump("SafeMarkdownHistory"), "SafeMarkdown");
-    const InstrumentedSafeMarkdownOutput = instrumentMemoComponent<
-      React.ComponentProps<typeof SafeMarkdown>
-    >(SafeMarkdown, bump("SafeMarkdownOutput"), "SafeMarkdown");
+      function CopilotTab({
+        addInSavedData,
+      }: {
+        addInSavedData: (d: HistoryData) => Promise<boolean>;
+      }) {
+        // Subscribes to high-frequency transcript data just like components/copilot.tsx.
+        const { transcriptionSegments } = useTranscriptionData();
+        const [completion] = useState(
+          "## Answer\nUse a **token bucket** limiter.",
+        );
+        const handleSave = useCallback(async () => {
+          return addInSavedData({ data: completion, tag: "Copilot" });
+        }, [addInSavedData, completion]);
 
-    function CopilotTab({
-      addInSavedData,
-    }: {
-      addInSavedData: (d: HistoryData) => Promise<boolean>;
-    }) {
-      // Subscribes to high-frequency transcript data just like components/copilot.tsx.
-      const { transcriptionSegments } = useTranscriptionData();
-      const [completion] = useState(
-        "## Answer\nUse a **token bucket** limiter.",
-      );
-      const handleSave = useCallback(async () => {
-        return addInSavedData({ data: completion, tag: "Copilot" });
-      }, [addInSavedData, completion]);
-
-      return React.createElement(
-        "div",
-        null,
-        React.createElement("span", null, transcriptionSegments.length),
-        React.createElement(InstrumentedRecorder),
-        React.createElement(InstrumentedOutputCard, {
-          onSave: handleSave,
-        }),
-      );
-    }
-
-    function HistoryTab({ content }: { content: string }) {
-      counts.History += 1;
-      return React.createElement(
-        InstrumentedSafeMarkdownHistory,
-        null,
-        content,
-      );
-    }
-
-    function QuestionAssistantTab() {
-      counts.QuestionAssistant += 1;
-      return React.createElement("div", null, "Ask AI");
-    }
-
-    function SettingsPanelTab() {
-      counts.SettingsPanel += 1;
-      return React.createElement("div", null, "Settings");
-    }
-
-    function MainPageHarness() {
-      counts.MainPage += 1;
-      const { errorMessage } = useTranscriptionSession();
-      const { dismissError } = useTranscriptionActions();
-      const [activeTab, setActiveTab] = useState<
-        "copilot" | "ask-ai" | "notes" | "settings"
-      >("copilot");
-
-      useGlobalShortcuts({
-        compactMode: false,
-        byokReady: true,
-        activeTab,
-        setActiveTab,
-      });
-
-      const addInSavedData = useCallback(async (_d: HistoryData) => true, []);
-
-      return React.createElement(
-        "div",
-        null,
-        errorMessage
-          ? React.createElement(AlertBanner, {
-              message: errorMessage,
-              onDismiss: dismissError,
-            })
-          : null,
-        React.createElement(CopilotTab, { addInSavedData }),
-        React.createElement(QuestionAssistantTab),
-        React.createElement(HistoryTab, {
-          content: "### Saved Note\n- Keep latency under 50ms",
-        }),
-        React.createElement(SettingsPanelTab),
-      );
-    }
-
-    // Track SafeMarkdown memoization independently when its parent re-renders.
-    function SafeMarkdownStandalone({ text }: { text: string }) {
-      return React.createElement(InstrumentedSafeMarkdownOutput, null, text);
-    }
-
-    // Wrapper that forces a parent re-render without changing SafeMarkdown text
-    // to verify React.memo on SafeMarkdown independently.
-    let triggerStandaloneParentRender: (() => void) | null = null;
-    function MemoCheckHost() {
-      const [, setTick] = useState(0);
-      const setTickRef = useRef(setTick);
-      setTickRef.current = setTick;
-      useEffect(() => {
-        triggerStandaloneParentRender = () => setTickRef.current((n) => n + 1);
-      }, []);
-      return React.createElement(SafeMarkdownStandalone, {
-        text: "**Unchanged markdown**",
-      });
-    }
-
-    await act(async () => {
-      root.render(
-        React.createElement(
-          TranscriptionProvider,
+        return React.createElement(
+          "div",
           null,
-          React.createElement(ActionsCapture),
+          React.createElement("span", null, transcriptionSegments.length),
+          React.createElement(InstrumentedRecorder),
+          React.createElement(InstrumentedOutputCard, {
+            onSave: handleSave,
+          }),
+        );
+      }
+
+      function HistoryTab({ content }: { content: string }) {
+        counts.History += 1;
+        return React.createElement(
+          InstrumentedSafeMarkdownHistory,
+          null,
+          content,
+        );
+      }
+
+      function QuestionAssistantTab() {
+        counts.QuestionAssistant += 1;
+        return React.createElement("div", null, "Ask AI");
+      }
+
+      function SettingsPanelTab() {
+        counts.SettingsPanel += 1;
+        return React.createElement("div", null, "Settings");
+      }
+
+      function MainPageHarness() {
+        counts.MainPage += 1;
+        const { errorMessage } = useTranscriptionSession();
+        const { dismissError } = useTranscriptionActions();
+        const [activeTab, setActiveTab] = useState<
+          "copilot" | "ask-ai" | "notes" | "settings"
+        >("copilot");
+
+        useGlobalShortcuts({
+          compactMode: false,
+          byokReady: true,
+          activeTab,
+          setActiveTab,
+        });
+
+        const addInSavedData = useCallback(async (_d: HistoryData) => true, []);
+
+        return React.createElement(
+          "div",
+          null,
+          errorMessage
+            ? React.createElement(AlertBanner, {
+                message: errorMessage,
+                onDismiss: dismissError,
+              })
+            : null,
+          React.createElement(CopilotTab, { addInSavedData }),
+          React.createElement(QuestionAssistantTab),
+          React.createElement(HistoryTab, {
+            content: "### Saved Note\n- Keep latency under 50ms",
+          }),
+          React.createElement(SettingsPanelTab),
+        );
+      }
+
+      // Track SafeMarkdown memoization independently when its parent re-renders.
+      function SafeMarkdownStandalone({ text }: { text: string }) {
+        return React.createElement(InstrumentedSafeMarkdownOutput, null, text);
+      }
+
+      // Wrapper that forces a parent re-render without changing SafeMarkdown text
+      // to verify React.memo on SafeMarkdown independently.
+      let triggerStandaloneParentRender: (() => void) | null = null;
+      function MemoCheckHost() {
+        const [, setTick] = useState(0);
+        const setTickRef = useRef(setTick);
+        setTickRef.current = setTick;
+        useEffect(() => {
+          triggerStandaloneParentRender = () =>
+            setTickRef.current((n) => n + 1);
+        }, []);
+        return React.createElement(SafeMarkdownStandalone, {
+          text: "**Unchanged markdown**",
+        });
+      }
+
+      await act(async () => {
+        root.render(
           React.createElement(
-            Profiler,
-            {
-              id: "CopilotSessionProvider",
-              onRender: bump("CopilotSessionProvider"),
-            },
+            TranscriptionProvider,
+            null,
+            React.createElement(ActionsCapture),
             React.createElement(
-              CopilotSessionProvider,
-              null,
+              Profiler,
+              {
+                id: "CopilotSessionProvider",
+                onRender: bump("CopilotSessionProvider"),
+              },
               React.createElement(
-                Profiler,
-                { id: "AskChatProvider", onRender: bump("AskChatProvider") },
+                CopilotSessionProvider,
+                null,
                 React.createElement(
-                  AskChatProvider,
-                  null,
-                  React.createElement("div", null, "ask-chat-idle"),
+                  Profiler,
+                  { id: "AskChatProvider", onRender: bump("AskChatProvider") },
+                  React.createElement(
+                    AskChatProvider,
+                    null,
+                    React.createElement("div", null, "ask-chat-idle"),
+                  ),
                 ),
               ),
             ),
+            React.createElement(MainPageHarness),
+            React.createElement(TranscriptDataConsumer),
+            React.createElement(LegacyCombinedConsumer),
+            React.createElement(MemoCheckHost),
           ),
-          React.createElement(MainPageHarness),
-          React.createElement(TranscriptDataConsumer),
-          React.createElement(LegacyCombinedConsumer),
-          React.createElement(MemoCheckHost),
-        ),
-      );
-    });
-
-    assert.ok(actionsRef, "TranscriptionActionsContext should be populated");
-    const actions = actionsRef as ReturnType<typeof useTranscriptionActions>;
-
-    // Start the mocked live transcription session.
-    await act(async () => {
-      await actions.startSession();
-    });
-    assert.ok(
-      activeDeepgramCallbacks,
-      "startDeepgramSession should have registered callbacks",
-    );
-    const dgCallbacks = activeDeepgramCallbacks as DeepgramSessionCallbacks;
-
-    // Snapshot render counts BEFORE the 20 interim speech updates.
-    const before = { ...counts };
-
-    for (let i = 1; i <= 20; i++) {
-      await act(async () => {
-        dgCallbacks.onTranscribedText((prev) =>
-          prev ? `${prev} word${i}` : `word${i}`,
         );
-        const seg: TranscriptionSegment = {
-          id: "segment-0",
-          text: `Tell me about distributed caching word${i}`,
-          words: [],
-          startTime: 0,
-          endTime: i * 0.15,
-          isFinal: false,
-          speaker: 0,
-          timestamp: "2026-01-01T00:00:00.000Z",
-        };
-        dgCallbacks.onSegment(seg);
       });
+
+      assert.ok(actionsRef, "TranscriptionActionsContext should be populated");
+      const actions = actionsRef as ReturnType<typeof useTranscriptionActions>;
+
+      // Start the mocked live transcription session.
+      await act(async () => {
+        await actions.startSession();
+      });
+      assert.ok(
+        activeDeepgramCallbacks,
+        "startDeepgramSession should have registered callbacks",
+      );
+      const dgCallbacks = activeDeepgramCallbacks as DeepgramSessionCallbacks;
+
+      // Snapshot render counts BEFORE the 20 interim speech updates.
+      const before = { ...counts };
+
+      for (let i = 1; i <= 20; i++) {
+        await act(async () => {
+          dgCallbacks.onTranscribedText((prev) =>
+            prev ? `${prev} word${i}` : `word${i}`,
+          );
+          const seg: TranscriptionSegment = {
+            id: "segment-0",
+            text: `Tell me about distributed caching word${i}`,
+            words: [],
+            startTime: 0,
+            endTime: i * 0.15,
+            isFinal: false,
+            speaker: 0,
+            timestamp: "2026-01-01T00:00:00.000Z",
+          };
+          dgCallbacks.onSegment(seg);
+        });
+      }
+
+      const deltas = Object.fromEntries(
+        Object.keys(counts).map((k) => [k, counts[k] - before[k]]),
+      );
+
+      // Verify transcript updates actually flowed through TranscriptionDataContext.
+      assert.equal(deltas.TranscriptDataConsumer, 20);
+      assert.equal(deltas.LegacyCombinedConsumer, 20);
+      assert.ok(latestTranscribedText.includes("word20"));
+      assert.equal(latestSegmentCount, 1);
+
+      // Acceptance criteria: ZERO re-renders across all 20 interim updates for
+      // every non-transcript consumer and memoized card.
+      assert.equal(
+        deltas.MainPage,
+        0,
+        "MainPage must not re-render on interim updates",
+      );
+      assert.equal(
+        deltas.AskChatProvider,
+        0,
+        "AskChatProvider must not re-render on interim updates",
+      );
+      assert.equal(
+        deltas.CopilotSessionProvider,
+        0,
+        "CopilotSessionProvider must not re-render on interim updates",
+      );
+      assert.equal(
+        deltas.RecorderTranscriber,
+        0,
+        "RecorderTranscriber must not re-render on interim updates",
+      );
+      assert.equal(
+        deltas.History,
+        0,
+        "History must not re-render on interim updates",
+      );
+      assert.equal(
+        deltas.QuestionAssistant,
+        0,
+        "QuestionAssistant must not re-render on interim updates",
+      );
+      assert.equal(
+        deltas.SettingsPanel,
+        0,
+        "SettingsPanel must not re-render on interim updates",
+      );
+      assert.equal(
+        deltas.OutputCard,
+        0,
+        "OutputCard must not re-render when completion is unchanged",
+      );
+      assert.equal(
+        deltas.SafeMarkdownHistory,
+        0,
+        "SafeMarkdown in History must not re-render on interim updates",
+      );
+
+      // Verify React.memo on SafeMarkdown skips re-render even when parent re-renders.
+      const beforeMemoCheck = counts.SafeMarkdownOutput;
+      await act(async () => {
+        triggerStandaloneParentRender?.();
+      });
+      assert.equal(
+        counts.SafeMarkdownOutput - beforeMemoCheck,
+        0,
+        "SafeMarkdown must skip re-render when children text is unchanged",
+      );
+
+      // Acceptance criteria: When isSpeaking toggles, CopilotSessionProvider and
+      // RecorderTranscriber update while MainPage and AskChatProvider do not re-render.
+      const beforeSpeaking = { ...counts };
+      await act(async () => {
+        dgCallbacks.onSpeechActivity?.(true);
+      });
+      await act(async () => {
+        dgCallbacks.onSpeechActivity?.(false);
+      });
+
+      assert.equal(
+        counts.CopilotSessionProvider - beforeSpeaking.CopilotSessionProvider,
+        2,
+        "CopilotSessionProvider should update on isSpeaking toggles",
+      );
+      assert.equal(
+        counts.RecorderTranscriber - beforeSpeaking.RecorderTranscriber,
+        2,
+        "RecorderTranscriber should update on isSpeaking toggles",
+      );
+      assert.equal(
+        counts.MainPage - beforeSpeaking.MainPage,
+        0,
+        "MainPage must not re-render on isSpeaking toggles",
+      );
+      assert.equal(
+        counts.AskChatProvider - beforeSpeaking.AskChatProvider,
+        0,
+        "AskChatProvider must not re-render on isSpeaking toggles",
+      );
+
+      // Acceptance criteria: When errorMessage changes, MainPage displays AlertBanner
+      // and dismisses it cleanly through dismissError.
+      await act(async () => {
+        dgCallbacks.onError("Microphone permission denied");
+      });
+      assert.ok(
+        container.textContent.includes("Microphone permission denied"),
+        "MainPage should render AlertBanner with errorMessage",
+      );
+
+      const alertEl = container.findByAttribute("role", "alert");
+      assert.ok(alertEl, "AlertBanner with role='alert' should be rendered");
+      assert.ok(
+        alertEl.textContent.includes("Dismiss"),
+        "AlertBanner should render a Dismiss button",
+      );
+
+      // Verify stable action getters read the latest transcript without subscribing.
+      assert.ok(actions.getTranscribedText().includes("word20"));
+      assert.equal(actions.getTranscriptionSegments().length, 1);
+
+      await act(async () => {
+        actions.dismissError();
+      });
+      assert.ok(
+        !container.textContent.includes("Microphone permission denied"),
+        "AlertBanner should disappear after dismissError",
+      );
+      assert.equal(
+        container.findByAttribute("role", "alert"),
+        null,
+        "AlertBanner should be unmounted after dismissError",
+      );
+    } finally {
+      try {
+        await act(async () => {
+          root.unmount();
+        });
+      } finally {
+        activeDeepgramCallbacks = null;
+        suiteMocksActive = false;
+        restoreMiniDomGlobals();
+      }
     }
-
-    const deltas = Object.fromEntries(
-      Object.keys(counts).map((k) => [k, counts[k] - before[k]]),
-    );
-
-    // Verify transcript updates actually flowed through TranscriptionDataContext.
-    assert.equal(deltas.TranscriptDataConsumer, 20);
-    assert.equal(deltas.LegacyCombinedConsumer, 20);
-    assert.ok(latestTranscribedText.includes("word20"));
-    assert.equal(latestSegmentCount, 1);
-
-    // Acceptance criteria: ZERO re-renders across all 20 interim updates for
-    // every non-transcript consumer and memoized card.
-    assert.equal(
-      deltas.MainPage,
-      0,
-      "MainPage must not re-render on interim updates",
-    );
-    assert.equal(
-      deltas.AskChatProvider,
-      0,
-      "AskChatProvider must not re-render on interim updates",
-    );
-    assert.equal(
-      deltas.CopilotSessionProvider,
-      0,
-      "CopilotSessionProvider must not re-render on interim updates",
-    );
-    assert.equal(
-      deltas.RecorderTranscriber,
-      0,
-      "RecorderTranscriber must not re-render on interim updates",
-    );
-    assert.equal(
-      deltas.History,
-      0,
-      "History must not re-render on interim updates",
-    );
-    assert.equal(
-      deltas.QuestionAssistant,
-      0,
-      "QuestionAssistant must not re-render on interim updates",
-    );
-    assert.equal(
-      deltas.SettingsPanel,
-      0,
-      "SettingsPanel must not re-render on interim updates",
-    );
-    assert.equal(
-      deltas.OutputCard,
-      0,
-      "OutputCard must not re-render when completion is unchanged",
-    );
-    assert.equal(
-      deltas.SafeMarkdownHistory,
-      0,
-      "SafeMarkdown in History must not re-render on interim updates",
-    );
-
-    // Verify React.memo on SafeMarkdown skips re-render even when parent re-renders.
-    const beforeMemoCheck = counts.SafeMarkdownOutput;
-    await act(async () => {
-      triggerStandaloneParentRender?.();
-    });
-    assert.equal(
-      counts.SafeMarkdownOutput - beforeMemoCheck,
-      0,
-      "SafeMarkdown must skip re-render when children text is unchanged",
-    );
-
-    // Acceptance criteria: When isSpeaking toggles, CopilotSessionProvider and
-    // RecorderTranscriber update while MainPage and AskChatProvider do not re-render.
-    const beforeSpeaking = { ...counts };
-    await act(async () => {
-      dgCallbacks.onSpeechActivity?.(true);
-    });
-    await act(async () => {
-      dgCallbacks.onSpeechActivity?.(false);
-    });
-
-    assert.equal(
-      counts.CopilotSessionProvider - beforeSpeaking.CopilotSessionProvider,
-      2,
-      "CopilotSessionProvider should update on isSpeaking toggles",
-    );
-    assert.equal(
-      counts.RecorderTranscriber - beforeSpeaking.RecorderTranscriber,
-      2,
-      "RecorderTranscriber should update on isSpeaking toggles",
-    );
-    assert.equal(
-      counts.MainPage - beforeSpeaking.MainPage,
-      0,
-      "MainPage must not re-render on isSpeaking toggles",
-    );
-    assert.equal(
-      counts.AskChatProvider - beforeSpeaking.AskChatProvider,
-      0,
-      "AskChatProvider must not re-render on isSpeaking toggles",
-    );
-
-    // Acceptance criteria: When errorMessage changes, MainPage displays AlertBanner
-    // and dismisses it cleanly through dismissError.
-    await act(async () => {
-      dgCallbacks.onError("Microphone permission denied");
-    });
-    assert.ok(
-      container.textContent.includes("Microphone permission denied"),
-      "MainPage should render AlertBanner with errorMessage",
-    );
-
-    const alertEl = container.findByAttribute("role", "alert");
-    assert.ok(alertEl, "AlertBanner with role='alert' should be rendered");
-    assert.ok(
-      alertEl.textContent.includes("Dismiss"),
-      "AlertBanner should render a Dismiss button",
-    );
-
-    // Verify stable action getters read the latest transcript without subscribing.
-    assert.ok(actions.getTranscribedText().includes("word20"));
-    assert.equal(actions.getTranscriptionSegments().length, 1);
-
-    await act(async () => {
-      actions.dismissError();
-    });
-    assert.ok(
-      !container.textContent.includes("Microphone permission denied"),
-      "AlertBanner should disappear after dismissError",
-    );
-    assert.equal(
-      container.findByAttribute("role", "alert"),
-      null,
-      "AlertBanner should be unmounted after dismissError",
-    );
   });
 });

@@ -4,7 +4,6 @@ import { and, desc, eq, gte, isNull, lte, or } from "drizzle-orm";
 import { getDb } from "../db";
 import { appAnnouncement, appAnnouncementDismissal } from "../db/schema";
 import type { Env } from "../env";
-import { chunkArray } from "../lib/collections";
 import { jsonResponse } from "../lib/http";
 import { SAFE_RESOURCE_ID_RE } from "../lib/ids";
 import {

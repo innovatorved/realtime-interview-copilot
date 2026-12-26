@@ -790,8 +790,10 @@ describe("OAuth state cookie binding and single-use callbacks", () => {
     assert.ok(stateCookie.includes("better-auth.state="));
 
     const authUrl = new URL(startRes.headers.get("location") || "");
-    const state = authUrl.searchParams.get("state")!;
-    const redirectUri = authUrl.searchParams.get("redirect_uri")!;
+    const state = authUrl.searchParams.get("state");
+    const redirectUri = authUrl.searchParams.get("redirect_uri");
+    assert.ok(state, "Expected OAuth state query parameter");
+    assert.ok(redirectUri, "Expected OAuth redirect_uri query parameter");
     const callbackUrl = `${redirectUri}?code=single-use-code-456&state=${encodeURIComponent(state)}`;
 
     const beforeCount = sqlite
@@ -869,8 +871,10 @@ describe("OAuth state cookie binding and single-use callbacks", () => {
     assert.equal(startRes2.status, 302);
     const stateCookie2 = extractCookieHeader(startRes2.headers);
     const authUrl2 = new URL(startRes2.headers.get("location") || "");
-    const state2 = authUrl2.searchParams.get("state")!;
-    const redirectUri2 = authUrl2.searchParams.get("redirect_uri")!;
+    const state2 = authUrl2.searchParams.get("state");
+    const redirectUri2 = authUrl2.searchParams.get("redirect_uri");
+    assert.ok(state2, "Expected OAuth state query parameter");
+    assert.ok(redirectUri2, "Expected OAuth redirect_uri query parameter");
     const callbackUrl2 = `${redirectUri2}?code=single-use-code-456&state=${encodeURIComponent(state2)}`;
 
     const cbSecondFlow = await worker.fetch(
