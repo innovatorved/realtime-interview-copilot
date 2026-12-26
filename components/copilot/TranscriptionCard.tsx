@@ -140,7 +140,7 @@ export const TranscriptionCard = memo(function TranscriptionCard({
                   isSummarizing
                     ? "Stop summarizing"
                     : segments.length > 0
-                      ? "Summarize this entire transcript into structured notes (⌘⇧Enter)"
+                      ? "Summarize this entire transcript into structured notes (⌘⇧S)"
                       : "Capture live audio first to summarize"
                 }
                 aria-label={

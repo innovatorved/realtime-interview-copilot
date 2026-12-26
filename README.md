@@ -73,9 +73,9 @@ See the [Provider Setup Guide](./docs/providers.md) for OpenAI-compatible exampl
 ## Key Features
 
 - **Hands-Free Auto-Answer** — Toggle **Auto-Answer** (`OFF` / `ON`) in Full or Compact mode to detect when the speaker pauses and answer the latest question automatically, or click **Answer** / any transcript line to reply on demand.
-- **One-Shot Call Summary** — Click **Summarize** in the Live Transcript header (or **Summary** in Compact mode, or press `⌘⇧Enter` / `Ctrl+Shift+Enter`) anytime to turn the full call into structured notes without leaving Answer mode.
+- **One-Shot Call Summary** — Click **Summarize** in the Live Transcript header (or **Summary** in Compact mode, or press `⌘⇧S` / `Ctrl+Shift+S`) anytime to turn the full call into structured notes without leaving Answer mode.
 - **Smart Conversation Memory** — Keeps your resume/notes pinned, summarizes older history automatically, lets you browse past answers with Prev / Next, and focuses on the latest unanswered question.
-- **System Audio & Push-to-Talk** — Captures system audio directly (no virtual audio driver needed on macOS) plus Spacebar dictation in Ask AI.
+- **System Audio & Push-to-Talk** — Captures system audio directly (no virtual audio driver needed on macOS) plus Ask AI voice dictation via `Ctrl+Space` from any focused control or plain `Space` on non-interactive areas (tap under 200ms to toggle, or hold and release to send).
 - **Compact Overlay & Fullscreen Follow** — Picture-in-picture floating bar with click-through empty space, transparency controls, screen-share hiding, and native macOS accessory-overlay support so pinned windows follow you onto fullscreen apps without ever switching Spaces.
 - **OS-Level Global Shortcuts** — Intercepted by macOS/Windows before your browser sees the keystroke, so you can generate answers, summarize, capture screenshots, dictate questions, scroll, or hide/show without stealing focus from your browser.
 
@@ -90,6 +90,8 @@ These shortcuts are registered with macOS/Windows directly, so they fire even wh
 | Generate / stop answer                         | ⌘⇧G       | Ctrl+Shift+G                |
 | Summarize / stop                               | ⌘⇧S       | Ctrl+Shift+S                |
 | Screenshot & Ask AI                            | ⌘⇧1       | Ctrl+Shift+1                |
+| Solve Screenshots                              | ⌘⇧↵       | Ctrl+Shift+Enter            |
+| Clear Screenshots                              | ⌘⇧⌫       | Ctrl+Shift+Backspace        |
 | Voice Ask (start / stop & send)                | ⌘⇧M       | Ctrl+Shift+M                |
 | Live Listen (start / stop transcription)       | ⌘⇧L       | Ctrl+Shift+L                |
 | Show / hide overlay (without stealing focus)   | ⌘⇧H       | Ctrl+Shift+H                |
