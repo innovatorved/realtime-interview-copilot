@@ -11,7 +11,10 @@ describe("ask-thread-format", () => {
   it("formats non-empty user and assistant messages with headings and horizontal rules", () => {
     const md = formatAskThreadMarkdown([
       { role: "user", text: "  Explain CAP theorem  " },
-      { role: "assistant", text: "Consistency, Availability, Partition tolerance." },
+      {
+        role: "assistant",
+        text: "Consistency, Availability, Partition tolerance.",
+      },
       { role: "user", text: "   " },
       { role: "assistant", text: "" },
     ]);
@@ -70,7 +73,9 @@ describe("ask-thread-format", () => {
     ]);
 
     assert.ok(saved.length <= MAX_SAVED_NOTE_CHARS);
-    assert.ok(saved.startsWith("### Question\n\nGive me a very long explanation."));
+    assert.ok(
+      saved.startsWith("### Question\n\nGive me a very long explanation."),
+    );
     assert.ok(saved.endsWith("_(Truncated to fit note limit)_"));
   });
 

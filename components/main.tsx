@@ -5,7 +5,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AppAnnouncements } from "@/components/announcements/AppAnnouncements";
 import { AppBackdrop, useAppBackdrop } from "@/components/AppBackdropContext";
 import { LogoMark } from "@/components/brand/v-logo";
-import { CompactCopilot, type TopErrorSource } from "@/components/CompactCopilot";
+import {
+  CompactCopilot,
+  type TopErrorSource,
+} from "@/components/CompactCopilot";
 import { Copilot } from "@/components/copilot";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
 import History from "@/components/History";
@@ -109,7 +112,12 @@ export default function MainPage() {
   const [saveNoteError, setSaveNoteError] = useState<string | null>(null);
   const [captureError, setCaptureError] = useState<string | null>(null);
   const topError =
-    sttError ?? saveNoteError ?? captureError ?? notesError ?? exportError ?? null;
+    sttError ??
+    saveNoteError ??
+    captureError ??
+    notesError ??
+    exportError ??
+    null;
   const topErrorSource: TopErrorSource = sttError
     ? "stt"
     : saveNoteError
@@ -307,11 +315,11 @@ export default function MainPage() {
                 <span className="hidden md:inline">Preflight</span>
                 {(byokReady === false || !preflightVerified) &&
                   !preflightOpen && (
-                  <span
-                    aria-hidden
-                    className="h-1.5 w-1.5 rounded-full bg-warning"
-                  />
-                )}
+                    <span
+                      aria-hidden
+                      className="h-1.5 w-1.5 rounded-full bg-warning"
+                    />
+                  )}
               </Button>
               <Button
                 type="button"
@@ -344,7 +352,10 @@ export default function MainPage() {
                 aria-label="Switch to compact mode"
                 className="gap-1.5"
               >
-                <PictureInPicture2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                <PictureInPicture2
+                  className="h-3.5 w-3.5 shrink-0"
+                  aria-hidden
+                />
                 <span className="hidden lg:inline">Compact</span>
               </Button>
             </div>

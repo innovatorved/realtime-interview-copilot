@@ -427,9 +427,7 @@ export function SttSettingsSection({
         onStatusChange(res.status);
       }
     } catch (err) {
-      onError(
-        scrubSecrets(err instanceof Error ? err.message : String(err)),
-      );
+      onError(scrubSecrets(err instanceof Error ? err.message : String(err)));
     } finally {
       setSwitchingProvider(null);
     }

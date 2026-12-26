@@ -96,7 +96,8 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
 
     const canClickStop = isActive || isReconnecting;
     const isStarting = isBusy && !isReconnecting;
-    const hasError = Boolean(errorMessage) && sessionState !== "live" && !isBusy;
+    const hasError =
+      Boolean(errorMessage) && sessionState !== "live" && !isBusy;
 
     return (
       <div className="inline-flex shrink-0 items-center gap-1">

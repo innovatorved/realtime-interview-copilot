@@ -354,7 +354,10 @@ describe("InterviewContextProvider draft preservation & retry", () => {
     // Flush debounced draft writer via pagehide
     dispatchWindowEvent("pagehide");
     const savedRaw = sessionStore.getItem(APP_SESSION_KEYS.interviewDraft);
-    assert.ok(savedRaw, "expected local draft to be persisted to sessionStorage");
+    assert.ok(
+      savedRaw,
+      "expected local draft to be persisted to sessionStorage",
+    );
     const savedDraft = JSON.parse(savedRaw) as {
       interviewNotes: string;
       jobDescription: string;

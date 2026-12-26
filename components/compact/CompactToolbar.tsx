@@ -367,8 +367,9 @@ export const CompactToolbar = memo(function CompactToolbar({
 
       <div className="flex-1" />
 
-      {collapsedTranscript && (showTranscriptPreview ?? !hasOutput) && (
-        onExpandTranscript ? (
+      {collapsedTranscript &&
+        (showTranscriptPreview ?? !hasOutput) &&
+        (onExpandTranscript ? (
           <button
             type="button"
             onClick={onExpandTranscript}
@@ -389,8 +390,7 @@ export const CompactToolbar = memo(function CompactToolbar({
               ? `${collapsedTranscript.slice(0, 40)}…`
               : collapsedTranscript}
           </span>
-        )
-      )}
+        ))}
 
       {transcribedText.trim() && (
         <Button

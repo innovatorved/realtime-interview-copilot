@@ -45,9 +45,7 @@ import { buildContextBlock, hasAttachedContext } from "@/lib/prompt-context";
 import { sessionDisplayName } from "@/lib/session-display";
 import { FLAGS, type HistoryData } from "@/lib/types";
 import { VISION_FALLBACK_PROMPT } from "@/lib/vision-screenshot";
-import {
-  overlayErrorBlock,
-} from "./compact/compactTextStyles";
+import { overlayErrorBlock } from "./compact/compactTextStyles";
 import { CompactAskComposer } from "./compact/CompactAskComposer";
 import { CompactContextDrawer } from "./compact/CompactContextDrawer";
 import { CompactLiveTranscript } from "./compact/CompactLiveTranscript";
@@ -623,9 +621,7 @@ export function CompactCopilot({
   }, [dismissSttError, onDismissTopError, sttError]);
 
   const showSettingsAction = Boolean(
-    activeTopError &&
-      onOpenSettings &&
-      isSettingsRelatedError(activeTopError),
+    activeTopError && onOpenSettings && isSettingsRelatedError(activeTopError),
   );
 
   const retryCompactAlert = useMemo(() => {

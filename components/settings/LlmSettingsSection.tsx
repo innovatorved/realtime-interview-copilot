@@ -932,9 +932,7 @@ export function LlmSettingsSection({
                 {activePreset === "compatible" && (
                   <p className="text-[11px] text-text-tertiary">
                     Any OpenAI-format root URL or local runtime (e.g.{" "}
-                    <code className="font-mono">
-                      http://localhost:11434/v1
-                    </code>
+                    <code className="font-mono">http://localhost:11434/v1</code>
                     ).
                   </p>
                 )}

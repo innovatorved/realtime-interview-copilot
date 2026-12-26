@@ -73,11 +73,7 @@ export function AlertBanner({
   }, [expanded, message, onExpandedChange]);
 
   const Icon =
-    variant === "info"
-      ? Info
-      : compact
-        ? AlertCircle
-        : AlertTriangle;
+    variant === "info" ? Info : compact ? AlertCircle : AlertTriangle;
 
   return (
     <div

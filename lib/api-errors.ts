@@ -272,9 +272,7 @@ export function formatConnectionTestError(
   }
 
   return {
-    message:
-      "Connection failed. Check your Base URL, model name, and API key.",
+    message: "Connection failed. Check your Base URL, model name, and API key.",
     technicalDetails: scrubbedDetail,
   };
 }
-

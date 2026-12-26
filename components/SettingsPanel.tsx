@@ -286,7 +286,10 @@ export default function SettingsPanel({
                   )}
                 >
                   {llmConfigured ? (
-                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    <CheckCircle2
+                      className="h-3.5 w-3.5 shrink-0"
+                      aria-hidden
+                    />
                   ) : (
                     <span
                       aria-hidden
@@ -312,7 +315,10 @@ export default function SettingsPanel({
                   )}
                 >
                   {sttConfigured ? (
-                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    <CheckCircle2
+                      className="h-3.5 w-3.5 shrink-0"
+                      aria-hidden
+                    />
                   ) : sttAutoReadyWithLlmKey ? (
                     <Sparkles
                       className="h-3.5 w-3.5 shrink-0 text-accent-text"
