@@ -121,6 +121,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     outputs:
       tag: ${{ steps.tag.outputs.name }}
     steps:
@@ -221,6 +223,34 @@ jobs:
 
           echo "Verified all release assets for ${TAG_NAME} (semver ${VERSION})."
 
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          cd release-assets
+          files=(*.dmg *.zip *.exe)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "No installer artifacts (.dmg, .zip, .exe) found in release-assets/" >&2
+            exit 1
+          fi
+          : > SHA256SUMS.txt
+          for f in "${files[@]}"; do
+            hash="$(sha256sum -- "$f" | awk '{print $1}')"
+            normalized="${f// /.}"
+            printf '%s  %s\n' "$hash" "$normalized" >> SHA256SUMS.txt
+          done
+          LC_ALL=C sort -k2,2 -o SHA256SUMS.txt SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Generate build provenance attestations
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release-assets/*.dmg
+            release-assets/*.zip
+            release-assets/*.exe
+
       - name: Create or update GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
@@ -241,6 +271,7 @@ jobs:
             release-assets/*.blockmap
             release-assets/latest-mac.yml
             release-assets/latest.yml
+            release-assets/SHA256SUMS.txt
 
   sync-distribution:
     name: Sync Homebrew + WinGet hubs
