@@ -53,7 +53,7 @@ jobs:
         run: bun run build
 
   worker:
-    name: realtime-worker-api — typecheck + tests
+    name: realtime-worker-api — typecheck + tests + bundle
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -77,3 +77,6 @@ jobs:
 
       - name: Tests
         run: bun run test
+
+      - name: Bundle dry-run
+        run: bun run build:check
