@@ -9,9 +9,9 @@ import {
   RotateCcw,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Kbd } from "@/components/ui/Kbd";
+import { formatAccessibleShortcut, Kbd, useIsMac } from "@/components/ui/Kbd";
 import type {
   CaptureDisplayPreference,
   GlobalShortcutAction,
@@ -124,10 +124,7 @@ export function ShortcutsSettingsSection({
   const capturePillRef = useRef<HTMLDivElement | null>(null);
   const recordingActiveRef = useRef(false);
 
-  const isMac =
-    typeof window !== "undefined" &&
-    (window.electronAPI?.platform === "darwin" ||
-      (navigator.platform ?? "").toLowerCase().includes("mac"));
+  const isMac = useIsMac();
 
   useEffect(() => {
     if (!isElectron || typeof window === "undefined") return;
@@ -599,6 +596,7 @@ export function ShortcutsSettingsSection({
                   <Kbd
                     keys={acceleratorToKbdKeys(stealthAccelerator)}
                     size="xs"
+                    accessible
                     className="mx-0.5 text-text-secondary"
                   />
                   ) during interviews so even hovering or clicking over the
@@ -645,188 +643,257 @@ export function ShortcutsSettingsSection({
             </div>
 
             <div className="overflow-hidden rounded-md border border-border-default bg-surface-elevated">
-              <div className="divide-y divide-border-subtle">
-                {(status?.shortcuts ?? []).map((entry) => {
-                  const isNew = NEW_SHORTCUT_ACTIONS.has(entry.action);
-                  const isRowRecording = recordingAction === entry.action;
-                  const isRowSaving = savingAction === entry.action;
-                  const isConflict =
-                    Boolean(status?.enabled) && !entry.registered;
-                  return (
-                    <div
-                      key={entry.action}
-                      className={cn(
-                        "group flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 transition-colors",
-                        isRowRecording
-                          ? "border-l-2 border-l-accent bg-accent-muted"
-                          : isNew
-                            ? "bg-accent-muted/20 hover:bg-surface-overlay/40"
-                            : "hover:bg-surface-overlay/40",
-                      )}
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span
-                            aria-hidden
-                            className={cn(
-                              "h-2 w-2 shrink-0 rounded-full",
-                              !status?.enabled
-                                ? "bg-text-tertiary"
-                                : entry.registered
-                                  ? "bg-accent"
-                                  : "bg-warning",
-                            )}
-                          />
-                          <span className="text-xs font-medium text-text-primary">
-                            {entry.label}
-                          </span>
-                          {isNew && (
-                            <span className="rounded bg-accent-muted px-1.5 py-0.5 font-mono text-[10px] font-medium text-accent-text">
-                              New
-                            </span>
-                          )}
-                          {entry.isCustom && (
-                            <span className="rounded border border-border-default bg-surface-overlay px-1.5 py-0.5 font-mono text-[10px] text-text-secondary">
-                              Custom
-                            </span>
-                          )}
-                          {status?.enabled &&
-                            (entry.registered ? (
-                              <span className="inline-flex items-center gap-1 font-mono text-[10px] text-accent-text">
-                                <CheckCircle2 className="h-3 w-3" aria-hidden />
-                                OS-active
-                              </span>
-                            ) : (
-                              <span
-                                className="inline-flex items-center gap-1 rounded bg-warning/15 px-1.5 py-0.5 font-mono text-[10px] text-warning"
-                                title="Another application has already registered this shortcut"
-                              >
-                                <AlertTriangle
-                                  className="h-3 w-3"
-                                  aria-hidden
-                                />
-                                Conflict
-                              </span>
-                            ))}
-                        </div>
-                        <p className="mt-0.5 pl-4 text-[11px] text-text-tertiary">
-                          {entry.description}
-                        </p>
-                      </div>
+              <table className="w-full border-collapse">
+                <thead className="sr-only">
+                  <tr>
+                    <th scope="col">Action</th>
+                    <th scope="col">Shortcut</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border-subtle">
+                  {(status?.shortcuts ?? []).map((entry) => {
+                    const isNew = NEW_SHORTCUT_ACTIONS.has(entry.action);
+                    const isRowRecording = recordingAction === entry.action;
+                    const isRowSaving = savingAction === entry.action;
+                    const isConflict =
+                      Boolean(status?.enabled) && !entry.registered;
+                    const conflictId = isConflict
+                      ? `shortcut-conflict-${entry.action}`
+                      : undefined;
+                    const captureHintId = `shortcut-capture-hint-${entry.action}`;
+                    const captureErrorId = `shortcut-capture-error-${entry.action}`;
+                    const currentShortcutKeys = acceleratorToKbdKeys(
+                      entry.accelerator,
+                    );
+                    const currentShortcutLabel = formatAccessibleShortcut(
+                      currentShortcutKeys,
+                      { isMac },
+                    );
+                    const capturedShortcutLabel = capturedAccelerator
+                      ? formatAccessibleShortcut(
+                          acceleratorToKbdKeys(capturedAccelerator),
+                          { isMac },
+                        )
+                      : null;
 
-                      {isRowRecording ? (
-                        <div className="flex shrink-0 items-start gap-2">
-                          <div className="flex flex-col items-end">
-                            <div
-                              ref={capturePillRef}
-                              tabIndex={0}
-                              role="textbox"
-                              aria-label={`Recording shortcut for ${entry.label}`}
-                              className="inline-flex min-w-[116px] items-center justify-center rounded border border-accent bg-surface-inset px-2.5 py-1 font-mono text-xs text-accent-text ring-2 ring-accent/20 focus:outline-none"
-                            >
-                              {previewKeys && previewKeys.length > 0 ? (
-                                <Kbd
-                                  keys={[...previewKeys, "…"]}
-                                  size="sm"
-                                  className="text-accent-text"
-                                />
-                              ) : capturedAccelerator ? (
-                                <Kbd
-                                  keys={acceleratorToKbdKeys(
-                                    capturedAccelerator,
-                                  )}
-                                  size="sm"
-                                  className="text-accent-text"
-                                />
-                              ) : (
-                                <span>Press keys...</span>
-                              )}
-                            </div>
-                            {recordingError ? (
-                              <span
-                                role="alert"
-                                className="mt-1 max-w-[260px] text-right text-[11px] text-warning"
-                              >
-                                {recordingError}
-                              </span>
-                            ) : (
-                              <span className="mt-1 text-[11px] text-accent-text">
-                                Press up to 3 keys · Esc to cancel
-                              </span>
-                            )}
-                          </div>
-                          <div className="mt-0.5 flex items-center gap-1">
-                            <button
-                              type="button"
-                              disabled={!capturedAccelerator || isRowSaving}
-                              onClick={() => {
-                                if (capturedAccelerator) {
-                                  void saveCapturedShortcut(
-                                    entry.action,
-                                    capturedAccelerator,
-                                  );
-                                }
-                              }}
-                              title="Save shortcut"
-                              aria-label={`Save shortcut for ${entry.label}`}
-                              className="inline-flex h-6 w-6 items-center justify-center rounded bg-accent text-accent-foreground transition-colors hover:bg-accent-hover disabled:pointer-events-none disabled:opacity-40"
-                            >
-                              <Check className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isRowSaving}
-                              onClick={cancelRecording}
-                              title="Cancel"
-                              aria-label={`Cancel recording for ${entry.label}`}
-                              className="inline-flex h-6 w-6 items-center justify-center rounded border border-border-default bg-surface-overlay text-text-secondary transition-colors hover:text-text-primary disabled:pointer-events-none disabled:opacity-40"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <span className="text-[11px] text-text-tertiary opacity-0 transition-opacity group-hover:opacity-100">
-                            Edit
-                          </span>
-                          {entry.isCustom && (
-                            <button
-                              type="button"
-                              disabled={busy || savingAction !== null}
-                              onClick={() => void handleResetSingle(entry)}
-                              title="Reset to default"
-                              aria-label={`Reset ${entry.label} to default`}
-                              className="inline-flex h-6 w-6 items-center justify-center rounded text-text-secondary transition-colors hover:bg-surface-overlay hover:text-text-primary disabled:pointer-events-none disabled:opacity-40"
-                            >
-                              <RotateCcw className="h-3.5 w-3.5" />
-                            </button>
+                    return (
+                      <tr
+                        key={entry.action}
+                        className={cn(
+                          "group transition-colors",
+                          isRowRecording
+                            ? "bg-accent-muted"
+                            : isNew
+                              ? "bg-accent-muted/20 hover:bg-surface-overlay/40"
+                              : "hover:bg-surface-overlay/40",
+                        )}
+                      >
+                        <th
+                          scope="row"
+                          className={cn(
+                            "py-2.5 pl-4 pr-3 text-left align-middle font-normal",
+                            isRowRecording && "border-l-2 border-l-accent",
                           )}
-                          <button
-                            type="button"
-                            disabled={busy || savingAction !== null}
-                            onClick={() => startRecording(entry.action)}
-                            title={`Click to remap ${entry.label}`}
-                            aria-label={`Remap ${entry.label} shortcut`}
-                            className={cn(
-                              "inline-flex items-center rounded border px-1.5 py-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
-                              isConflict
-                                ? "border-warning/60 bg-surface-overlay text-warning hover:border-warning"
-                                : "border-border-default bg-surface-overlay text-text-primary hover:border-accent/60",
-                            )}
-                          >
-                            <Kbd
-                              keys={acceleratorToKbdKeys(entry.accelerator)}
-                              size="sm"
-                              className="text-current"
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              aria-hidden
+                              className={cn(
+                                "h-2 w-2 shrink-0 rounded-full",
+                                !status?.enabled
+                                  ? "bg-text-tertiary"
+                                  : entry.registered
+                                    ? "bg-accent"
+                                    : "bg-warning",
+                              )}
                             />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
+                            <span className="text-xs font-medium text-text-primary">
+                              {entry.label}
+                            </span>
+                            {isNew && (
+                              <span className="rounded bg-accent-muted px-1.5 py-0.5 font-mono text-[10px] font-medium text-accent-text">
+                                New
+                              </span>
+                            )}
+                            {entry.isCustom && (
+                              <span className="rounded border border-border-default bg-surface-overlay px-1.5 py-0.5 font-mono text-[10px] text-text-secondary">
+                                Custom
+                              </span>
+                            )}
+                            {status?.enabled &&
+                              (entry.registered ? (
+                                <span className="inline-flex items-center gap-1 font-mono text-[10px] text-accent-text">
+                                  <CheckCircle2
+                                    className="h-3 w-3"
+                                    aria-hidden
+                                  />
+                                  OS-active
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 rounded bg-warning/15 px-1.5 py-0.5 font-mono text-[10px] text-warning">
+                                  <AlertTriangle
+                                    className="h-3 w-3"
+                                    aria-hidden
+                                  />
+                                  Conflict
+                                </span>
+                              ))}
+                          </div>
+                          <p className="mt-0.5 pl-4 text-[11px] text-text-tertiary">
+                            {entry.description}
+                          </p>
+                          {isConflict && (
+                            <p
+                              id={conflictId}
+                              className="mt-1 pl-4 text-[11px] text-warning"
+                            >
+                              Conflict: another application has already
+                              registered this shortcut.
+                            </p>
+                          )}
+                        </th>
+
+                        <td className="py-2.5 pl-3 pr-4 text-right align-middle">
+                          {isRowRecording ? (
+                            <div className="flex shrink-0 items-start justify-end gap-2">
+                              <div className="flex flex-col items-end">
+                                <div
+                                  ref={capturePillRef}
+                                  tabIndex={0}
+                                  role="textbox"
+                                  aria-readonly="true"
+                                  aria-label={`Recording shortcut for ${entry.label}`}
+                                  aria-describedby={
+                                    recordingError
+                                      ? captureErrorId
+                                      : captureHintId
+                                  }
+                                  className="inline-flex min-w-[116px] items-center justify-center rounded border border-accent bg-surface-inset px-2.5 py-1 font-mono text-xs text-accent-text ring-2 ring-accent/20 focus:outline-none"
+                                >
+                                  {previewKeys && previewKeys.length > 0 ? (
+                                    <Kbd
+                                      keys={[...previewKeys, "…"]}
+                                      size="sm"
+                                      accessible
+                                      className="text-accent-text"
+                                    />
+                                  ) : capturedAccelerator ? (
+                                    <Kbd
+                                      keys={acceleratorToKbdKeys(
+                                        capturedAccelerator,
+                                      )}
+                                      size="sm"
+                                      accessible
+                                      className="text-accent-text"
+                                    />
+                                  ) : (
+                                    <span>Press keys...</span>
+                                  )}
+                                </div>
+                                <span
+                                  className="sr-only"
+                                  aria-live="polite"
+                                  aria-atomic="true"
+                                >
+                                  {capturedShortcutLabel
+                                    ? `Captured ${capturedShortcutLabel}. Press Enter to save or Escape to cancel.`
+                                    : ""}
+                                </span>
+                                {recordingError ? (
+                                  <span
+                                    id={captureErrorId}
+                                    role="alert"
+                                    className="mt-1 max-w-[260px] text-right text-[11px] text-warning"
+                                  >
+                                    {recordingError}
+                                  </span>
+                                ) : (
+                                  <span
+                                    id={captureHintId}
+                                    className="mt-1 text-[11px] text-accent-text"
+                                  >
+                                    Press up to 3 keys · Esc to cancel
+                                  </span>
+                                )}
+                              </div>
+                              <div className="mt-0.5 flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={!capturedAccelerator || isRowSaving}
+                                  onClick={() => {
+                                    if (capturedAccelerator) {
+                                      void saveCapturedShortcut(
+                                        entry.action,
+                                        capturedAccelerator,
+                                      );
+                                    }
+                                  }}
+                                  title="Save shortcut"
+                                  aria-label={`Save shortcut for ${entry.label}`}
+                                  className="inline-flex h-6 w-6 items-center justify-center rounded bg-accent text-accent-foreground transition-colors hover:bg-accent-hover disabled:pointer-events-none disabled:opacity-40"
+                                >
+                                  <Check className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isRowSaving}
+                                  onClick={cancelRecording}
+                                  title="Cancel"
+                                  aria-label={`Cancel recording for ${entry.label}`}
+                                  className="inline-flex h-6 w-6 items-center justify-center rounded border border-border-default bg-surface-overlay text-text-secondary transition-colors hover:text-text-primary disabled:pointer-events-none disabled:opacity-40"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex shrink-0 items-center justify-end gap-1.5">
+                              <span
+                                aria-hidden="true"
+                                className="text-[11px] text-text-tertiary opacity-0 transition-opacity group-hover:opacity-100"
+                              >
+                                Edit
+                              </span>
+                              {entry.isCustom && (
+                                <button
+                                  type="button"
+                                  disabled={busy || savingAction !== null}
+                                  onClick={() => void handleResetSingle(entry)}
+                                  title="Reset to default"
+                                  aria-label={`Reset ${entry.label} to default`}
+                                  className="inline-flex h-6 w-6 items-center justify-center rounded text-text-secondary transition-colors hover:bg-surface-overlay hover:text-text-primary disabled:pointer-events-none disabled:opacity-40"
+                                >
+                                  <RotateCcw className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={busy || savingAction !== null}
+                                onClick={() => startRecording(entry.action)}
+                                title={`Click to remap ${entry.label}`}
+                                aria-label={`Remap ${entry.label} shortcut, currently ${currentShortcutLabel}`}
+                                aria-describedby={conflictId}
+                                className={cn(
+                                  "inline-flex items-center rounded border px-1.5 py-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+                                  isConflict
+                                    ? "border-warning/60 bg-surface-overlay text-warning hover:border-warning"
+                                    : "border-border-default bg-surface-overlay text-text-primary hover:border-accent/60",
+                                )}
+                              >
+                                <Kbd
+                                  keys={currentShortcutKeys}
+                                  size="sm"
+                                  className="text-current"
+                                />
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           </>
         )}
@@ -844,34 +911,49 @@ export function ShortcutsSettingsSection({
         </div>
 
         <div className="overflow-hidden rounded-md border border-border-default bg-surface-elevated">
-          <div className="divide-y divide-border-subtle">
-            {IN_APP_SHORTCUTS.map((item) => (
-              <div
-                key={item.id}
-                className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5"
-              >
-                <div className="min-w-0 flex-1">
-                  <span className="text-xs font-medium text-text-primary">
-                    {item.label}
-                  </span>
-                  <p className="mt-0.5 text-[11px] text-text-tertiary">
-                    {item.description}
-                  </p>
-                </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                  {item.combos.map((combo, idx) => (
-                    <Kbd
-                      // biome-ignore lint/suspicious/noArrayIndexKey: static shortcut table
-                      key={idx}
-                      keys={combo}
-                      size="sm"
-                      className="text-text-primary"
-                    />
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
+          <table className="w-full border-collapse">
+            <thead className="sr-only">
+              <tr>
+                <th scope="col">Action</th>
+                <th scope="col">Shortcut</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border-subtle">
+              {IN_APP_SHORTCUTS.map((item) => (
+                <tr key={item.id}>
+                  <th
+                    scope="row"
+                    className="py-2.5 pl-4 pr-3 text-left align-middle font-normal"
+                  >
+                    <span className="text-xs font-medium text-text-primary">
+                      {item.label}
+                    </span>
+                    <p className="mt-0.5 text-[11px] text-text-tertiary">
+                      {item.description}
+                    </p>
+                  </th>
+                  <td className="py-2.5 pl-3 pr-4 text-right align-middle">
+                    <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                      {item.combos.map((combo, idx) => (
+                        <Fragment
+                          // biome-ignore lint/suspicious/noArrayIndexKey: static shortcut table
+                          key={idx}
+                        >
+                          {idx > 0 && <span className="sr-only">, </span>}
+                          <Kbd
+                            keys={combo}
+                            size="sm"
+                            accessible
+                            className="text-text-primary"
+                          />
+                        </Fragment>
+                      ))}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </div>
     </section>
