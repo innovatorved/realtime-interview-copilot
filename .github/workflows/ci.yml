@@ -27,6 +27,14 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Cache Bun packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-packages-${{ runner.os }}-1.3.10-root-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-packages-${{ runner.os }}-1.3.10-root-
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
@@ -49,6 +57,15 @@ jobs:
       - name: Unit tests
         run: bun test lib/interview-memory.test.ts
 
+      - name: Cache Next.js build
+        uses: actions/cache@v4
+        with:
+          path: .next/cache
+          key: nextjs-ci-${{ runner.os }}-${{ hashFiles('bun.lock') }}-${{ hashFiles('app/**', 'components/**', 'hooks/**', 'lib/**', 'instrumentation-client.ts', 'electron.d.ts', 'next.config.mjs', 'postcss.config.mjs', 'tsconfig.json') }}
+          restore-keys: |
+            nextjs-ci-${{ runner.os }}-${{ hashFiles('bun.lock') }}-
+            nextjs-ci-${{ runner.os }}-
+
       - name: Production build (Next.js static export)
         run: bun run build
 
@@ -68,6 +85,14 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "22"
+
+      - name: Cache Bun packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-packages-${{ runner.os }}-1.3.10-worker-${{ hashFiles('realtime-worker-api/bun.lock') }}
+          restore-keys: |
+            bun-packages-${{ runner.os }}-1.3.10-worker-
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
