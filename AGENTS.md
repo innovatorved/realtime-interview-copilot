@@ -4,7 +4,7 @@
 
 - Package manager is **Bun** (`bun@1.3.10`); Node 22+ required. Use `bun install`, not npm/yarn.
 - `bun run lint` — ESLint (root). `bun run fix` — Biome format/write.
-- Root unit test: `lib/interview-memory.test.ts` (not wired to a root script). Worker tests: `cd realtime-worker-api && bun run test` (Node test runner + tsx).
+- Root unit tests: `bun run test` (discovers tests across root source directories, excluding `realtime-worker-api/`). Worker tests: `cd realtime-worker-api && bun run test` (Node test runner + tsx).
 - Typecheck Electron code: `bun run build:electron` (runs `tsc -p tsconfig.electron.json`).
 - Dev app: `bun run electron:dev` (builds electron, starts Next dev on PORT=3000, waits for it, then launches Electron).
 - Production package: `bun run electron:build` (must run in this order internally: `build:electron` → `next build` → `scripts/apply-app-constants.js` → `electron-builder`). `clean` removes `.next out dist electron/*.js`.
