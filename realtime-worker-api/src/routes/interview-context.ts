@@ -33,7 +33,7 @@ const EMPTY_CONTEXT = {
   updatedAt: null as Date | null,
 };
 
-export function formatProfile(row: InterviewProfileRow) {
+function formatProfile(row: InterviewProfileRow) {
   return {
     id: row.id,
     name: row.name,
@@ -49,7 +49,7 @@ export function formatProfile(row: InterviewProfileRow) {
   };
 }
 
-export function toLegacyContext(row: InterviewProfileRow | null) {
+function toLegacyContext(row: InterviewProfileRow | null) {
   if (!row) return EMPTY_CONTEXT;
   return {
     interviewNotes: row.interviewNotes,
