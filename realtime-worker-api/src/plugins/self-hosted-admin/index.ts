@@ -51,10 +51,10 @@ export const selfHostedAdmin = (opts: SelfHostedAdminOptions) => {
     schema: {
       user: {
         fields: {
-          role: { type: "string", required: false, defaultValue: "user" },
-          isBanned: { type: "boolean", required: false, defaultValue: false },
-          banReason: { type: "string", required: false },
-          lastActiveAt: { type: "date", required: false },
+          role: { type: "string", required: false, defaultValue: "user", input: false },
+          isBanned: { type: "boolean", required: false, defaultValue: false, input: false },
+          banReason: { type: "string", required: false, input: false },
+          lastActiveAt: { type: "date", required: false, input: false },
         },
       },
     },
