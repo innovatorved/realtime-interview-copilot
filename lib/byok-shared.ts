@@ -43,8 +43,6 @@ export const safeHost: (url: string) => string = shared.safeHost;
 export const validateHttpUrl: (raw: string) => boolean = shared.validateHttpUrl;
 export const normalizeUrlOrigin: (raw: string) => string =
   shared.normalizeUrlOrigin;
-export const normalizeBasePath: (pathname: string) => string =
-  shared.normalizeBasePath;
 export const isLoopbackHost: (hostname: string) => boolean =
   shared.isLoopbackHost;
 export const matchesHttpBaseUrl: (
