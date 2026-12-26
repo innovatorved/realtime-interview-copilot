@@ -9,6 +9,10 @@ import type {
 import { loadWindowState, writeStateValue } from "../windowState";
 import { triggerCaptureAndAsk } from "./screen";
 import {
+  DEFAULT_SHORTCUT_SPECS,
+  type DefaultShortcutSpec,
+} from "./shortcut-specs";
+import {
   sanitizeShortcutOverrides,
   validateAndNormalizeAccelerator,
 } from "./shortcut-validation";
@@ -25,11 +29,7 @@ type WindowAccessor = () => BrowserWindow | null;
 const SHORTCUT_ACTION_CHANNEL = "shortcuts:action";
 const SHORTCUT_STATUS_CHANNEL = "shortcuts:status-changed";
 
-interface ShortcutSpec {
-  action: GlobalShortcutAction;
-  accelerator: string;
-  label: string;
-  description: string;
+interface ShortcutSpec extends DefaultShortcutSpec {
   run: (getWindow: WindowAccessor) => void;
 }
 
@@ -46,113 +46,46 @@ function dispatchToRenderer(
   w.webContents.send(SHORTCUT_ACTION_CHANNEL, action);
 }
 
+const SHORTCUT_RUNNERS: Record<
+  GlobalShortcutAction,
+  (getWindow: WindowAccessor) => void
+> = {
+  "generate-answer": (getWindow) =>
+    dispatchToRenderer(getWindow, "generate-answer", { reveal: true }),
+  "generate-summary": (getWindow) =>
+    dispatchToRenderer(getWindow, "generate-summary", { reveal: true }),
+  "capture-and-ask": (getWindow) => triggerCaptureAndAsk(getWindow),
+  "solve-ask": (getWindow) =>
+    dispatchToRenderer(getWindow, "solve-ask", { reveal: true }),
+  "clear-ask-screenshots": (getWindow) =>
+    dispatchToRenderer(getWindow, "clear-ask-screenshots", { reveal: true }),
+  "toggle-ask-mic": (getWindow) =>
+    dispatchToRenderer(getWindow, "toggle-ask-mic", { reveal: true }),
+  "toggle-transcription": (getWindow) =>
+    dispatchToRenderer(getWindow, "toggle-transcription"),
+  "toggle-visibility": (getWindow) => {
+    const w = getWindow();
+    if (w && !w.isDestroyed()) {
+      toggleWindowVisibility(w);
+    }
+  },
+  "toggle-stealth": (getWindow) => {
+    const w = getWindow();
+    if (w && !w.isDestroyed()) {
+      toggleStealthMode(w);
+    }
+  },
+  "scroll-up": (getWindow) => dispatchToRenderer(getWindow, "scroll-up"),
+  "scroll-down": (getWindow) => dispatchToRenderer(getWindow, "scroll-down"),
+};
+
 /** OS-level global shortcuts intercepted before any browser or webpage sees
  *  the keystroke. None of these steal focus from the active browser tab. */
-const SHORTCUT_SPECS: ShortcutSpec[] = [
-  {
-    action: "generate-answer",
-    accelerator: "CommandOrControl+Shift+G",
-    label: "Generate / Stop Answer",
-    description:
-      "Answer the latest transcript question (or stop streaming) without focusing the copilot.",
-    run: (getWindow) =>
-      dispatchToRenderer(getWindow, "generate-answer", { reveal: true }),
-  },
-  {
-    action: "generate-summary",
-    accelerator: "CommandOrControl+Shift+S",
-    label: "Summarize / Stop",
-    description:
-      "Summarize the live transcript into notes (or stop) without focusing the copilot.",
-    run: (getWindow) =>
-      dispatchToRenderer(getWindow, "generate-summary", { reveal: true }),
-  },
-  {
-    action: "capture-and-ask",
-    accelerator: "CommandOrControl+Shift+1",
-    label: "Screenshot & Ask AI",
-    description:
-      "Capture the selected display and attach it to Ask AI (keeps browser focus in no-focus mode).",
-    run: (getWindow) => triggerCaptureAndAsk(getWindow),
-  },
-  {
-    action: "solve-ask",
-    accelerator: "CommandOrControl+Shift+Enter",
-    label: "Solve Screenshots",
-    description:
-      "Submit queued screenshots to Ask AI (or stop streaming) without unlocking Stealth Lock.",
-    run: (getWindow) =>
-      dispatchToRenderer(getWindow, "solve-ask", { reveal: true }),
-  },
-  {
-    action: "clear-ask-screenshots",
-    accelerator: "CommandOrControl+Shift+Backspace",
-    label: "Clear Screenshots",
-    description:
-      "Clear queued screenshots, or reset the Ask AI thread when no screenshots are queued.",
-    run: (getWindow) =>
-      dispatchToRenderer(getWindow, "clear-ask-screenshots", { reveal: true }),
-  },
-  {
-    action: "toggle-ask-mic",
-    accelerator: "CommandOrControl+Shift+M",
-    label: "Voice Ask (Start / Send)",
-    description:
-      "Press once to dictate a question to Ask AI; press again to stop and auto-submit.",
-    run: (getWindow) =>
-      dispatchToRenderer(getWindow, "toggle-ask-mic", { reveal: true }),
-  },
-  {
-    action: "toggle-transcription",
-    accelerator: "CommandOrControl+Shift+L",
-    label: "Live Listen (Start / Stop)",
-    description:
-      "Start or stop live interview audio transcription from anywhere.",
-    run: (getWindow) => dispatchToRenderer(getWindow, "toggle-transcription"),
-  },
-  {
-    action: "toggle-visibility",
-    accelerator: "CommandOrControl+Shift+H",
-    label: "Show / Hide Overlay",
-    description:
-      "Hide or reveal the copilot window without stealing focus from your browser.",
-    run: (getWindow) => {
-      const w = getWindow();
-      if (w && !w.isDestroyed()) {
-        toggleWindowVisibility(w);
-      }
-    },
-  },
-  {
-    action: "toggle-stealth",
-    accelerator: "CommandOrControl+Shift+E",
-    label: "Stealth Lock (Click-Through & No Focus)",
-    description:
-      "Pass all mouse hovers and clicks straight through to your browser so webpages never detect focus loss. Press again to unlock.",
-    run: (getWindow) => {
-      const w = getWindow();
-      if (w && !w.isDestroyed()) {
-        toggleStealthMode(w);
-      }
-    },
-  },
-  {
-    action: "scroll-up",
-    accelerator: "CommandOrControl+Shift+U",
-    label: "Scroll Answer Up",
-    description:
-      "Scroll the current answer or Ask AI thread up without clicking the overlay.",
-    run: (getWindow) => dispatchToRenderer(getWindow, "scroll-up"),
-  },
-  {
-    action: "scroll-down",
-    accelerator: "CommandOrControl+Shift+D",
-    label: "Scroll Answer Down",
-    description:
-      "Scroll the current answer or Ask AI thread down without clicking the overlay.",
-    run: (getWindow) => dispatchToRenderer(getWindow, "scroll-down"),
-  },
-];
+export const SHORTCUT_SPECS: readonly ShortcutSpec[] =
+  DEFAULT_SHORTCUT_SPECS.map((spec) => ({
+    ...spec,
+    run: SHORTCUT_RUNNERS[spec.action],
+  }));
 
 const DEFAULT_ACCELERATORS = new Map<GlobalShortcutAction, string>(
   SHORTCUT_SPECS.map((spec) => [spec.action, spec.accelerator]),

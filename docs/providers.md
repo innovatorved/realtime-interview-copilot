@@ -10,11 +10,12 @@ Meeting Copilot connects directly from your computer to OpenAI, any OpenAI-compa
    - Note: OpenAI requires API billing credits at [platform.openai.com/settings/organization/billing](https://platform.openai.com/settings/organization/billing) — a ChatGPT Plus subscription does **not** include API credits.
 2. In Meeting Copilot → **Settings → AI Provider**:
    - **Provider Mode:** `OpenAI`
-   - **Base URL:** `https://api.openai.com/v1`
-   - **Model:** `gpt-6-luna` (or `gpt-6.1-terra`, `gpt-6.2-sol`, `gpt-6.2-astra`)
    - **API Key:** paste your `sk-...` key
+   - Expand **Advanced provider options** if you want to inspect or change the defaults:
+     - **Base URL:** `https://api.openai.com/v1` (default)
+     - **Model:** `gpt-6-luna` (default; or `gpt-6.1-terra`, `gpt-6.2-sol`, `gpt-6.2-astra`)
 3. Click **Test Connection**, then **Save**.
-4. For **Speech-to-Text**: select **OpenAI / Compatible** and keep **"Use same OpenAI API key & Base URL as LLM"** enabled (`gpt-live-transcribe`, or `gpt-transcribe` for file-based endpoints).
+4. For **Speech-to-Text**: select **OpenAI / Compatible** and keep **"Use same OpenAI API key & Base URL as AI Provider"** enabled (`gpt-live-transcribe`, or `gpt-transcribe` for file-based endpoints).
 
 ---
 
@@ -29,8 +30,8 @@ You can run Meeting Copilot for free using Groq (LLM) + Deepgram (Speech-to-Text
      - **Model:** `openai/gpt-oss-120b` (or `openai/gpt-oss-20b`)
    - Paste your `gsk_...` key, click **Test Connection**, then **Save**.
 3. For **Speech-to-Text**:
-   - Claim Deepgram's free credit at [console.deepgram.com](https://console.deepgram.com) and choose **Deepgram (Nova-3)** for real-time streaming, **or**
-   - Under **OpenAI / Compatible**, reuse your Groq LLM key and choose **Custom…** with model `whisper-large-v3-turbo`.
+   - Claim Deepgram's free credit at [console.deepgram.com](https://console.deepgram.com), select the **Deepgram** tab, and choose **Nova-3** from the **Model** dropdown for real-time streaming, **or**
+   - Under **OpenAI / Compatible**, reuse your Groq AI Provider key and choose **Custom…** with model `whisper-large-v3-turbo`.
 
 ---
 
@@ -54,7 +55,7 @@ You can run Meeting Copilot for free using Groq (LLM) + Deepgram (Speech-to-Text
 
 ---
 
-## Stealth Mode Tips
+## Stealth Lock Tips
 
-- Click the **Eye** icon in the titlebar — or press **`Ctrl+Shift+E`** (Windows/Linux) / **`⌘⇧E`** (macOS) — to toggle Stealth Mode on or off at any time.
-- While Stealth Mode is ON, the window won't steal focus when clicked, and you can still drag the titlebar to move the window or click **X** to close.
+- Click the **Eye** icon in the titlebar — or press **`Ctrl+Shift+E`** (Windows) / **`⌘⇧E`** (macOS) — to toggle **Stealth Lock** on or off at any time.
+- While **Stealth Lock** is ON, the window body passes clicks through without stealing focus, while the top bar stays clickable and draggable so you can move the window, unlock Stealth Lock, or close the app.

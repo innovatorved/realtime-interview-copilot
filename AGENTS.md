@@ -23,26 +23,26 @@
   - `cd realtime-worker-api && bun run test` — Worker tests (Node test runner + tsx).
   - `cd realtime-worker-api && bun run build:check` — Bundle dry-run (`wrangler deploy --dry-run`, no Cloudflare credentials required).
 - Dev app: `bun run electron:dev` (builds electron, starts Next dev on PORT=3000, waits for it, then launches Electron).
-- Production package: `bun run electron:build` (must run in this order internally: `build:electron` → `next build` → `scripts/apply-app-constants.js` → `electron-builder`). `clean` removes `.next out dist electron/*.js`.
+- Production package: `bun run electron:build` (must run in this order internally: `build:electron` → `next build` → `scripts/apply-app-constants.js` → `electron-builder`). `clean` removes `.next`, `out`, `dist`, and recursively deletes `*.js` and `*.js.map` files under `electron/`.
 
 ## Architecture
 
 Two packages in one repo:
 
 1. **Root** — Next.js 16 static-export UI (`output: "export"`, relative `assetPrefix: "./"` for Electron file:// loading) wrapped in an Electron desktop shell (macOS + Windows).
-2. **`realtime-worker-api/`** — separate Cloudflare Worker backend (own `package.json`, own lockfile, D1 + Drizzle, Better Auth, Gemini streaming, Deepgram keys). Run local wrangler commands from that directory (`bun run dev`, `bun run build:check`); production deploys are handled by Cloudflare Workers Builds, and remote D1 migrations are applied via Wrangler (`bunx wrangler d1 migrations apply realtime-interview-copilot-db --remote`). Migrations live in `realtime-worker-api/drizzle/` managed by drizzle-kit.
+2. **`realtime-worker-api/`** — separate Cloudflare Worker backend (own `package.json`, own lockfile, D1 + Drizzle + KV, Better Auth + VedGupta SSO, user notes, interview context and profiles, announcements, and BYOK metadata telemetry). Run local wrangler commands from that directory (`bun run dev`, `bun run build:check`); production deploys are handled by Cloudflare Workers Builds, and remote D1 migrations are applied via Wrangler (`bunx wrangler d1 migrations apply realtime-interview-copilot-db --remote`). Migrations live in `realtime-worker-api/drizzle/` managed by drizzle-kit.
 
 Key wiring:
 
-- **Electron sources are TypeScript** in `electron/*.ts`; the compiled `*.js` files next to them are gitignored build artifacts. Always edit `.ts`, never `.js`.
+- **Electron sources are TypeScript** in `electron/**/*.ts`; the compiled `*.js` files next to them are gitignored build artifacts. Always edit `.ts`, never `.js`.
 - **CSP has a single source of truth**: `lib/csp.mjs` (plain JS so both TS and Electron can import). `lib/csp.ts` and `electron/security/csp.ts` re-import from it — edit `lib/csp.mjs` only.
 - `scripts/apply-app-constants.js` reads `APP_DISPLAY_NAME` from `lib/constant.ts` and rewrites `productName` / macOS permission strings in `package.json`. Change display name in `lib/constant.ts`, not `package.json`.
 - Backend API URL appears in CSP allowlists; adding a new API host requires updating `lib/csp.mjs` (dev + prod).
 
 ## Env & secrets
 
-- Root: `.env` holds optional public client config (`NEXT_PUBLIC_POSTHOG_KEY`, `NEXT_PUBLIC_POSTHOG_HOST`, `NEXT_PUBLIC_APPROVAL_CONTACT_EMAIL`; see `.env.example`). Never commit real values.
-- Worker: `realtime-worker-api/.dev.vars` (gitignored) supplies local wrangler dev secrets (e.g. `DEEPGRAM_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`).
+- Root: `.env` holds optional public client config (`NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN`, `NEXT_PUBLIC_POSTHOG_HOST`, `NEXT_PUBLIC_APPROVAL_CONTACT_EMAIL`; see `.env.example`; `NEXT_PUBLIC_POSTHOG_KEY` is supported only as a legacy fallback). Never commit real values.
+- Worker: `realtime-worker-api/.dev.vars` (gitignored; see `realtime-worker-api/.dev.vars.example`) supplies local wrangler dev secrets (`BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `SSO_CLIENT_SECRET`, and optional `POSTHOG_*` keys).
 
 ## Release flow
 

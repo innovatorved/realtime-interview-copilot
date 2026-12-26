@@ -358,27 +358,30 @@ export function CompactCopilot({
     },
   });
 
-  // Compact-only shortcuts: Mod+Enter / Mod+Shift+Enter (Copilot/Summarize)
-  // and Alt+A (toggle Ask drawer). Mod+Shift+N and Esc live in useAskKeyboard.
+  // Compact-only shortcuts: Mod+Enter (Copilot) and Alt+A (toggle Ask drawer).
+  // Mod+Shift+N and Esc live in useAskKeyboard.
   useEffect(() => {
     if (!compactMode) return;
     const handler = (e: KeyboardEvent) => {
       const modKey = e.ctrlKey || e.metaKey;
 
-      if (modKey && (e.key === "Enter" || e.key === "Return")) {
+      if (
+        modKey &&
+        !e.shiftKey &&
+        !e.altKey &&
+        (e.key === "Enter" || e.key === "Return")
+      ) {
         // Let the Ask drawer handle Enter / Mod+Enter for chat submit.
         if (isEditableTarget(e.target)) return;
-        const wantSummarize = e.shiftKey;
-        const wantFlag = wantSummarize ? FLAGS.SUMMARIZER : FLAGS.COPILOT;
         if (isLoading) {
-          if (activeFlag === wantFlag) {
+          if (activeFlag === FLAGS.COPILOT) {
             e.preventDefault();
             abortGeneration();
           }
           return;
         }
         e.preventDefault();
-        void handleGenerate(wantFlag);
+        void handleGenerate(FLAGS.COPILOT);
         return;
       }
 

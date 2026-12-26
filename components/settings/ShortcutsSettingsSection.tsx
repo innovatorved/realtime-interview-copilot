@@ -58,12 +58,6 @@ const IN_APP_SHORTCUTS: InAppShortcutItem[] = [
     combos: [["↵"], ["Mod", "↵"]],
   },
   {
-    id: "summarize",
-    label: "Summarize Transcript",
-    description: "Turn the live transcript into structured call notes.",
-    combos: [["Mod", "Shift", "↵"]],
-  },
-  {
     id: "ptt",
     label: "Push-to-Talk Mic (Ask AI)",
     description: "Hold Ctrl+Space to dictate a question; release to auto-send.",
