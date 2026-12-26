@@ -3,6 +3,7 @@
 import { RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { LogoMark } from "@/components/brand/v-logo";
+import { PageMain } from "@/components/shell/PageMain";
 import { Button } from "@/components/ui/button";
 import { trackAnalyticsEvent } from "@/lib/analytics";
 import { authClient, signOutAndTrack } from "@/lib/auth-client";
@@ -77,7 +78,7 @@ export function WaitingForApproval({
   };
 
   return (
-    <div className="flex min-h-screen w-full items-center justify-center bg-surface-base/92 px-4 py-10">
+    <PageMain className="flex min-h-screen w-full items-center justify-center bg-surface-base/92 px-4 py-10">
       <div className="flex w-full max-w-md flex-col overflow-hidden rounded-xl border border-border-default bg-surface-raised backdrop-blur-xl shadow-[0_4px_12px_rgba(0,0,0,0.4),0_24px_48px_-16px_rgba(0,0,0,0.5)]">
         {/* Header */}
         <div className="flex shrink-0 items-start gap-2.5 px-[22px] pt-5 pb-3.5">
@@ -166,6 +167,6 @@ export function WaitingForApproval({
           </div>
         </div>
       </div>
-    </div>
+    </PageMain>
   );
 }

@@ -9,6 +9,7 @@ import { OutputCard } from "@/components/copilot/OutputCard";
 import { TranscriptionCard } from "@/components/copilot/TranscriptionCard";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
 import { AlertBanner } from "@/components/shell/AlertBanner";
+import { PageHeading } from "@/components/shell/PageHeading";
 import { useTab } from "@/components/TabContext";
 import {
   useTranscriptionActions,
@@ -264,6 +265,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col overflow-hidden px-3 py-3 sm:px-4 sm:py-4">
+      <PageHeading srOnly>Copilot</PageHeading>
       {displayError && (
         <AlertBanner
           message={displayError.message}
@@ -348,6 +350,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
 function CopilotSkeleton() {
   return (
     <div className="space-y-3 p-4">
+      <PageHeading srOnly>Copilot</PageHeading>
       <div className="surface-panel h-24 animate-skeleton" />
       <div className="mt-3 flex min-h-[320px] gap-0 overflow-hidden rounded-lg border border-border-default bg-transparent">
         <div className="min-h-0 flex-1 border-r border-border-default p-4">

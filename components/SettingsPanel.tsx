@@ -188,7 +188,7 @@ export default function SettingsPanel({
         </div>
 
         <nav
-          aria-label="Settings sections"
+          aria-label="Settings navigation"
           className="flex-1 space-y-0.5 overflow-y-auto p-2.5 custom-scrollbar"
         >
           {navSections.map((section) => {

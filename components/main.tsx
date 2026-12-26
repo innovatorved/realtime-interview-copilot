@@ -26,6 +26,7 @@ import { SessionUndoToast } from "@/components/SessionUndoToast";
 import type { SettingsSection } from "@/components/settings/constants";
 import SettingsPanel from "@/components/SettingsPanel";
 import { AlertBanner } from "@/components/shell/AlertBanner";
+import { PageMain } from "@/components/shell/PageMain";
 import { SignalStrip } from "@/components/shell/SignalStrip";
 import { UserMenu } from "@/components/shell/UserMenu";
 import { WorkspaceTabs } from "@/components/shell/WorkspaceTabs";
@@ -379,7 +380,7 @@ export default function MainPage() {
           />
         )}
 
-        <main className="min-h-0 flex-1 overflow-hidden">
+        <PageMain className="min-h-0 flex-1 overflow-hidden">
           <div className="h-full min-h-0">
             <div
               className={cn(
@@ -486,7 +487,7 @@ export default function MainPage() {
               </div>
             )}
           </div>
-        </main>
+        </PageMain>
       </div>
 
       <PreflightDrawer

@@ -11,6 +11,7 @@ import { useRouter } from "next/navigation";
 import { identifyAnalyticsUser, trackAnalyticsEvent } from "@/lib/analytics";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LogoMark } from "@/components/brand/v-logo";
+import { PageMain } from "@/components/shell/PageMain";
 import {
   acceptCurrentTerms,
   CURRENT_TERMS_VERSION,
@@ -280,7 +281,7 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
   };
 
   return (
-    <div className="flex min-h-screen w-full items-center justify-center bg-surface-base/92 px-4 py-10">
+    <PageMain className="flex min-h-screen w-full items-center justify-center bg-surface-base/92 px-4 py-10">
       <TermsPrivacyModal
         isOpen={termsModalOpen}
         onClose={() => setTermsModalOpen(false)}
@@ -439,6 +440,6 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
           </button>
         </p>
       </div>
-    </div>
+    </PageMain>
   );
 }
