@@ -1,0 +1,118 @@
+name: Sync Docs to Wiki
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**/*.md"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-wiki-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    name: Sync docs/*.md to GitHub Wiki
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Check whether GitHub Wiki repository is initialized
+        id: check_wiki
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          WIKI_URL="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git"
+          if git ls-remote "$WIKI_URL" >/dev/null 2>&1; then
+            echo "wiki_ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::GitHub Wiki repository is not initialized or Wikis are disabled. Create an initial page in the GitHub Wiki tab to enable syncing, or disable the Wiki tab under Settings -> General -> Features -> Wikis."
+            echo "wiki_ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Sync docs guides to Wiki
+        if: steps.check_wiki.outputs.wiki_ready == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          WIKI_URL="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git"
+          WIKI_DIR="$(mktemp -d)"
+
+          git clone "$WIKI_URL" "$WIKI_DIR"
+
+          node - "$WIKI_DIR" "$GITHUB_REPOSITORY" <<'EOF'
+          const fs = require("node:fs");
+          const path = require("node:path");
+
+          const [wikiDir, repo] = process.argv.slice(2);
+          const pageMap = new Map([
+            ["README.md", "Home"],
+            ["getting-started.md", "Getting-Started"],
+            ["providers.md", "Providers"],
+            ["troubleshooting.md", "Troubleshooting"],
+            ["self-hosting.md", "Self-Hosting"],
+          ]);
+
+          function rewriteLinks(markdown) {
+            return markdown.replace(/\]\(([^)]+)\)/g, (match, target) => {
+              const [rawPath, hash] = target.split("#");
+              const anchor = hash ? `#${hash}` : "";
+
+              // Rewrite relative links within docs/ to GitHub Wiki page names.
+              const localMatch = rawPath.match(/^\.\/([^/]+\.md)$/);
+              if (localMatch && pageMap.has(localMatch[1])) {
+                return `](${pageMap.get(localMatch[1])}${anchor})`;
+              }
+
+              // Rewrite links pointing outside docs/ (../...) to GitHub blob URLs.
+              if (rawPath.startsWith("../")) {
+                const repoRelPath = rawPath.replace(/^\.\.\//, "");
+                return `](https://github.com/${repo}/blob/main/${repoRelPath}${anchor})`;
+              }
+
+              return match;
+            });
+          }
+
+          for (const [srcFile, wikiPage] of pageMap.entries()) {
+            const srcPath = path.join("docs", srcFile);
+            if (!fs.existsSync(srcPath)) continue;
+            const content = fs.readFileSync(srcPath, "utf8");
+            const header = `<!-- Synced automatically from docs/${srcFile}. Edit the source file in the repository instead. -->\n\n`;
+            fs.writeFileSync(
+              path.join(wikiDir, `${wikiPage}.md`),
+              header + rewriteLinks(content),
+              "utf8",
+            );
+          }
+
+          const sidebar = [
+            "### Documentation",
+            "",
+            "- [Home](Home)",
+            "- [Getting Started](Getting-Started)",
+            "- [Provider Setup Guide](Providers)",
+            "- [Troubleshooting](Troubleshooting)",
+            "- [Self-Hosting Guide](Self-Hosting)",
+            "",
+          ].join("\n");
+          fs.writeFileSync(path.join(wikiDir, "_Sidebar.md"), sidebar, "utf8");
+          EOF
+
+          cd "$WIKI_DIR"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if [ -n "$(git status --porcelain)" ]; then
+            git add Home.md Getting-Started.md Providers.md Troubleshooting.md Self-Hosting.md _Sidebar.md
+            git commit -m "docs: sync docs/*.md from ${GITHUB_SHA::7}"
+            git push origin HEAD
+          else
+            echo "Wiki is already up to date."
+          fi

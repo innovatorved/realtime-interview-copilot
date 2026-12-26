@@ -70,6 +70,15 @@ Open Settings (⌥S on macOS or Alt+S on Windows) and configure:
 
 See the [Provider Setup Guide](./docs/providers.md) for OpenAI-compatible examples and free-tier options.
 
+## Documentation
+
+Browse the full [Documentation Index](./docs/README.md) or jump directly to a guide:
+
+- [Getting Started](./docs/getting-started.md) — Installation, VedGupta SSO sign-in & manual approval, BYOK setup, live-interview preflight checks, multi-profile contexts, and Copilot vs. Ask AI workflows.
+- [Provider Setup Guide](./docs/providers.md) — OpenAI, free Groq + Deepgram, OpenRouter, Gemini, Together, Ollama, and LM Studio presets.
+- [Troubleshooting](./docs/troubleshooting.md) — Fixes for HTTP 401/404/429 errors, model/Base URL mismatches, Stealth Lock recovery, empty transcripts, and audio permissions.
+- [Self-Hosting Guide](./docs/self-hosting.md) — Deploy your own `realtime-worker-api` Cloudflare Worker, run D1 migrations, and configure the client CSP allowlist.
+
 ## Key Features
 
 - **Hands-Free Auto-Answer** — Toggle **Auto-Answer** (`OFF` / `ON`) in Full or Compact mode to detect when the speaker pauses and answer the latest question automatically, or click **Answer** / any transcript line to reply on demand.
