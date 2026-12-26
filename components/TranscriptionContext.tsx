@@ -33,19 +33,7 @@ import {
 } from "@/lib/transcription/transcript-persistence";
 import type { TranscriptionSegment } from "@/lib/types";
 
-interface TranscriptionContextValue {
-  transcribedText: string;
-  transcriptionSegments: TranscriptionSegment[];
-  sessionState: SessionState;
-  errorMessage: string | null;
-  isElectron: boolean | null;
-  isClientReady: boolean;
-  isActive: boolean;
-  isBusy: boolean;
-  isReconnecting: boolean;
-  isSpeaking: boolean;
-  utteranceSeq: number;
-  answerCursorIndex: number;
+export interface TranscriptionActionsContextValue {
   markAnsweredUpTo: (segmentCount?: number) => void;
   startSession: () => Promise<void>;
   stopSession: () => void;
@@ -57,13 +45,44 @@ interface TranscriptionContextValue {
   /** Read-at-submit access to raw transcription segments without subscribing
    *  to per-interim updates. */
   getTranscriptionSegments: () => TranscriptionSegment[];
+}
+
+export interface TranscriptionSessionContextValue {
+  sessionState: SessionState;
+  errorMessage: string | null;
+  isElectron: boolean | null;
+  isClientReady: boolean;
+  isActive: boolean;
+  isBusy: boolean;
+  isReconnecting: boolean;
+}
+
+export interface TranscriptionSpeakingContextValue {
+  isSpeaking: boolean;
+}
+
+export interface TranscriptionDataContextValue {
+  transcribedText: string;
+  transcriptionSegments: TranscriptionSegment[];
+  utteranceSeq: number;
+  answerCursorIndex: number;
   /** True when the last transcript was restored from local storage. */
   hasRestoredTranscript: boolean;
 }
 
-const TranscriptionContext = createContext<TranscriptionContextValue | null>(
-  null,
-);
+export type TranscriptionContextValue = TranscriptionActionsContextValue &
+  TranscriptionSessionContextValue &
+  TranscriptionSpeakingContextValue &
+  TranscriptionDataContextValue;
+
+const TranscriptionActionsContext =
+  createContext<TranscriptionActionsContextValue | null>(null);
+const TranscriptionSessionContext =
+  createContext<TranscriptionSessionContextValue | null>(null);
+const TranscriptionSpeakingContext =
+  createContext<TranscriptionSpeakingContextValue | null>(null);
+const TranscriptionDataContext =
+  createContext<TranscriptionDataContextValue | null>(null);
 const AudioLevelContext = createContext<number>(0);
 
 const SPEECH_THRESHOLD = 0.045;
@@ -433,20 +452,8 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     sessionState === "connecting" ||
     isReconnecting;
 
-  const value = useMemo<TranscriptionContextValue>(
+  const actionsValue = useMemo<TranscriptionActionsContextValue>(
     () => ({
-      transcribedText,
-      transcriptionSegments,
-      sessionState,
-      errorMessage,
-      isElectron,
-      isClientReady,
-      isActive,
-      isBusy,
-      isReconnecting,
-      isSpeaking,
-      utteranceSeq,
-      answerCursorIndex,
       markAnsweredUpTo,
       startSession,
       stopSession,
@@ -454,38 +461,73 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       dismissError,
       getTranscribedText,
       getTranscriptionSegments,
+    }),
+    [
+      markAnsweredUpTo,
+      startSession,
+      stopSession,
+      clearTranscription,
+      dismissError,
+      getTranscribedText,
+      getTranscriptionSegments,
+    ],
+  );
+
+  const sessionValue = useMemo<TranscriptionSessionContextValue>(
+    () => ({
+      sessionState,
+      errorMessage,
+      isElectron,
+      isClientReady,
+      isActive,
+      isBusy,
+      isReconnecting,
+    }),
+    [
+      sessionState,
+      errorMessage,
+      isElectron,
+      isClientReady,
+      isActive,
+      isBusy,
+      isReconnecting,
+    ],
+  );
+
+  const speakingValue = useMemo<TranscriptionSpeakingContextValue>(
+    () => ({ isSpeaking }),
+    [isSpeaking],
+  );
+
+  const dataValue = useMemo<TranscriptionDataContextValue>(
+    () => ({
+      transcribedText,
+      transcriptionSegments,
+      utteranceSeq,
+      answerCursorIndex,
       hasRestoredTranscript,
     }),
     [
       transcribedText,
       transcriptionSegments,
-      sessionState,
-      errorMessage,
-      isElectron,
-      isClientReady,
-      isActive,
-      isBusy,
-      isReconnecting,
-      isSpeaking,
       utteranceSeq,
       answerCursorIndex,
-      markAnsweredUpTo,
-      startSession,
-      stopSession,
-      clearTranscription,
-      dismissError,
-      getTranscribedText,
-      getTranscriptionSegments,
       hasRestoredTranscript,
     ],
   );
 
   return (
-    <TranscriptionContext.Provider value={value}>
-      <AudioLevelContext.Provider value={audioLevel}>
-        {children}
-      </AudioLevelContext.Provider>
-    </TranscriptionContext.Provider>
+    <TranscriptionActionsContext.Provider value={actionsValue}>
+      <TranscriptionSessionContext.Provider value={sessionValue}>
+        <TranscriptionSpeakingContext.Provider value={speakingValue}>
+          <TranscriptionDataContext.Provider value={dataValue}>
+            <AudioLevelContext.Provider value={audioLevel}>
+              {children}
+            </AudioLevelContext.Provider>
+          </TranscriptionDataContext.Provider>
+        </TranscriptionSpeakingContext.Provider>
+      </TranscriptionSessionContext.Provider>
+    </TranscriptionActionsContext.Provider>
   );
 }
 
@@ -493,12 +535,58 @@ export function useAudioLevel(): number {
   return useContext(AudioLevelContext);
 }
 
-export function useTranscription(): TranscriptionContextValue {
-  const ctx = useContext(TranscriptionContext);
+export function useTranscriptionActions(): TranscriptionActionsContextValue {
+  const ctx = useContext(TranscriptionActionsContext);
   if (!ctx) {
     throw new Error(
-      "useTranscription must be used within a TranscriptionProvider",
+      "useTranscriptionActions must be used within a TranscriptionProvider",
     );
   }
   return ctx;
+}
+
+export function useTranscriptionSession(): TranscriptionSessionContextValue {
+  const ctx = useContext(TranscriptionSessionContext);
+  if (!ctx) {
+    throw new Error(
+      "useTranscriptionSession must be used within a TranscriptionProvider",
+    );
+  }
+  return ctx;
+}
+
+export function useTranscriptionSpeaking(): TranscriptionSpeakingContextValue {
+  const ctx = useContext(TranscriptionSpeakingContext);
+  if (!ctx) {
+    throw new Error(
+      "useTranscriptionSpeaking must be used within a TranscriptionProvider",
+    );
+  }
+  return ctx;
+}
+
+export function useTranscriptionData(): TranscriptionDataContextValue {
+  const ctx = useContext(TranscriptionDataContext);
+  if (!ctx) {
+    throw new Error(
+      "useTranscriptionData must be used within a TranscriptionProvider",
+    );
+  }
+  return ctx;
+}
+
+export function useTranscription(): TranscriptionContextValue {
+  const actions = useTranscriptionActions();
+  const session = useTranscriptionSession();
+  const speaking = useTranscriptionSpeaking();
+  const data = useTranscriptionData();
+  return useMemo(
+    () => ({
+      ...data,
+      ...session,
+      ...speaking,
+      ...actions,
+    }),
+    [data, session, speaking, actions],
+  );
 }

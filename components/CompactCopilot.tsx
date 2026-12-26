@@ -16,7 +16,10 @@ import { useAskKeyboard } from "@/components/ask/useAskKeyboard";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
 import { useTab } from "@/components/TabContext";
-import { useTranscription } from "@/components/TranscriptionContext";
+import {
+  useTranscriptionActions,
+  useTranscriptionData,
+} from "@/components/TranscriptionContext";
 import { useAskMic } from "@/hooks/useAskMic";
 import { useAutoAnswer, useCopilotSubmit } from "@/hooks/useCopilotSubmit";
 import { GLOBAL_SHORTCUT_DOM_EVENT } from "@/hooks/useGlobalShortcuts";
@@ -54,11 +57,8 @@ export function CompactCopilot({
   const { isElectron } = useAppBackdrop();
   const { interviewNotes, resumeText, jobDescription, setInterviewNotes } =
     useInterviewContext();
-  const {
-    transcribedText,
-    getTranscribedText,
-    clearTranscription,
-  } = useTranscription();
+  const { transcribedText } = useTranscriptionData();
+  const { getTranscribedText, clearTranscription } = useTranscriptionActions();
   const {
     completion,
     setCompletion,

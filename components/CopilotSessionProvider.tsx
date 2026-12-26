@@ -34,7 +34,7 @@ import {
   createAndStoreAiSessionId,
   getOrCreateAiSessionId,
 } from "@/lib/ai-observability";
-import { useTranscription } from "@/components/TranscriptionContext";
+import { useTranscriptionSpeaking } from "@/components/TranscriptionContext";
 
 export type AutoAnswerStatus = "off" | "listening" | "speaking" | "thinking";
 
@@ -97,7 +97,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
   const [activeTurnIndex, setActiveTurnIndex] = useState(-1);
   const [ready, setReady] = useState(false);
 
-  const { isSpeaking } = useTranscription();
+  const { isSpeaking } = useTranscriptionSpeaking();
   const turnsRef = useRef<CopilotTurn[]>(turns);
   turnsRef.current = turns;
   const activeTurnIndexRef = useRef(activeTurnIndex);

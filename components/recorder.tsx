@@ -9,9 +9,12 @@
  */
 
 import { Loader2, Mic, MicOffIcon } from "lucide-react";
+import { memo } from "react";
 import {
   useAudioLevel,
-  useTranscription,
+  useTranscriptionActions,
+  useTranscriptionSession,
+  useTranscriptionSpeaking,
 } from "@/components/TranscriptionContext";
 import { Button } from "@/components/ui/button";
 import { LevelMeter } from "@/components/ui/LevelMeter";
@@ -24,7 +27,7 @@ interface RecorderTranscriberProps {
   compact?: boolean;
 }
 
-export default function RecorderTranscriber({
+const RecorderTranscriber = memo(function RecorderTranscriber({
   compact = false,
 }: RecorderTranscriberProps) {
   const {
@@ -35,10 +38,9 @@ export default function RecorderTranscriber({
     isActive,
     isBusy,
     isReconnecting,
-    isSpeaking,
-    startSession,
-    stopSession,
-  } = useTranscription();
+  } = useTranscriptionSession();
+  const { isSpeaking } = useTranscriptionSpeaking();
+  const { startSession, stopSession } = useTranscriptionActions();
   const audioLevel = useAudioLevel();
 
   if (compact) {
@@ -158,4 +160,6 @@ export default function RecorderTranscriber({
       )}
     </Button>
   );
-}
+});
+
+export default RecorderTranscriber;

@@ -10,7 +10,11 @@ import { TranscriptionCard } from "@/components/copilot/TranscriptionCard";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
 import { AlertBanner } from "@/components/shell/AlertBanner";
 import { useTab } from "@/components/TabContext";
-import { useTranscription } from "@/components/TranscriptionContext";
+import {
+  useTranscriptionActions,
+  useTranscriptionData,
+  useTranscriptionSession,
+} from "@/components/TranscriptionContext";
 import type { GlobalShortcutAction } from "@/electron";
 import { useClientReady } from "@/hooks/useClientReady";
 import { useAutoAnswer, useCopilotSubmit } from "@/hooks/useCopilotSubmit";
@@ -42,13 +46,10 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     error: contextError,
   } = useInterviewContext();
 
-  const {
-    transcriptionSegments,
-    sessionState,
-    clearTranscription,
-    getTranscribedText,
-    hasRestoredTranscript,
-  } = useTranscription();
+  const { transcriptionSegments, hasRestoredTranscript } =
+    useTranscriptionData();
+  const { sessionState } = useTranscriptionSession();
+  const { clearTranscription, getTranscribedText } = useTranscriptionActions();
   const {
     autoAnswer,
     setAutoAnswer,
@@ -182,7 +183,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     stop,
   ]);
 
-  const handleSave = async (): Promise<boolean> => {
+  const handleSave = useCallback(async (): Promise<boolean> => {
     const activeTurn =
       activeTurnIndex >= 0 ? turns[activeTurnIndex] : undefined;
     const resolvedMode =
@@ -199,7 +200,12 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
       return true;
     }
     return false;
-  };
+  }, [activeTurnIndex, addInSavedData, completion, turns]);
+
+  const handleToggleAutoAnswer = useCallback(
+    () => setAutoAnswer(!autoAnswer),
+    [autoAnswer, setAutoAnswer],
+  );
 
   const handleNewSession = useCallback(() => {
     stop();
@@ -272,7 +278,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
         isLoadingGenerate={isLoading}
         autoAnswer={autoAnswer}
         autoAnswerStatus={autoAnswerStatus}
-        onToggleAutoAnswer={() => setAutoAnswer(!autoAnswer)}
+        onToggleAutoAnswer={handleToggleAutoAnswer}
         onSubmit={submit}
         onStop={stop}
         onNewSession={handleNewSession}

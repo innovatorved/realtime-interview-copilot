@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import ReactMarkdown, { type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
@@ -40,7 +41,7 @@ type SafeMarkdownProps = Omit<
 const REMARK_PLUGINS: Options["remarkPlugins"] = [remarkGfm];
 const REHYPE_PLUGINS: Options["rehypePlugins"] = [[rehypeSanitize, schema]];
 
-export default function SafeMarkdown(props: SafeMarkdownProps) {
+const SafeMarkdown = memo(function SafeMarkdown(props: SafeMarkdownProps) {
   return (
     <ReactMarkdown
       {...props}
@@ -49,4 +50,6 @@ export default function SafeMarkdown(props: SafeMarkdownProps) {
       urlTransform={safeUrlTransform}
     />
   );
-}
+});
+
+export default SafeMarkdown;
