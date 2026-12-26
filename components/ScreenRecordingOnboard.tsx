@@ -339,13 +339,13 @@ export function ScreenRecordingOnboard({
     if (reminderHidden) return null;
     return (
       <BottomRightOverlayPortal>
-      <CompactScreenAccessChip
-        status={status}
-        showRelaunchHint={showRelaunchHint}
-        onEnable={() => void handleEnable()}
+        <CompactScreenAccessChip
+          status={status}
+          showRelaunchHint={showRelaunchHint}
+          onEnable={() => void handleEnable()}
           onDismiss={dismissReminderForSession}
-        onRelaunch={() => void handleRelaunch()}
-      />
+          onRelaunch={() => void handleRelaunch()}
+        />
       </BottomRightOverlayPortal>
     );
   }
@@ -497,14 +497,14 @@ export function ScreenRecordingOnboard({
           data-clickable
           className="flex items-center gap-2 rounded-full border border-border-default bg-surface-elevated/90 py-1.5 pl-3.5 pr-2 text-xs text-text-primary shadow-[0_8px_24px_rgba(0,0,0,0.4)] backdrop-blur-md"
         >
-        <button
-          type="button"
-          onClick={() => setDismissedModal(false)}
+          <button
+            type="button"
+            onClick={() => setDismissedModal(false)}
             className="flex cursor-pointer items-center gap-2 text-text-primary transition-colors hover:text-accent-text"
-        >
+          >
             <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-accent-text" />
-          <span>Screen Recording not enabled — click to fix</span>
-        </button>
+            <span>Screen Recording not enabled — click to fix</span>
+          </button>
           <div className="mx-0.5 h-4 w-px bg-border-default" aria-hidden />
           <button
             type="button"

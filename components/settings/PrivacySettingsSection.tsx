@@ -42,8 +42,6 @@ export function PrivacySettingsSection({
   onInfo,
 }: PrivacySettingsSectionProps) {
   const [confirmWipe, setConfirmWipe] = useState(false);
-  const isMac =
-    typeof window !== "undefined" && window.electronAPI?.platform === "darwin";
 
   const handleOpenScreenRecordingSetup = () => {
     window.dispatchEvent(new CustomEvent(SCREEN_RECORDING_OPEN_SETUP_EVENT));

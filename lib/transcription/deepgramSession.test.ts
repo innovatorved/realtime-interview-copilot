@@ -267,8 +267,8 @@ describe("openOpenAiSlicedTransport permanent error teardown", () => {
     assert.equal(errors.length, 1);
     assert.equal(
       states[states.length - 1],
-      "live",
-      "transient 500 should keep sliced STT session alive",
+      "reconnecting",
+      "transient 500 should keep sliced STT session alive in reconnecting state",
     );
     assert.equal(fakeStream.isTrackStopped(), false);
 
