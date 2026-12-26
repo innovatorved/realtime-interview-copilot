@@ -446,7 +446,7 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
         } else {
           const humanized =
             err instanceof Error
-              ? scrubSecrets(humanizeError(err))
+              ? scrubSecrets(humanizeError(err, { scope: "byok" }))
               : "Something went wrong.";
           setError(humanized || "Something went wrong. Please try again.");
           lastFailedSendRef.current = {

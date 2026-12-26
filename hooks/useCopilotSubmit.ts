@@ -318,7 +318,7 @@ export function useCopilotSubmit({
         if (err instanceof Error && err.name === "AbortError") {
           return;
         }
-        const message = scrubSecrets(humanizeError(err));
+        const message = scrubSecrets(humanizeError(err, { scope: "byok" }));
         console.error(
           "Stream error:",
           scrubSecrets(err instanceof Error ? err.message : String(err)),

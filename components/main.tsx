@@ -77,6 +77,14 @@ export default function MainPage() {
     sttError ?? saveNoteError ?? captureError ?? notesError ?? exportError ?? null;
   const visibleTopError =
     topError && topError !== dismissedErrorText ? topError : null;
+  const isTopErrorStt = Boolean(
+    visibleTopError && sttError && visibleTopError === sttError,
+  );
+  useEffect(() => {
+    if (!topError && dismissedErrorText !== null) {
+      setDismissedErrorText(null);
+    }
+  }, [topError, dismissedErrorText]);
   const handleDismissTopError = useCallback(() => {
     if (sttError) dismissSttError();
     setSaveNoteError(null);
@@ -110,6 +118,11 @@ export default function MainPage() {
     },
     [saveContext, setCompactMode],
   );
+
+  const handleOpenSettingsFromCompact = useCallback(() => {
+    setCompactModePersisted(false);
+    setActiveTab("settings");
+  }, [setActiveTab, setCompactModePersisted]);
 
   useEffect(() => {
     const onExitCompactHotkey = (e: KeyboardEvent) => {
@@ -359,6 +372,10 @@ export default function MainPage() {
                 addInSavedData={({ data, tag }) => handleSaveNote(data, tag)}
                 onExitCompact={() => setCompactModePersisted(false)}
                 onCompactHeightChange={setCompactHeight}
+                topError={visibleTopError}
+                isSttError={isTopErrorStt}
+                onDismissTopError={handleDismissTopError}
+                onOpenSettings={handleOpenSettingsFromCompact}
               />
             </div>
           )}

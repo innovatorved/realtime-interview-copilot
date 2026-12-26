@@ -1,0 +1,287 @@
+import assert from "node:assert/strict";
+import { afterEach, describe, it } from "node:test";
+import {
+  type SessionState,
+  startDeepgramSession,
+} from "./deepgramSession";
+
+class FakeMediaRecorder {
+  static instances: FakeMediaRecorder[] = [];
+  static throwOnStart = false;
+  static isTypeSupported = () => true;
+
+  state: "inactive" | "recording" = "inactive";
+  mimeType = "audio/webm";
+  ondataavailable: ((ev: { data: Blob }) => void) | null = null;
+  onstop: (() => void) | null = null;
+  stopCalls = 0;
+
+  constructor(_stream: MediaStream, _opts?: MediaRecorderOptions) {
+    FakeMediaRecorder.instances.push(this);
+  }
+
+  start() {
+    if (FakeMediaRecorder.throwOnStart) {
+      throw new Error("MediaRecorder failed to start");
+    }
+    this.state = "recording";
+  }
+
+  stop() {
+    if (this.state === "inactive") return;
+    this.state = "inactive";
+    this.stopCalls++;
+    this.ondataavailable?.({ data: new Blob(["audio-bytes"], { type: this.mimeType }) });
+    this.onstop?.();
+  }
+}
+
+function createFakeMediaStream() {
+  let trackStopped = false;
+  const audioTrack = {
+    stop() {
+      trackStopped = true;
+    },
+    addEventListener() {
+      /* noop */
+    },
+  };
+  const stream = {
+    getVideoTracks: () => [],
+    getAudioTracks: () => [audioTrack],
+    getTracks: () => [audioTrack],
+  } as unknown as MediaStream;
+  return {
+    stream,
+    isTrackStopped: () => trackStopped,
+  };
+}
+
+const origWindow = globalThis.window;
+const origLocalStorage = globalThis.localStorage;
+const origNavigator = globalThis.navigator;
+const origMediaRecorder = globalThis.MediaRecorder;
+const origFetch = globalThis.fetch;
+
+function installBrowserMocks(fetchImpl: typeof fetch) {
+  const storage = new Map<string, string>();
+  storage.set(
+    "byok.runtime.v1",
+    JSON.stringify({
+      sttProvider: "openai",
+      openai: {
+        token: "sk-test-token-123456789",
+        baseUrl: "https://api.groq.com/openai/v1",
+        modelName: "llama-3.3-70b-versatile",
+      },
+      openaiStt: {
+        useLlmKey: true,
+        model: "whisper-large-v3",
+      },
+    }),
+  );
+
+  const fakeLocalStorage = {
+    getItem: (k: string) => storage.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      storage.set(k, v);
+    },
+    removeItem: (k: string) => {
+      storage.delete(k);
+    },
+  };
+
+  const fakeStream = createFakeMediaStream();
+
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    writable: true,
+    value: {
+      dispatchEvent: () => true,
+    },
+  });
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    writable: true,
+    value: fakeLocalStorage,
+  });
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    writable: true,
+    value: {
+      mediaDevices: {
+        getDisplayMedia: async () => fakeStream.stream,
+      },
+    },
+  });
+  Object.defineProperty(globalThis, "MediaRecorder", {
+    configurable: true,
+    writable: true,
+    value: FakeMediaRecorder,
+  });
+  Object.defineProperty(globalThis, "fetch", {
+    configurable: true,
+    writable: true,
+    value: fetchImpl,
+  });
+
+  FakeMediaRecorder.instances = [];
+  FakeMediaRecorder.throwOnStart = false;
+
+  return { fakeStream };
+}
+
+afterEach(() => {
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    writable: true,
+    value: origWindow,
+  });
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    writable: true,
+    value: origLocalStorage,
+  });
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    writable: true,
+    value: origNavigator,
+  });
+  Object.defineProperty(globalThis, "MediaRecorder", {
+    configurable: true,
+    writable: true,
+    value: origMediaRecorder,
+  });
+  Object.defineProperty(globalThis, "fetch", {
+    configurable: true,
+    writable: true,
+    value: origFetch,
+  });
+});
+
+async function flushMicrotasks() {
+  for (let i = 0; i < 6; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+describe("openOpenAiSlicedTransport permanent error teardown", () => {
+  for (const status of [401, 403, 404] as const) {
+    it(`immediately tears down sliced STT on HTTP ${status} and stops polling`, async () => {
+      let transcriptionFetchCalls = 0;
+      const { fakeStream } = installBrowserMocks(async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (!url.includes("/audio/transcriptions")) {
+          return new Response("{}", { status: 200 });
+        }
+        transcriptionFetchCalls++;
+        return new Response(
+          JSON.stringify({ error: { message: `Simulated ${status} failure` } }),
+          {
+            status,
+            headers: { "content-type": "application/json" },
+          },
+        );
+      });
+
+      const states: SessionState[] = [];
+      const errors: string[] = [];
+
+      const handle = await startDeepgramSession({
+        isElectron: false,
+        nextSegmentId: () => "seg-1",
+        onState: (s) => states.push(s),
+        onError: (msg) => errors.push(msg),
+        onTranscribedText: () => {},
+        onSegment: () => {},
+      });
+
+      assert.equal(states[states.length - 1], "live");
+      assert.equal(FakeMediaRecorder.instances.length, 1);
+
+      // Trigger the first audio slice completion to initiate upload.
+      FakeMediaRecorder.instances[0].stop();
+      await flushMicrotasks();
+
+      assert.equal(transcriptionFetchCalls, 1, "should attempt upload once");
+      assert.equal(errors.length, 1, "should report the permanent error");
+      assert.match(errors[0], new RegExp(`HTTP\\s*${status}`, "i"));
+      assert.equal(
+        states[states.length - 1],
+        "idle",
+        `expected teardown to idle on HTTP ${status}`,
+      );
+      assert.equal(
+        fakeStream.isTrackStopped(),
+        true,
+        "media stream track should be stopped on teardown",
+      );
+
+      // Even if the next recorder instance were stopped later, polling is halted.
+      const latestRecorder =
+        FakeMediaRecorder.instances[FakeMediaRecorder.instances.length - 1];
+      assert.equal(latestRecorder.state, "inactive");
+      handle.stop();
+    });
+  }
+
+  it("does not tear down sliced STT on transient HTTP 500 errors", async () => {
+    let transcriptionFetchCalls = 0;
+    const { fakeStream } = installBrowserMocks(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (!url.includes("/audio/transcriptions")) {
+        return new Response("{}", { status: 200 });
+      }
+      transcriptionFetchCalls++;
+      return new Response("Internal Server Error", { status: 500 });
+    });
+
+    const states: SessionState[] = [];
+    const errors: string[] = [];
+
+    const handle = await startDeepgramSession({
+      isElectron: false,
+      nextSegmentId: () => "seg-1",
+      onState: (s) => states.push(s),
+      onError: (msg) => errors.push(msg),
+      onTranscribedText: () => {},
+      onSegment: () => {},
+    });
+
+    FakeMediaRecorder.instances[0].stop();
+    await flushMicrotasks();
+
+    assert.equal(transcriptionFetchCalls, 1);
+    assert.equal(errors.length, 1);
+    assert.equal(
+      states[states.length - 1],
+      "live",
+      "transient 500 should keep sliced STT session alive",
+    );
+    assert.equal(fakeStream.isTrackStopped(), false);
+
+    handle.stop();
+  });
+
+  it("tears down sliced STT on MediaRecorder startup failure", async () => {
+    installBrowserMocks(async () => new Response("ok", { status: 200 }));
+    FakeMediaRecorder.throwOnStart = true;
+
+    const states: SessionState[] = [];
+    const errors: string[] = [];
+
+    const handle = await startDeepgramSession({
+      isElectron: false,
+      nextSegmentId: () => "seg-1",
+      onState: (s) => states.push(s),
+      onError: (msg) => errors.push(msg),
+      onTranscribedText: () => {},
+      onSegment: () => {},
+    });
+
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /MediaRecorder/i);
+    assert.equal(states[states.length - 1], "idle");
+    handle.stop();
+  });
+});

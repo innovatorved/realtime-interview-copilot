@@ -544,13 +544,26 @@ export async function startDeepgramSession(
         const msg = scrubSecrets(err.message);
         console.error("OpenAI-compatible STT error:", msg);
         onError(msg || "Transcription request failed.");
-        if (/MediaRecorder/i.test(msg)) {
-          teardown("error", classifyErrorCode(err));
+        const code = classifyErrorCode(err);
+        const rawStatus =
+          "status" in err ? (err as { status?: unknown }).status : null;
+        const status = typeof rawStatus === "number" ? rawStatus : null;
+        const isPermanentHttpError =
+          code === "http_401" ||
+          code === "http_403" ||
+          code === "http_404" ||
+          status === 401 ||
+          status === 403 ||
+          status === 404;
+        if (isPermanentHttpError || /MediaRecorder/i.test(msg)) {
+          teardown("error", code);
         }
       },
     });
-    setState("live");
-    markRecordingStarted("openai");
+    if (!stale && mediaStream) {
+      setState("live");
+      markRecordingStarted("openai");
+    }
   }
 
   async function openTransport(stt: ResolvedSttConfig, media: MediaStream) {

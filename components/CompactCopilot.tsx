@@ -1,5 +1,6 @@
 "use client";
 
+import { AlertCircle, X } from "lucide-react";
 import { trackAnalyticsEvent } from "@/lib/analytics";
 import {
   useCallback,
@@ -26,6 +27,7 @@ import {
   resolveCompactHeight,
 } from "@/hooks/useCompactWindowSize";
 import { useMicPushToTalk } from "@/hooks/useMicPushToTalk";
+import { isSettingsRelatedError } from "@/lib/api-errors";
 import { authClient } from "@/lib/auth-client";
 import { isEditableTarget } from "@/lib/browser-utils";
 import { MAX_IMAGES } from "@/lib/constant";
@@ -33,6 +35,7 @@ import { buildContextBlock, hasAttachedContext } from "@/lib/prompt-context";
 import { sessionDisplayName } from "@/lib/session-display";
 import { FLAGS, type HistoryData } from "@/lib/types";
 import { VISION_FALLBACK_PROMPT } from "@/lib/vision-screenshot";
+import { overlayErrorBlock } from "./compact/compactTextStyles";
 import { CompactAskComposer } from "./compact/CompactAskComposer";
 import { CompactContextDrawer } from "./compact/CompactContextDrawer";
 import { CompactLiveTranscript } from "./compact/CompactLiveTranscript";
@@ -43,12 +46,20 @@ interface CompactCopilotProps {
   addInSavedData: (data: HistoryData) => Promise<boolean> | boolean | void;
   onExitCompact?: () => void;
   onCompactHeightChange?: (height: number) => void;
+  topError?: string | null;
+  isSttError?: boolean;
+  onDismissTopError?: () => void;
+  onOpenSettings?: () => void;
 }
 
 export function CompactCopilot({
   addInSavedData,
   onExitCompact,
   onCompactHeightChange,
+  topError = null,
+  isSttError = false,
+  onDismissTopError,
+  onOpenSettings,
 }: CompactCopilotProps) {
   const { compactMode } = useTab();
   const { isElectron } = useAppBackdrop();
@@ -58,6 +69,7 @@ export function CompactCopilot({
     transcribedText,
     getTranscribedText,
     clearTranscription,
+    startSession,
   } = useTranscription();
   const {
     completion,
@@ -134,6 +146,8 @@ export function CompactCopilot({
     reset: chatReset,
     error: chatError,
     clearError: chatClearError,
+    regenerate: chatRegenerate,
+    canRegenerate: chatCanRegenerate,
   } = chat;
 
   const {
@@ -144,6 +158,8 @@ export function CompactCopilot({
     generate,
     submitQuestion,
     stop: abortGeneration,
+    regenerate: generateRegenerate,
+    canRegenerate: generateCanRegenerate,
   } = useCopilotSubmit({
     flag: sessionFlag,
     bg: effectiveBg,
@@ -440,12 +456,40 @@ export function CompactCopilot({
     !hasVisibleOutput &&
     !showContext;
 
+  const handleRetryOutputError = useMemo(() => {
+    if (outputMode === "chat") {
+      return chatError && chatCanRegenerate
+        ? () => {
+            void chatRegenerate();
+          }
+        : undefined;
+    }
+    return generateError && generateCanRegenerate
+      ? () => {
+          void generateRegenerate();
+        }
+      : undefined;
+  }, [
+    outputMode,
+    chatError,
+    chatCanRegenerate,
+    chatRegenerate,
+    generateError,
+    generateCanRegenerate,
+    generateRegenerate,
+  ]);
+
+  const showTopSettingsAction = Boolean(
+    topError && onOpenSettings && isSettingsRelatedError(topError),
+  );
+
   const compactLayout: CompactLayoutState = {
     showContext,
     askMode,
     hasVisibleOutput,
     hasTranscript: showLiveTranscript,
     hasAttachedImages: attachedImages.length > 0,
+    hasTopError: Boolean(topError),
   };
   const compactHeight = resolveCompactHeight(compactLayout);
 
@@ -486,6 +530,58 @@ export function CompactCopilot({
         onClearAll={clearAll}
         onExitCompact={onExitCompact}
       />
+
+      {topError && (
+        <div
+          data-clickable
+          role="alert"
+          className={`mx-2 mt-1.5 flex shrink-0 items-center justify-between gap-2 px-2.5 py-1.5 text-[11px] text-destructive ${overlayErrorBlock}`}
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            <AlertCircle
+              className="h-3.5 w-3.5 shrink-0 text-destructive"
+              aria-hidden
+            />
+            <span className="min-w-0 flex-1 truncate" title={topError}>
+              {topError}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {isSttError && (
+              <button
+                type="button"
+                data-clickable
+                onClick={() => void startSession()}
+                className="h-6 rounded border border-destructive/35 bg-destructive/20 px-2 text-[11px] font-medium text-destructive transition-colors hover:bg-destructive/30 cursor-pointer"
+              >
+                Reconnect
+              </button>
+            )}
+            {showTopSettingsAction && (
+              <button
+                type="button"
+                data-clickable
+                onClick={onOpenSettings}
+                className="h-6 rounded border border-border-subtle/60 bg-surface-raised/70 px-2 text-[11px] font-medium text-text-primary transition-colors hover:bg-surface-raised cursor-pointer"
+              >
+                Open Settings
+              </button>
+            )}
+            {onDismissTopError && (
+              <button
+                type="button"
+                data-clickable
+                onClick={onDismissTopError}
+                aria-label="Dismiss error"
+                title="Dismiss error"
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-destructive/80 transition-colors hover:bg-destructive-muted hover:text-destructive cursor-pointer"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {showLiveTranscript && <CompactLiveTranscript text={transcribedText} />}
 
@@ -543,6 +639,8 @@ export function CompactCopilot({
             setError(null);
             chatClearError();
           }}
+          onRetry={handleRetryOutputError}
+          onOpenSettings={onOpenSettings}
         />
       )}
     </div>

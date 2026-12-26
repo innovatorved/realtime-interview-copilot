@@ -10,7 +10,7 @@
  *    - a "generating…" indicator with the appropriate copy
  */
 
-import { CornerDownRight, FileText, X } from "lucide-react";
+import { AlertTriangle, CornerDownRight, FileText, X } from "lucide-react";
 import {
   compactTextSurface,
   overlayErrorBlock,
@@ -20,6 +20,7 @@ import { TurnStepper } from "@/components/copilot/TurnStepper";
 import SafeMarkdown from "@/components/SafeMarkdown";
 import { ChatThread } from "@/components/ui/ChatThread";
 import type { ChatMessage } from "@/hooks/useAskChat";
+import { isSettingsRelatedError } from "@/lib/api-errors";
 import { FLAGS } from "@/lib/types";
 
 export type CompactOutputMode = "transcript" | "chat";
@@ -41,34 +42,73 @@ interface OutputPanelProps {
   onPrevTurn?: () => void;
   onNextTurn?: () => void;
   onDismissError?: () => void;
+  onRetry?: () => void;
+  onOpenSettings?: () => void;
   chatUserLabel?: string;
 }
 
 function InlineError({
   message,
   onDismiss,
+  onRetry,
+  onOpenSettings,
 }: {
   message: string;
   onDismiss?: () => void;
+  onRetry?: () => void;
+  onOpenSettings?: () => void;
 }) {
+  const showSettingsAction = Boolean(
+    onOpenSettings && isSettingsRelatedError(message),
+  );
+
   return (
     <div
       data-clickable
       role="alert"
-      className={`flex items-start justify-between gap-2 px-2 py-1.5 text-[11px] text-destructive ${overlayErrorBlock}`}
+      className={`flex items-center justify-between gap-2 px-2.5 py-2 text-[11px] text-destructive ${overlayErrorBlock}`}
     >
-      <span className="min-w-0 flex-1 break-words">{message}</span>
-      {onDismiss && (
-        <button
-          type="button"
-          onClick={onDismiss}
-          aria-label="Dismiss error"
-          title="Dismiss error"
-          className="-mr-0.5 shrink-0 rounded p-0.5 text-destructive/80 transition-colors hover:bg-destructive-muted hover:text-destructive cursor-pointer"
-        >
-          <X className="h-3 w-3" />
-        </button>
-      )}
+      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <AlertTriangle
+          className="h-3.5 w-3.5 shrink-0 text-destructive"
+          aria-hidden
+        />
+        <span className="min-w-0 flex-1 break-words">{message}</span>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {onRetry && (
+          <button
+            type="button"
+            data-clickable
+            onClick={onRetry}
+            className="h-6 rounded border border-destructive/35 bg-destructive/20 px-2 text-[11px] font-medium text-destructive transition-colors hover:bg-destructive/30 cursor-pointer"
+          >
+            Retry
+          </button>
+        )}
+        {showSettingsAction && (
+          <button
+            type="button"
+            data-clickable
+            onClick={onOpenSettings}
+            className="h-6 rounded border border-border-subtle/60 bg-surface-raised/70 px-2 text-[11px] font-medium text-text-primary transition-colors hover:bg-surface-raised cursor-pointer"
+          >
+            Open Settings
+          </button>
+        )}
+        {onDismiss && (
+          <button
+            type="button"
+            data-clickable
+            onClick={onDismiss}
+            aria-label="Dismiss error"
+            title="Dismiss error"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-destructive/80 transition-colors hover:bg-destructive-muted hover:text-destructive cursor-pointer"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        )}
+      </div>
     </div>
   );
 }
@@ -90,8 +130,14 @@ export function OutputPanel({
   onPrevTurn,
   onNextTurn,
   onDismissError,
+  onRetry,
+  onOpenSettings,
   chatUserLabel,
 }: OutputPanelProps) {
+  const showQuestionHeader = Boolean(
+    isSummary || focusedQuestion?.trim() || turnsCount > 0,
+  );
+
   return (
     <div
       data-clickable
@@ -104,6 +150,8 @@ export function OutputPanel({
             <InlineError
               message={(chatError ?? error)!}
               onDismiss={onDismissError}
+              onRetry={onRetry}
+              onOpenSettings={onOpenSettings}
             />
           )}
           {chatMessages.length > 0 ? (
@@ -124,7 +172,54 @@ export function OutputPanel({
           ) : null}
         </div>
       ) : error ? (
-        <InlineError message={error} onDismiss={onDismissError} />
+        <div data-clickable className="flex flex-col gap-2">
+          {showQuestionHeader && (
+            <div
+              className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px] text-text-secondary ${compactTextSurface} ${overlayTextShadow}`}
+            >
+              <div className="flex min-w-0 items-center gap-1.5">
+                {isSummary ? (
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded border border-info/30 bg-info/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] text-info">
+                    <FileText className="h-2.5 w-2.5" aria-hidden />
+                    Call summary
+                  </span>
+                ) : (
+                  focusedQuestion?.trim() && (
+                    <>
+                      <CornerDownRight
+                        className="h-2.5 w-2.5 shrink-0 text-accent-text"
+                        aria-hidden
+                      />
+                      <span
+                        className="min-w-0 truncate font-medium text-text-primary"
+                        title={focusedQuestion}
+                      >
+                        {focusedQuestion}
+                      </span>
+                    </>
+                  )
+                )}
+              </div>
+              {turnsCount > 0 && onPrevTurn && onNextTurn && (
+                <TurnStepper
+                  compact
+                  turnsCount={turnsCount}
+                  activeTurnIndex={activeTurnIndex}
+                  canGoPrev={canGoPrevTurn}
+                  canGoNext={canGoNextTurn}
+                  onPrev={onPrevTurn}
+                  onNext={onNextTurn}
+                />
+              )}
+            </div>
+          )}
+          <InlineError
+            message={error}
+            onDismiss={onDismissError}
+            onRetry={onRetry}
+            onOpenSettings={onOpenSettings}
+          />
+        </div>
       ) : completion ? (
         <div
           data-clickable
