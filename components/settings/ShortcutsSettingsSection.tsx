@@ -1,15 +1,28 @@
 "use client";
 
-import { AlertTriangle, CheckCircle2, Keyboard, RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Keyboard,
+  RefreshCw,
+  RotateCcw,
+  X,
+} from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/Kbd";
 import type {
   CaptureDisplayPreference,
   GlobalShortcutAction,
+  GlobalShortcutEntry,
   GlobalShortcutsStatus,
   ScreenDisplaysState,
 } from "@/electron";
+import {
+  acceleratorToKbdKeys,
+  captureShortcutFromKeyEvent,
+} from "@/lib/shortcut-recorder";
 import { cn } from "@/lib/utils";
 
 interface ShortcutsSettingsSectionProps {
@@ -87,14 +100,6 @@ const NEW_SHORTCUT_ACTIONS = new Set<GlobalShortcutAction>([
   "solve-ask",
   "clear-ask-screenshots",
 ]);
-
-function acceleratorToKbdKeys(accelerator: string): string[] {
-  return accelerator.split("+").map((part) => {
-    if (part === "CommandOrControl") return "Mod";
-    return part;
-  });
-}
-
 export function ShortcutsSettingsSection({
   isElectron,
   onError,
@@ -105,6 +110,23 @@ export function ShortcutsSettingsSection({
     useState<ScreenDisplaysState | null>(null);
   const [savingDisplay, setSavingDisplay] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [recordingAction, setRecordingAction] =
+    useState<GlobalShortcutAction | null>(null);
+  const [capturedAccelerator, setCapturedAccelerator] = useState<string | null>(
+    null,
+  );
+  const [previewKeys, setPreviewKeys] = useState<string[] | null>(null);
+  const [recordingError, setRecordingError] = useState<string | null>(null);
+  const [savingAction, setSavingAction] =
+    useState<GlobalShortcutAction | null>(null);
+
+  const capturePillRef = useRef<HTMLDivElement | null>(null);
+  const recordingActiveRef = useRef(false);
+
+  const isMac =
+    typeof window !== "undefined" &&
+    (window.electronAPI?.platform === "darwin" ||
+      (navigator.platform ?? "").toLowerCase().includes("mac"));
 
   useEffect(() => {
     if (!isElectron || typeof window === "undefined") return;
@@ -144,9 +166,150 @@ export function ShortcutsSettingsSection({
     }
   };
 
+  // Ensure OS-level global shortcuts are resumed if this section unmounts mid-recording.
+  useEffect(() => {
+    return () => {
+      if (recordingActiveRef.current) {
+        recordingActiveRef.current = false;
+        void window.electronAPI?.shortcuts?.setRecording?.(false);
+      }
+    };
+  }, []);
+
+  // Auto-focus the live capture pill whenever a row enters recording mode.
+  useEffect(() => {
+    if (recordingAction) {
+      capturePillRef.current?.focus();
+    }
+  }, [recordingAction]);
+
+  const clearRecordingUi = useCallback(() => {
+    setRecordingAction(null);
+    setCapturedAccelerator(null);
+    setPreviewKeys(null);
+    setRecordingError(null);
+  }, []);
+
+  const startRecording = useCallback(
+    (action: GlobalShortcutAction) => {
+      if (busy || savingAction) return;
+      onError(null);
+      onInfo(null);
+      setCapturedAccelerator(null);
+      setPreviewKeys(null);
+      setRecordingError(null);
+      if (!recordingActiveRef.current) {
+        recordingActiveRef.current = true;
+        void window.electronAPI?.shortcuts?.setRecording?.(true);
+      }
+      setRecordingAction(action);
+    },
+    [busy, onError, onInfo, savingAction],
+  );
+
+  const cancelRecording = useCallback(() => {
+    clearRecordingUi();
+    if (recordingActiveRef.current) {
+      recordingActiveRef.current = false;
+      void window.electronAPI?.shortcuts?.setRecording?.(false);
+    }
+  }, [clearRecordingUi]);
+
+  const saveCapturedShortcut = useCallback(
+    async (action: GlobalShortcutAction, accelerator: string) => {
+      const api = window.electronAPI?.shortcuts;
+      if (!api?.setShortcut) {
+        setRecordingError("Shortcut remapping requires an updated desktop build.");
+        return;
+      }
+      onError(null);
+      onInfo(null);
+      setRecordingError(null);
+      setSavingAction(action);
+      try {
+        const result = await api.setShortcut(action, accelerator);
+        setStatus(result.status);
+        if (result.ok) {
+          recordingActiveRef.current = false;
+          clearRecordingUi();
+          const label =
+            result.status.shortcuts.find((s) => s.action === action)?.label ??
+            action;
+          onInfo(`Updated "${label}" shortcut.`);
+        } else {
+          // Keep recording mode open so the user can press another combo or Esc.
+          setRecordingError(result.error);
+        }
+      } catch (err) {
+        setRecordingError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setSavingAction(null);
+      }
+    },
+    [clearRecordingUi, onError, onInfo],
+  );
+
+  // Capture keystrokes in the capture phase while recording so in-app hotkeys
+  // (e.g. Alt+S, Esc) do not interfere with shortcut recording.
+  useEffect(() => {
+    if (!recordingAction) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (savingAction) return;
+
+      const result = captureShortcutFromKeyEvent(event, { isMac });
+      switch (result.kind) {
+        case "cancel":
+          cancelRecording();
+          break;
+        case "confirm":
+          if (capturedAccelerator) {
+            void saveCapturedShortcut(recordingAction, capturedAccelerator);
+          }
+          break;
+        case "modifier-only":
+          setPreviewKeys(result.previewKeys);
+          setRecordingError(null);
+          break;
+        case "invalid":
+          setPreviewKeys(null);
+          setRecordingError(result.error);
+          break;
+        case "captured":
+          setPreviewKeys(null);
+          setRecordingError(null);
+          setCapturedAccelerator(result.accelerator);
+          break;
+      }
+    };
+
+    const handleKeyUp = () => {
+      setPreviewKeys(null);
+    };
+
+    window.addEventListener("keydown", handleKeyDown, { capture: true });
+    window.addEventListener("keyup", handleKeyUp, { capture: true });
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown, { capture: true });
+      window.removeEventListener("keyup", handleKeyUp, { capture: true });
+    };
+  }, [
+    cancelRecording,
+    capturedAccelerator,
+    isMac,
+    recordingAction,
+    saveCapturedShortcut,
+    savingAction,
+  ]);
   const handleToggleEnabled = async () => {
     const api = window.electronAPI?.shortcuts;
     if (!api || !status) return;
+    if (recordingAction) {
+      recordingActiveRef.current = false;
+      clearRecordingUi();
+    }
     onError(null);
     onInfo(null);
     setBusy(true);
@@ -168,6 +331,10 @@ export function ShortcutsSettingsSection({
   const handleReregister = async () => {
     const api = window.electronAPI?.shortcuts;
     if (!api) return;
+    if (recordingAction) {
+      recordingActiveRef.current = false;
+      clearRecordingUi();
+    }
     onError(null);
     onInfo(null);
     setBusy(true);
@@ -191,6 +358,52 @@ export function ShortcutsSettingsSection({
     }
   };
 
+  const handleResetSingle = async (entry: GlobalShortcutEntry) => {
+    const api = window.electronAPI?.shortcuts;
+    if (!api?.resetShortcut) return;
+    if (recordingAction) {
+      recordingActiveRef.current = false;
+      clearRecordingUi();
+    }
+    onError(null);
+    onInfo(null);
+    setSavingAction(entry.action);
+    try {
+      const result = await api.resetShortcut(entry.action);
+      setStatus(result.status);
+      if (result.ok) {
+        onInfo(`Restored default shortcut for "${entry.label}".`);
+      } else {
+        onError(result.error);
+      }
+    } catch (err) {
+      onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingAction(null);
+    }
+  };
+
+  const handleResetAll = async () => {
+    const api = window.electronAPI?.shortcuts;
+    if (!api?.resetAll) return;
+    if (recordingAction) {
+      recordingActiveRef.current = false;
+      clearRecordingUi();
+    }
+    onError(null);
+    onInfo(null);
+    setBusy(true);
+    try {
+      const next = await api.resetAll();
+      setStatus(next);
+      onInfo("Restored all global shortcuts to defaults.");
+    } catch (err) {
+      onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const registeredCount =
     status?.shortcuts.filter((s) => s.registered).length ?? 0;
   const totalCount = status?.shortcuts.length ?? 0;
@@ -203,6 +416,12 @@ export function ShortcutsSettingsSection({
       displaysState.preference.startsWith("display:") &&
       displaysState.effectivePreference === "cursor",
   );
+  const hasCustomShortcuts = Boolean(
+    status?.shortcuts.some((s) => s.isCustom),
+  );
+  const stealthAccelerator =
+    status?.shortcuts.find((s) => s.action === "toggle-stealth")?.accelerator ??
+    "CommandOrControl+Shift+E";
 
   return (
     <section className="w-full space-y-6">
@@ -348,7 +567,7 @@ export function ShortcutsSettingsSection({
             </h3>
             <p className="mt-0.5 text-[11px] text-text-tertiary">
               Intercepted by your OS before any browser or webpage sees them —
-              work even in fullscreen without stealing focus.
+              click any shortcut to remap it.
             </p>
           </div>
         </div>
@@ -375,7 +594,7 @@ export function ShortcutsSettingsSection({
                 <p className="mt-0.5 text-[11px] leading-relaxed text-text-tertiary">
                   Turn on Stealth Lock (
                   <Kbd
-                    keys={["Mod", "Shift", "E"]}
+                    keys={acceleratorToKbdKeys(stealthAccelerator)}
                     size="xs"
                     className="mx-0.5 text-text-secondary"
                   />
@@ -384,11 +603,24 @@ export function ShortcutsSettingsSection({
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
+                {hasCustomShortcuts && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={busy || savingAction !== null}
+                    onClick={() => void handleResetAll()}
+                    title="Restore all global shortcuts to defaults"
+                  >
+                    <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+                    Reset all
+                  </Button>
+                )}
                 <Button
                   type="button"
                   size="sm"
                   variant="ghost"
-                  disabled={busy || !status?.enabled}
+                  disabled={busy || !status?.enabled || savingAction !== null}
                   onClick={() => void handleReregister()}
                   title="Re-register all shortcuts with the OS"
                 >
@@ -401,7 +633,7 @@ export function ShortcutsSettingsSection({
                   type="button"
                   size="sm"
                   variant={status?.enabled ? "secondary" : "default"}
-                  disabled={busy || !status}
+                  disabled={busy || !status || savingAction !== null}
                   onClick={() => void handleToggleEnabled()}
                 >
                   {status?.enabled ? "Disable" : "Enable"}
@@ -413,16 +645,35 @@ export function ShortcutsSettingsSection({
               <div className="divide-y divide-border-subtle">
                 {(status?.shortcuts ?? []).map((entry) => {
                   const isNew = NEW_SHORTCUT_ACTIONS.has(entry.action);
+                  const isRowRecording = recordingAction === entry.action;
+                  const isRowSaving = savingAction === entry.action;
+                  const isConflict =
+                    Boolean(status?.enabled) && !entry.registered;
                   return (
                   <div
                     key={entry.action}
                       className={cn(
-                        "flex flex-wrap items-center justify-between gap-3 px-4 py-2.5",
-                        isNew && "bg-accent-muted/20",
+                        "group flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 transition-colors",
+                        isRowRecording
+                          ? "border-l-2 border-l-accent bg-accent-muted"
+                          : isNew
+                            ? "bg-accent-muted/20 hover:bg-surface-overlay/40"
+                            : "hover:bg-surface-overlay/40",
                       )}
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            aria-hidden
+                            className={cn(
+                              "h-2 w-2 shrink-0 rounded-full",
+                              !status?.enabled
+                                ? "bg-text-tertiary"
+                                : entry.registered
+                                  ? "bg-accent"
+                                  : "bg-warning",
+                            )}
+                          />
                         <span className="text-xs font-medium text-text-primary">
                           {entry.label}
                         </span>
@@ -431,32 +682,148 @@ export function ShortcutsSettingsSection({
                               New
                             </span>
                           )}
+                          {entry.isCustom && (
+                            <span className="rounded border border-border-default bg-surface-overlay px-1.5 py-0.5 font-mono text-[10px] text-text-secondary">
+                              Custom
+                            </span>
+                          )}
                         {status?.enabled &&
                           (entry.registered ? (
                             <span className="inline-flex items-center gap-1 font-mono text-[10px] text-accent-text">
-                              <CheckCircle2 className="h-3 w-3" aria-hidden />
+                                <CheckCircle2
+                                  className="h-3 w-3"
+                                  aria-hidden
+                                />
                               OS-active
                             </span>
                           ) : (
                             <span
-                              className="inline-flex items-center gap-1 font-mono text-[10px] text-warning"
+                                className="inline-flex items-center gap-1 rounded bg-warning/15 px-1.5 py-0.5 font-mono text-[10px] text-warning"
                               title="Another application has already registered this shortcut"
                             >
-                              <AlertTriangle className="h-3 w-3" aria-hidden />
+                                <AlertTriangle
+                                  className="h-3 w-3"
+                                  aria-hidden
+                                />
                               Conflict
                             </span>
                           ))}
                       </div>
-                      <p className="mt-0.5 text-[11px] text-text-tertiary">
+                        <p className="mt-0.5 pl-4 text-[11px] text-text-tertiary">
                         {entry.description}
                       </p>
                     </div>
+
+                      {isRowRecording ? (
+                        <div className="flex shrink-0 items-start gap-2">
+                          <div className="flex flex-col items-end">
+                            <div
+                              ref={capturePillRef}
+                              tabIndex={0}
+                              role="textbox"
+                              aria-label={`Recording shortcut for ${entry.label}`}
+                              className="inline-flex min-w-[116px] items-center justify-center rounded border border-accent bg-surface-inset px-2.5 py-1 font-mono text-xs text-accent-text ring-2 ring-accent/20 focus:outline-none"
+                            >
+                              {previewKeys && previewKeys.length > 0 ? (
+                                <Kbd
+                                  keys={[...previewKeys, "…"]}
+                                  size="sm"
+                                  className="text-accent-text"
+                                />
+                              ) : capturedAccelerator ? (
+                                <Kbd
+                                  keys={acceleratorToKbdKeys(
+                                    capturedAccelerator,
+                                  )}
+                                  size="sm"
+                                  className="text-accent-text"
+                                />
+                              ) : (
+                                <span>Press keys...</span>
+                              )}
+                            </div>
+                            {recordingError ? (
+                              <span
+                                role="alert"
+                                className="mt-1 max-w-[260px] text-right text-[11px] text-warning"
+                              >
+                                {recordingError}
+                              </span>
+                            ) : (
+                              <span className="mt-1 text-[11px] text-accent-text">
+                                Press up to 3 keys · Esc to cancel
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={!capturedAccelerator || isRowSaving}
+                              onClick={() => {
+                                if (capturedAccelerator) {
+                                  void saveCapturedShortcut(
+                                    entry.action,
+                                    capturedAccelerator,
+                                  );
+                                }
+                              }}
+                              title="Save shortcut"
+                              aria-label={`Save shortcut for ${entry.label}`}
+                              className="inline-flex h-6 w-6 items-center justify-center rounded bg-accent text-accent-foreground transition-colors hover:bg-accent-hover disabled:pointer-events-none disabled:opacity-40"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isRowSaving}
+                              onClick={cancelRecording}
+                              title="Cancel"
+                              aria-label={`Cancel recording for ${entry.label}`}
+                              className="inline-flex h-6 w-6 items-center justify-center rounded border border-border-default bg-surface-overlay text-text-secondary transition-colors hover:text-text-primary disabled:pointer-events-none disabled:opacity-40"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <span className="text-[11px] text-text-tertiary opacity-0 transition-opacity group-hover:opacity-100">
+                            Edit
+                          </span>
+                          {entry.isCustom && (
+                            <button
+                              type="button"
+                              disabled={busy || savingAction !== null}
+                              onClick={() => void handleResetSingle(entry)}
+                              title="Reset to default"
+                              aria-label={`Reset ${entry.label} to default`}
+                              className="inline-flex h-6 w-6 items-center justify-center rounded text-text-secondary transition-colors hover:bg-surface-overlay hover:text-text-primary disabled:pointer-events-none disabled:opacity-40"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={busy || savingAction !== null}
+                            onClick={() => startRecording(entry.action)}
+                            title={`Click to remap ${entry.label}`}
+                            aria-label={`Remap ${entry.label} shortcut`}
+                            className={cn(
+                              "inline-flex items-center rounded border px-1.5 py-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+                              isConflict
+                                ? "border-warning/60 bg-surface-overlay text-warning hover:border-warning"
+                                : "border-border-default bg-surface-overlay text-text-primary hover:border-accent/60",
+                            )}
+                          >
                     <Kbd
                       keys={acceleratorToKbdKeys(entry.accelerator)}
                       size="sm"
-                      className="shrink-0 text-text-primary"
+                              className="text-current"
                     />
+                          </button>
                   </div>
+                      )}
+                    </div>
                   );
                 })}
               </div>

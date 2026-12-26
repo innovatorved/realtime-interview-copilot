@@ -260,6 +260,8 @@ export type GlobalShortcutAction =
 export interface GlobalShortcutEntry {
   action: GlobalShortcutAction;
   accelerator: string;
+  defaultAccelerator: string;
+  isCustom: boolean;
   label: string;
   description: string;
   registered: boolean;
@@ -269,3 +271,12 @@ export interface GlobalShortcutsStatus {
   enabled: boolean;
   shortcuts: GlobalShortcutEntry[];
 }
+
+export type GlobalShortcutUpdateResult =
+  | { ok: true; status: GlobalShortcutsStatus }
+  | {
+      ok: false;
+      error: string;
+      conflictAction?: GlobalShortcutAction;
+      status: GlobalShortcutsStatus;
+    };

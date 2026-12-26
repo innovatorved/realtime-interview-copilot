@@ -32,6 +32,7 @@ interface PersistedWindowState {
   micSettingsNudgeAt?: string;
   globalShortcutsEnabled?: boolean;
   captureDisplay?: CaptureDisplayPreference;
+  globalShortcutOverrides?: Record<string, string>;
 }
 
 /** Generic small-persist helper reused for other launch-once flags

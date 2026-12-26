@@ -16,6 +16,7 @@ import type {
   CaptureDisplayPreference,
   GlobalShortcutAction,
   GlobalShortcutsStatus,
+  GlobalShortcutUpdateResult,
   ScreenAccessStatus,
   ScreenCaptureResult,
   ScreenDisplaysState,
@@ -135,6 +136,19 @@ contextBridge.exposeInMainWorld("electronAPI", {
       ipcRenderer.invoke("shortcuts:set-enabled", enabled),
     reregister: (): Promise<GlobalShortcutsStatus> =>
       ipcRenderer.invoke("shortcuts:reregister"),
+    setShortcut: (
+      action: GlobalShortcutAction,
+      accelerator: string,
+    ): Promise<GlobalShortcutUpdateResult> =>
+      ipcRenderer.invoke("shortcuts:set", action, accelerator),
+    resetShortcut: (
+      action: GlobalShortcutAction,
+    ): Promise<GlobalShortcutUpdateResult> =>
+      ipcRenderer.invoke("shortcuts:reset", action),
+    resetAll: (): Promise<GlobalShortcutsStatus> =>
+      ipcRenderer.invoke("shortcuts:reset-all"),
+    setRecording: (recording: boolean): Promise<void> =>
+      ipcRenderer.invoke("shortcuts:set-recording", recording),
     onAction: (callback: (action: GlobalShortcutAction) => void) => {
       const handler = (
         _event: Electron.IpcRendererEvent,
