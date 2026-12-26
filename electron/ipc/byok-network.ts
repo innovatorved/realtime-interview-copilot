@@ -9,10 +9,11 @@ import type {
 } from "../types";
 import {
   ELECTRON_STORED_TOKEN_SENTINEL,
+  type StoredProviderEndpoint,
   resolveStoredDeepgramToken,
-  resolveStoredLlmToken,
-  resolveStoredLlmTokenById,
-  resolveStoredOpenAiSttToken,
+  resolveStoredLlmConfig,
+  resolveStoredLlmConfigById,
+  resolveStoredOpenAiSttConfig,
 } from "./byok-store";
 
 const {
@@ -24,6 +25,7 @@ const {
   isOpenRouterHost,
   validateHttpUrl,
   validateHttpOrWsUrl,
+  matchesHttpBaseUrl,
   formatProviderHttpError,
 } = require("../../lib/byok-shared.mjs") as {
   SSE_BUFFER_MAX: number;
@@ -34,6 +36,7 @@ const {
   isOpenRouterHost: (baseUrl: string) => boolean;
   validateHttpUrl: (raw: string) => boolean;
   validateHttpOrWsUrl: (raw: string) => boolean;
+  matchesHttpBaseUrl: (candidateUrl: string, storedBaseUrl: string) => boolean;
   formatProviderHttpError: (status: number, rawBody: string) => string;
 };
 
@@ -50,15 +53,42 @@ const activeStreams = new Map<
 >();
 const hookedSenders = new Set<number>();
 
-function resolveEffectiveKey(
-  candidate: unknown,
-  storedResolver: () => string,
-): string {
-  const cleaned = sanitizeApiKey(candidate);
-  if (!cleaned || cleaned === ELECTRON_STORED_TOKEN_SENTINEL) {
-    return storedResolver();
+type ResolvedEndpointResult =
+  | { ok: true; apiKey: string; baseUrl: string }
+  | { ok: false; error: string };
+
+function resolveBoundEndpoint(
+  candidateKey: unknown,
+  candidateBaseUrl: string,
+  storedResolver: () => StoredProviderEndpoint | null,
+  options: { allowOmittedKeyForStored: boolean; mismatchError: string },
+): ResolvedEndpointResult {
+  const cleanedKey = sanitizeApiKey(candidateKey);
+  const wantsStored =
+    cleanedKey === ELECTRON_STORED_TOKEN_SENTINEL ||
+    (!cleanedKey && options.allowOmittedKeyForStored);
+
+  if (wantsStored) {
+    const stored = storedResolver();
+    if (!stored || !validateHttpUrl(stored.baseUrl)) {
+      return {
+        ok: false,
+        error: "Stored provider credentials are not configured.",
+      };
   }
-  return cleaned;
+    if (
+      candidateBaseUrl &&
+      !matchesHttpBaseUrl(candidateBaseUrl, stored.baseUrl)
+    ) {
+      return { ok: false, error: options.mismatchError };
+    }
+    return { ok: true, apiKey: stored.token, baseUrl: stored.baseUrl };
+  }
+
+  if (!cleanedKey || !validateHttpUrl(candidateBaseUrl)) {
+    return { ok: false, error: "" };
+  }
+  return { ok: true, apiKey: cleanedKey, baseUrl: candidateBaseUrl };
 }
 
 function ensureSenderCleanup(sender: Electron.WebContents): void {
@@ -90,20 +120,31 @@ export function registerByokNetworkIpc(): void {
     "byok:chat-stream",
     async (event, args: ByokChatStreamArgs) => {
       const streamId = String(args?.streamId || "").trim();
-      const baseUrl = String(args?.baseUrl || "").trim();
-      const apiKey = resolveEffectiveKey(args?.apiKey, resolveStoredLlmToken);
+      const requestedBaseUrl = String(args?.baseUrl || "").trim();
       const model = String(args?.model || "").trim();
       const messages = Array.isArray(args?.messages) ? args.messages : [];
       const maxTokens = args?.maxTokens;
       const reasoningEffort = args?.reasoningEffort;
 
-      if (!streamId || !apiKey || !model || !validateHttpUrl(baseUrl)) {
+      const resolved = resolveBoundEndpoint(
+        args?.apiKey,
+        requestedBaseUrl,
+        resolveStoredLlmConfig,
+        {
+          allowOmittedKeyForStored: true,
+          mismatchError:
+            "Requested base URL does not match the saved AI provider.",
+        },
+      );
+      if (!streamId || !model || !resolved.ok) {
         return {
           ok: false as const,
-          error: "Invalid LLM configuration.",
+          error:
+            (!resolved.ok && resolved.error) || "Invalid LLM configuration.",
           aborted: false,
         };
       }
+      const { apiKey, baseUrl } = resolved;
 
       ensureSenderCleanup(event.sender);
       const existing = activeStreams.get(streamId);
@@ -153,6 +194,7 @@ export function registerByokNetworkIpc(): void {
             Authorization: `Bearer ${apiKey}`,
           },
           body: JSON.stringify(body),
+          redirect: "error",
           signal: controller.signal,
         });
 
@@ -301,18 +343,28 @@ export function registerByokNetworkIpc(): void {
   );
 
   ipcMain.handle("byok:test-llm", async (_e, args: ByokTestLlmArgs) => {
-    const baseUrl = String(args?.baseUrl || "").trim();
-    const apiKey = resolveEffectiveKey(args?.apiKey, () =>
-      resolveStoredLlmTokenById(args?.providerId),
-    );
+    const requestedBaseUrl = String(args?.baseUrl || "").trim();
     const model = String(args?.model || "").trim();
+    const resolved = resolveBoundEndpoint(
+      args?.apiKey,
+      requestedBaseUrl,
+      () => resolveStoredLlmConfigById(args?.providerId),
+      {
+        allowOmittedKeyForStored: false,
+        mismatchError:
+          "Base URL does not match the saved provider. Enter an API key to test a different endpoint.",
+      },
+    );
 
-    if (!apiKey || !model || !validateHttpUrl(baseUrl)) {
+    if (!model || !resolved.ok) {
       return {
         ok: false,
-        message: "Base URL, API key, and model name are required.",
+        message:
+          (!resolved.ok && resolved.error) ||
+          "Base URL, API key, and model name are required.",
       };
     }
+    const { apiKey, baseUrl } = resolved;
 
     const url = joinOpenAiUrl(baseUrl, "/chat/completions");
     const controller = new AbortController();
@@ -332,6 +384,7 @@ export function registerByokNetworkIpc(): void {
           ...(includeMaxTokens ? { max_completion_tokens: 16 } : {}),
           stream: false,
         }),
+        redirect: "error",
         signal: controller.signal,
       });
 
@@ -500,19 +553,28 @@ export function registerByokNetworkIpc(): void {
   ipcMain.handle(
     "byok:transcribe-audio",
     async (_e, args: TranscribeAudioPayload) => {
-      const baseUrl = String(args?.baseUrl || "").trim();
-      const apiKey = resolveEffectiveKey(
-        args?.apiKey,
-        resolveStoredOpenAiSttToken,
-      );
+      const requestedBaseUrl = String(args?.baseUrl || "").trim();
       const model = String(args?.model || "").trim();
       const language = args?.language ? String(args.language).trim() : "";
       const mimeType = String(args?.mimeType || "audio/webm").trim();
       const fileName = String(args?.fileName || "audio.webm").trim();
 
-      if (!apiKey || !model || !validateHttpUrl(baseUrl)) {
-        throw new Error("Invalid STT configuration.");
+      const resolved = resolveBoundEndpoint(
+        args?.apiKey,
+        requestedBaseUrl,
+        resolveStoredOpenAiSttConfig,
+        {
+          allowOmittedKeyForStored: true,
+          mismatchError:
+            "Requested STT base URL does not match the saved provider.",
+        },
+      );
+      if (!model || !resolved.ok) {
+        throw new Error(
+          (!resolved.ok && resolved.error) || "Invalid STT configuration.",
+        );
       }
+      const { apiKey, baseUrl } = resolved;
 
       const rawBytes = args?.audioBytes;
       const view: Uint8Array<ArrayBuffer> =
@@ -547,6 +609,7 @@ export function registerByokNetworkIpc(): void {
             Authorization: `Bearer ${apiKey}`,
           },
           body: form,
+          redirect: "error",
           signal: controller.signal,
         });
       } catch (err) {
