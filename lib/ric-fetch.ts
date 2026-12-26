@@ -9,6 +9,7 @@ import {
 } from "@/lib/auth-client";
 import { notifyAccessChanged, notifySessionExpired } from "@/lib/auth-events";
 import { BACKEND_API_URL } from "@/lib/constant";
+import { isCloudSyncActive } from "@/lib/local-mode";
 
 export const RIC_CLIENT_HEADER = "RIC-Desktop";
 
@@ -39,10 +40,14 @@ export function ricFetch(
     credentials: "include",
     headers,
   }).then((res) => {
-    // A 401 outside the auth endpoints means the session expired
-    // mid-use — tell the AuthGuard so the user lands on sign-in.
+    // A 401 outside the auth endpoints means an active cloud session expired
+    // mid-use — tell AuthGuard so the user lands on sign-in. Local BYOK mode
+    // must never trigger 401/403 PENDING_APPROVAL redirect loops.
     if (res.status === 401 && !path.startsWith("/api/auth")) {
-      if (!bearerToken || getStoredSessionToken() === bearerToken) {
+      if (
+        isCloudSyncActive() &&
+        (!bearerToken || getStoredSessionToken() === bearerToken)
+      ) {
         clearStoredSessionToken();
         notifySessionExpired();
       }
@@ -55,7 +60,10 @@ export function ricFetch(
             data && typeof data === "object"
               ? (data as { code?: unknown }).code
               : undefined;
-          if (code === "BANNED_USER" || code === "PENDING_APPROVAL") {
+          if (
+            code === "BANNED_USER" ||
+            (code === "PENDING_APPROVAL" && isCloudSyncActive())
+          ) {
             notifyAccessChanged();
           }
         })

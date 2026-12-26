@@ -1,6 +1,6 @@
 "use client";
 
-import { Minimize2, Settings } from "lucide-react";
+import { Clock, Minimize2, RefreshCw, Settings } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { AppAnnouncements } from "@/components/announcements/AppAnnouncements";
 import { AppBackdrop, useAppBackdrop } from "@/components/AppBackdropContext";
@@ -34,7 +34,13 @@ import {
 } from "@/hooks/useCompactWindowSize";
 import { useExport } from "@/hooks/useExport";
 import { useNotes } from "@/hooks/useNotes";
-import { authClient, signOutAndTrack } from "@/lib/auth-client";
+import {
+  asAppSessionUser,
+  authClient,
+  isApprovedSessionUser,
+  signOutAndTrack,
+} from "@/lib/auth-client";
+import { requestSignIn } from "@/lib/auth-events";
 import { getByokStatus, isByokReady } from "@/lib/byok-local";
 import { APP_DISPLAY_NAME } from "@/lib/constant";
 import { trackEvent } from "@/lib/session-tracking";
@@ -54,7 +60,13 @@ export default function MainPage() {
   const { saveContext } = useInterviewContext();
   const { errorMessage: sttError, dismissError: dismissSttError } =
     useTranscription();
-  const { data: session } = authClient.useSession();
+  const { data: session, refetch: refetchSession } = authClient.useSession();
+  const extendedUser = asAppSessionUser(session?.user);
+  const isApprovedUser = isApprovedSessionUser(session?.user);
+  const isPendingApproval = Boolean(
+    extendedUser?.id && !extendedUser.isBanned && !extendedUser.isApproved,
+  );
+  const [checkingApproval, setCheckingApproval] = useState(false);
   const [compactHeight, setCompactHeight] = useState(COMPACT_HEIGHT_IDLE);
 
   const {
@@ -164,7 +176,7 @@ export default function MainPage() {
     };
     syncByokGate();
 
-    if (hasAcceptedCurrentTerms() && !hasTrackedCurrentTerms()) {
+    if (isApprovedUser && hasAcceptedCurrentTerms() && !hasTrackedCurrentTerms()) {
       trackEvent("terms_accepted", {
         metadata: { termsVersion: CURRENT_TERMS_VERSION },
       });
@@ -176,7 +188,7 @@ export default function MainPage() {
       cancelled = true;
       window.removeEventListener("byok:updated", syncByokGate);
     };
-  }, [setActiveTab, setCompactMode]);
+  }, [isApprovedUser, setActiveTab, setCompactMode]);
 
   const handleSaveNote = useCallback(
     async (content: string, tag: string): Promise<boolean> => {
@@ -192,6 +204,18 @@ export default function MainPage() {
   );
 
   const handleLogout = useCallback(() => signOutAndTrack(), []);
+  const handleRequestSignIn = useCallback(() => requestSignIn(), []);
+  const handleCheckApprovalStatus = useCallback(async () => {
+    if (checkingApproval) return;
+    setCheckingApproval(true);
+    try {
+      await refetchSession({ query: { disableCookieCache: true } });
+    } catch {
+      /* ignore */
+    } finally {
+      setCheckingApproval(false);
+    }
+  }, [checkingApproval, refetchSession]);
 
   return (
     <div
@@ -224,14 +248,14 @@ export default function MainPage() {
             />
 
             <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
-              {session?.user && (
                 <UserMenu
-                  user={session.user}
+                user={session?.user ?? null}
+                pendingApproval={isPendingApproval}
                   onLogout={() => void handleLogout()}
+                onSignIn={handleRequestSignIn}
                   variant="header"
-                  className="hidden sm:flex"
+                className="flex"
                 />
-              )}
               <Button
                 type="button"
                 variant={activeTab === "settings" ? "secondary" : "ghost"}
@@ -278,6 +302,35 @@ export default function MainPage() {
         )}
       >
         <AppAnnouncements hideBanners={compactMode} />
+
+        {!compactMode && isPendingApproval && (
+          <div
+            role="status"
+            className="mx-3 mt-2 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-md border border-info/25 bg-info/10 px-3 py-1.5 text-xs text-text-secondary"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <Clock className="h-3.5 w-3.5 shrink-0 text-info" aria-hidden />
+              <span className="truncate">
+                Cloud sync is pending approval — running in local BYOK mode.
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-6 gap-1 px-2 text-[11px] text-info hover:bg-info/15 hover:text-info"
+                onClick={() => void handleCheckApprovalStatus()}
+                disabled={checkingApproval}
+              >
+                <RefreshCw
+                  className={cn("h-3 w-3", checkingApproval && "animate-spin")}
+                />
+                {checkingApproval ? "Checking…" : "Check status"}
+              </Button>
+            </div>
+          </div>
+        )}
 
         {!compactMode && visibleTopError && (
           <AlertBanner
@@ -350,6 +403,9 @@ export default function MainPage() {
                     onDelete={deleteNote}
                     onExport={exportNotes}
                     isExporting={isExporting}
+                  isCloudSyncEnabled={isApprovedUser}
+                  isPendingApproval={isPendingApproval}
+                  onSignIn={handleRequestSignIn}
                   />
                 </div>
               </div>
