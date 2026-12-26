@@ -23,7 +23,8 @@ import SafeMarkdown from "@/components/SafeMarkdown";
 import { ChatThread } from "@/components/ui/ChatThread";
 import type { ChatMessage } from "@/hooks/useAskChat";
 import { isSettingsRelatedError } from "@/lib/api-errors";
-import { FLAGS } from "@/lib/types";
+import { resolveOutputPanelViewState } from "@/lib/output-view-state";
+import type { FLAGS } from "@/lib/types";
 
 export type CompactOutputMode = "transcript" | "chat";
 
@@ -36,6 +37,7 @@ interface OutputPanelProps {
   errorVariant?: "error" | "warning";
   errorAction?: ReactNode;
   activeFlag: FLAGS | null;
+  isLoading?: boolean;
   focusedQuestion?: string;
   isSummary?: boolean;
   turnsCount?: number;
@@ -142,6 +144,7 @@ export function OutputPanel({
   errorVariant = "error",
   errorAction,
   activeFlag,
+  isLoading = false,
   focusedQuestion,
   isSummary = false,
   turnsCount = 0,
@@ -159,17 +162,27 @@ export function OutputPanel({
   const showQuestionHeader = Boolean(
     isSummary || focusedQuestion?.trim() || turnsCount > 0,
   );
+  const viewState = resolveOutputPanelViewState({
+    outputMode,
+    completion,
+    error,
+    chatError,
+    isLoading,
+    chatIsStreaming,
+    activeFlag,
+    hasChatMessages: chatMessages.length > 0,
+  });
   return (
     <div
       data-clickable
       data-copilot-scroll
       className="custom-scrollbar scroll-fade-y min-h-[96px] flex-1 overflow-y-auto border-t border-border-subtle/40 px-3 py-2"
     >
-      {outputMode === "chat" ? (
+      {viewState.kind === "chat" ? (
         <div data-clickable className="flex flex-col gap-2">
-          {(chatError || error) && (
+          {viewState.inlineError && (
             <InlineError
-              message={(chatError ?? error)!}
+              message={viewState.inlineError}
               variant={chatError ? "error" : errorVariant}
               action={chatError ? undefined : errorAction}
               onDismiss={onDismissError}
@@ -177,14 +190,16 @@ export function OutputPanel({
               onOpenSettings={onOpenSettings}
             />
           )}
-          {chatMessages.length > 0 ? (
+          {viewState.body === "chat-thread" ? (
             <ChatThread
               messages={chatMessages}
               density="compact"
               userLabel={chatUserLabel}
             />
-          ) : chatIsStreaming ? (
+          ) : viewState.body === "loading" ? (
             <div
+              role="status"
+              aria-live="polite"
               className={`inline-flex items-center gap-2 text-xs text-text-primary ${compactTextSurface} ${overlayTextShadow}`}
             >
               <span className="relative flex h-2 w-2" aria-hidden>
@@ -194,7 +209,7 @@ export function OutputPanel({
             </div>
           ) : null}
         </div>
-      ) : error ? (
+      ) : viewState.kind === "error" ? (
         <div data-clickable className="flex flex-col gap-2">
           {showQuestionHeader && (
             <div
@@ -237,7 +252,7 @@ export function OutputPanel({
             </div>
           )}
           <InlineError
-            message={error}
+            message={viewState.message}
             variant={errorVariant}
             action={errorAction}
             onDismiss={onDismissError}
@@ -245,7 +260,7 @@ export function OutputPanel({
             onOpenSettings={onOpenSettings}
           />
         </div>
-      ) : completion ? (
+      ) : viewState.kind === "completion" ? (
         <div
           data-clickable
           className={`rounded-lg px-2.5 py-1.5 text-xs leading-relaxed text-text-primary ${compactTextSurface} ${overlayTextShadow}`}
@@ -292,19 +307,25 @@ export function OutputPanel({
             <SafeMarkdown>{completion}</SafeMarkdown>
           </div>
         </div>
-      ) : (
+      ) : viewState.kind === "loading" ? (
         <div
           data-clickable
+          role="status"
+          aria-live="polite"
           className={`inline-flex items-center gap-2 text-xs text-text-primary ${compactTextSurface} ${overlayTextShadow}`}
         >
           <span className="relative flex h-2 w-2" aria-hidden>
             <span className="relative inline-flex h-2 w-2 rounded-full bg-accent" />
           </span>
-          {activeFlag === FLAGS.SUMMARIZER
-            ? "Generating summary…"
-            : "Generating answer…"}
+          {viewState.label}
         </div>
-      )}
+      ) : viewState.kind === "chat-thread" ? (
+        <ChatThread
+          messages={chatMessages}
+          density="compact"
+          userLabel={chatUserLabel}
+        />
+      ) : null}
     </div>
   );
 }

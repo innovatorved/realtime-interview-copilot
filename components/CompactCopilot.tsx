@@ -740,6 +740,7 @@ export function CompactCopilot({
           errorVariant={isNoInputWarning ? "warning" : "error"}
           errorAction={noInputErrorAction}
           activeFlag={activeFlag}
+          isLoading={isLoading}
           focusedQuestion={focusedQuestion}
           isSummary={
             (isLoading && activeFlag === FLAGS.SUMMARIZER) ||
