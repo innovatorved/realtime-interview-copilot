@@ -295,7 +295,9 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
         console.error(
           "[useAskMic] Deepgram connect failed:",
           scrubSecrets(
-            connectErr instanceof Error ? connectErr.message : String(connectErr),
+            connectErr instanceof Error
+              ? connectErr.message
+              : String(connectErr),
           ),
         );
         setError("Could not connect to Deepgram. Check your key in Settings.");
@@ -359,7 +361,10 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
         );
         if (deepgramConnRef.current !== conn) return;
         const code = classifyErrorCode(err);
-        reportMicTelemetry(code === "rate_limited" ? "rate_limited" : "error", code);
+        reportMicTelemetry(
+          code === "rate_limited" ? "rate_limited" : "error",
+          code,
+        );
         setError("Transcription connection error. Try again.");
         teardown();
         setState("idle");
@@ -373,7 +378,9 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
             stateRef.current === "connecting";
           if (wasRecording) {
             reportMicTelemetry("error", "websocket_error");
-            setError("Transcription connection closed unexpectedly. Try again.");
+            setError(
+              "Transcription connection closed unexpectedly. Try again.",
+            );
           }
           teardown();
           setState("idle");
@@ -725,12 +732,7 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
     setState("idle");
     if (finalText) onFinalRef.current?.(finalText);
     return finalText;
-  }, [
-    composeText,
-    reportMicTelemetry,
-    stopLevelMeter,
-    waitForTrailingFinal,
-  ]);
+  }, [composeText, reportMicTelemetry, stopLevelMeter, waitForTrailingFinal]);
 
   const cancel = useCallback(async (): Promise<void> => {
     if (stateRef.current === "idle") return;

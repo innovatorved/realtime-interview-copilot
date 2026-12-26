@@ -26,8 +26,7 @@ export function AutoAnswerToggle({
 }: AutoAnswerToggleProps) {
   const isThinking = enabled && status === "thinking";
   const isSpeaking = enabled && status === "speaking";
-  const stateLabel =
-    enabled && status !== "off" ? STATUS_LABEL[status] : "Off";
+  const stateLabel = enabled && status !== "off" ? STATUS_LABEL[status] : "Off";
 
   return (
     <button

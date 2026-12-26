@@ -56,10 +56,7 @@ function isInteractiveAt(clientX: number, clientY: number): boolean {
   return !!target.closest(INTERACTIVE_SELECTOR);
 }
 
-export function useClickThrough(
-  compactMode: boolean,
-  isElectron: boolean,
-) {
+export function useClickThrough(compactMode: boolean, isElectron: boolean) {
   useEffect(() => {
     if (typeof window === "undefined") return;
     if (!compactMode || !isElectron) return;

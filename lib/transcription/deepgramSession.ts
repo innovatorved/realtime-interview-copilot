@@ -421,7 +421,9 @@ export async function startDeepgramSession(
         scheduleReconnect("websocket_closed");
         return;
       }
-      onError("Transcription connection closed before starting. Check your Deepgram key in Settings.");
+      onError(
+        "Transcription connection closed before starting. Check your Deepgram key in Settings.",
+      );
       teardown("error", "websocket_error");
     });
 
@@ -436,7 +438,9 @@ export async function startDeepgramSession(
         return;
       }
       const code = classifyErrorCode(error);
-      onError("Transcription connection error. Check your Deepgram key in Settings.");
+      onError(
+        "Transcription connection error. Check your Deepgram key in Settings.",
+      );
       teardown(code === "rate_limited" ? "rate_limited" : "error", code);
     });
 
@@ -516,7 +520,9 @@ export async function startDeepgramSession(
           scheduleReconnect("openai_realtime_closed");
           return;
         }
-        onError("OpenAI Realtime transcription closed before starting. Check your API key in Settings.");
+        onError(
+          "OpenAI Realtime transcription closed before starting. Check your API key in Settings.",
+        );
         teardown("error", "websocket_error");
       },
     });
@@ -660,7 +666,9 @@ export async function startDeepgramSession(
   } catch (e) {
     const msg = scrubSecrets(e instanceof Error ? e.message : String(e));
     console.error("Failed to start STT session:", msg);
-    onError(msg || "Failed to connect to transcription service. Please try again.");
+    onError(
+      msg || "Failed to connect to transcription service. Please try again.",
+    );
     const code = classifyErrorCode(e);
     teardown(code === "rate_limited" ? "rate_limited" : "error", code);
   }

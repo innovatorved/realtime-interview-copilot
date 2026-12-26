@@ -58,7 +58,9 @@ export function TranscriptionCard({
   };
 
   return (
-    <div className={`flex h-full min-h-0 flex-col overflow-hidden ${overlayPanel}`}>
+    <div
+      className={`flex h-full min-h-0 flex-col overflow-hidden ${overlayPanel}`}
+    >
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border-default px-4">
         <span
           className={`flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-text-tertiary ${overlayTextShadow}`}

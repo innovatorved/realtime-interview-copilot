@@ -219,8 +219,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
 
   const isSummarizing = isLoading && activeFlag === FLAGS.SUMMARIZER;
   const isCopilotGenerating = isLoading && !isSummarizing;
-  const activeTurn =
-    activeTurnIndex >= 0 ? turns[activeTurnIndex] : undefined;
+  const activeTurn = activeTurnIndex >= 0 ? turns[activeTurnIndex] : undefined;
   const isSummaryOutput =
     isSummarizing || (activeTurn?.kind === "summarizer" && Boolean(completion));
 

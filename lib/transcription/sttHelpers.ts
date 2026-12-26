@@ -4,7 +4,9 @@ import type { ResolvedSttConfig } from "@/lib/byok-local";
 import { reportUsageTelemetry } from "@/lib/session-tracking";
 import type { DeepgramResultsMessage } from "./deepgramLiveConnection";
 
-export function extractDeepgramTranscript(data: DeepgramResultsMessage): string {
+export function extractDeepgramTranscript(
+  data: DeepgramResultsMessage,
+): string {
   const alternative = data.channel?.alternatives?.[0];
   if (!alternative) return "";
   const words = Array.isArray(alternative.words) ? alternative.words : [];

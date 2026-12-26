@@ -32,7 +32,9 @@ export function classifyErrorCode(err: unknown): string {
     if (/not configured|API key|Configure your/i.test(msg)) {
       return "missing_key";
     }
-    if (/Failed to fetch|NetworkError|net::|ECONNREFUSED|ENOTFOUND/i.test(msg)) {
+    if (
+      /Failed to fetch|NetworkError|net::|ECONNREFUSED|ENOTFOUND/i.test(msg)
+    ) {
       return "network_error";
     }
     if (/SSE buffer overflow/i.test(msg)) {

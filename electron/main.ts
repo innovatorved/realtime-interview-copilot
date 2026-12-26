@@ -17,10 +17,7 @@ import {
 import { openSafeExternalUrl, registerAppIpc } from "./ipc/app";
 import { initByokConfig, registerByokIpc } from "./ipc/byok";
 import { registerScreenIpc } from "./ipc/screen";
-import {
-  initGlobalShortcuts,
-  registerShortcutsIpc,
-} from "./ipc/shortcuts";
+import { initGlobalShortcuts, registerShortcutsIpc } from "./ipc/shortcuts";
 import {
   applyOverlayPinBehavior,
   attachWindowFocusNotifier,
@@ -272,88 +269,91 @@ async function createWindow() {
 // Acquire single-instance lock before wiring app lifecycle or IPC handlers so
 // a second launch exits cleanly without registering startup work.
 if (installSingleInstanceAndDeepLinks(getMainWindow)) {
-  app.whenReady().then(async () => {
-    app.setName(loadDisplayName());
-    await initByokConfig();
-    logDesktopLifecycle("desktop_app_ready", { is_packaged: app.isPackaged });
-    if (process.platform === "darwin") {
-      // Run as a macOS accessory/LSUIElement overlay so pinned windows stay
-      // natively above fullscreen apps (Chrome, Zoom, Safari, VS Code) and
-      // clicking the overlay never swipes Spaces back to Desktop 1.
-      try {
-        app.setActivationPolicy("accessory");
-      } catch {
-        /* ignore if unsupported */
-      }
-      if (app.dock) {
+  app
+    .whenReady()
+    .then(async () => {
+      app.setName(loadDisplayName());
+      await initByokConfig();
+      logDesktopLifecycle("desktop_app_ready", { is_packaged: app.isPackaged });
+      if (process.platform === "darwin") {
+        // Run as a macOS accessory/LSUIElement overlay so pinned windows stay
+        // natively above fullscreen apps (Chrome, Zoom, Safari, VS Code) and
+        // clicking the overlay never swipes Spaces back to Desktop 1.
         try {
-          app.dock.hide();
+          app.setActivationPolicy("accessory");
         } catch {
-          /* ignore dock hide errors */
+          /* ignore if unsupported */
+        }
+        if (app.dock) {
+          try {
+            app.dock.hide();
+          } catch {
+            /* ignore dock hide errors */
+          }
         }
       }
-    }
 
-    const isDev = !app.isPackaged && Boolean(process.env.DEV_PORT);
-    installCsp(session.defaultSession, pickCsp(!isDev));
-    installOriginHeaderInjection(session.defaultSession);
-    installPermissionRequestHandler(session.defaultSession);
-    installDisplayMediaHandler(session.defaultSession);
+      const isDev = !app.isPackaged && Boolean(process.env.DEV_PORT);
+      installCsp(session.defaultSession, pickCsp(!isDev));
+      installOriginHeaderInjection(session.defaultSession);
+      installPermissionRequestHandler(session.defaultSession);
+      installDisplayMediaHandler(session.defaultSession);
 
-    // On macOS, proactively request microphone access so the OS-level TCC
-    // dialog appears at app launch rather than the first time the user
-    // holds Space. We AWAIT this so the permission is resolved before any
-    // renderer code calls getUserMedia — otherwise the renderer races the
-    // dialog and gets NotAllowedError.
-    if (process.platform === "darwin") {
-      const micStatus = systemPreferences.getMediaAccessStatus("microphone");
-      if (micStatus === "not-determined") {
-        try {
-          await systemPreferences.askForMediaAccess("microphone");
-        } catch {
-          /* user denied — renderer will surface the error on first use */
-        }
-      } else if (micStatus === "denied" || micStatus === "restricted") {
-        // Nudge the user toward System Settings only ONCE per install.
-        // Force-opening the privacy pane on every launch felt hijacky and
-        // gave no way to opt out; the in-app mic UI still surfaces a clear
-        // error on first use afterwards.
-        const nudgeAt = readStateValue<string>("micSettingsNudgeAt");
-        if (!nudgeAt) {
-          writeStateValue("micSettingsNudgeAt", new Date().toISOString());
-          shell
-            .openExternal(
-              "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
-            )
-            .catch(() => {
-              /* best-effort deep link */
-            });
+      // On macOS, proactively request microphone access so the OS-level TCC
+      // dialog appears at app launch rather than the first time the user
+      // holds Space. We AWAIT this so the permission is resolved before any
+      // renderer code calls getUserMedia — otherwise the renderer races the
+      // dialog and gets NotAllowedError.
+      if (process.platform === "darwin") {
+        const micStatus = systemPreferences.getMediaAccessStatus("microphone");
+        if (micStatus === "not-determined") {
+          try {
+            await systemPreferences.askForMediaAccess("microphone");
+          } catch {
+            /* user denied — renderer will surface the error on first use */
+          }
+        } else if (micStatus === "denied" || micStatus === "restricted") {
+          // Nudge the user toward System Settings only ONCE per install.
+          // Force-opening the privacy pane on every launch felt hijacky and
+          // gave no way to opt out; the in-app mic UI still surfaces a clear
+          // error on first use afterwards.
+          const nudgeAt = readStateValue<string>("micSettingsNudgeAt");
+          if (!nudgeAt) {
+            writeStateValue("micSettingsNudgeAt", new Date().toISOString());
+            shell
+              .openExternal(
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
+              )
+              .catch(() => {
+                /* best-effort deep link */
+              });
+          }
         }
       }
-    }
 
-    createWindow().catch((error) => {
-      console.error("Failed to create Electron window:", error);
+      createWindow().catch((error) => {
+        console.error("Failed to create Electron window:", error);
+        app.quit();
+      });
+
+      initAutoUpdater(getMainWindow);
+
+      initGlobalShortcuts(getMainWindow);
+
+      app.on("activate", () => {
+        if (BrowserWindow.getAllWindows().length === 0) {
+          createWindow().catch((error) => {
+            console.error("Failed to recreate Electron window:", error);
+          });
+        } else if (mainWindow && !mainWindow.isDestroyed()) {
+          revealWindowInactive(mainWindow);
+        }
+      });
+    })
+    .catch((error) => {
+      console.error("Failed during Electron startup:", error);
       app.quit();
     });
-
-    initAutoUpdater(getMainWindow);
-
-    initGlobalShortcuts(getMainWindow);
-
-    app.on("activate", () => {
-      if (BrowserWindow.getAllWindows().length === 0) {
-        createWindow().catch((error) => {
-          console.error("Failed to recreate Electron window:", error);
-        });
-      } else if (mainWindow && !mainWindow.isDestroyed()) {
-        revealWindowInactive(mainWindow);
-      }
-    });
-  }).catch((error) => {
-    console.error("Failed during Electron startup:", error);
-    app.quit();
-  });
 
   // Single-window overlay app (and LSUIElement on macOS with no Dock/Tray
   // icon), so closing the window must quit cleanly and release global hotkeys.

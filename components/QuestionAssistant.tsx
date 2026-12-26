@@ -336,9 +336,7 @@ export function QuestionAssistant({
               {resumeText?.trim() && (
                 <span className="eco-pill eco-pill--blue">Resume</span>
               )}
-              {jobDescription.trim() && (
-                <span className="eco-pill">JD</span>
-              )}
+              {jobDescription.trim() && <span className="eco-pill">JD</span>}
               {hasNotes && !contextAttached && (
                 <span className="eco-pill eco-pill--green">Notes</span>
               )}

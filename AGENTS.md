@@ -3,7 +3,7 @@
 ## Commands
 
 - Package manager is **Bun** (`bun@1.3.10`); Node 22+ required. Use `bun install`, not npm/yarn.
-- `bun run lint` — ESLint (root). `bun run fix` — Biome format/write.
+- `bun run lint` — ESLint (root). `bun run format:check` — Biome format check (read-only, matches CI). `bun run fix` — Biome format/write.
 - Root unit test: `lib/interview-memory.test.ts` (not wired to a root script). Worker tests: `cd realtime-worker-api && bun run test` (Node test runner + tsx).
 - Typecheck Electron code: `bun run build:electron` (runs `tsc -p tsconfig.electron.json`).
 - Dev app: `bun run electron:dev` (builds electron, starts Next dev on PORT=3000, waits for it, then launches Electron).
@@ -12,10 +12,12 @@
 ## Architecture
 
 Two packages in one repo:
+
 1. **Root** — Next.js 16 static-export UI (`output: "export"`, relative `assetPrefix: "./"` for Electron file:// loading) wrapped in an Electron desktop shell (macOS + Windows).
 2. **`realtime-worker-api/`** — separate Cloudflare Worker backend (own `package.json`, own lockfile, D1 + Drizzle, Better Auth, Gemini streaming, Deepgram keys). Run wrangler commands from that directory; deploy via `wrangler deploy`. Migrations live in `realtime-worker-api/drizzle/` managed by drizzle-kit.
 
 Key wiring:
+
 - **Electron sources are TypeScript** in `electron/*.ts`; the compiled `*.js` files next to them are gitignored build artifacts. Always edit `.ts`, never `.js`.
 - **CSP has a single source of truth**: `lib/csp.mjs` (plain JS so both TS and Electron can import). `lib/csp.ts` and `electron/security/csp.ts` re-import from it — edit `lib/csp.mjs` only.
 - `scripts/apply-app-constants.js` reads `APP_DISPLAY_NAME` from `lib/constant.ts` and rewrites `productName` / macOS permission strings in `package.json`. Change display name in `lib/constant.ts`, not `package.json`.

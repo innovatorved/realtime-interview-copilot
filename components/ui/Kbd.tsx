@@ -59,11 +59,7 @@ function getClientIsMac(): boolean {
 }
 
 function useIsMac(): boolean {
-  return React.useSyncExternalStore(
-    noopSubscribe,
-    getClientIsMac,
-    () => false,
-  );
+  return React.useSyncExternalStore(noopSubscribe, getClientIsMac, () => false);
 }
 
 function translateKey(key: string, isMac: boolean): string {
@@ -115,12 +111,7 @@ export function formatShortcut(
  * label it sits next to. The pill picks up the parent text colour via
  * `text-current` so the surrounding button can drive emphasis on hover.
  */
-export function Kbd({
-  keys,
-  size = "xs",
-  className,
-  ...rest
-}: KbdProps) {
+export function Kbd({ keys, size = "xs", className, ...rest }: KbdProps) {
   const isMac = useIsMac();
   const arr = typeof keys === "string" ? [keys] : keys;
   return (

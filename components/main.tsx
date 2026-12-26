@@ -74,7 +74,12 @@ export default function MainPage() {
     null,
   );
   const topError =
-    sttError ?? saveNoteError ?? captureError ?? notesError ?? exportError ?? null;
+    sttError ??
+    saveNoteError ??
+    captureError ??
+    notesError ??
+    exportError ??
+    null;
   const visibleTopError =
     topError && topError !== dismissedErrorText ? topError : null;
   const handleDismissTopError = useCallback(() => {
@@ -271,97 +276,97 @@ export default function MainPage() {
 
         <main className="min-h-0 flex-1 overflow-hidden">
           <div className="h-full min-h-0">
-          <div
-            className={cn(
-              "flex h-full min-h-0 flex-col",
-              compactMode && "hidden",
-            )}
-            aria-hidden={compactMode}
-          >
             <div
-              id="panel-copilot"
-              role="tabpanel"
-              aria-labelledby="tab-copilot"
               className={cn(
-                "h-full min-h-0 transition-opacity duration-150",
-                activeTab === "copilot"
-                  ? "flex flex-col opacity-100"
-                  : "hidden opacity-0",
+                "flex h-full min-h-0 flex-col",
+                compactMode && "hidden",
               )}
+              aria-hidden={compactMode}
             >
-              <Copilot
-                addInSavedData={({ data, tag }) => handleSaveNote(data, tag)}
-                isActive={activeTab === "copilot" && !compactMode}
-              />
-            </div>
-
-            <div
-              id="panel-ask-ai"
-              role="tabpanel"
-              aria-labelledby="tab-ask-ai"
-              className={cn(
-                "h-full min-h-0 transition-opacity duration-150",
-                activeTab === "ask-ai"
-                  ? "flex flex-col opacity-100"
-                  : "hidden opacity-0",
-              )}
-            >
-              <QuestionAssistant
-                isActive={activeTab === "ask-ai" && !compactMode}
-              />
-            </div>
-
-            <div
-              id="panel-notes"
-              role="tabpanel"
-              aria-labelledby="tab-notes"
-              className={cn(
-                "h-full min-h-0 overflow-hidden transition-opacity duration-150",
-                activeTab === "notes"
-                  ? "flex flex-col opacity-100"
-                  : "hidden opacity-0",
-              )}
-            >
-              <div className="h-full min-h-0 flex-1 overflow-hidden">
-                <History
-                  notes={notes}
-                  pagination={pagination}
-                  isLoading={notesLoading}
-                  onPageChange={(page) => fetchNotes(page)}
-                  onSearch={(q, tag) => fetchNotes(1, q, tag)}
-                  onDelete={deleteNote}
-                  onExport={exportNotes}
-                  isExporting={isExporting}
+              <div
+                id="panel-copilot"
+                role="tabpanel"
+                aria-labelledby="tab-copilot"
+                className={cn(
+                  "h-full min-h-0 transition-opacity duration-150",
+                  activeTab === "copilot"
+                    ? "flex flex-col opacity-100"
+                    : "hidden opacity-0",
+                )}
+              >
+                <Copilot
+                  addInSavedData={({ data, tag }) => handleSaveNote(data, tag)}
+                  isActive={activeTab === "copilot" && !compactMode}
                 />
               </div>
-            </div>
 
-            <div
-              id="panel-settings"
-              role="tabpanel"
-              aria-label="Settings"
-              className={cn(
-                "h-full min-h-0 overflow-hidden transition-opacity duration-150",
-                activeTab === "settings"
-                  ? "flex flex-col opacity-100"
-                  : "hidden opacity-0",
-              )}
-            >
-              <div className="h-full min-h-0 flex-1 overflow-hidden">
-                <SettingsPanel onBack={exitSettings} />
+              <div
+                id="panel-ask-ai"
+                role="tabpanel"
+                aria-labelledby="tab-ask-ai"
+                className={cn(
+                  "h-full min-h-0 transition-opacity duration-150",
+                  activeTab === "ask-ai"
+                    ? "flex flex-col opacity-100"
+                    : "hidden opacity-0",
+                )}
+              >
+                <QuestionAssistant
+                  isActive={activeTab === "ask-ai" && !compactMode}
+                />
+              </div>
+
+              <div
+                id="panel-notes"
+                role="tabpanel"
+                aria-labelledby="tab-notes"
+                className={cn(
+                  "h-full min-h-0 overflow-hidden transition-opacity duration-150",
+                  activeTab === "notes"
+                    ? "flex flex-col opacity-100"
+                    : "hidden opacity-0",
+                )}
+              >
+                <div className="h-full min-h-0 flex-1 overflow-hidden">
+                  <History
+                    notes={notes}
+                    pagination={pagination}
+                    isLoading={notesLoading}
+                    onPageChange={(page) => fetchNotes(page)}
+                    onSearch={(q, tag) => fetchNotes(1, q, tag)}
+                    onDelete={deleteNote}
+                    onExport={exportNotes}
+                    isExporting={isExporting}
+                  />
+                </div>
+              </div>
+
+              <div
+                id="panel-settings"
+                role="tabpanel"
+                aria-label="Settings"
+                className={cn(
+                  "h-full min-h-0 overflow-hidden transition-opacity duration-150",
+                  activeTab === "settings"
+                    ? "flex flex-col opacity-100"
+                    : "hidden opacity-0",
+                )}
+              >
+                <div className="h-full min-h-0 flex-1 overflow-hidden">
+                  <SettingsPanel onBack={exitSettings} />
+                </div>
               </div>
             </div>
-          </div>
 
-          {compactMode && (
-            <div className="flex h-full min-h-0 flex-col">
-              <CompactCopilot
-                addInSavedData={({ data, tag }) => handleSaveNote(data, tag)}
-                onExitCompact={() => setCompactModePersisted(false)}
-                onCompactHeightChange={setCompactHeight}
-              />
-            </div>
-          )}
+            {compactMode && (
+              <div className="flex h-full min-h-0 flex-col">
+                <CompactCopilot
+                  addInSavedData={({ data, tag }) => handleSaveNote(data, tag)}
+                  onExitCompact={() => setCompactModePersisted(false)}
+                  onCompactHeightChange={setCompactHeight}
+                />
+              </div>
+            )}
           </div>
         </main>
       </div>

@@ -1,11 +1,6 @@
 "use client";
 
-import {
-  AlertTriangle,
-  CheckCircle2,
-  Keyboard,
-  RefreshCw,
-} from "lucide-react";
+import { AlertTriangle, CheckCircle2, Keyboard, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/Kbd";
@@ -29,7 +24,8 @@ const IN_APP_SHORTCUTS: InAppShortcutItem[] = [
   {
     id: "tabs",
     label: "Switch Workspace Tabs",
-    description: "Jump between Copilot, Ask AI, Notes, and Settings in full mode.",
+    description:
+      "Jump between Copilot, Ask AI, Notes, and Settings in full mode.",
     combos: [
       ["Alt", "C"],
       ["Alt", "A"],
@@ -76,7 +72,8 @@ const IN_APP_SHORTCUTS: InAppShortcutItem[] = [
   {
     id: "cancel",
     label: "Stop / Cancel / Close",
-    description: "Abort streaming, cancel mic dictation, or dismiss open drawers.",
+    description:
+      "Abort streaming, cancel mic dictation, or dismiss open drawers.",
     combos: [["Esc"]],
   },
 ];
@@ -224,8 +221,13 @@ export function ShortcutsSettingsSection({
                   OS-level hotkey interception
                 </p>
                 <p className="mt-0.5 text-[11px] leading-relaxed text-text-tertiary">
-                  Turn on Stealth Lock (<Kbd keys={["Mod", "Shift", "E"]} size="xs" className="mx-0.5 text-text-secondary" />)
-                  during interviews so even hovering or clicking over the
+                  Turn on Stealth Lock (
+                  <Kbd
+                    keys={["Mod", "Shift", "E"]}
+                    size="xs"
+                    className="mx-0.5 text-text-secondary"
+                  />
+                  ) during interviews so even hovering or clicking over the
                   overlay passes straight through to your browser.
                 </p>
               </div>

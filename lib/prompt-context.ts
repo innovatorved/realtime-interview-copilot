@@ -66,9 +66,7 @@ function clipSingleBlock(text: string, maxTokens: number): string {
     if (tokens.length <= maxTokens) return clean;
     const suffixTokens = getTruncationSuffixTokens();
     const includeSuffix = maxTokens > suffixTokens + 4;
-    const contentBudget = includeSuffix
-      ? maxTokens - suffixTokens
-      : maxTokens;
+    const contentBudget = includeSuffix ? maxTokens - suffixTokens : maxTokens;
     const ratio = contentBudget / tokens.length;
     let charCap = Math.max(1, Math.floor(clean.length * ratio * 0.92));
     for (let i = 0; i < 6; i++) {

@@ -37,6 +37,9 @@ jobs:
             bun pm trust "$pkg" || true
           done
 
+      - name: Biome format check
+        run: bun run format:check
+
       - name: ESLint
         run: bun run lint
 

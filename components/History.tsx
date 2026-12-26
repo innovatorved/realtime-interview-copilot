@@ -429,7 +429,9 @@ export default function History({
               <BookOpen className="h-4 w-4 text-text-tertiary" />
             </div>
             <p className="text-sm font-medium text-text-secondary">
-              {notes.length === 0 ? "Your saved notes appear here" : "No note selected"}
+              {notes.length === 0
+                ? "Your saved notes appear here"
+                : "No note selected"}
             </p>
             <p className="mt-1 text-xs text-text-tertiary">
               {notes.length === 0

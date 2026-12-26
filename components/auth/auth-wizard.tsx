@@ -1,6 +1,12 @@
 "use client";
 
-import { ArrowRight, Check, KeyRound, Loader2, ShieldCheck } from "lucide-react";
+import {
+  ArrowRight,
+  Check,
+  KeyRound,
+  Loader2,
+  ShieldCheck,
+} from "lucide-react";
 import { useRouter } from "next/navigation";
 import { identifyAnalyticsUser, trackAnalyticsEvent } from "@/lib/analytics";
 import { useCallback, useEffect, useRef, useState } from "react";

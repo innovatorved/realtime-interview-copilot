@@ -163,7 +163,11 @@ export async function startOpenAiAudioPcm(
     silentGain.gain.value = 0;
 
     workletNode.port.onmessage = (ev: MessageEvent<ArrayBuffer>) => {
-      if (stopped || !(ev.data instanceof ArrayBuffer) || ev.data.byteLength === 0) {
+      if (
+        stopped ||
+        !(ev.data instanceof ArrayBuffer) ||
+        ev.data.byteLength === 0
+      ) {
         return;
       }
       const samples = new Int16Array(ev.data);

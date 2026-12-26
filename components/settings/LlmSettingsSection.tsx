@@ -118,8 +118,7 @@ export function LlmSettingsSection({
     if (isAddingNew) return;
     const providers = status?.llmProviders ?? [];
     const currentStillExists =
-      editingProviderId &&
-      providers.some((p) => p.id === editingProviderId);
+      editingProviderId && providers.some((p) => p.id === editingProviderId);
 
     // Avoid overwriting unsaved edits when status refreshes (e.g. Set Active or STT saved).
     if (
@@ -310,9 +309,7 @@ export function LlmSettingsSection({
         onStatusChange(res.status);
       }
     } catch (err) {
-      onError(
-        scrubSecrets(err instanceof Error ? err.message : String(err)),
-      );
+      onError(scrubSecrets(err instanceof Error ? err.message : String(err)));
     } finally {
       setSaving(false);
     }
@@ -337,9 +334,7 @@ export function LlmSettingsSection({
         onStatusChange(res.status);
       }
     } catch (err) {
-      onError(
-        scrubSecrets(err instanceof Error ? err.message : String(err)),
-      );
+      onError(scrubSecrets(err instanceof Error ? err.message : String(err)));
     } finally {
       setSwitchingId(null);
     }
@@ -395,7 +390,8 @@ export function LlmSettingsSection({
           provider: activePreset,
           model,
           ok: res.ok,
-          latency_ms: typeof res.latencyMs === "number" ? res.latencyMs : undefined,
+          latency_ms:
+            typeof res.latencyMs === "number" ? res.latencyMs : undefined,
         });
         setTestResult({
           ok: res.ok,
@@ -598,7 +594,9 @@ export function LlmSettingsSection({
             value={providerName}
             onChange={(e) => setProviderName(e.target.value)}
             placeholder={
-              activeCompatiblePreset?.label.replace(/\s*\(.*?\)\s*/g, "").trim() ||
+              activeCompatiblePreset?.label
+                .replace(/\s*\(.*?\)\s*/g, "")
+                .trim() ||
               (activePreset === "openai" ? "OpenAI" : "My Provider")
             }
           />

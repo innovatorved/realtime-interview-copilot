@@ -60,16 +60,16 @@ See the [Provider Setup Guide](./docs/providers.md) for OpenAI-compatible exampl
 
 These shortcuts are registered with macOS/Windows directly, so they fire even while you are clicking or typing in a browser or fullscreen app without taking focus away from it. Check live OS registration status anytime in **Settings → Shortcuts**.
 
-| Action | macOS | Windows |
-| --- | --- | --- |
-| Generate / stop answer | ⌘⇧G | Ctrl+Shift+G |
-| Summarize / stop | ⌘⇧S | Ctrl+Shift+S |
-| Screenshot & Ask AI | ⌘⇧1 | Ctrl+Shift+1 |
-| Voice Ask (start / stop & send) | ⌘⇧M | Ctrl+Shift+M |
-| Live Listen (start / stop transcription) | ⌘⇧L | Ctrl+Shift+L |
-| Show / hide overlay (without stealing focus) | ⌘⇧H | Ctrl+Shift+H |
-| Toggle Stealth Lock (click-through & no focus) | ⌘⇧E | Ctrl+Shift+E |
-| Scroll answer up / down | ⌘⇧U · ⌘⇧D | Ctrl+Shift+U · Ctrl+Shift+D |
+| Action                                         | macOS     | Windows                     |
+| ---------------------------------------------- | --------- | --------------------------- |
+| Generate / stop answer                         | ⌘⇧G       | Ctrl+Shift+G                |
+| Summarize / stop                               | ⌘⇧S       | Ctrl+Shift+S                |
+| Screenshot & Ask AI                            | ⌘⇧1       | Ctrl+Shift+1                |
+| Voice Ask (start / stop & send)                | ⌘⇧M       | Ctrl+Shift+M                |
+| Live Listen (start / stop transcription)       | ⌘⇧L       | Ctrl+Shift+L                |
+| Show / hide overlay (without stealing focus)   | ⌘⇧H       | Ctrl+Shift+H                |
+| Toggle Stealth Lock (click-through & no focus) | ⌘⇧E       | Ctrl+Shift+E                |
+| Scroll answer up / down                        | ⌘⇧U · ⌘⇧D | Ctrl+Shift+U · Ctrl+Shift+D |
 
 ## Links
 

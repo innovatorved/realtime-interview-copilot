@@ -157,9 +157,9 @@ export function useCopilotSubmit({
         : extractFocusQuestion(segmentsSnapshot, cursorSnapshot);
       const focusQuestion = isSummarizer
         ? ""
-        : (explicitQuestion?.trim() ||
-            latestFocusFromTranscript ||
-            fallbackPrompt.trim());
+        : explicitQuestion?.trim() ||
+          latestFocusFromTranscript ||
+          fallbackPrompt.trim();
 
       if (isSummarizer) {
         if (!hasTranscriptSegments && !fallbackPrompt.trim()) {
@@ -283,7 +283,10 @@ export function useCopilotSubmit({
               kind: "summarizer",
             });
           } else {
-            if (!explicitQuestion || focusQuestion === latestFocusFromTranscript) {
+            if (
+              !explicitQuestion ||
+              focusQuestion === latestFocusFromTranscript
+            ) {
               markAnsweredUpTo(countFinalizedPrefix(segmentsSnapshot));
             }
             pushCompletedTurn({
@@ -382,12 +385,7 @@ export function useCopilotSubmit({
 
   const generate = useCallback(
     async (runFlag: FLAGS, explicitQuestion?: string) => {
-      await runCompletion(
-        runFlag,
-        bg,
-        getTranscribedText(),
-        explicitQuestion,
-      );
+      await runCompletion(runFlag, bg, getTranscribedText(), explicitQuestion);
     },
     [bg, getTranscribedText, runCompletion],
   );
