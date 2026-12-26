@@ -25,17 +25,21 @@ providers, and what platform/telemetry data is collected by the backend.
   screenshots, prompts, and AI answers travel directly between your device
   (via Electron's Node main process for both HTTP completions and streaming
   STT WebSockets) and the **OpenAI**, **OpenAI-compatible**, or **Deepgram**
-  endpoints you configure.
+  endpoints you configure. In default builds, prompt text, transcripts,
+  screenshots, and generated answers are never sent to Worker, Admin, or
+  PostHog servers.
 - **Platform Access & Telemetry:** The platform backend
-  (`realtime-worker-api`) handles only VedGupta SSO authentication, account
-  license/approval and ban enforcement, session revocation, optional
-  cloud-saved Notes & Interview Context, and metadata-only usage telemetry.
+  (`realtime-worker-api`) handles VedGupta SSO authentication, account
+  license/approval and ban enforcement, session revocation, terms acceptance
+  records, optional cloud-saved Notes & Interview Context, and account-linked
+  metadata-only usage telemetry.
 
 ---
 
-## 2. What Stays 100% Local (Never Sent to Worker / Admin Servers)
+## 2. What Stays Local (Never Sent to Worker, Admin, or PostHog in Default Builds)
 
-The following never leave your machine to Worker or Admin servers:
+The following never leave your machine to Worker, Admin, or PostHog servers in
+default builds:
 
 - **API keys & tokens** (OpenAI, OpenAI-compatible, and Deepgram keys).
 - **Live system audio and microphone audio** (streamed directly to your
@@ -44,7 +48,9 @@ The following never leave your machine to Worker or Admin servers:
 - **Screenshots** captured via `⌘⇧1` / `Ctrl+Shift+1` or the camera button
   (sent only directly to your configured LLM endpoint when you submit a message).
 - **Prompts & generated AI answers** (including custom system prompts and
-  IndexedDB Q&A turn history stored locally).
+  IndexedDB Q&A turn history stored locally; AI observability omits prompt and
+  output text by default, and PostHog session recordings are disabled by
+  default).
 
 ---
 
@@ -90,16 +96,23 @@ To manage access, licensing, and diagnostics, the hosted backend records:
      metadata, and session tokens.
    - Account approval status, ban/suspension controls, and remote session
      revocation (enforced immediately mid-session when revoked).
-2. **Session & Feature Usage Telemetry (`/api/sessions/*`, `/api/events/track`, `/api/usage/report`):**
-   - Live session start/stop events (no continuous background heartbeats).
-   - Feature event counts (`recording_start`, `recording_stop`,
+2. **Compliance & Usage Telemetry (`/api/events/track`, `/api/usage/report`; `/api/sessions/*` retired):**
+   - **Retired Session Routes (`/api/sessions/*`):** All `/api/sessions/*`
+     endpoints are retired and remain only as zero-database `200` no-op
+     compatibility handlers so older installed desktop versions do not fail.
+     Live recording/session product events are tracked in PostHog instead.
+   - **Terms Acceptance (`/api/events/track`):** Persists only `terms_accepted`
+     in D1. Legacy client feature actions (`recording_start`, `recording_stop`,
      `screen_capture`, `question_asked`, `mode_switched`, `completion_saved`,
-     `terms_accepted`, etc.).
-   - Metadata-only usage records: action (`completion`, `stt_session`,
+     etc.) from older desktop versions are accepted with `200` and dropped
+     without writing to D1.
+   - **Account-Linked Usage Metadata (`/api/usage/report`):** Logs
+     account-linked metadata rows containing `userId`, `userEmail`, `ipAddress`,
+     and `userAgent`, together with action (`completion`, `stt_session`,
      `ask_mic`), provider (`openai`, `deepgram`, `openai_compatible`), model
      name, host name, prompt/response character counts, audio duration seconds,
      request duration ms, status (`ok`, `error`, `rate_limited`), and
-     sanitized error codes.
+     sanitized error codes. Prompt and response bodies are never logged.
    - **Secret Scrubbing:** API keys (`sk-...`, `gsk_...`, `Bearer ...`, etc.)
      are scrubbed client-side and rejected by `/api/usage/report` so keys are
      never logged.
@@ -110,18 +123,34 @@ To manage access, licensing, and diagnostics, the hosted backend records:
 4. **Application Diagnostics & Analytics (PostHog):**
    - When `NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN` (or `NEXT_PUBLIC_POSTHOG_KEY`)
      is configured in a build, PostHog receives pageviews, product events,
-     session recordings, desktop lifecycle logs, AI generation observability
-     telemetry, release version tags, and unhandled app errors
-     (`eu.i.posthog.com` by default). API keys are never sent to PostHog.
+     desktop lifecycle logs, metadata-only AI generation observability metrics
+     (`$ai_generation`), release version tags, and unhandled app errors
+     (`eu.i.posthog.com` by default).
+   - **User Identification:** When signed in, the client calls
+     `posthog.identify` with your VedGupta SSO user ID, email address, and
+     display name (`user.id`, `user.email`, `user.name`), linking analytics
+     events and AI observability metrics to your profile.
+   - **Prompt & Session Replay Privacy:** AI observability runs in privacy mode
+     by default — `$ai_generation` events send only non-content metadata (model,
+     provider, sanitized base URL, latency, time to first token, image count,
+     and generic error flags) and omit `$ai_input` and `$ai_output_choices`
+     while redacting error details. PostHog session recordings are disabled by
+     default (with text and input masking configured as defense-in-depth) so
+     live transcripts, custom prompts, and generated answers are not recorded.
+     API keys are never sent to PostHog.
 
 ---
 
 ## 5. Deleting Local & Platform Data
 
-- **Local keys, turns & prompts:** Click **Clear all local keys** in
-  **Settings** or delete the app's `userData` directory (on macOS,
+- **Local API keys:** Click **Clear all local keys** in **Settings** to remove
+  only `byok.enc` and `byok.key` in Electron's `userData` directory (or the
+  browser `localStorage` key in browser mode). This does **not** delete local
+  Q&A turns or custom prompts.
+- **Local Q&A turns & custom prompts:** Clear conversation history or custom
+  prompts in-app, or remove the app's `userData` directory (on macOS,
   `brew uninstall --zap --cask realtime-interview-copilot` also removes app
-  data).
+  data) to wipe local IndexedDB Q&A turns, custom prompts, and local settings.
 - **Cloud-saved Notes & Interview Context:** Delete individual notes from the
   **Notes** tab or clear fields in the **Copilot** context panel.
 - **Account deletion / inquiries:** Contact the maintainer or instance

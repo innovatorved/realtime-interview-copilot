@@ -145,25 +145,17 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
 
   const formRef = useRef<HTMLFormElement>(null);
 
-  const handleKeyDown = useCallback(
-    (event: KeyboardEvent) => {
-      if (isEditableTarget(event.target, { includeButtons: true })) return;
+  const handleKeyDown = useCallback((event: KeyboardEvent) => {
+    if (isEditableTarget(event.target, { includeButtons: true })) return;
 
-      if (event.key === "Enter") {
-        if ((event.metaKey || event.ctrlKey) && event.shiftKey) {
-          event.preventDefault();
-          handleSummarize();
-          return;
-        }
-        if (event.altKey || event.shiftKey) return;
-        event.preventDefault();
-        formRef.current?.dispatchEvent(
-          new Event("submit", { cancelable: true, bubbles: true }),
-        );
-      }
-    },
-    [handleSummarize],
-  );
+    if (event.key === "Enter") {
+      if (event.altKey || event.shiftKey) return;
+      event.preventDefault();
+      formRef.current?.dispatchEvent(
+        new Event("submit", { cancelable: true, bubbles: true }),
+      );
+    }
+  }, []);
 
   useEffect(() => {
     if (!isActive) return;
