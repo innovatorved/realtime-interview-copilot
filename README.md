@@ -36,6 +36,31 @@ irm https://raw.githubusercontent.com/innovatorved/winget/main/install-realtime-
 
 Re-run the same command to update. Manual downloads are available on [GitHub Releases](https://github.com/innovatorved/realtime-interview-copilot/releases/latest).
 
+**Verify manual downloads**
+
+Each GitHub Release publishes a `SHA256SUMS.txt` manifest and GitHub build provenance attestations for all `.dmg`, `.zip`, and `.exe` installers.
+
+Verify file integrity against `SHA256SUMS.txt` (in the same directory as the downloaded installer):
+
+```bash
+# macOS
+shasum -a 256 --ignore-missing -c SHA256SUMS.txt
+
+# Linux
+sha256sum --ignore-missing -c SHA256SUMS.txt
+```
+
+```powershell
+# Windows (PowerShell) — compare the Hash output with the matching entry in SHA256SUMS.txt
+Get-FileHash .\Realtime.Interview.Copilot.Beta-*.exe -Algorithm SHA256
+```
+
+Verify build provenance with the [GitHub CLI](https://cli.github.com/):
+
+```bash
+gh attestation verify <downloaded-installer> --repo innovatorved/realtime-interview-copilot
+```
+
 ## Quick Setup
 
 Open Settings (⌥S on macOS or Alt+S on Windows) and configure:
