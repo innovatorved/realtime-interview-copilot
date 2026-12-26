@@ -28,6 +28,7 @@ Thank you for your interest in contributing to Realtime Interview Copilot! We we
   - Typecheck Electron: `bun run build:electron`
   - Typecheck Worker API: `cd realtime-worker-api && bun x tsc -p tsconfig.json --noEmit`
   - Run tests: `bun test lib/interview-memory.test.ts` (root) and `cd realtime-worker-api && bun run test` (worker)
+- **Changelog**: Record notable user-facing changes (features, bug fixes, security improvements, or upgrade notes) under `## [Unreleased]` in [CHANGELOG.md](./CHANGELOG.md). The release workflow extracts the matching version section automatically when publishing a tag.
 - **Documentation**: Update the README and other documentation as needed.
 - **Issue tracking**: If you find a bug or have a feature request, please create an issue.
 
