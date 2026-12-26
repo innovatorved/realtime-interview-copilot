@@ -26,6 +26,10 @@ import {
   resolveCompactHeight,
 } from "@/hooks/useCompactWindowSize";
 import { useMicPushToTalk } from "@/hooks/useMicPushToTalk";
+import {
+  formatAskThreadForNote,
+  hasSaveableAskAnswer,
+} from "@/lib/ask-thread-format";
 import { authClient } from "@/lib/auth-client";
 import { isEditableTarget } from "@/lib/browser-utils";
 import { MAX_IMAGES } from "@/lib/constant";
@@ -383,7 +387,28 @@ export function CompactCopilot({
   ]);
 
   const handleSave = useCallback(async (): Promise<boolean> => {
-    if (!completion.trim()) return false;
+    if (outputMode === "chat") {
+      if (chatIsStreaming || !hasSaveableAskAnswer(chatMessages)) {
+        return false;
+      }
+      const formatted = formatAskThreadForNote(chatMessages);
+      if (!formatted) return false;
+      const ok = await addInSavedData({
+        data: formatted,
+        tag: "Ask AI",
+      });
+      if (ok !== false) {
+        trackAnalyticsEvent("completion_saved", {
+          mode: "ask_ai",
+          completion_length: formatted.length,
+          surface: "compact",
+        });
+        return true;
+      }
+      return false;
+    }
+
+    if (isLoading || !completion.trim()) return false;
     const modeFlag = activeFlag ?? sessionFlag;
     const tag = modeFlag === FLAGS.SUMMARIZER ? "Summarizer" : "Copilot";
     const ok = await addInSavedData({
@@ -399,7 +424,16 @@ export function CompactCopilot({
       return true;
     }
     return false;
-  }, [activeFlag, addInSavedData, completion, sessionFlag]);
+  }, [
+    activeFlag,
+    addInSavedData,
+    chatIsStreaming,
+    chatMessages,
+    completion,
+    isLoading,
+    outputMode,
+    sessionFlag,
+  ]);
 
   const clearAll = useCallback(() => {
     abortGeneration();
@@ -453,6 +487,11 @@ export function CompactCopilot({
     onCompactHeightChange?.(compactHeight);
   }, [compactHeight, onCompactHeightChange]);
 
+  const canSave =
+    outputMode === "chat"
+      ? !chatIsStreaming && hasSaveableAskAnswer(chatMessages)
+      : !isLoading && completion.trim().length > 0;
+
   return (
     <div className="flex flex-col h-full min-h-0 bg-transparent">
       <CompactToolbar
@@ -471,7 +510,8 @@ export function CompactCopilot({
         hasContextAttached={contextAttached}
         hasOutput={hasOutput}
         outputCollapsed={outputCollapsed}
-        completion={completion}
+        outputMode={outputMode}
+        canSave={canSave}
         autoAnswer={autoAnswer}
         autoAnswerStatus={autoAnswerStatus}
         onToggleAutoAnswer={() => setAutoAnswer(!autoAnswer)}

@@ -125,9 +125,10 @@ export default function History({
   const tagColors: Record<string, string> = {
     Copilot: "bg-accent-muted text-accent-text border-accent/20",
     Summarizer: "bg-info/10 text-info border-info/20",
+    "Ask AI": "bg-warning/10 text-warning border-warning/20",
   };
 
-  const tags = ["Copilot", "Summarizer"];
+  const tags = ["Copilot", "Summarizer", "Ask AI"];
 
   return (
     <div className="flex h-full min-h-0 w-full overflow-hidden bg-surface-base text-text-primary">
@@ -160,7 +161,7 @@ export default function History({
             />
           </search>
 
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
             <button
               type="button"
               onClick={() => {
@@ -433,7 +434,7 @@ export default function History({
             </p>
             <p className="mt-1 text-xs text-text-tertiary">
               {notes.length === 0
-                ? "Click Save note on any Copilot answer to keep it for review or export."
+                ? "Click Save note on any Copilot or Ask AI answer to keep it for review or export."
                 : "Select a note on the left to read, copy, or export."}
             </p>
           </div>

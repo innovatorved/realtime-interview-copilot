@@ -32,6 +32,7 @@ import type { useMicPushToTalk } from "@/hooks/useMicPushToTalk";
 import { FLAGS } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { LoadingDots } from "./LoadingDots";
+import type { CompactOutputMode } from "./OutputPanel";
 
 const RecorderTranscriber = dynamic(() => import("@/components/recorder"), {
   ssr: false,
@@ -56,7 +57,8 @@ interface CompactToolbarProps {
   hasContextAttached?: boolean;
   hasOutput: boolean;
   outputCollapsed: boolean;
-  completion: string;
+  outputMode?: CompactOutputMode;
+  canSave: boolean;
   autoAnswer: boolean;
   autoAnswerStatus: "off" | "listening" | "speaking" | "thinking";
   onToggleAutoAnswer: () => void;
@@ -88,7 +90,8 @@ export function CompactToolbar({
   hasContextAttached = false,
   hasOutput,
   outputCollapsed,
-  completion,
+  outputMode = "transcript",
+  canSave,
   autoAnswer,
   autoAnswerStatus,
   onToggleAutoAnswer,
@@ -105,13 +108,19 @@ export function CompactToolbar({
 }: CompactToolbarProps) {
   const [saved, setSaved] = useState(false);
   const handleSaveClick = useCallback(async () => {
-    if (!completion.trim()) return;
+    if (!canSave) return;
     const ok = await onSave();
     if (ok !== false) {
       setSaved(true);
       setTimeout(() => setSaved(false), 1800);
     }
-  }, [completion, onSave]);
+  }, [canSave, onSave]);
+
+  const saveLabel = saved
+    ? "Saved to notes"
+    : outputMode === "chat"
+      ? "Save Ask AI chat to notes"
+      : "Save answer to notes";
 
   const collapsedTranscript = transcribedText.replace(/\s+/g, " ").trim();
 
@@ -305,9 +314,9 @@ export function CompactToolbar({
         variant="ghost"
         size="sm"
         onClick={() => void handleSaveClick()}
-        disabled={!completion.trim()}
-        title={saved ? "Saved to notes" : "Save answer to notes"}
-        aria-label={saved ? "Saved to notes" : "Save answer to notes"}
+        disabled={!canSave}
+        title={saveLabel}
+        aria-label={saveLabel}
         className="h-7 w-7 rounded-md p-0 text-text-secondary hover:bg-accent-muted hover:text-accent-text disabled:opacity-35"
       >
         {saved ? (

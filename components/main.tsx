@@ -307,6 +307,7 @@ export default function MainPage() {
               )}
             >
               <QuestionAssistant
+                addInSavedData={({ data, tag }) => handleSaveNote(data, tag)}
                 isActive={activeTab === "ask-ai" && !compactMode}
               />
             </div>
