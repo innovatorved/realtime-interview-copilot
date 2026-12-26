@@ -9,6 +9,7 @@ import {
   Keyboard,
   LifeBuoy,
   ListChecks,
+  Lock,
   Mic,
   ShieldCheck,
   Sparkles,
@@ -242,8 +243,13 @@ export default function SettingsPanel({
               Preflight Check
             </button>
           )}
-          <p className="font-mono text-[10px] text-text-tertiary">
-            {isElectron ? "AES-256-GCM · Local Keychain" : "Browser Dev Mode"}
+          <p className="flex items-center gap-1.5 text-[11px] text-text-tertiary">
+            <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            <span>
+              {isElectron
+                ? "Encrypted on this device"
+                : "Browser preview storage"}
+            </span>
           </p>
         </div>
       </aside>

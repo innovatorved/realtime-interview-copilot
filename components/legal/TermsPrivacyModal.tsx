@@ -1,8 +1,16 @@
 "use client";
 
-import { Lock, Server, ShieldAlert, ShieldCheck } from "lucide-react";
+import {
+  ChevronDown,
+  Lock,
+  Server,
+  ShieldAlert,
+  ShieldCheck,
+} from "lucide-react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
+import { cn } from "@/lib/utils";
 
 export const CURRENT_TERMS_VERSION = "2026-11";
 
@@ -68,10 +76,17 @@ export function TermsPrivacyModal({
   onClose,
   onAccept,
 }: TermsPrivacyModalProps) {
+  const [showTechnicalDetails, setShowTechnicalDetails] = useState(false);
+
+  const handleClose = () => {
+    setShowTechnicalDetails(false);
+    onClose();
+  };
+
   return (
     <Modal
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={handleClose}
       title="Terms of Service & Data Privacy"
       className="max-w-xl"
     >
@@ -79,7 +94,7 @@ export function TermsPrivacyModal({
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent/25 bg-accent-muted px-3 py-2 text-[11px] text-accent-text">
           <span className="inline-flex items-center gap-1.5 font-medium">
             <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-            Client-Side BYOK Architecture
+            Private Local Storage
           </span>
           <span className="font-mono text-[10px] opacity-90">
             Policy v{CURRENT_TERMS_VERSION}
@@ -87,48 +102,78 @@ export function TermsPrivacyModal({
         </div>
 
         <div className="max-h-[60vh] space-y-2.5 overflow-y-auto pr-1.5 custom-scrollbar scroll-fade-y">
-          <section className="rounded-lg border border-border-subtle bg-surface-elevated p-3 space-y-1.5">
+          <section className="rounded-lg border border-border-subtle bg-surface-elevated p-3 space-y-2">
             <h3 className="flex items-center gap-1.5 text-xs font-semibold text-text-primary">
               <Lock className="h-3.5 w-3.5 text-accent-text" />
-              What Stays 100% Local (Never Sent to Admin)
+              What Stays on Your Device
             </h3>
             <ul className="list-disc space-y-1 pl-4 text-[12px] leading-relaxed text-text-secondary">
               <li>
                 <strong className="text-text-primary">Your API Keys:</strong>{" "}
-                OpenAI, OpenAI-compatible, and Deepgram keys are encrypted
-                locally with AES-256-GCM (
-                <code className="font-mono text-[11px]">byok.enc</code>) on
-                desktop (or browser{" "}
-                <code className="font-mono text-[11px]">localStorage</code> in
-                web mode). Keys never touch Admin or Worker servers.
+                OpenAI, OpenAI-compatible, and Deepgram keys stay encrypted on
+                this device and are never sent to our servers.
               </li>
               <li>
                 <strong className="text-text-primary">Audio Streams:</strong>{" "}
                 System audio and microphone dictation stream directly from your
-                machine to your chosen STT provider (OpenAI or Deepgram).
+                device to your chosen Speech-to-Text provider (OpenAI or
+                Deepgram).
               </li>
               <li>
                 <strong className="text-text-primary">
                   Live Transcripts &amp; Screenshots:
                 </strong>{" "}
                 Real-time transcripts and captured screenshots stay on your
-                device and are sent only to your configured LLM endpoint when
-                you trigger a response.
+                device and are sent only to your configured AI Provider when you
+                request a response.
               </li>
               <li>
                 <strong className="text-text-primary">
                   AI Prompts &amp; Answers:
                 </strong>{" "}
                 Custom system prompts, chat threads, and generated answers stay
-                between your device and your configured model provider.
+                between your device and your configured AI Provider.
               </li>
             </ul>
+            <div className="border-t border-border-subtle pt-2">
+              <button
+                type="button"
+                aria-expanded={showTechnicalDetails}
+                aria-controls="terms-technical-details"
+                onClick={() => setShowTechnicalDetails((prev) => !prev)}
+                className="flex w-full items-center justify-between py-0.5 text-[11px] font-medium text-text-secondary transition-colors hover:text-text-primary cursor-pointer"
+              >
+                <span>Technical details</span>
+                <ChevronDown
+                  className={cn(
+                    "h-3.5 w-3.5 transition-transform duration-150",
+                    showTechnicalDetails && "rotate-180",
+                  )}
+                  aria-hidden
+                />
+              </button>
+              {showTechnicalDetails && (
+                <div
+                  id="terms-technical-details"
+                  className="mt-2 rounded-md border border-border-subtle bg-surface-inset p-2.5 text-[11px] leading-relaxed text-text-secondary"
+                >
+                  On desktop, API keys are encrypted locally using AES-256-GCM
+                  in <code className="font-mono text-[10px]">byok.enc</code>,
+                  sealed with your operating system&apos;s keychain where
+                  available. In browser preview mode, keys are stored in browser{" "}
+                  <code className="font-mono text-[10px]">localStorage</code>.
+                  Requests connect directly from your machine to your configured
+                  AI Provider and Speech-to-Text endpoints over TLS without
+                  passing through our servers.
+                </div>
+              )}
+            </div>
           </section>
 
           <section className="rounded-lg border border-border-subtle bg-surface-elevated p-3 space-y-1.5">
             <h3 className="flex items-center gap-1.5 text-xs font-semibold text-text-primary">
               <Server className="h-3.5 w-3.5 text-info" />
-              What Platform Collects &amp; Admin Visibility
+              What We Collect (Account &amp; Diagnostics)
             </h3>
             <ul className="list-disc space-y-1 pl-4 text-[12px] leading-relaxed text-text-secondary">
               <li>
@@ -207,7 +252,7 @@ export function TermsPrivacyModal({
                 size="sm"
                 onClick={() => {
                   onAccept();
-                  onClose();
+                  handleClose();
                 }}
               >
                 Accept &amp; Continue
@@ -217,7 +262,7 @@ export function TermsPrivacyModal({
               type="button"
               size="sm"
               variant={onAccept ? "outline" : "default"}
-              onClick={onClose}
+              onClick={handleClose}
             >
               {onAccept ? "Close" : "Done"}
             </Button>

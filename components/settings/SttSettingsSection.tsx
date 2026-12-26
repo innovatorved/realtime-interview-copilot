@@ -164,18 +164,20 @@ export function SttSettingsSection({
     onInfo(null);
 
     if (oaiModelSelect === "__custom__" && !oaiModelCustom.trim()) {
-      onError("Enter a custom OpenAI STT model name (or choose a preset).");
+      onError(
+        "Enter a custom OpenAI Speech-to-Text model name (or choose a preset).",
+      );
       return;
     }
     const cleanedSttToken = sanitizeApiKey(oaiSttToken);
     if (!useLlmKey && !hasSavedSeparateSttKey && !cleanedSttToken) {
       onError(
-        "Enter an OpenAI Speech-to-Text API key or enable reusing your LLM key.",
+        "Enter an OpenAI Speech-to-Text API key or enable reusing your AI Provider key.",
       );
       return;
     }
     if (!useLlmKey && !oaiSttBase.trim()) {
-      onError("Enter a valid OpenAI STT Base URL.");
+      onError("Enter a valid OpenAI Speech-to-Text Base URL.");
       return;
     }
 
@@ -350,7 +352,7 @@ export function SttSettingsSection({
     const res = await setByok({ openaiStt: null });
     if (!res.ok) onError(res.error);
     else {
-      onInfo("Separate OpenAI STT configuration removed.");
+      onInfo("Separate OpenAI Speech-to-Text configuration removed.");
       onStatusChange(res.status);
     }
   };
@@ -468,7 +470,7 @@ export function SttSettingsSection({
             <span className="h-1.5 w-1.5 rounded-full bg-accent" />
             {status.openaiStt.model}
             {status.openaiStt.useLlmKey
-              ? " · LLM key"
+              ? " · AI Provider key"
               : status.openaiStt.tokenLast4
                 ? ` · ••••${status.openaiStt.tokenLast4}`
                 : ""}
@@ -547,7 +549,7 @@ export function SttSettingsSection({
               />
               <span className="space-y-0.5">
                 <span className="block font-medium text-text-primary">
-                  Use same OpenAI API key &amp; Base URL as LLM
+                  Use same OpenAI API key &amp; Base URL as AI Provider
                 </span>
                 <span className="block text-[11px] text-text-tertiary">
                   {status?.openai
@@ -560,7 +562,9 @@ export function SttSettingsSection({
             {!useLlmKey && (
               <div className="space-y-3 rounded-md border border-border-subtle bg-surface-inset p-3.5">
                 <div className="space-y-1.5">
-                  <Label htmlFor="oai-stt-base">OpenAI STT Base URL</Label>
+                  <Label htmlFor="oai-stt-base">
+                    OpenAI Speech-to-Text Base URL
+                  </Label>
                   <Input
                     id="oai-stt-base"
                     value={oaiSttBase}
@@ -569,7 +573,9 @@ export function SttSettingsSection({
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="oai-stt-key">OpenAI STT API Key</Label>
+                  <Label htmlFor="oai-stt-key">
+                    OpenAI Speech-to-Text API Key
+                  </Label>
                   <Input
                     id="oai-stt-key"
                     type="password"
@@ -589,7 +595,7 @@ export function SttSettingsSection({
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label htmlFor="oai-stt-model">STT Model</Label>
+                <Label htmlFor="oai-stt-model">Speech-to-Text Model</Label>
                 <select
                   id="oai-stt-model"
                   value={oaiModelSelect}
@@ -606,7 +612,7 @@ export function SttSettingsSection({
                   <Input
                     id="oai-stt-model-custom"
                     name="oaiModelCustom"
-                    aria-label="Custom OpenAI STT model name"
+                    aria-label="Custom OpenAI Speech-to-Text model name"
                     value={oaiModelCustom}
                     onChange={(e) => setOaiModelCustom(e.target.value)}
                     placeholder="e.g. whisper-large-v3-turbo"
