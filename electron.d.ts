@@ -16,6 +16,7 @@ import type {
   GlobalShortcutAction,
   GlobalShortcutEntry,
   GlobalShortcutsStatus,
+  GlobalShortcutUpdateResult,
   LlmProviderUpsertPayload,
   OpenAIKeys,
   OpenAISttKeys,
@@ -36,6 +37,7 @@ export type {
   GlobalShortcutAction,
   GlobalShortcutEntry,
   GlobalShortcutsStatus,
+  GlobalShortcutUpdateResult,
   LlmProviderUpsertPayload,
   OpenAIKeys,
   OpenAISttKeys,
@@ -104,6 +106,15 @@ export interface ElectronAPI {
     getStatus: () => Promise<GlobalShortcutsStatus>;
     setEnabled: (enabled: boolean) => Promise<GlobalShortcutsStatus>;
     reregister: () => Promise<GlobalShortcutsStatus>;
+    setShortcut?: (
+      action: GlobalShortcutAction,
+      accelerator: string,
+    ) => Promise<GlobalShortcutUpdateResult>;
+    resetShortcut?: (
+      action: GlobalShortcutAction,
+    ) => Promise<GlobalShortcutUpdateResult>;
+    resetAll?: () => Promise<GlobalShortcutsStatus>;
+    setRecording?: (recording: boolean) => Promise<void>;
     onAction: (callback: (action: GlobalShortcutAction) => void) => () => void;
     onStatusChanged: (
       callback: (status: GlobalShortcutsStatus) => void,

@@ -24,6 +24,7 @@ interface PersistedWindowState {
   visibleOnAllWorkspaces?: boolean;
   micSettingsNudgeAt?: string;
   globalShortcutsEnabled?: boolean;
+  globalShortcutOverrides?: Record<string, string>;
 }
 
 /** Generic small-persist helper reused for other launch-once flags
