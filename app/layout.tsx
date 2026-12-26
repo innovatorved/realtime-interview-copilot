@@ -24,6 +24,7 @@ import { BottomRightOverlayProvider } from "@/components/shell/BottomRightOverla
 import { TabProvider } from "@/components/TabContext";
 import TitleBar from "@/components/TitleBar";
 import { TranscriptionProvider } from "@/components/TranscriptionContext";
+import { LiveAnnouncerProvider } from "@/components/ui/LiveAnnouncer";
 import { APP_DESCRIPTION, APP_DISPLAY_NAME } from "@/lib/constant";
 import { PROD_META_CSP } from "@/lib/csp";
 
@@ -84,24 +85,26 @@ export default function RootLayout({
       </head>
       <body className="font-sans bg-transparent text-text-primary antialiased">
         <AppErrorBoundary>
-          <PostHogProvider>
-            <AppBackdropProvider>
-              <TabProvider>
-                <TranscriptionProvider>
-                  <InterviewContextProvider>
-                    <CopilotSessionProvider>
-                      <AskChatProvider>
-                        <BottomRightOverlayProvider>
-                          <TitleBar />
-                          {children}
-                        </BottomRightOverlayProvider>
-                      </AskChatProvider>
-                    </CopilotSessionProvider>
-                  </InterviewContextProvider>
-                </TranscriptionProvider>
-              </TabProvider>
-            </AppBackdropProvider>
-          </PostHogProvider>
+          <LiveAnnouncerProvider>
+            <PostHogProvider>
+              <AppBackdropProvider>
+                <TabProvider>
+                  <TranscriptionProvider>
+                    <InterviewContextProvider>
+                      <CopilotSessionProvider>
+                        <AskChatProvider>
+                          <BottomRightOverlayProvider>
+                            <TitleBar />
+                            {children}
+                          </BottomRightOverlayProvider>
+                        </AskChatProvider>
+                      </CopilotSessionProvider>
+                    </InterviewContextProvider>
+                  </TranscriptionProvider>
+                </TabProvider>
+              </AppBackdropProvider>
+            </PostHogProvider>
+          </LiveAnnouncerProvider>
         </AppErrorBoundary>
       </body>
     </html>

@@ -11,7 +11,7 @@
  */
 
 import { AlertTriangle, CornerDownRight, FileText, X } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import {
   compactTextSurface,
   overlayErrorBlock,
@@ -21,6 +21,7 @@ import { useCopilotCompletion } from "@/components/CopilotSessionProvider";
 import { TurnStepper } from "@/components/copilot/TurnStepper";
 import SafeMarkdown from "@/components/SafeMarkdown";
 import { ChatThread } from "@/components/ui/ChatThread";
+import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import type { ChatMessage } from "@/hooks/useAskChat";
 import { isSettingsRelatedError } from "@/lib/api-errors";
 import { resolveOutputPanelViewState } from "@/lib/output-view-state";
@@ -159,6 +160,9 @@ export function OutputPanel({
   chatUserLabel,
 }: OutputPanelProps) {
   const completion = useCopilotCompletion();
+  const announce = useLiveAnnouncement();
+  const wasLoadingRef = useRef(isLoading);
+  const isStreaming = outputMode === "chat" ? chatIsStreaming : isLoading;
   const showQuestionHeader = Boolean(
     isSummary || focusedQuestion?.trim() || turnsCount > 0,
   );
@@ -172,10 +176,24 @@ export function OutputPanel({
     activeFlag,
     hasChatMessages: chatMessages.length > 0,
   });
+
+  useEffect(() => {
+    if (
+      outputMode === "transcript" &&
+      wasLoadingRef.current &&
+      !isLoading &&
+      completion.trim()
+    ) {
+      announce(isSummary ? "Call summary ready" : "Answer ready");
+    }
+    wasLoadingRef.current = isLoading;
+  }, [announce, completion, isLoading, isSummary, outputMode]);
+
   return (
     <div
       data-clickable
       data-copilot-scroll
+      aria-busy={isStreaming ? "true" : undefined}
       className="custom-scrollbar scroll-fade-y min-h-[96px] flex-1 overflow-y-auto border-t border-border-subtle/40 px-3 py-2"
     >
       {viewState.kind === "chat" ? (

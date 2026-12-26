@@ -28,6 +28,7 @@ import { ChatThread } from "@/components/ui/ChatThread";
 import { Input } from "@/components/ui/input";
 import { formatShortcut, Kbd } from "@/components/ui/Kbd";
 import { LevelMeter } from "@/components/ui/LevelMeter";
+import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import { useSharedAskChat } from "@/components/AskChatProvider";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
 import { useTab } from "@/components/TabContext";
@@ -66,6 +67,7 @@ export function QuestionAssistant({
   const { data: session } = authClient.useSession();
   const { isElectron } = useAppBackdrop();
   const { isStealthRef } = useStealthLock();
+  const announce = useLiveAnnouncement();
   const { compactMode } = useTab();
   const [question, setQuestion] = useState("");
   const [contextOpen, setContextOpen] = useState(false);
@@ -307,9 +309,10 @@ export function QuestionAssistant({
         surface: "full",
       });
       setSavedNote(true);
+      announce("Note saved");
       setTimeout(() => setSavedNote(false), 1800);
     }
-  }, [addInSavedData, isLoading, messages]);
+  }, [addInSavedData, announce, isLoading, messages]);
 
   const handleCopyThread = useCallback(async () => {
     const md = formatAskThreadMarkdown(messages);
@@ -319,9 +322,10 @@ export function QuestionAssistant({
         turn_count: Math.floor(messages.length / 2),
       });
       setCopiedThread(true);
+      announce("Conversation copied to clipboard");
       setTimeout(() => setCopiedThread(false), 1800);
     }
-  }, [messages]);
+  }, [announce, messages]);
 
   const handleExportThread = useCallback(() => {
     const md = formatAskThreadMarkdown(messages);
@@ -761,7 +765,9 @@ export function QuestionAssistant({
 
           {/* Mic-specific surface error (separate from generic completion errors). */}
           {askMic.error && (
-            <p className="mt-2 text-[11px] text-destructive">{askMic.error}</p>
+            <p role="alert" className="mt-2 text-[11px] text-destructive">
+              {askMic.error}
+            </p>
           )}
         </div>
       </div>
@@ -771,11 +777,13 @@ export function QuestionAssistant({
           ref={scrollRef}
           data-copilot-scroll
           onScroll={handleScroll}
+          aria-busy={isLoading ? "true" : undefined}
           className="h-full overflow-y-auto custom-scrollbar"
         >
           <div className="w-full max-w-3xl mx-auto px-3 py-3 pb-8">
             {error && (
               <div
+                role="alert"
                 className={`mb-2 p-2 text-xs text-destructive animate-fade-in-scale ${overlayErrorBlock}`}
               >
                 <span>{error}</span>

@@ -9,8 +9,9 @@ import {
   RefreshCw,
   RotateCcw,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import type { UpdaterStatusPayload } from "@/electron";
 import { copyToClipboard, openExternalUrl } from "@/lib/browser-utils";
 import { cn } from "@/lib/utils";
@@ -48,10 +49,14 @@ export function UpdatesSettingsSection({
   onError,
   onInfo,
 }: UpdatesSettingsSectionProps) {
+  const announce = useLiveAnnouncement();
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const [updaterStatus, setUpdaterStatus] = useState<UpdaterStatusPayload>({
     type: "idle",
   });
+  const prevUpdaterTypeRef = useRef<UpdaterStatusPayload["type"]>(
+    updaterStatus.type,
+  );
   const [copiedBrew, setCopiedBrew] = useState(false);
   const [followSpaces, setFollowSpaces] = useState(true);
   const [savingSpaces, setSavingSpaces] = useState(false);
@@ -109,10 +114,48 @@ export function UpdatesSettingsSection({
     void openExternalUrl(LATEST_RELEASE_URL);
   };
 
+  useEffect(() => {
+    const prevType = prevUpdaterTypeRef.current;
+    prevUpdaterTypeRef.current = updaterStatus.type;
+    if (prevType === updaterStatus.type) return;
+
+    switch (updaterStatus.type) {
+      case "checking":
+        announce("Checking for updates");
+        break;
+      case "not-available":
+        announce(`You are on the latest version (v${updaterStatus.version}).`);
+        break;
+      case "available":
+        announce(
+          updaterStatus.manualOnly
+            ? `Version v${updaterStatus.version} is available.`
+            : `Version v${updaterStatus.version} is available — starting download.`,
+        );
+        break;
+      case "downloading":
+        announce(
+          `Downloading${updaterStatus.version ? ` v${updaterStatus.version}` : " update"}.`,
+        );
+        break;
+      case "downloaded":
+        announce(
+          `Version v${updaterStatus.version} is downloaded and ready to install.`,
+        );
+        break;
+      case "error":
+        announce(updaterStatus.message || "Update check failed.", "assertive");
+        break;
+      default:
+        break;
+    }
+  }, [announce, updaterStatus]);
+
   const handleCopyBrew = async () => {
     const ok = await copyToClipboard(BREW_UPGRADE_CMD);
     if (ok) {
       setCopiedBrew(true);
+      announce("Homebrew upgrade command copied to clipboard");
       window.setTimeout(() => setCopiedBrew(false), 2000);
     } else {
       onError("Could not copy command to clipboard.");
@@ -183,7 +226,11 @@ export function UpdatesSettingsSection({
             desktop window behavior.
           </p>
         </div>
-        <span className="eco-pill">
+        <span
+          role="status"
+          aria-live={isDownloading ? "off" : "polite"}
+          className="eco-pill"
+        >
           <span
             aria-hidden="true"
             className={cn(
@@ -208,7 +255,13 @@ export function UpdatesSettingsSection({
                 {appVersion ? `v${appVersion}` : isElectron ? "…" : "Web"}
               </span>
             </p>
-            <p className="mt-0.5 text-[11px] text-text-secondary">
+            <p
+              role={updaterStatus.type === "error" ? "alert" : "status"}
+              aria-live={
+                updaterStatus.type === "error" ? "assertive" : "polite"
+              }
+              className="mt-0.5 text-[11px] text-text-secondary"
+            >
               {updaterStatus.type === "idle" &&
                 (isElectron
                   ? "Automatic checks run on startup and every 8 hours."

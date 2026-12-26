@@ -20,6 +20,7 @@ import {
 } from "@/components/legal/TermsPrivacyModal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import { Modal } from "@/components/ui/modal";
 import { authClient, setStoredSessionToken } from "@/lib/auth-client";
 import { openExternalUrl } from "@/lib/browser-utils";
@@ -248,6 +249,7 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
     });
   }, [clearPendingSsoAttempt, exchangeTicket, showModal]);
 
+  const announce = useLiveAnnouncement();
   const handleStartSso = async () => {
     if (!termsAcceptedRef.current) {
       showModal(
@@ -265,6 +267,9 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
     ssoStateRef.current = state;
     awaitingBrowserRef.current = true;
     setAwaitingBrowser(true);
+    announce(
+      `Complete sign-in in your browser window. Once approved, you'll be redirected back to ${APP_DISPLAY_NAME} automatically.`,
+    );
     const startParams = new URLSearchParams({
       state,
       code_challenge: codeChallenge,
@@ -372,7 +377,11 @@ export function AuthWizard({ onSuccess }: AuthWizardProps) {
           </Button>
 
           {awaitingBrowser && !loading && (
-            <div className="rounded-lg border border-border-default bg-surface-inset px-3 py-2 text-[12px] leading-relaxed text-text-secondary">
+            <div
+              role="status"
+              aria-live="polite"
+              className="rounded-lg border border-border-default bg-surface-inset px-3 py-2 text-[12px] leading-relaxed text-text-secondary"
+            >
               Complete sign-in in your browser window. Once approved,
               you&apos;ll be redirected back to {APP_DISPLAY_NAME}{" "}
               automatically.

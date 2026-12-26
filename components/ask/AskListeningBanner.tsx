@@ -1,9 +1,11 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import type { useAskMic } from "@/hooks/useAskMic";
 import type { useMicPushToTalk } from "@/hooks/useMicPushToTalk";
 import { formatShortcut } from "@/components/ui/Kbd";
 import { LevelMeter } from "@/components/ui/LevelMeter";
+import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import { cn } from "@/lib/utils";
 
 interface AskListeningBannerProps {
@@ -17,6 +19,30 @@ export function AskListeningBanner({
   ptt,
   density,
 }: AskListeningBannerProps) {
+  const announce = useLiveAnnouncement();
+  const prevStateRef = useRef(askMic.state);
+
+  useEffect(() => {
+    const prev = prevStateRef.current;
+    const next = askMic.state;
+    prevStateRef.current = next;
+    if (prev === next) return;
+
+    if (next === "fetching-key") {
+      announce("Requesting microphone");
+    } else if (next === "connecting") {
+      announce("Connecting microphone");
+    } else if (next === "recording") {
+      announce("Listening");
+    } else if (
+      prev === "recording" ||
+      prev === "connecting" ||
+      prev === "fetching-key"
+    ) {
+      announce("Dictation stopped");
+    }
+  }, [announce, askMic.state]);
+
   if (
     askMic.state !== "fetching-key" &&
     askMic.state !== "connecting" &&
@@ -43,11 +69,17 @@ export function AskListeningBanner({
           : "mb-2 px-3 py-1.5 animate-fade-in-scale",
       )}
     >
-      <span className="relative flex h-1.5 w-1.5 shrink-0 md:h-2 md:w-2">
+      <span
+        aria-hidden
+        className="relative flex h-1.5 w-1.5 shrink-0 md:h-2 md:w-2"
+      >
         <span className="absolute inline-flex h-full w-full animate-recording-pulse rounded-full bg-destructive opacity-60" />
         <span className="relative inline-flex h-full w-full rounded-full bg-destructive" />
       </span>
       <span
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
         className={cn(
           "font-medium text-destructive",
           density === "compact" ? "text-[10px]" : "text-[11px]",
@@ -65,6 +97,7 @@ export function AskListeningBanner({
         />
       )}
       <span
+        aria-live="off"
         className={cn(
           "ml-auto max-w-[40%] truncate text-destructive/80 text-[10px]",
         )}

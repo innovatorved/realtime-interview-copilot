@@ -10,6 +10,12 @@ interface TranscriptionDisplayProps {
   focusedQuestion?: string;
   onAnswerLine?: (text: string) => void;
   className?: string;
+  /**
+   * Whether to expose ARIA live-log attributes on this container. Set to
+   * `false` when already rendered inside a parent `role="log"` container
+   * (e.g. `TranscriptionCard`) to avoid nested live regions.
+   */
+  liveRegion?: boolean;
 }
 
 /**
@@ -27,6 +33,7 @@ export function TranscriptionDisplay({
   focusedQuestion,
   onAnswerLine,
   className,
+  liveRegion = true,
 }: TranscriptionDisplayProps) {
   const rendered =
     segments.length > MAX_RENDERED ? segments.slice(-MAX_RENDERED) : segments;
@@ -38,7 +45,13 @@ export function TranscriptionDisplay({
   const normalizedFocus = focusedQuestion?.trim() ?? "";
 
   return (
-    <div className={cn("w-full space-y-1.5", className)}>
+    <div
+      role={liveRegion ? "log" : undefined}
+      aria-live={liveRegion ? "polite" : undefined}
+      aria-relevant={liveRegion ? "additions" : undefined}
+      aria-label={liveRegion ? "Live transcript" : undefined}
+      className={cn("w-full space-y-1.5", className)}
+    >
       {rendered.map((segment) => (
         <MemoizedTranscriptionLine
           key={segment.id}

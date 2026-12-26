@@ -11,6 +11,7 @@ import {
 import { useEffect, useState } from "react";
 import { AppAnnouncements } from "@/components/announcements/AppAnnouncements";
 import { Button } from "@/components/ui/button";
+import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import { resetAnalyticsUser, trackAnalyticsEvent } from "@/lib/analytics";
 import {
   asAppSessionUser,
@@ -26,6 +27,7 @@ import { WaitingForApproval } from "./waiting-for-approval";
 const GITHUB_ISSUES_URL = `${GITHUB_REPO_URL}/issues`;
 
 function SuspendedAccountCard() {
+  const announce = useLiveAnnouncement();
   const [copyState, setCopyState] = useState<"idle" | "copied" | "error">(
     "idle",
   );
@@ -34,9 +36,11 @@ function SuspendedAccountCard() {
     const ok = await copyToClipboard(APPROVAL_CONTACT_EMAIL);
     if (ok) {
       setCopyState("copied");
+      announce("Email copied to clipboard");
       window.setTimeout(() => setCopyState("idle"), 2000);
     } else {
       setCopyState("error");
+      announce("Could not copy email address to clipboard", "assertive");
     }
   };
 
@@ -120,8 +124,12 @@ function SuspendedAccountCard() {
 function AuthLoadingShell() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-surface-base/92 px-4">
-      <div className="flex items-center gap-2.5 rounded-lg border border-border-default bg-surface-raised px-4 py-2.5 text-[13px] font-medium text-text-primary shadow-[0_4px_12px_rgba(0,0,0,0.5)]">
-        <Loader2 className="h-4 w-4 animate-spin text-accent" />
+      <div
+        role="status"
+        aria-live="polite"
+        className="flex items-center gap-2.5 rounded-lg border border-border-default bg-surface-raised px-4 py-2.5 text-[13px] font-medium text-text-primary shadow-[0_4px_12px_rgba(0,0,0,0.5)]"
+      >
+        <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden />
         Loading workspace…
       </div>
     </div>
@@ -129,6 +137,7 @@ function AuthLoadingShell() {
 }
 
 export function AuthGuard({ children }: { children: React.ReactNode }) {
+  const announce = useLiveAnnouncement();
   const { data: session, isPending, error, refetch } = authClient.useSession();
   const [mounted, setMounted] = useState(false);
   const [verifyingLogin, setVerifyingLogin] = useState(false);
@@ -157,8 +166,9 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
       resetAnalyticsUser();
       setForcedSignedOut(true);
       setVerifyingLogin(false);
+      announce("Session expired. Please sign in again.");
     });
-  }, []);
+  }, [announce]);
 
   // Mid-session license/approval revocation: any Worker control request
   // returning 403 BANNED_USER / PENDING_APPROVAL refreshes session status

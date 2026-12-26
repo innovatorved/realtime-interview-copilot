@@ -17,6 +17,7 @@ import { SessionDetailPane } from "@/components/history/SessionDetailPane";
 import SafeMarkdown from "@/components/SafeMarkdown";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import { Modal } from "@/components/ui/modal";
 import { copyToClipboard } from "@/lib/browser-utils";
 import type {
@@ -63,6 +64,7 @@ export default function History({
   onExport,
   isExporting,
 }: HistoryProps) {
+  const announce = useLiveAnnouncement();
   const [searchQuery, setSearchQuery] = useState("");
   const [activeSelection, setActiveSelection] = useState<{
     kind: "note" | "session";
@@ -170,6 +172,7 @@ export default function History({
     if (await copyToClipboard(note.content)) {
       trackAnalyticsEvent("note_copied", { note_type: note.tag });
       setCopiedId(note.id);
+      announce("Note copied to clipboard");
       setTimeout(() => {
         setCopiedId((prev) => (prev === note.id ? null : prev));
       }, 1500);
@@ -202,6 +205,42 @@ export default function History({
   const tags = ["Sessions", "Copilot", "Summarizer", "Ask AI"];
   const totalSavedCount = pagination.total + archivedSessions.length;
   const hasAnyItems = filteredSessions.length > 0 || visibleNotes.length > 0;
+  const hasInteractedFilterRef = useRef(false);
+
+  useEffect(() => {
+    if (searchQuery.trim() || activeTag) {
+      hasInteractedFilterRef.current = true;
+    }
+    if (!hasInteractedFilterRef.current || isLoading) return;
+
+    const timer = setTimeout(() => {
+      const totalVisible = filteredSessions.length + visibleNotes.length;
+      if (totalVisible === 0) {
+        announce(
+          activeTag === "Sessions"
+            ? "No archived sessions"
+            : "No matching notes",
+        );
+      } else if (activeTag === "Sessions") {
+        announce(
+          `${filteredSessions.length} archived ${filteredSessions.length === 1 ? "session" : "sessions"} shown`,
+        );
+      } else {
+        announce(
+          `${totalVisible} ${totalVisible === 1 ? "item" : "items"} shown`,
+        );
+      }
+    }, 350);
+
+    return () => clearTimeout(timer);
+  }, [
+    activeTag,
+    announce,
+    filteredSessions.length,
+    isLoading,
+    searchQuery,
+    visibleNotes.length,
+  ]);
 
   return (
     <div className="flex h-full min-h-0 w-full overflow-hidden bg-surface-base text-text-primary">
@@ -215,7 +254,11 @@ export default function History({
             <h1 className="text-[15px] font-semibold tracking-[-0.02em] text-text-primary">
               Notes
             </h1>
-            <span className="font-mono text-[10px] text-text-tertiary">
+            <span
+              role="status"
+              aria-live="polite"
+              className="font-mono text-[10px] text-text-tertiary"
+            >
               {totalSavedCount} saved
             </span>
           </div>
@@ -285,10 +328,12 @@ export default function History({
         {/* Scrollable Note & Session List */}
         <div className="flex-1 overflow-y-auto custom-scrollbar divide-y divide-border-subtle">
           {isLoading && !hasAnyItems && showNotes ? (
-            <div className="space-y-3 p-3.5">
+            <div role="status" aria-live="polite" className="space-y-3 p-3.5">
+              <span className="sr-only">Loading saved notes…</span>
               {[0, 1, 2, 3].map((i) => (
                 <div
                   key={i}
+                  aria-hidden
                   className="animate-skeleton space-y-2 rounded-md p-2.5"
                 >
                   <div className="h-3 w-16 rounded bg-surface-active/70" />
@@ -299,7 +344,11 @@ export default function History({
             </div>
           ) : !hasAnyItems ? (
             searchQuery.trim() || activeTag ? (
-              <div className="px-4 py-8 text-center">
+              <div
+                role="status"
+                aria-live="polite"
+                className="px-4 py-8 text-center"
+              >
                 <p className="text-xs font-medium text-text-secondary">
                   {activeTag === "Sessions"
                     ? "No archived sessions"

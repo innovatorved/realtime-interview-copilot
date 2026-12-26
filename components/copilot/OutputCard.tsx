@@ -8,7 +8,7 @@ import {
   FileDown,
   FileText,
 } from "lucide-react";
-import { memo, useCallback, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   compactTextSurface,
   overlayPanel,
@@ -19,6 +19,7 @@ import { TurnStepper } from "@/components/copilot/TurnStepper";
 import SafeMarkdown from "@/components/SafeMarkdown";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/Kbd";
+import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import { useStickToBottom } from "@/hooks/useStickToBottom";
 import { copyToClipboard, downloadTextFile } from "@/lib/browser-utils";
 import { resolveOutputCardViewState } from "@/lib/output-view-state";
@@ -49,8 +50,10 @@ export const OutputCard = memo(function OutputCard({
   onNextTurn,
 }: OutputCardProps) {
   const completion = useCopilotCompletion();
+  const announce = useLiveAnnouncement();
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState(false);
+  const wasLoadingRef = useRef(isLoading);
   const { ref: scrollRef, handleScroll } = useStickToBottom(completion);
   const viewState = resolveOutputCardViewState({
     completion,
@@ -58,22 +61,31 @@ export const OutputCard = memo(function OutputCard({
     isSummary,
   });
 
+  useEffect(() => {
+    if (wasLoadingRef.current && !isLoading && completion.trim()) {
+      announce(isSummary ? "Call summary ready" : "Answer ready");
+    }
+    wasLoadingRef.current = isLoading;
+  }, [announce, completion, isLoading, isSummary]);
+
   const handleSaveClick = useCallback(async () => {
     if (!completion.trim()) return;
     const ok = await onSave();
     if (ok !== false) {
       setSaved(true);
+      announce("Note saved");
       setTimeout(() => setSaved(false), 1800);
     }
-  }, [completion, onSave]);
+  }, [announce, completion, onSave]);
 
   const handleCopy = useCallback(async () => {
     if (!completion.trim()) return;
     if (await copyToClipboard(completion)) {
       setCopied(true);
+      announce("Output copied to clipboard");
       setTimeout(() => setCopied(false), 1800);
     }
-  }, [completion]);
+  }, [announce, completion]);
 
   const handleDownload = useCallback(() => {
     if (!completion.trim()) return;
@@ -181,6 +193,7 @@ export const OutputCard = memo(function OutputCard({
         ref={scrollRef}
         onScroll={handleScroll}
         data-copilot-scroll
+        aria-busy={isLoading ? "true" : undefined}
         className="custom-scrollbar scroll-fade-y min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5 sm:py-5"
       >
         {viewState.kind === "loading" ? (

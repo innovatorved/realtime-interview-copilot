@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { trackAnalyticsEvent } from "@/lib/analytics";
 import { Button } from "@/components/ui/button";
+import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import { Modal } from "@/components/ui/modal";
 import { cn } from "@/lib/utils";
 import {
@@ -52,6 +53,7 @@ export function ScreenRecordingOnboard({
 } = {}) {
   const { compactMode } = useTab();
   const { isElectron } = useAppBackdrop();
+  const announce = useLiveAnnouncement();
   const [platform, setPlatform] = useState<PreflightPlatform>("web");
   const isMac = platform === "darwin";
   const [status, setStatus] = useState<Status | null>(null);
@@ -104,6 +106,7 @@ export function ScreenRecordingOnboard({
           if (prev && prev !== "granted") {
             trackAnalyticsEvent("screen_recording_permission_granted");
             setJustGranted(true);
+            announce("Screen Recording enabled — you're all set");
             setShowRelaunchHint(false);
             if (grantedTimer !== null) clearTimeout(grantedTimer);
             grantedTimer = setTimeout(() => {
@@ -153,7 +156,7 @@ export function ScreenRecordingOnboard({
       if (timer !== null) clearTimeout(timer);
       if (grantedTimer !== null) clearTimeout(grantedTimer);
     };
-  }, [isElectron, isMac]);
+  }, [announce, isElectron, isMac]);
 
   const handleEnable = useCallback(async () => {
     const api = window.electronAPI;
@@ -336,6 +339,7 @@ export function ScreenRecordingOnboard({
       <div className="fixed top-14 left-1/2 -translate-x-1/2 z-[100] animate-fade-in-scale">
         <div
           role="status"
+          aria-live="polite"
           className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-accent-muted border border-accent/35 backdrop-blur-md shadow-lg text-accent-text text-xs font-medium"
         >
           <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
@@ -486,7 +490,11 @@ export function ScreenRecordingOnboard({
           </div>
         )}
 
-        <div className="mt-4 flex items-center gap-2 text-xs text-text-secondary">
+        <div
+          role="status"
+          aria-live="polite"
+          className="mt-4 flex items-center gap-2 text-xs text-text-secondary"
+        >
           <StatusDot status={status} />
           <span>
             Current status:{" "}
