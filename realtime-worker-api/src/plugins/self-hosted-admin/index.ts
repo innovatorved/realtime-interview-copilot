@@ -31,7 +31,7 @@ import type { AdminDeps, SelfHostedAdminOptions } from "./types";
 export const selfHostedAdmin = (opts: SelfHostedAdminOptions) => {
   const envAdmins = new Set(opts.adminEmails.map((e) => e.toLowerCase()));
 
-  const recordAudit = createRecordAudit(opts.env);
+  const recordAudit = createRecordAudit(opts.env, opts.waitUntil);
   const { isAdmin } = createAdminSet(envAdmins);
   const signOutUserByHeaders = new WeakMap<
     Headers,
@@ -153,6 +153,7 @@ export const selfHostedAdmin = (opts: SelfHostedAdminOptions) => {
                 ipAddress: getClientIpFromHeaders(ctx.headers),
                 userAgent: getUserAgentStr(ctx.headers),
               });
+              const updateLastActive = (async () => {
               try {
                 await db
                   .update(user)
@@ -160,6 +161,12 @@ export const selfHostedAdmin = (opts: SelfHostedAdminOptions) => {
                   .where(eq(user.id, s.user.id));
               } catch {
                 /* non-critical */
+              }
+              })();
+              if (opts.waitUntil) {
+                opts.waitUntil(updateLastActive);
+              } else {
+                await updateLastActive;
               }
             } else if (ctx.context.returned instanceof APIError) {
               await recordAudit({

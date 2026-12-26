@@ -57,7 +57,7 @@ function decodeJwtClaims(jwt: string): Record<string, unknown> | null {
   }
 }
 
-export const auth = (env: Env) => {
+export const auth = (env: Env, ctx?: Pick<ExecutionContext, "waitUntil">) => {
   const db = getDb(env);
   const adminEmails = parseAdminEmails(env.ADMIN_EMAILS);
 
@@ -406,6 +406,7 @@ export const auth = (env: Env) => {
         d1: env.DB,
         env,
         adminEmails,
+        waitUntil: ctx ? (promise) => ctx.waitUntil(promise) : undefined,
       }),
     ],
   });
