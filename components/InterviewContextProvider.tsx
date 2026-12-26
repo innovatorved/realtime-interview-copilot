@@ -30,6 +30,11 @@ import {
   writeAppSession,
 } from "@/lib/app-session-storage";
 import { ricFetch } from "@/lib/ric-fetch";
+import {
+  createDebouncedDraftWriter,
+  DRAFT_PERSIST_DEBOUNCE_MS,
+  type DebouncedDraftWriter,
+} from "@/lib/session-persist";
 import type { UserInterviewContext } from "@/lib/types";
 
 interface InterviewContextFields {
@@ -102,6 +107,17 @@ export function InterviewContextProvider({
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const lastSavedSnapshotRef = useRef<string | null>(null);
+  const draftWriterRef =
+    useRef<DebouncedDraftWriter<InterviewContextFields> | null>(null);
+  if (!draftWriterRef.current) {
+    draftWriterRef.current = createDebouncedDraftWriter<InterviewContextFields>(
+      {
+        delayMs: DRAFT_PERSIST_DEBOUNCE_MS,
+        write: (payload) =>
+          writeAppSession(APP_SESSION_KEYS.interviewDraft, payload),
+      },
+    );
+  }
 
   const extendedUser = asAppSessionUser(session?.user);
   const isApprovedUser = isApprovedSessionUser(session?.user);
@@ -109,6 +125,7 @@ export function InterviewContextProvider({
   const resetLocalState = useCallback(() => {
     abortRef.current?.abort();
     lastSavedSnapshotRef.current = null;
+    draftWriterRef.current?.cancel();
     setContext(EMPTY);
     setInterviewNotes("");
     setResumeText(null);
@@ -181,21 +198,29 @@ export function InterviewContextProvider({
   }, [syncDraftFromServer]);
 
   useEffect(() => {
-    if (!isHydrated) return;
-    try {
-      writeAppSession(
-        APP_SESSION_KEYS.interviewDraft,
-        JSON.stringify({
-          interviewNotes,
-          resumeText,
-          resumeFileName,
-          jobDescription,
-        }),
-      );
-    } catch {
-      /* non-fatal */
+    if (!isHydrated) {
+      draftWriterRef.current?.cancel();
+      return;
     }
+    draftWriterRef.current?.schedule({
+      interviewNotes,
+      resumeText,
+      resumeFileName,
+      jobDescription,
+    });
   }, [interviewNotes, resumeText, resumeFileName, jobDescription, isHydrated]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const flush = () => {
+      draftWriterRef.current?.flush();
+    };
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, []);
 
   useEffect(() => {
     if (isApprovedUser) {
@@ -304,13 +329,7 @@ export function InterviewContextProvider({
     }, 900);
 
     return () => window.clearTimeout(timer);
-  }, [
-    fieldsSnapshot,
-    isHydrated,
-    isLoading,
-    saveContext,
-    isApprovedUser,
-  ]);
+  }, [fieldsSnapshot, isHydrated, isLoading, saveContext, isApprovedUser]);
 
   const setResumeParsed = useCallback((text: string, fileName: string) => {
     setResumeText(text);
