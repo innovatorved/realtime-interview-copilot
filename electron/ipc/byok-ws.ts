@@ -268,11 +268,11 @@ export function registerByokWsIpc(): void {
     }
   });
 
-  ipcMain.handle("byok:ws-send", (_event, args: ByokWsSendArgs) => {
+  ipcMain.on("byok:ws-send", (_event, args: ByokWsSendArgs) => {
     const wsId = String(args?.wsId || "").trim();
     const entry = activeSockets.get(wsId);
     if (!entry || entry.ws.readyState !== WebSocket.OPEN) {
-      return { ok: false as const };
+      return;
     }
     try {
       if (typeof args.data === "string") {
@@ -281,12 +281,9 @@ export function registerByokWsIpc(): void {
         entry.ws.send(args.data);
       } else if (args.data instanceof ArrayBuffer) {
         entry.ws.send(new Uint8Array(args.data));
-      } else {
-        return { ok: false as const };
       }
-      return { ok: true as const };
     } catch {
-      return { ok: false as const };
+      /* ignore */
     }
   });
 
