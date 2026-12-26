@@ -1,6 +1,6 @@
 "use client";
 
-import { ListChecks, Minimize2, Settings } from "lucide-react";
+import { ListChecks, PictureInPicture2, Settings } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppAnnouncements } from "@/components/announcements/AppAnnouncements";
 import { AppBackdrop, useAppBackdrop } from "@/components/AppBackdropContext";
@@ -343,7 +343,7 @@ export default function MainPage() {
                 aria-label="Switch to compact mode"
                 className="gap-1.5"
               >
-                <Minimize2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                <PictureInPicture2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
                 <span className="hidden lg:inline">Compact</span>
               </Button>
             </div>

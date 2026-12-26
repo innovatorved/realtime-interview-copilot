@@ -13,11 +13,10 @@ import {
   ChevronUp,
   Eraser,
   FileText,
-  Maximize2,
   MessageSquare,
   Mic,
+  PanelTopOpen,
   RotateCcw,
-  Settings2,
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import { memo, useCallback, useMemo, useState } from "react";
@@ -344,7 +343,7 @@ export const CompactToolbar = memo(function CompactToolbar({
             : "text-text-secondary hover:bg-surface-overlay hover:text-text-primary",
         )}
       >
-        <Settings2 className="w-3.5 h-3.5" />
+        <FileText className="h-3.5 w-3.5" />
         {hasContextAttached && (
           <span
             className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-info ring-2 ring-surface-raised"
@@ -421,7 +420,7 @@ export const CompactToolbar = memo(function CompactToolbar({
           title="Exit compact mode (full layout)"
           className="h-7 gap-1 rounded-md px-2 text-accent-text hover:bg-accent-muted"
         >
-          <Maximize2 className="w-3.5 h-3.5" />
+          <PanelTopOpen className="h-3.5 w-3.5" />
           <span className="text-[10px] font-medium">Full</span>
         </Button>
       )}

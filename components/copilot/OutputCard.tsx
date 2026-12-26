@@ -5,7 +5,7 @@ import {
   Check,
   Copy,
   CornerDownRight,
-  Download,
+  FileDown,
   FileText,
 } from "lucide-react";
 import { memo, useCallback, useState } from "react";
@@ -139,11 +139,11 @@ export const OutputCard = memo(function OutputCard({
                 size="sm"
                 className="h-7 shrink-0 gap-1 px-2 text-[11px] text-text-secondary hover:text-text-primary"
                 onClick={handleDownload}
-                title="Download output as Markdown (.md)"
-                aria-label="Download output as Markdown"
+                title="Export output as Markdown (.md)"
+                aria-label="Export output as Markdown"
               >
-                <Download className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden sm:inline">.md</span>
+                <FileDown className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden sm:inline">Export .md</span>
               </Button>
             </>
           )}

@@ -291,9 +291,9 @@ export default function History({
                   key={i}
                   className="animate-skeleton space-y-2 rounded-md p-2.5"
                 >
-                  <div className="h-3 w-16 rounded bg-white/[0.06]" />
-                  <div className="h-3 w-full rounded bg-white/[0.04]" />
-                  <div className="h-3 w-3/4 rounded bg-white/[0.04]" />
+                  <div className="h-3 w-16 rounded bg-surface-active/70" />
+                  <div className="h-3 w-full rounded bg-surface-overlay/70" />
+                  <div className="h-3 w-3/4 rounded bg-surface-overlay/70" />
                 </div>
               ))}
             </div>
@@ -464,15 +464,15 @@ export default function History({
                 disabled={isExporting || notes.length === 0}
                 title={
                   selectedNotes.size > 0
-                    ? `Export ${selectedNotes.size} selected as Markdown`
-                    : "Export all notes as Markdown"
+                    ? `Export ${selectedNotes.size} selected as Markdown (.md)`
+                    : "Export all notes as Markdown (.md)"
                 }
               >
-                <FileDown className="h-3 w-3" />
+                <FileDown className="h-3.5 w-3.5 shrink-0" />
                 <span>
                   {selectedNotes.size > 0
-                    ? `MD (${selectedNotes.size})`
-                    : "Markdown"}
+                    ? `.md (${selectedNotes.size})`
+                    : "Export .md"}
                 </span>
               </Button>
               <Button
@@ -488,11 +488,11 @@ export default function History({
                     : "Export all notes as PDF"
                 }
               >
-                <Download className="h-3 w-3" />
+                <Download className="h-3.5 w-3.5 shrink-0" />
                 <span>
                   {selectedNotes.size > 0
                     ? `PDF (${selectedNotes.size})`
-                    : "PDF"}
+                    : "Export PDF"}
                 </span>
               </Button>
             </div>
