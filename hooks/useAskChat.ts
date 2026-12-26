@@ -24,6 +24,10 @@ import {
   readPrompt,
   readResponsePreferences,
 } from "@/lib/prompt-storage";
+import {
+  type ChatPersistenceController,
+  createChatPersistenceController,
+} from "@/lib/session-persist";
 import { reportUsageTelemetry } from "@/lib/session-tracking";
 import { createStreamFlusher } from "@/lib/stream-flush";
 
@@ -105,9 +109,6 @@ const DEFAULT_SEND_CAP = 16;
 
 /** Hard cap on the in-memory + persisted thread. */
 const MAX_THREAD_MESSAGES = 40;
-
-/** Debounce window for sessionStorage writes. */
-const PERSIST_DEBOUNCE_MS = 1000;
 
 function generateId(): string {
   if (
@@ -191,54 +192,45 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
   const optsRef = useRef({ background, getLiveContext, sendCap, storageKey });
   optsRef.current = { background, getLiveContext, sendCap, storageKey };
 
-  const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const writePersist = useCallback((key: string | undefined) => {
-    if (!key || typeof window === "undefined") return;
-    if (messagesRef.current.length === 0) {
-      try {
+  const persistControllerRef = useRef<ChatPersistenceController | null>(null);
+  if (!persistControllerRef.current) {
+    persistControllerRef.current = createChatPersistenceController({
+      writeItem: (key, value) => {
+        if (typeof window === "undefined") return;
+        sessionStorage.setItem(key, value);
+      },
+      removeItem: (key) => {
+        if (typeof window === "undefined") return;
         sessionStorage.removeItem(key);
-      } catch {
-        /* ignore */
+      },
+    });
       }
+  const hasMountedRef = useRef(false);
+
+  useEffect(() => {
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
       return;
     }
-    const persistable = messagesRef.current.map(
-      ({ pending: _pending, ...rest }) => rest,
-    );
-    try {
-      sessionStorage.setItem(key, JSON.stringify(persistable));
-    } catch {
-      try {
-        const textOnly = messagesRef.current.map(
-          ({ pending: _pending, images: _images, ...rest }) => rest,
-        );
-        sessionStorage.setItem(key, JSON.stringify(textOnly));
-      } catch {
-        /* give up silently */
-      }
-    }
-  }, []);
-
-  useEffect(() => {
     if (!storageKey || typeof window === "undefined") return;
     if (messages.length === 0) return;
-    if (persistTimerRef.current !== null) return;
-    persistTimerRef.current = setTimeout(() => {
-      persistTimerRef.current = null;
-      writePersist(storageKey);
-    }, PERSIST_DEBOUNCE_MS);
-  }, [messages, storageKey, writePersist]);
+    persistControllerRef.current?.sync(storageKey, messages, isLoading);
+  }, [messages, isLoading, storageKey]);
 
   useEffect(() => {
-    return () => {
-      if (persistTimerRef.current !== null) {
-        clearTimeout(persistTimerRef.current);
-        persistTimerRef.current = null;
-      }
-      writePersist(optsRef.current.storageKey);
+    if (typeof window === "undefined") return;
+    const flush = () => {
+      persistControllerRef.current?.flushIfDirty(
+        optsRef.current.storageKey,
+        messagesRef.current,
+      );
     };
-  }, [writePersist]);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, []);
 
   useEffect(
     () => () => {
@@ -261,10 +253,6 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
       controllerRef.current.abort();
       controllerRef.current = null;
     }
-    if (persistTimerRef.current !== null) {
-      clearTimeout(persistTimerRef.current);
-      persistTimerRef.current = null;
-    }
     messagesRef.current = [];
     setMessages([]);
     setError(null);
@@ -275,14 +263,7 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
       aiSessionStorageKey,
       "ask",
     );
-    const key = optsRef.current.storageKey;
-    if (key && typeof window !== "undefined") {
-      try {
-        sessionStorage.removeItem(key);
-      } catch {
-        /* ignore */
-      }
-    }
+    persistControllerRef.current?.reset(optsRef.current.storageKey);
   }, [aiSessionStorageKey]);
 
   const restoreMessages = useCallback(

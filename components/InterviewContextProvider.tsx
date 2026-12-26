@@ -32,6 +32,11 @@ import {
 import { onLogout } from "@/lib/auth-events";
 import { ricFetch } from "@/lib/ric-fetch";
 import {
+  createDebouncedDraftWriter,
+  DRAFT_PERSIST_DEBOUNCE_MS,
+  type DebouncedDraftWriter,
+} from "@/lib/session-persist";
+import {
   type InterviewProfile,
   MAX_INTERVIEW_PROFILES,
   type UserInterviewContext,
@@ -173,6 +178,17 @@ export function InterviewContextProvider({
   const abortRef = useRef<AbortController | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
   const lastSavedSnapshotRef = useRef<string | null>(null);
+  const draftWriterRef =
+    useRef<DebouncedDraftWriter<InterviewContextFields> | null>(null);
+  if (!draftWriterRef.current) {
+    draftWriterRef.current = createDebouncedDraftWriter<InterviewContextFields>(
+      {
+        delayMs: DRAFT_PERSIST_DEBOUNCE_MS,
+        write: (payload) =>
+          writeAppSession(APP_SESSION_KEYS.interviewDraft, payload),
+      },
+    );
+  }
 
   const extendedUser = asAppSessionUser(session?.user);
   const isApprovedUser = isApprovedSessionUser(session?.user);
@@ -229,6 +245,7 @@ export function InterviewContextProvider({
     abortRef.current?.abort();
     clearDebounceTimer();
     lastSavedSnapshotRef.current = null;
+    draftWriterRef.current?.cancel();
     setProfiles([]);
     setActiveProfileId(null);
     setContext(EMPTY);
@@ -323,24 +340,20 @@ export function InterviewContextProvider({
   }, [applyActiveProfile]);
 
   useEffect(() => {
-    if (!isHydrated) return;
-    try {
-      writeAppSession(
-        APP_SESSION_KEYS.interviewDraft,
-        JSON.stringify({
-          activeProfileId,
-          name: profileName,
-          company,
-          stage,
-          interviewNotes,
-          resumeText,
-          resumeFileName,
-          jobDescription,
-        }),
-      );
-    } catch {
-      /* non-fatal */
+    if (!isHydrated) {
+      draftWriterRef.current?.cancel();
+      return;
     }
+    draftWriterRef.current?.schedule({
+      activeProfileId,
+      name: profileName,
+      company,
+      stage,
+      interviewNotes,
+      resumeText,
+      resumeFileName,
+      jobDescription,
+    });
   }, [
     activeProfileId,
     profileName,
@@ -352,6 +365,18 @@ export function InterviewContextProvider({
     jobDescription,
     isHydrated,
   ]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const flush = () => {
+      draftWriterRef.current?.flush();
+    };
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, []);
 
   useEffect(() => {
     if (isApprovedUser) {
