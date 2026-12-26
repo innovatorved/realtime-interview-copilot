@@ -28,6 +28,7 @@ const {
   validateHttpOrWsUrl,
   matchesHttpBaseUrl,
   formatProviderHttpError,
+  fetchWithTokenParamFallback,
 } = require("../../lib/byok-shared.mjs") as {
   SSE_BUFFER_MAX: number;
   scrubSecrets: (msg: string) => string;
@@ -39,6 +40,14 @@ const {
   validateHttpOrWsUrl: (raw: string) => boolean;
   matchesHttpBaseUrl: (candidateUrl: string, storedBaseUrl: string) => boolean;
   formatProviderHttpError: (status: number, rawBody: string) => string;
+  fetchWithTokenParamFallback: (options: {
+    url: string;
+    model: string;
+    maxTokens?: number;
+    send: (
+      tokenField: "max_completion_tokens" | "max_tokens" | null,
+    ) => Promise<Response>;
+  }) => Promise<{ response: Response; errorText?: string }>;
 };
 
 const TEST_LLM_TIMEOUT_MS = 15_000;
@@ -201,55 +210,21 @@ export function registerByokNetworkIpc(): void {
         });
 
       try {
-        let res = await post(buildBody("max_completion_tokens"));
-        if (
-          res.status === 400 &&
-          typeof maxTokens === "number" &&
-          maxTokens > 0
-        ) {
-          let errText = "";
-          try {
-            errText = await res.text();
-          } catch {
-            /* ignore */
-          }
-          const lower = errText.toLowerCase();
-          if (
-            lower.includes("max_completion_tokens") ||
-            lower.includes("max_tokens")
-          ) {
-            res = await post(buildBody("max_tokens"));
-            if (res.status === 400) {
-              try {
-                errText = await res.text();
-              } catch {
-                /* ignore */
-              }
-              const lower2 = errText.toLowerCase();
-              if (
-                lower2.includes("max_tokens") ||
-                lower2.includes("max_completion_tokens")
-              ) {
-                res = await post(buildBody(null));
-              } else {
-                const msg = formatProviderHttpError(res.status, errText);
-                sendChunk({ streamId, done: true, error: msg });
-                return { ok: false as const, error: msg, aborted: false };
-              }
-            }
-          } else {
-            const msg = formatProviderHttpError(res.status, errText);
-            sendChunk({ streamId, done: true, error: msg });
-            return { ok: false as const, error: msg, aborted: false };
-          }
-        }
+        const { response: res, errorText } = await fetchWithTokenParamFallback({
+          url,
+          model,
+          maxTokens,
+          send: (tokenField) => post(buildBody(tokenField)),
+        });
 
         if (!res.ok || !res.body) {
-          let text = "";
+          let text = errorText ?? "";
+          if (errorText === undefined) {
           try {
             text = await res.text();
           } catch {
             /* ignore */
+          }
           }
           const msg = formatProviderHttpError(res.status, text);
           sendChunk({ streamId, done: true, error: msg });
@@ -374,7 +349,8 @@ export function registerByokNetworkIpc(): void {
     const timer = setTimeout(() => controller.abort(), TEST_LLM_TIMEOUT_MS);
     const t0 = Date.now();
 
-    const post = (includeMaxTokens: boolean) =>
+    const testMaxTokens = 16;
+    const post = (tokenField: "max_completion_tokens" | "max_tokens" | null) =>
       fetch(url, {
         method: "POST",
         headers: {
@@ -384,7 +360,7 @@ export function registerByokNetworkIpc(): void {
         body: JSON.stringify({
           model,
           messages: [{ role: "user", content: "Reply with ok" }],
-          ...(includeMaxTokens ? { max_completion_tokens: 16 } : {}),
+          ...(tokenField ? { [tokenField]: testMaxTokens } : {}),
           stream: false,
         }),
         redirect: "error",
@@ -392,26 +368,12 @@ export function registerByokNetworkIpc(): void {
       });
 
     try {
-      let res = await post(true);
-      if (res.status === 400) {
-        let bodyText = "";
-        try {
-          bodyText = await res.text();
-        } catch {
-          /* ignore */
-        }
-        if (bodyText.toLowerCase().includes("max_completion_tokens")) {
-          res = await post(false);
-        } else {
-          const latencyMs = Math.max(0, Date.now() - t0);
-          return {
-            ok: false,
-            status: res.status,
-            latencyMs,
-            message: formatProviderHttpError(res.status, bodyText),
-          };
-        }
-      }
+      const { response: res, errorText } = await fetchWithTokenParamFallback({
+        url,
+        model,
+        maxTokens: testMaxTokens,
+        send: post,
+      });
 
       const latencyMs = Math.max(0, Date.now() - t0);
       if (res.ok) {
@@ -424,11 +386,13 @@ export function registerByokNetworkIpc(): void {
         };
       }
 
-      let bodyText = "";
+      let bodyText = errorText ?? "";
+      if (errorText === undefined) {
       try {
         bodyText = await res.text();
       } catch {
         /* ignore */
+      }
       }
       return {
         ok: false,

@@ -26,7 +26,11 @@ import {
   safeHost,
   setByok,
 } from "@/lib/byok-local";
-import { sanitizeApiKey } from "@/lib/byok-shared";
+import {
+  fetchWithTokenParamFallback,
+  sanitizeApiKey,
+  type TokenParamField,
+} from "@/lib/byok-shared";
 import { cn } from "@/lib/utils";
 import {
   COMPATIBLE_PROVIDER_PRESETS,
@@ -404,7 +408,8 @@ export function LlmSettingsSection({
 
       const url = joinUrl(baseUrl, "/chat/completions");
       const started = performance.now();
-      const doPost = (includeMaxTokens: boolean) =>
+      const testMaxTokens = 16;
+      const doPost = (tokenField: TokenParamField) =>
         fetch(url, {
           method: "POST",
           headers: {
@@ -414,7 +419,7 @@ export function LlmSettingsSection({
           body: JSON.stringify({
             model,
             messages: [{ role: "user", content: "Reply with OK." }],
-            ...(includeMaxTokens ? { max_completion_tokens: 16 } : {}),
+            ...(tokenField ? { [tokenField]: testMaxTokens } : {}),
             ...(oaiReasoning !== "off"
               ? { reasoning_effort: oaiReasoning }
               : {}),
@@ -423,24 +428,18 @@ export function LlmSettingsSection({
           signal: controller.signal,
         });
 
-      let res = await doPost(true);
-      if (res.status === 400) {
-        const errBody = await res.text().catch(() => "");
-        if (errBody.toLowerCase().includes("max_completion_tokens")) {
-          res = await doPost(false);
-        } else {
-          setTestResult({
-            ok: false,
-            message: scrubSecrets(
-              `HTTP ${res.status} ${res.statusText}: ${errBody.slice(0, 180)}`,
-            ),
+      const { response: res, errorText } = await fetchWithTokenParamFallback({
+        url,
+        model,
+        maxTokens: testMaxTokens,
+        send: doPost,
           });
-          return;
-        }
-      }
 
       if (!res.ok) {
-        const errBody = await res.text().catch(() => "");
+        const errBody =
+          errorText !== undefined
+            ? errorText
+            : await res.text().catch(() => "");
         setTestResult({
           ok: false,
           message: scrubSecrets(

@@ -4,9 +4,11 @@ import { captureAiGeneration } from "@/lib/ai-observability";
 import { scrubSecrets } from "@/lib/api-errors";
 import { joinUrl, type ReasoningEffort } from "@/lib/byok-local";
 import {
+  fetchWithTokenParamFallback,
   formatProviderHttpError,
   isOpenRouterHost,
   SSE_BUFFER_MAX,
+  type TokenParamField,
 } from "@/lib/byok-shared";
 import { truncateContextForBudget } from "@/lib/prompt-context";
 import {
@@ -166,7 +168,7 @@ export async function streamChatCompletion({
     const openRouter = isOpenRouterHost(baseUrl);
 
     const buildBody = (
-      tokenField: "max_completion_tokens" | "max_tokens" | null,
+      tokenField: TokenParamField,
     ): Record<string, unknown> => {
       const b: Record<string, unknown> = { model, messages, stream: true };
       if (tokenField && typeof maxTokens === "number" && maxTokens > 0) {
@@ -192,48 +194,23 @@ export async function streamChatCompletion({
         signal,
       });
 
-    // Prefer the modern field. Fall back to legacy `max_tokens` if the provider
-    // rejects it, then drop the cap entirely as a last resort.
-    let res = await post(buildBody("max_completion_tokens"));
-    if (res.status === 400 && typeof maxTokens === "number" && maxTokens > 0) {
-      let errText = "";
-      try {
-        errText = await res.text();
-      } catch {
-        /* ignore */
-      }
-      const lower = errText.toLowerCase();
-      if (
-        lower.includes("max_completion_tokens") ||
-        lower.includes("max_tokens")
-      ) {
-        res = await post(buildBody("max_tokens"));
-        if (res.status === 400) {
-          try {
-            errText = await res.text();
-          } catch {
-            /* ignore */
-          }
-          if (
-            errText.toLowerCase().includes("max_tokens") ||
-            errText.toLowerCase().includes("max_completion_tokens")
-          ) {
-            res = await post(buildBody(null));
-          } else {
-            throw new Error(formatProviderHttpError(res.status, errText));
-          }
-        }
-      } else {
-        throw new Error(formatProviderHttpError(res.status, errText));
-      }
-    }
+    // Prefer the cached or modern field. Fall back to legacy `max_tokens` if
+    // the provider rejects it, then drop the cap entirely as a last resort.
+    const { response: res, errorText } = await fetchWithTokenParamFallback({
+      url,
+      model,
+      maxTokens,
+      send: (tokenField) => post(buildBody(tokenField)),
+    });
 
     if (!res.ok || !res.body) {
-      let text = "";
+      let text = errorText ?? "";
+      if (errorText === undefined) {
       try {
         text = await res.text();
       } catch {
         /* ignore */
+      }
       }
       throw new Error(formatProviderHttpError(res.status, text));
     }
