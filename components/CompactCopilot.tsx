@@ -71,7 +71,7 @@ export function CompactCopilot({
   const { isStealth, isStealthRef } = useStealthLock();
   const { profileName, interviewNotes, resumeText, jobDescription } =
     useInterviewContext();
-  const { transcribedText } = useTranscriptionData();
+  const { transcribedText, transcriptionSegments } = useTranscriptionData();
   const { sessionState } = useTranscriptionSession();
   const { startSession, getTranscribedText, clearTranscription } =
     useTranscriptionActions();
@@ -87,6 +87,7 @@ export function CompactCopilot({
     setAutoAnswer,
     autoAnswerStatus,
     focusedQuestion,
+    setFocusedQuestion,
     turns,
     activeTurnIndex,
     canGoPrevTurn,
@@ -100,6 +101,8 @@ export function CompactCopilot({
   const [captureError, setCaptureError] = useState<string | null>(null);
   const [showContext, setShowContext] = useState<boolean>(false);
   const [outputCollapsed, setOutputCollapsed] = useState<boolean>(false);
+  const [transcriptCollapsed, setTranscriptCollapsed] =
+    useState<boolean>(false);
   const { data: session } = authClient.useSession();
   const askInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -196,6 +199,17 @@ export function CompactCopilot({
       void generate(flag);
     },
     [generate],
+  );
+
+  const handleAnswerLine = useCallback(
+    (lineText: string) => {
+      const trimmed = lineText.trim();
+      if (!trimmed || isLoading) return;
+      setAskMode(false);
+      setFocusedQuestion(trimmed);
+      void submitQuestion(trimmed, FLAGS.COPILOT);
+    },
+    [isLoading, setFocusedQuestion, submitQuestion],
   );
 
   useAutoAnswer({
@@ -482,6 +496,7 @@ export function CompactCopilot({
   const clearAll = useCallback(() => {
     abortGeneration();
     setError(null);
+    setTranscriptCollapsed(false);
     setOutputMode("transcript");
     setSessionFlag(FLAGS.COPILOT);
     void archiveActiveSession({ reason: "new-session", scope: "full" });
@@ -513,11 +528,9 @@ export function CompactCopilot({
     chatError !== null;
   const hasVisibleOutput = hasOutput && !outputCollapsed;
 
-  const showLiveTranscript =
-    transcribedText.trim().length > 0 &&
-    !askMode &&
-    !hasVisibleOutput &&
-    !showContext;
+  const showLiveTranscript = transcriptionSegments.some(
+    (segment) => segment.text.trim().length > 0,
+  );
 
   const handleRetryOutputError = useMemo(() => {
     if (outputMode === "chat") {
@@ -551,6 +564,7 @@ export function CompactCopilot({
     askMode,
     hasVisibleOutput,
     hasTranscript: showLiveTranscript,
+    transcriptCollapsed,
     hasAttachedImages: attachedImages.length > 0,
     hasTopError: Boolean(topError),
   };
@@ -615,6 +629,12 @@ export function CompactCopilot({
         hasOutput={hasOutput}
         outputCollapsed={outputCollapsed}
         hasCompletion={hasCompletion}
+        showTranscriptPreview={transcriptCollapsed || !showLiveTranscript}
+        onExpandTranscript={
+          showLiveTranscript && transcriptCollapsed
+            ? () => setTranscriptCollapsed(false)
+            : undefined
+        }
         autoAnswer={autoAnswer}
         autoAnswerStatus={autoAnswerStatus}
         onToggleAutoAnswer={handleToggleAutoAnswer}
@@ -682,7 +702,17 @@ export function CompactCopilot({
         </div>
       )}
 
-      {showLiveTranscript && <CompactLiveTranscript text={transcribedText} />}
+      {showLiveTranscript && (
+        <CompactLiveTranscript
+          segments={transcriptionSegments}
+          mode={hasVisibleOutput ? "ticker" : "list"}
+          collapsed={transcriptCollapsed}
+          onToggleCollapsed={() => setTranscriptCollapsed((c) => !c)}
+          focusedQuestion={focusedQuestion}
+          onAnswerLine={handleAnswerLine}
+          isAnswerBusy={isLoading}
+        />
+      )}
 
       {showContext && <CompactContextDrawer />}
 
