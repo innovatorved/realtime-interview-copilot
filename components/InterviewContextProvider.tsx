@@ -146,66 +146,6 @@ async function readErrorMessage(res: Response): Promise<string> {
   return msg;
 }
 
-const LOCAL_INTERVIEW_CONTEXT_KEY = "ric.localInterviewContext.v1";
-
-function readLocalInterviewContext(): UserInterviewContext {
-  if (typeof window === "undefined") return EMPTY;
-  try {
-    const raw = window.localStorage.getItem(LOCAL_INTERVIEW_CONTEXT_KEY);
-    if (!raw) return EMPTY;
-    const parsed = JSON.parse(raw) as Partial<UserInterviewContext>;
-    return {
-      interviewNotes:
-        typeof parsed.interviewNotes === "string"
-          ? parsed.interviewNotes
-          : null,
-      resumeText:
-        typeof parsed.resumeText === "string" ? parsed.resumeText : null,
-      resumeFileName:
-        typeof parsed.resumeFileName === "string"
-          ? parsed.resumeFileName
-          : null,
-      jobDescription:
-        typeof parsed.jobDescription === "string"
-          ? parsed.jobDescription
-          : null,
-      updatedAt:
-        typeof parsed.updatedAt === "string" ? parsed.updatedAt : null,
-    };
-  } catch {
-    return EMPTY;
-  }
-}
-
-function writeLocalInterviewContext(ctx: UserInterviewContext): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(
-      LOCAL_INTERVIEW_CONTEXT_KEY,
-      JSON.stringify(ctx),
-    );
-  } catch {
-    /* non-fatal */
-  }
-}
-
-function applyServerContext(
-  server: UserInterviewContext,
-  setters: {
-    setContext: (c: UserInterviewContext) => void;
-    setInterviewNotes: (v: string) => void;
-    setResumeText: (v: string | null) => void;
-    setResumeFileName: (v: string | null) => void;
-    setJobDescription: (v: string) => void;
-  },
-) {
-  setters.setContext(server);
-  setters.setInterviewNotes(server.interviewNotes ?? "");
-  setters.setResumeText(server.resumeText);
-  setters.setResumeFileName(server.resumeFileName);
-  setters.setJobDescription(server.jobDescription ?? "");
-}
-
 export function InterviewContextProvider({
   children,
 }: {
@@ -347,21 +287,6 @@ export function InterviewContextProvider({
 
   const fetchContext = useCallback(async () => {
     abortRef.current?.abort();
-    if (!isApprovedUser) {
-      const localCtx = readLocalInterviewContext();
-      syncDraftFromServer(localCtx);
-      setIsHydrated(true);
-      setIsLoading(false);
-      setError(null);
-      lastSavedSnapshotRef.current = JSON.stringify({
-        interviewNotes: (localCtx.interviewNotes ?? "").trim(),
-        resumeText: localCtx.resumeText ?? null,
-        resumeFileName: localCtx.resumeFileName ?? null,
-        jobDescription: (localCtx.jobDescription ?? "").trim(),
-      });
-      return;
-    }
-
     const controller = new AbortController();
     abortRef.current = controller;
     setIsLoading(true);
@@ -393,7 +318,7 @@ export function InterviewContextProvider({
         setIsLoading(false);
       }
     }
-  }, [isApprovedUser, applyActiveProfile, syncDraftFromServer]);
+  }, [applyActiveProfile]);
 
   useEffect(() => {
     if (!isHydrated) return;
@@ -411,23 +336,6 @@ export function InterviewContextProvider({
           jobDescription,
         }),
       );
-      if (!isApprovedUser) {
-        const localCtx: UserInterviewContext = {
-          interviewNotes: interviewNotes.trim() || null,
-          resumeText,
-          resumeFileName,
-          jobDescription: jobDescription.trim() || null,
-          updatedAt: new Date().toISOString(),
-        };
-        writeLocalInterviewContext(localCtx);
-        setContext(localCtx);
-        lastSavedSnapshotRef.current = JSON.stringify({
-          interviewNotes: interviewNotes.trim(),
-          resumeText,
-          resumeFileName,
-          jobDescription: jobDescription.trim(),
-        });
-      }
     } catch {
       /* non-fatal */
     }
@@ -441,7 +349,6 @@ export function InterviewContextProvider({
     resumeFileName,
     jobDescription,
     isHydrated,
-    isApprovedUser,
   ]);
 
   useEffect(() => {
@@ -481,55 +388,12 @@ export function InterviewContextProvider({
       setIsHydrated(false);
       void fetchContext();
     } else {
-      const localCtx = readLocalInterviewContext();
-      syncDraftFromServer(localCtx);
-      lastSavedSnapshotRef.current = JSON.stringify({
-        interviewNotes: (localCtx.interviewNotes ?? "").trim(),
-        resumeText: localCtx.resumeText ?? null,
-        resumeFileName: localCtx.resumeFileName ?? null,
-        jobDescription: (localCtx.jobDescription ?? "").trim(),
-      });
-      setIsHydrated(true);
-      setIsLoading(false);
-      setError(null);
+      resetLocalState();
     }
-  }, [extendedUser?.id, isApprovedUser, fetchContext, syncDraftFromServer]);
+  }, [extendedUser?.id, isApprovedUser, fetchContext, resetLocalState]);
 
   const updateContext = useCallback(
     async (fields: InterviewContextFields): Promise<boolean> => {
-      if (!isApprovedUser) {
-        const nextLocal: UserInterviewContext = {
-          interviewNotes:
-            fields.interviewNotes !== undefined
-              ? fields.interviewNotes
-              : context.interviewNotes,
-          resumeText:
-            fields.resumeText !== undefined
-              ? fields.resumeText
-              : context.resumeText,
-          resumeFileName:
-            fields.resumeFileName !== undefined
-              ? fields.resumeFileName
-              : context.resumeFileName,
-          jobDescription:
-            fields.jobDescription !== undefined
-              ? fields.jobDescription
-              : context.jobDescription,
-          updatedAt: new Date().toISOString(),
-        };
-        writeLocalInterviewContext(nextLocal);
-        setContext(nextLocal);
-        setIsHydrated(true);
-        setError(null);
-        lastSavedSnapshotRef.current = JSON.stringify({
-          interviewNotes: (nextLocal.interviewNotes ?? "").trim(),
-          resumeText: nextLocal.resumeText ?? null,
-          resumeFileName: nextLocal.resumeFileName ?? null,
-          jobDescription: (nextLocal.jobDescription ?? "").trim(),
-        });
-        return true;
-      }
-
       setIsSaving(true);
       setError(null);
       try {
@@ -622,20 +486,12 @@ export function InterviewContextProvider({
         setIsSaving(false);
       }
     },
-    [activeProfileId, fetchContext, isApprovedUser],
+    [activeProfileId, fetchContext],
   );
 
   const saveContext = useCallback(async () => {
-    if (!isHydrated) return false;
+    if (!isApprovedUser || !isHydrated) return false;
     clearDebounceTimer();
-    if (!isApprovedUser) {
-      return updateContext({
-        interviewNotes: interviewNotes.trim() || null,
-        resumeText,
-        resumeFileName,
-        jobDescription: jobDescription.trim() || null,
-      });
-    }
     if (currentSnapshot === lastSavedSnapshotRef.current) return true;
     const trimmedName = profileName.trim();
     return updateContext({

@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { trackAnalyticsEvent } from "@/lib/analytics";
-import { authClient, isApprovedSessionUser } from "@/lib/auth-client";
 import { useAnnouncements } from "@/hooks/useAnnouncements";
 import type { AppAnnouncement, AnnouncementSeverity } from "@/lib/types";
 import {
@@ -85,10 +84,8 @@ export function AppAnnouncements({
   hidePopups,
   className,
 }: AppAnnouncementsProps) {
-  const { data: session } = authClient.useSession();
-  const isApprovedUser = isApprovedSessionUser(session?.user);
   const { banners, popups, dismiss, dismissBannerLocal, ack } =
-    useAnnouncements({ enabled: isApprovedUser, pollMs: 300_000 });
+    useAnnouncements({ enabled: true, pollMs: 300_000 });
 
   const showBanners = !hideBanners && banners.length > 0;
   const showPopups = !hidePopups && popups.length > 0;

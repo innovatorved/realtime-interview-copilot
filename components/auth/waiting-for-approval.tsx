@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { LogoMark } from "@/components/brand/v-logo";
 import { Button } from "@/components/ui/button";
@@ -51,11 +51,9 @@ function renderBodyWithLinks(text: string) {
 export function WaitingForApproval({
   email,
   onCheckStatus,
-  onContinueLocal,
 }: {
   email?: string;
   onCheckStatus?: () => Promise<void> | void;
-  onContinueLocal?: () => void;
 }) {
   const [checking, setChecking] = useState(false);
 
@@ -107,17 +105,6 @@ export function WaitingForApproval({
         {/* Body */}
         <div className="flex min-h-0 flex-1 flex-col px-[22px] pb-5">
           <div className="mb-3 flex shrink-0 flex-wrap gap-2">
-            {onContinueLocal && (
-              <Button
-                type="button"
-                size="sm"
-                className="h-8 gap-1.5 text-xs"
-                onClick={onContinueLocal}
-              >
-                Continue locally with API keys
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Button>
-            )}
             <Button
               type="button"
               variant="outline"

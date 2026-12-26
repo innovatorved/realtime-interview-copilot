@@ -3,12 +3,6 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { trackAnalyticsEvent } from "@/lib/analytics";
 import { humanizeError } from "@/lib/api-errors";
-import { authClient, isApprovedSessionUser } from "@/lib/auth-client";
-import {
-  createLocalNote,
-  deleteLocalNote,
-  listLocalNotes,
-} from "@/lib/local-notes";
 import { ricFetch } from "@/lib/ric-fetch";
 import type { SavedNote, NotesResponse, PaginationInfo } from "@/lib/types";
 
@@ -17,8 +11,6 @@ interface UseNotesOptions {
 }
 
 export function useNotes({ initialLimit = 10 }: UseNotesOptions = {}) {
-  const { data: session } = authClient.useSession();
-  const cloudEnabled = isApprovedSessionUser(session?.user);
   const [notes, setNotes] = useState<SavedNote[]>([]);
   const [pagination, setPagination] = useState<PaginationInfo>({
     page: 1,
@@ -54,16 +46,6 @@ export function useNotes({ initialLimit = 10 }: UseNotesOptions = {}) {
       const { search: q, tag: t } = listFiltersRef.current;
 
       abortRef.current?.abort();
-
-      if (!cloudEnabled) {
-        setError(null);
-        setIsLoading(false);
-        const localData = listLocalNotes(page, initialLimit, q, t);
-        setNotes(localData.notes);
-        setPagination(localData.pagination);
-        return;
-      }
-
       const controller = new AbortController();
       abortRef.current = controller;
 
@@ -96,26 +78,12 @@ export function useNotes({ initialLimit = 10 }: UseNotesOptions = {}) {
         }
       }
     },
-    [cloudEnabled, initialLimit],
+    [initialLimit],
   );
 
   const createNote = useCallback(
     async (content: string, tag: string) => {
       setError(null);
-      if (!cloudEnabled) {
-        const note = createLocalNote(content, tag);
-        const { search: q, tag: activeTag } = listFiltersRef.current;
-        const localData = listLocalNotes(1, initialLimit, q, activeTag);
-        setNotes(localData.notes);
-        setPagination(localData.pagination);
-        trackAnalyticsEvent("note_created", {
-          tag,
-          content_length: content.length,
-          storage: "local",
-        });
-        return note;
-      }
-
       try {
         const res = await ricFetch("/api/notes", {
           method: "POST",
@@ -148,7 +116,6 @@ export function useNotes({ initialLimit = 10 }: UseNotesOptions = {}) {
         trackAnalyticsEvent("note_created", {
           tag,
           content_length: content.length,
-          storage: "cloud",
         });
         return data.note;
       } catch (err: unknown) {
@@ -156,23 +123,12 @@ export function useNotes({ initialLimit = 10 }: UseNotesOptions = {}) {
         return null;
       }
     },
-    [cloudEnabled, fetchNotes, initialLimit],
+    [fetchNotes, initialLimit],
   );
 
   const deleteNote = useCallback(
     async (noteId: string) => {
       setError(null);
-      if (!cloudEnabled) {
-        deleteLocalNote(noteId);
-        const { search: q, tag: activeTag } = listFiltersRef.current;
-        const curPage = paginationRef.current.page;
-        const localData = listLocalNotes(curPage, initialLimit, q, activeTag);
-        setNotes(localData.notes);
-        setPagination(localData.pagination);
-        trackAnalyticsEvent("note_deleted", { storage: "local" });
-        return;
-      }
-
       try {
         const res = await ricFetch(`/api/notes/${encodeURIComponent(noteId)}`, {
           method: "DELETE",
@@ -199,12 +155,12 @@ export function useNotes({ initialLimit = 10 }: UseNotesOptions = {}) {
         if (remainingOnPage === 0 && curPage > 1) {
           void fetchNotes(curPage - 1);
         }
-        trackAnalyticsEvent("note_deleted", { storage: "cloud" });
+        trackAnalyticsEvent("note_deleted");
       } catch (err: unknown) {
         setError(humanizeError(err));
       }
     },
-    [cloudEnabled, fetchNotes, initialLimit],
+    [fetchNotes],
   );
 
   return {

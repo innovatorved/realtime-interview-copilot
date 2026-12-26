@@ -24,17 +24,11 @@ import { WorkspaceTabs } from "@/components/shell/WorkspaceTabs";
 import { useTab } from "@/components/TabContext";
 import { Button } from "@/components/ui/button";
 import {
-  asAppSessionUser,
   authClient,
   isApprovedSessionUser,
   signOutAndTrack,
 } from "@/lib/auth-client";
-import {
-  onSignInVisibilityChanged,
-  requestSignIn,
-} from "@/lib/auth-events";
 import { APP_DISPLAY_NAME } from "@/lib/constant";
-import { useLocalMode } from "@/lib/local-mode";
 import { PREFLIGHT_OPEN_EVENT } from "@/lib/preflight";
 import { cn } from "@/lib/utils";
 
@@ -47,8 +41,6 @@ export default function TitleBar() {
   const { backdropOpacity, adjustBackdropOpacity, isElectron } =
     useAppBackdrop();
   const { data: session } = authClient.useSession();
-  const localModeEnabled = useLocalMode();
-  const [signInOpen, setSignInOpen] = useState(false);
   const {
     activeTab,
     setActiveTab,
@@ -57,10 +49,6 @@ export default function TitleBar() {
     setCompactMode,
   } = useTab();
   const { saveContext } = useInterviewContext();
-
-  useEffect(() => {
-    return onSignInVisibilityChanged(setSignInOpen);
-  }, []);
 
   useEffect(() => {
     if (typeof window !== "undefined" && window.electronAPI) {
@@ -202,16 +190,7 @@ export default function TitleBar() {
     return null;
   }
 
-  const extendedUser = asAppSessionUser(session?.user);
-  const isBanned = Boolean(extendedUser?.isBanned);
   const isApprovedUser = isApprovedSessionUser(session?.user);
-  const isPendingApproval = Boolean(
-    extendedUser?.id && !isBanned && !extendedUser.isApproved,
-  );
-  const isWorkspaceUnlocked =
-    !isBanned &&
-    !signInOpen &&
-    (isApprovedUser || isPendingApproval || localModeEnabled);
 
   const noDragStyle = { WebkitAppRegion: "no-drag" } as React.CSSProperties;
   const isMac =
@@ -233,22 +212,20 @@ export default function TitleBar() {
         } as React.CSSProperties
       }
     >
-      {isWorkspaceUnlocked && !compactMode && (
-        <SignalStrip activeTab={activeTab} />
-      )}
+      {isApprovedUser && !compactMode && <SignalStrip activeTab={activeTab} />}
       <div className="flex min-h-0 flex-1 items-center justify-between px-3">
         <div className="flex min-w-0 items-center gap-1.5">
           <LogoMark size="xs" />
           <span
             className={cn(
               "truncate text-[11px] font-semibold tracking-[-0.01em] text-text-primary",
-              isWorkspaceUnlocked && !compactMode && "hidden lg:inline",
+              isApprovedUser && !compactMode && "hidden lg:inline",
             )}
           >
             {APP_DISPLAY_NAME}
           </span>
 
-          {isWorkspaceUnlocked && !compactMode && (
+          {isApprovedUser && !compactMode && (
             <WorkspaceTabs
               activeTab={activeTab}
               onTabChange={setActiveTab}
@@ -264,18 +241,16 @@ export default function TitleBar() {
           style={noDragStyle}
           data-no-drag
         >
-          {isWorkspaceUnlocked && (
+          {isApprovedUser && session?.user && (
             <UserMenu
-              user={session?.user ?? null}
-              pendingApproval={isPendingApproval}
+              user={session.user}
               onLogout={() => void handleLogout()}
-              onSignIn={() => requestSignIn()}
               variant="titlebar"
               className="mr-0.5 hidden sm:flex"
             />
           )}
 
-          {isWorkspaceUnlocked && !compactMode && (
+          {isApprovedUser && !compactMode && (
             <Button
               size="icon"
               variant="ghost"
@@ -290,7 +265,7 @@ export default function TitleBar() {
             </Button>
           )}
 
-          {isWorkspaceUnlocked && (
+          {isApprovedUser && (
             <Button
               size="icon"
               variant="ghost"
@@ -407,7 +382,7 @@ export default function TitleBar() {
             </Button>
           </div>
 
-          {isWorkspaceUnlocked && (
+          {isApprovedUser && (
             <Button
               size="sm"
               variant="ghost"
