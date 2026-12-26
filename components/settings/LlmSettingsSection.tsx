@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatConnectionTestError, scrubSecrets } from "@/lib/api-errors";
 import { openExternalUrl } from "@/lib/browser-utils";
 import {
@@ -548,6 +549,462 @@ export function LlmSettingsSection({
     }
   };
 
+  const selectedSavedProviderTab = isAddingNew
+    ? "__add__"
+    : (editingProviderId ?? savedProviders[0]?.id ?? "__add__");
+
+  const handleSavedProviderTabChange = (nextValue: string) => {
+    if (nextValue === "__add__") {
+      startAddingProvider();
+      return;
+    }
+    const provider = savedProviders.find((p) => p.id === nextValue);
+    if (provider) {
+      loadProviderIntoForm(provider);
+    }
+  };
+
+  const providerForm = (
+    <form
+      className="space-y-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void handleSave();
+      }}
+    >
+      <Tabs
+        value={activePreset}
+        onValueChange={(next) => applyPreset(next as LlmPreset)}
+        idPrefix="llm-provider-mode"
+        panelId="llm-provider-mode-panel"
+      >
+        <div className="space-y-1.5">
+          <span
+            id="llm-provider-mode-label"
+            className="block text-xs font-medium text-text-secondary"
+          >
+            Provider Mode
+          </span>
+          <TabsList
+            aria-labelledby="llm-provider-mode-label"
+            className="grid grid-cols-2 gap-1 rounded-lg border border-border-default bg-surface-inset p-1"
+          >
+            {(
+              [
+                { id: "openai", label: "OpenAI" },
+                { id: "compatible", label: "OpenAI-Compatible" },
+              ] as const
+            ).map((preset) => (
+              <TabsTrigger
+                key={preset.id}
+                value={preset.id}
+                className={cn(
+                  "rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                  activePreset === preset.id
+                    ? "border border-border-default bg-surface-elevated text-text-primary"
+                    : "text-text-tertiary hover:text-text-secondary",
+                )}
+              >
+                {preset.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </div>
+
+        <TabsContent value={activePreset} className="space-y-4">
+          {activePreset === "compatible" && (
+            <div className="-mt-1.5 flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-text-tertiary">
+                Quick fill:
+              </span>
+              {COMPATIBLE_PROVIDER_PRESETS.map((preset) => {
+                const selected =
+                  normalizedBase === preset.baseUrl.replace(/\/+$/, "");
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => applyCompatiblePreset(preset)}
+                    className={cn(
+                      "rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer",
+                      selected
+                        ? "border-border-strong bg-surface-active text-text-primary"
+                        : "border-border-default bg-surface-elevated text-text-secondary hover:text-text-primary",
+                    )}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <Label htmlFor="oai-key">API Key</Label>
+            <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+              <div className="relative min-w-[200px] flex-1">
+                <Input
+                  id="oai-key"
+                  name="oaiKey"
+                  type={showApiKey ? "text" : "password"}
+                  value={oaiToken}
+                  onChange={(e) => setOaiToken(e.target.value)}
+                  placeholder={
+                    editingProvider
+                      ? `Saved (••••${editingProvider.tokenLast4}) — leave blank to keep`
+                      : "sk-..."
+                  }
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="pr-9"
+                />
+                <button
+                  type="button"
+                  aria-label={showApiKey ? "Hide API key" : "Show API key"}
+                  onClick={() => setShowApiKey((prev) => !prev)}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-text-tertiary transition-colors hover:text-text-primary cursor-pointer"
+                >
+                  {showApiKey ? (
+                    <EyeOff className="h-3.5 w-3.5" aria-hidden />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" aria-hidden />
+                  )}
+                </button>
+              </div>
+
+              <Button
+                type="submit"
+                size="sm"
+                disabled={saving}
+                className="h-9 shrink-0 px-3.5 cursor-pointer"
+              >
+                {saving ? (
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Save className="mr-1.5 h-3.5 w-3.5" />
+                )}
+                Save
+              </Button>
+
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => void handleTest()}
+                disabled={testing}
+                className="h-9 shrink-0 px-3 cursor-pointer"
+              >
+                {testing ? (
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Zap className="mr-1.5 h-3.5 w-3.5" />
+                )}
+                Test Connection
+              </Button>
+            </div>
+            {testResult?.ok && (
+              <p
+                role="status"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-accent-text"
+              >
+                <span
+                  aria-hidden
+                  className="h-1.5 w-1.5 rounded-full bg-accent"
+                />
+                {testResult.message}
+              </p>
+            )}
+            {testResult && !testResult.ok && (
+              <div
+                role="status"
+                className="rounded-lg border border-destructive/30 bg-destructive-muted/40 px-3.5 py-2.5 text-xs"
+              >
+                <div className="flex items-start gap-2 text-destructive">
+                  <span
+                    aria-hidden
+                    className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-destructive"
+                  />
+                  <span>{testResult.message}</span>
+                </div>
+                {testResult.technicalDetails && (
+                  <div className="mt-2 border-t border-destructive/20 pt-2">
+                    <button
+                      type="button"
+                      aria-expanded={showTestDetails}
+                      aria-controls="llm-test-technical-details"
+                      onClick={() => setShowTestDetails((prev) => !prev)}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-text-secondary transition-colors hover:text-text-primary cursor-pointer"
+                    >
+                      <span>Technical details</span>
+                      <ChevronDown
+                        className={cn(
+                          "h-3.5 w-3.5 transition-transform duration-150",
+                          showTestDetails && "rotate-180",
+                        )}
+                        aria-hidden
+                      />
+                    </button>
+                    {showTestDetails && (
+                      <pre
+                        id="llm-test-technical-details"
+                        className="mt-1.5 whitespace-pre-wrap break-all rounded-md border border-border-subtle bg-surface-inset p-2 font-mono text-[11px] text-text-secondary"
+                      >
+                        {testResult.technicalDetails}
+                      </pre>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+            {mismatchedPreset && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border-default bg-surface-elevated px-2.5 py-1.5 text-[11px] text-text-secondary">
+                <span>
+                  This looks like a <strong>{mismatchedPreset.label}</strong>{" "}
+                  key, but Base URL is set to OpenAI.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => applyCompatiblePreset(mismatchedPreset)}
+                  className="rounded border border-border-strong bg-surface-active px-2 py-0.5 text-[10px] font-medium text-text-primary hover:opacity-90 cursor-pointer"
+                >
+                  Switch to {mismatchedPreset.label}
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="border-t border-border-subtle pt-3">
+            <button
+              type="button"
+              aria-expanded={advancedOpen}
+              aria-controls="advanced-provider-options"
+              onClick={() => setAdvancedOpen((prev) => !prev)}
+              className="group flex w-full items-center justify-between gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-surface-overlay/60 cursor-pointer"
+            >
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-text-primary">
+                  Advanced provider options
+                </div>
+                <div className="mt-0.5 text-[11px] text-text-secondary">
+                  Provider name, Base URL, Model, Max Tokens, Reasoning Effort
+                </div>
+              </div>
+              <ChevronRight
+                aria-hidden
+                className={cn(
+                  "h-4 w-4 shrink-0 text-text-tertiary transition-transform duration-150 group-hover:text-text-primary",
+                  advancedOpen && "rotate-90",
+                )}
+              />
+            </button>
+
+            {advancedOpen && (
+              <div
+                id="advanced-provider-options"
+                className="mt-3 space-y-3.5 border-t border-border-subtle/70 pt-3.5"
+              >
+                <div className="space-y-1.5">
+                  <Label htmlFor="oai-name">
+                    Provider Name{" "}
+                    <span className="font-normal text-text-tertiary">
+                      (optional — auto-filled from URL)
+                    </span>
+                  </Label>
+                  <Input
+                    id="oai-name"
+                    name="oaiName"
+                    value={providerName}
+                    onChange={(e) => setProviderName(e.target.value)}
+                    placeholder={
+                      activeCompatiblePreset?.label
+                        .replace(/\s*\(.*?\)\s*/g, "")
+                        .trim() ||
+                      (activePreset === "openai" ? "OpenAI" : "My Provider")
+                    }
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="oai-base">Base URL</Label>
+                  <Input
+                    id="oai-base"
+                    name="oaiBase"
+                    value={oaiBase}
+                    onChange={(e) => {
+                      setCustomPresetSelected(false);
+                      setOaiBase(e.target.value);
+                    }}
+                    placeholder={
+                      activePreset === "compatible"
+                        ? "https://your-provider.example.com/v1"
+                        : OAI_DEFAULT_BASE
+                    }
+                  />
+                  {activePreset === "compatible" && (
+                    <p className="text-[11px] text-text-tertiary">
+                      Any OpenAI-format root URL or local runtime (e.g.{" "}
+                      <code className="font-mono">
+                        http://localhost:11434/v1
+                      </code>
+                      ).
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="oai-model">Model</Label>
+                  <Input
+                    id="oai-model"
+                    name="oaiModel"
+                    value={oaiModel}
+                    onChange={(e) => setOaiModel(e.target.value)}
+                    placeholder={
+                      activePreset === "compatible"
+                        ? "gpt-6-luna, gemini-3.8-flash, openai/gpt-oss-120b"
+                        : OAI_DEFAULT_MODEL
+                    }
+                  />
+                  {visibleModelChips.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      {visibleModelChips.map((chip) => {
+                        const selected = oaiModel.trim() === chip;
+                        return (
+                          <button
+                            key={chip}
+                            type="button"
+                            onClick={() => setOaiModel(chip)}
+                            className={cn(
+                              "rounded-md border px-2 py-0.5 font-mono text-[10px] transition-colors cursor-pointer",
+                              selected
+                                ? "border-border-strong bg-surface-active text-text-primary"
+                                : "border-border-default bg-surface-elevated text-text-secondary hover:text-text-primary",
+                            )}
+                          >
+                            {chip}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="oai-max">
+                      Max Tokens{" "}
+                      <span className="font-normal text-text-tertiary">
+                        (blank = default)
+                      </span>
+                    </Label>
+                    <Input
+                      id="oai-max"
+                      name="oaiMaxTokens"
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      value={oaiMaxTokens}
+                      onChange={(e) => setOaiMaxTokens(e.target.value)}
+                      placeholder={String(OAI_DEFAULT_MAX_TOKENS)}
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="oai-reasoning">Reasoning Effort</Label>
+                    <select
+                      id="oai-reasoning"
+                      name="oaiReasoning"
+                      value={oaiReasoning}
+                      onChange={(e) =>
+                        setOaiReasoning(e.target.value as ReasoningEffort)
+                      }
+                      className="flex h-9 w-full rounded-md border border-border-default bg-surface-elevated px-3 text-[13px] text-text-primary focus-visible:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      {REASONING_OPTIONS.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-[11px] text-text-tertiary">
+                      Default omits{" "}
+                      <code className="font-mono">reasoning_effort</code> (safe
+                      for non-reasoning models). Minimal or Low is fastest for
+                      live interviews.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </TabsContent>
+      </Tabs>
+
+      {!editingProvider && savedProviders.length > 0 && (
+        <label className="flex items-center gap-2 text-xs text-text-secondary cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={setActiveOnSave}
+            onChange={(e) => setSetActiveOnSave(e.target.checked)}
+            className="h-3.5 w-3.5 rounded border-border-default accent-[var(--color-accent)]"
+          />
+          Set as active provider after saving
+        </label>
+      )}
+
+      {editingProvider && (
+        <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-3.5">
+          {editingProvider.id !== activeProviderId && (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={switchingId === editingProvider.id}
+              onClick={() => void handleSetActive(editingProvider.id)}
+            >
+              {switchingId === editingProvider.id ? (
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Check className="mr-1.5 h-3.5 w-3.5" />
+              )}
+              Set Active
+            </Button>
+          )}
+
+          {!confirmRemove ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setConfirmRemove(true)}
+            >
+              <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+              Remove
+            </Button>
+          ) : (
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="destructive"
+                onClick={() => void handleRemove(editingProvider.id)}
+              >
+                Confirm remove
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setConfirmRemove(false)}
+              >
+                Cancel
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+    </form>
+  );
+
   return (
     <section className="w-full">
       <header className="mb-4 flex flex-wrap items-start justify-between gap-2 border-b border-border-subtle pb-3">
@@ -578,496 +1035,71 @@ export function LlmSettingsSection({
         </div>
       </header>
 
-      {savedProviders.length > 0 && (
-        <div
-          role="tablist"
-          aria-label="Saved AI providers"
-          className="mb-4 flex flex-wrap items-center gap-1 rounded-lg border border-border-default bg-surface-inset p-1"
+      {savedProviders.length > 0 ? (
+        <Tabs
+          value={selectedSavedProviderTab}
+          onValueChange={handleSavedProviderTabChange}
+          idPrefix="llm-saved-provider"
+          panelId="llm-saved-provider-panel"
         >
-          {savedProviders.map((provider) => {
-            const isActive = provider.id === activeProviderId;
-            const isSelected =
-              !isAddingNew && provider.id === editingProviderId;
-            return (
-              <button
-                key={provider.id}
-                type="button"
-                role="tab"
-                aria-selected={isSelected}
-                onClick={() => loadProviderIntoForm(provider)}
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
-                  isSelected
-                    ? "border border-border-default bg-surface-elevated text-text-primary"
-                    : "text-text-tertiary hover:text-text-secondary",
-                )}
-                title={
-                  isActive
-                    ? `${provider.name} (active) · ${provider.modelName}`
-                    : `${provider.name} · ${provider.modelName}`
-                }
-              >
-                <span>{provider.name}</span>
-                {isActive && (
-                  <span className="inline-flex items-center gap-1 font-mono text-[10px] font-medium text-accent-text">
-                    <span
-                      className="h-1.5 w-1.5 rounded-full bg-accent"
-                      aria-hidden="true"
-                    />
-                    <span>Active</span>
-                  </span>
-                )}
-              </button>
-            );
-          })}
-          <button
-            type="button"
-            role="tab"
-            aria-selected={isAddingNew}
-            onClick={startAddingProvider}
-            className={cn(
-              "inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
-              isAddingNew
-                ? "border border-border-default bg-surface-elevated text-text-primary"
-                : "text-text-tertiary hover:text-text-secondary",
-            )}
+          <TabsList
+            aria-label="Saved AI providers"
+            className="mb-4 flex flex-wrap items-center gap-1 rounded-lg border border-border-default bg-surface-inset p-1"
           >
-            <Plus className="h-3 w-3" />
-            Add
-          </button>
-        </div>
-      )}
-
-      <form
-        className="space-y-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void handleSave();
-        }}
-      >
-        <div className="space-y-1.5">
-          <span
-            id="llm-provider-mode-label"
-            className="block text-xs font-medium text-text-secondary"
-          >
-            Provider Mode
-          </span>
-          <div
-            role="tablist"
-            aria-labelledby="llm-provider-mode-label"
-            className="grid grid-cols-2 gap-1 rounded-lg border border-border-default bg-surface-inset p-1"
-          >
-            {(
-              [
-                { id: "openai", label: "OpenAI" },
-                { id: "compatible", label: "OpenAI-Compatible" },
-              ] as const
-            ).map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                role="tab"
-                aria-selected={activePreset === preset.id}
-                onClick={() => applyPreset(preset.id)}
-                className={cn(
-                  "rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
-                  activePreset === preset.id
-                    ? "border border-border-default bg-surface-elevated text-text-primary"
-                    : "text-text-tertiary hover:text-text-secondary",
-                )}
-              >
-                {preset.label}
-              </button>
-            ))}
-          </div>
-          {activePreset === "compatible" && (
-            <div className="flex flex-wrap items-center gap-1.5 pt-1">
-              <span className="text-[11px] text-text-tertiary">
-                Quick fill:
-              </span>
-              {COMPATIBLE_PROVIDER_PRESETS.map((preset) => {
-                const selected =
-                  normalizedBase === preset.baseUrl.replace(/\/+$/, "");
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => applyCompatiblePreset(preset)}
-                    className={cn(
-                      "rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer",
-                      selected
-                        ? "border-border-strong bg-surface-active text-text-primary"
-                        : "border-border-default bg-surface-elevated text-text-secondary hover:text-text-primary",
-                    )}
-                  >
-                    {preset.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        <div className="space-y-1.5">
-          <Label htmlFor="oai-key">API Key</Label>
-          <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
-            <div className="relative min-w-[200px] flex-1">
-              <Input
-                id="oai-key"
-                name="oaiKey"
-                type={showApiKey ? "text" : "password"}
-                value={oaiToken}
-                onChange={(e) => setOaiToken(e.target.value)}
-                placeholder={
-                  editingProvider
-                    ? `Saved (••••${editingProvider.tokenLast4}) — leave blank to keep`
-                    : "sk-..."
-                }
-                autoComplete="off"
-                spellCheck={false}
-                className="pr-9"
-              />
-              <button
-                type="button"
-                aria-label={showApiKey ? "Hide API key" : "Show API key"}
-                onClick={() => setShowApiKey((prev) => !prev)}
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-text-tertiary transition-colors hover:text-text-primary cursor-pointer"
-              >
-                {showApiKey ? (
-                  <EyeOff className="h-3.5 w-3.5" aria-hidden />
-                ) : (
-                  <Eye className="h-3.5 w-3.5" aria-hidden />
-                )}
-              </button>
-            </div>
-
-            <Button
-              type="submit"
-              size="sm"
-              disabled={saving}
-              className="h-9 shrink-0 px-3.5 cursor-pointer"
-            >
-              {saving ? (
-                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Save className="mr-1.5 h-3.5 w-3.5" />
-              )}
-              Save
-            </Button>
-
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              onClick={() => void handleTest()}
-              disabled={testing}
-              className="h-9 shrink-0 px-3 cursor-pointer"
-            >
-              {testing ? (
-                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Zap className="mr-1.5 h-3.5 w-3.5" />
-              )}
-              Test Connection
-            </Button>
-          </div>
-          {testResult?.ok && (
-            <p
-              role="status"
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-accent-text"
-            >
-              <span
-                aria-hidden
-                className="h-1.5 w-1.5 rounded-full bg-accent"
-              />
-              {testResult.message}
-            </p>
-          )}
-          {testResult && !testResult.ok && (
-            <div
-              role="status"
-              className="rounded-lg border border-destructive/30 bg-destructive-muted/40 px-3.5 py-2.5 text-xs"
-            >
-              <div className="flex items-start gap-2 text-destructive">
-                <span
-                  aria-hidden
-                  className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-destructive"
-                />
-                <span>{testResult.message}</span>
-              </div>
-              {testResult.technicalDetails && (
-                <div className="mt-2 border-t border-destructive/20 pt-2">
-                  <button
-                    type="button"
-                    aria-expanded={showTestDetails}
-                    aria-controls="llm-test-technical-details"
-                    onClick={() => setShowTestDetails((prev) => !prev)}
-                    className="inline-flex items-center gap-1 text-[11px] font-medium text-text-secondary transition-colors hover:text-text-primary cursor-pointer"
-                  >
-                    <span>Technical details</span>
-                    <ChevronDown
-                      className={cn(
-                        "h-3.5 w-3.5 transition-transform duration-150",
-                        showTestDetails && "rotate-180",
-                      )}
-                      aria-hidden
-                    />
-                  </button>
-                  {showTestDetails && (
-                    <pre
-                      id="llm-test-technical-details"
-                      className="mt-1.5 whitespace-pre-wrap break-all rounded-md border border-border-subtle bg-surface-inset p-2 font-mono text-[11px] text-text-secondary"
-                    >
-                      {testResult.technicalDetails}
-                    </pre>
+            {savedProviders.map((provider) => {
+              const isActive = provider.id === activeProviderId;
+              const isSelected =
+                !isAddingNew && provider.id === editingProviderId;
+              return (
+                <TabsTrigger
+                  key={provider.id}
+                  value={provider.id}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                    isSelected
+                      ? "border border-border-default bg-surface-elevated text-text-primary"
+                      : "text-text-tertiary hover:text-text-secondary",
                   )}
-                </div>
-              )}
-            </div>
-          )}
-          {mismatchedPreset && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border-default bg-surface-elevated px-2.5 py-1.5 text-[11px] text-text-secondary">
-              <span>
-                This looks like a <strong>{mismatchedPreset.label}</strong> key,
-                but Base URL is set to OpenAI.
-              </span>
-              <button
-                type="button"
-                onClick={() => applyCompatiblePreset(mismatchedPreset)}
-                className="rounded border border-border-strong bg-surface-active px-2 py-0.5 text-[10px] font-medium text-text-primary hover:opacity-90 cursor-pointer"
-              >
-                Switch to {mismatchedPreset.label}
-              </button>
-            </div>
-          )}
-        </div>
-
-        <div className="border-t border-border-subtle pt-3">
-          <button
-            type="button"
-            aria-expanded={advancedOpen}
-            aria-controls="advanced-provider-options"
-            onClick={() => setAdvancedOpen((prev) => !prev)}
-            className="group flex w-full items-center justify-between gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-surface-overlay/60 cursor-pointer"
-          >
-            <div className="min-w-0">
-              <div className="text-xs font-semibold text-text-primary">
-                Advanced provider options
-              </div>
-              <div className="mt-0.5 text-[11px] text-text-secondary">
-                Provider name, Base URL, Model, Max Tokens, Reasoning Effort
-              </div>
-            </div>
-            <ChevronRight
-              aria-hidden
-              className={cn(
-                "h-4 w-4 shrink-0 text-text-tertiary transition-transform duration-150 group-hover:text-text-primary",
-                advancedOpen && "rotate-90",
-              )}
-            />
-          </button>
-
-          {advancedOpen && (
-            <div
-              id="advanced-provider-options"
-              className="mt-3 space-y-3.5 border-t border-border-subtle/70 pt-3.5"
-            >
-              <div className="space-y-1.5">
-                <Label htmlFor="oai-name">
-                  Provider Name{" "}
-                  <span className="font-normal text-text-tertiary">
-                    (optional — auto-filled from URL)
-                  </span>
-                </Label>
-                <Input
-                  id="oai-name"
-                  name="oaiName"
-                  value={providerName}
-                  onChange={(e) => setProviderName(e.target.value)}
-                  placeholder={
-                    activeCompatiblePreset?.label
-                      .replace(/\s*\(.*?\)\s*/g, "")
-                      .trim() ||
-                    (activePreset === "openai" ? "OpenAI" : "My Provider")
+                  title={
+                    isActive
+                      ? `${provider.name} (active) · ${provider.modelName}`
+                      : `${provider.name} · ${provider.modelName}`
                   }
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="oai-base">Base URL</Label>
-                <Input
-                  id="oai-base"
-                  name="oaiBase"
-                  value={oaiBase}
-                  onChange={(e) => {
-                    setCustomPresetSelected(false);
-                    setOaiBase(e.target.value);
-                  }}
-                  placeholder={
-                    activePreset === "compatible"
-                      ? "https://your-provider.example.com/v1"
-                      : OAI_DEFAULT_BASE
-                  }
-                />
-                {activePreset === "compatible" && (
-                  <p className="text-[11px] text-text-tertiary">
-                    Any OpenAI-format root URL or local runtime (e.g.{" "}
-                    <code className="font-mono">http://localhost:11434/v1</code>
-                    ).
-                  </p>
-                )}
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="oai-model">Model</Label>
-                <Input
-                  id="oai-model"
-                  name="oaiModel"
-                  value={oaiModel}
-                  onChange={(e) => setOaiModel(e.target.value)}
-                  placeholder={
-                    activePreset === "compatible"
-                      ? "gpt-6-luna, gemini-3.8-flash, openai/gpt-oss-120b"
-                      : OAI_DEFAULT_MODEL
-                  }
-                />
-                {visibleModelChips.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 pt-0.5">
-                    {visibleModelChips.map((chip) => {
-                      const selected = oaiModel.trim() === chip;
-                      return (
-                        <button
-                          key={chip}
-                          type="button"
-                          onClick={() => setOaiModel(chip)}
-                          className={cn(
-                            "rounded-md border px-2 py-0.5 font-mono text-[10px] transition-colors cursor-pointer",
-                            selected
-                              ? "border-border-strong bg-surface-active text-text-primary"
-                              : "border-border-default bg-surface-elevated text-text-secondary hover:text-text-primary",
-                          )}
-                        >
-                          {chip}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="oai-max">
-                    Max Tokens{" "}
-                    <span className="font-normal text-text-tertiary">
-                      (blank = default)
+                >
+                  <span>{provider.name}</span>
+                  {isActive && (
+                    <span className="inline-flex items-center gap-1 font-mono text-[10px] font-medium text-accent-text">
+                      <span
+                        className="h-1.5 w-1.5 rounded-full bg-accent"
+                        aria-hidden="true"
+                      />
+                      <span>Active</span>
                     </span>
-                  </Label>
-                  <Input
-                    id="oai-max"
-                    name="oaiMaxTokens"
-                    type="number"
-                    inputMode="numeric"
-                    min={1}
-                    value={oaiMaxTokens}
-                    onChange={(e) => setOaiMaxTokens(e.target.value)}
-                    placeholder={String(OAI_DEFAULT_MAX_TOKENS)}
-                  />
-                </div>
+                  )}
+                </TabsTrigger>
+              );
+            })}
+            <TabsTrigger
+              value="__add__"
+              className={cn(
+                "inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                isAddingNew
+                  ? "border border-border-default bg-surface-elevated text-text-primary"
+                  : "text-text-tertiary hover:text-text-secondary",
+              )}
+            >
+              <Plus className="h-3 w-3" aria-hidden="true" />
+              Add
+            </TabsTrigger>
+          </TabsList>
 
-                <div className="space-y-1.5">
-                  <Label htmlFor="oai-reasoning">Reasoning Effort</Label>
-                  <select
-                    id="oai-reasoning"
-                    name="oaiReasoning"
-                    value={oaiReasoning}
-                    onChange={(e) =>
-                      setOaiReasoning(e.target.value as ReasoningEffort)
-                    }
-                    className="flex h-9 w-full rounded-md border border-border-default bg-surface-elevated px-3 text-[13px] text-text-primary focus-visible:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    {REASONING_OPTIONS.map((o) => (
-                      <option key={o.value} value={o.value}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </select>
-                  <p className="text-[11px] text-text-tertiary">
-                    Default omits{" "}
-                    <code className="font-mono">reasoning_effort</code> (safe
-                    for non-reasoning models). Minimal or Low is fastest for
-                    live interviews.
-                  </p>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {!editingProvider && savedProviders.length > 0 && (
-          <label className="flex items-center gap-2 text-xs text-text-secondary cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={setActiveOnSave}
-              onChange={(e) => setSetActiveOnSave(e.target.checked)}
-              className="h-3.5 w-3.5 rounded border-border-default accent-[var(--color-accent)]"
-            />
-            Set as active provider after saving
-          </label>
-        )}
-
-        {editingProvider && (
-          <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-3.5">
-            {editingProvider.id !== activeProviderId && (
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                disabled={switchingId === editingProvider.id}
-                onClick={() => void handleSetActive(editingProvider.id)}
-              >
-                {switchingId === editingProvider.id ? (
-                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Check className="mr-1.5 h-3.5 w-3.5" />
-                )}
-                Set Active
-              </Button>
-            )}
-
-            {!confirmRemove ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setConfirmRemove(true)}
-              >
-                <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-                Remove
-              </Button>
-            ) : (
-              <div className="flex items-center gap-1.5">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="destructive"
-                  onClick={() => void handleRemove(editingProvider.id)}
-                >
-                  Confirm remove
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setConfirmRemove(false)}
-                >
-                  Cancel
-                </Button>
-              </div>
-            )}
-          </div>
-        )}
-      </form>
+          <TabsContent value={selectedSavedProviderTab}>
+            {providerForm}
+          </TabsContent>
+        </Tabs>
+      ) : (
+        providerForm
+      )}
     </section>
   );
 }

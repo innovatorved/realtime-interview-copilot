@@ -453,7 +453,7 @@ export default function MainPage() {
 
               <div
                 id="panel-settings"
-                role="tabpanel"
+                role="region"
                 aria-label="Settings"
                 className={cn(
                   "h-full min-h-0 overflow-hidden transition-opacity duration-150",

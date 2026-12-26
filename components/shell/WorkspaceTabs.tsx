@@ -1,7 +1,9 @@
 "use client";
 
+import { useMemo } from "react";
 import type { TabType } from "@/components/TabContext";
 import { formatShortcut, Kbd } from "@/components/ui/Kbd";
+import { useRovingTablist } from "@/hooks/useRovingTablist";
 import { cn } from "@/lib/utils";
 import { WORKSPACE_TABS } from "@/lib/workspace-tabs";
 
@@ -23,11 +25,18 @@ export function WorkspaceTabs({
   style,
 }: WorkspaceTabsProps) {
   const isTitlebar = variant === "titlebar";
+  const tabIds = useMemo(() => WORKSPACE_TABS.map((tab) => tab.id), []);
+  const { getTabProps } = useRovingTablist({
+    items: tabIds,
+    activeId: activeTab,
+    onSelect: onTabChange,
+  });
 
   return (
     <div
       role="tablist"
       aria-label="Workspace"
+      aria-orientation="horizontal"
       className={cn(
         "flex items-center",
         isTitlebar ? "gap-0" : "gap-1",
@@ -38,6 +47,7 @@ export function WorkspaceTabs({
       {WORKSPACE_TABS.map((tab) => {
         const Icon = tab.icon;
         const isActive = activeTab === tab.id;
+        const rovingProps = getTabProps(tab.id);
         return (
           <button
             key={tab.id}
@@ -46,9 +56,10 @@ export function WorkspaceTabs({
             role="tab"
             aria-selected={isActive}
             aria-controls={`panel-${tab.id}`}
+            aria-keyshortcuts={`Alt+${tab.shortcutKey}`}
             title={`${tab.label} (${formatShortcut(["Alt", tab.shortcutKey])})`}
-            aria-label={`${tab.label}. ${tab.description}. ${formatShortcut(["Alt", tab.shortcutKey])}.`}
             onClick={() => onTabChange(tab.id)}
+            {...rovingProps}
             className={cn(
               "relative inline-flex items-center gap-1.5 outline-none transition-colors duration-150",
               "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-surface-raised",
@@ -70,7 +81,9 @@ export function WorkspaceTabs({
             />
             <span
               className={cn(
-                isTitlebar ? "hidden md:inline" : "hidden sm:inline",
+                isTitlebar
+                  ? "sr-only md:not-sr-only md:whitespace-nowrap"
+                  : "sr-only sm:not-sr-only sm:whitespace-nowrap",
               )}
             >
               {tab.label}
