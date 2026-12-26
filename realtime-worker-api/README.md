@@ -44,23 +44,13 @@ bun run build:check
 
 ## CI/CD & Production Deployment
 
-Production releases for `realtime-worker-api` are automated through GitHub Actions — routine deploys and remote D1 migrations do not need to be run from a local machine.
-
-- **Pull Request & Push CI (`.github/workflows/ci.yml`)**: Runs `bunx tsc -p tsconfig.json --noEmit`, `bun run test`, and `bun run build:check` (`wrangler deploy --dry-run`) without requiring Cloudflare credentials.
-- **Automated Production CD (`.github/workflows/deploy-worker.yml`)**:
-  - Triggers automatically on pushes to `main` touching `realtime-worker-api/**`, or manually via **Actions → Deploy Worker (Production) → Run workflow** (`workflow_dispatch`).
-  - Re-runs typecheck, unit tests, and `bun run build:check` before requesting deployment approval.
-  - Serializes runs with `cancel-in-progress: false` so D1 migrations and Worker uploads never overlap or abort mid-run.
-  - Gates the `deploy` job behind the protected GitHub **`production`** environment, then applies pending remote D1 migrations (`bunx wrangler d1 migrations apply realtime-interview-copilot-db --remote`), runs `bun run deploy`, and verifies `GET https://realtime-worker-api-prod.vedgupta.in/api/health` returns HTTP `200`.
-
-### GitHub Environment Setup
-
-Configure the `production` environment in **Repository Settings → Environments → `production`**:
-
-1. Enable **Required reviewers** so production deploys require explicit maintainer approval.
-2. Add the following environment-scoped secrets:
-   - `CLOUDFLARE_API_TOKEN` — API token with permissions to apply D1 migrations and deploy Workers.
-   - `CLOUDFLARE_ACCOUNT_ID` — Cloudflare account ID hosting `realtime-worker-api-prod` and `realtime-interview-copilot-db`.
+- **Pull Request & Push CI (`.github/workflows/ci.yml`)**: Runs Biome lint, `bunx tsc -p tsconfig.json --noEmit`, `bun run test`, and `bun run build:check` (`wrangler deploy --dry-run`) without requiring Cloudflare credentials.
+- **Production Deployment**: Managed automatically by **Cloudflare Workers Builds** (`realtime-worker-api-prod`).
+- **Remote D1 Migrations**: Apply pending migrations before or during release via Wrangler:
+  ```bash
+  cd realtime-worker-api
+  bunx wrangler d1 migrations apply realtime-interview-copilot-db --remote
+  ```
 
 ---
 
