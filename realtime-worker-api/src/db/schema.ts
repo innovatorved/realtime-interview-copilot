@@ -213,6 +213,10 @@ export const appAnnouncement = sqliteTable(
   },
   (table) => [
     index("app_announcement_status_idx").on(table.status),
+    index("app_announcement_status_created_idx").on(
+      table.status,
+      table.createdAt,
+    ),
     index("app_announcement_kind_idx").on(table.kind),
     index("app_announcement_audience_idx").on(table.audience),
     index("app_announcement_window_idx").on(table.startsAt, table.expiresAt),

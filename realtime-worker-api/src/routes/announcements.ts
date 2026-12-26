@@ -1,6 +1,6 @@
 /** /api/announcements/* — banners, popups, dismissals, acks. */
 
-import { and, desc, eq, gte, inArray, isNull, lte, or } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, lte, or } from "drizzle-orm";
 import { getDb } from "../db";
 import { appAnnouncement, appAnnouncementDismissal } from "../db/schema";
 import {
@@ -8,7 +8,6 @@ import {
   getAuthenticatedUserAllowPending,
   isAuthed,
 } from "../middleware/auth";
-import { chunkArray } from "../lib/collections";
 import { jsonResponse } from "../lib/http";
 import { SAFE_RESOURCE_ID_RE } from "../lib/ids";
 import type { Env } from "../env";
@@ -126,9 +125,36 @@ export async function handleActiveAnnouncements(
     )!,
   );
 
+  conditions.push(isNull(appAnnouncementDismissal.announcementId));
+
   const candidates = await db
-    .select()
+    .select({
+      id: appAnnouncement.id,
+      kind: appAnnouncement.kind,
+      severity: appAnnouncement.severity,
+      title: appAnnouncement.title,
+      body: appAnnouncement.body,
+      ctaLabel: appAnnouncement.ctaLabel,
+      ctaUrl: appAnnouncement.ctaUrl,
+      audience: appAnnouncement.audience,
+      targetUserIds: appAnnouncement.targetUserIds,
+      status: appAnnouncement.status,
+      dismissable: appAnnouncement.dismissable,
+      belowAppVersion: appAnnouncement.belowAppVersion,
+      targetPlatform: appAnnouncement.targetPlatform,
+      startsAt: appAnnouncement.startsAt,
+      expiresAt: appAnnouncement.expiresAt,
+      createdAt: appAnnouncement.createdAt,
+      updatedAt: appAnnouncement.updatedAt,
+    })
     .from(appAnnouncement)
+    .leftJoin(
+      appAnnouncementDismissal,
+      and(
+        eq(appAnnouncementDismissal.announcementId, appAnnouncement.id),
+        eq(appAnnouncementDismissal.userId, user.id),
+      ),
+    )
     .where(and(...conditions))
     .orderBy(desc(appAnnouncement.createdAt))
     .limit(200);
@@ -156,34 +182,8 @@ export async function handleActiveAnnouncements(
     return false;
   });
 
-  if (targeted.length === 0) {
-    return jsonResponse({ announcements: [] });
-  }
-
-  const ids = targeted.map((a) => a.id);
-  const dismissalChunks = await Promise.all(
-    chunkArray(ids).map((chunk) =>
-      db
-        .select({
-          announcementId: appAnnouncementDismissal.announcementId,
-        })
-        .from(appAnnouncementDismissal)
-        .where(
-          and(
-            eq(appAnnouncementDismissal.userId, user.id),
-            inArray(appAnnouncementDismissal.announcementId, chunk),
-          ),
-        ),
-    ),
-  );
-  const dismissedIds = new Set<string>(
-    dismissalChunks.flat().map((d) => d.announcementId),
-  );
-
-  const visible = targeted.filter((a) => !dismissedIds.has(a.id));
-
   return jsonResponse({
-    announcements: visible.map(serializeAnnouncement),
+    announcements: targeted.map(serializeAnnouncement),
   });
 }
 
