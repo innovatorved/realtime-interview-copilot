@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 import type { Env } from "./env";
+import worker from "./index";
 import { renderMarkdownToHtml } from "./lib/markdown-to-html";
 import { authErrorResponse } from "./middleware/auth";
 import { withCors } from "./middleware/cors";
@@ -173,5 +175,394 @@ describe("sso-desktop security hardening & banned user handling", () => {
     assert.ok(html.includes("Your account requires administrator approval"));
     assert.ok(!html.includes("sso.vedgupta.in/pending"));
     assert.ok(html.includes("/api/sso/desktop/start"));
+  });
+});
+
+describe("OAuth state cookie binding and single-use callbacks", () => {
+  const BASE_URL = "https://realtime-worker-api-prod.vedgupta.in";
+
+  function createSqliteD1(): { sqlite: DatabaseSync; d1: D1Database } {
+    const sqlite = new DatabaseSync(":memory:");
+    sqlite.exec(`
+      CREATE TABLE user (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        email TEXT NOT NULL UNIQUE,
+        emailVerified INTEGER NOT NULL,
+        role TEXT DEFAULT 'user',
+        isApproved INTEGER DEFAULT 0,
+        isBanned INTEGER DEFAULT 0,
+        banReason TEXT,
+        image TEXT,
+        lastActiveAt INTEGER,
+        createdAt INTEGER NOT NULL,
+        updatedAt INTEGER NOT NULL
+      );
+      CREATE TABLE session (
+        id TEXT PRIMARY KEY,
+        expiresAt INTEGER NOT NULL,
+        token TEXT NOT NULL UNIQUE,
+        createdAt INTEGER NOT NULL,
+        updatedAt INTEGER NOT NULL,
+        ipAddress TEXT,
+        userAgent TEXT,
+        userId TEXT NOT NULL REFERENCES user(id)
+      );
+      CREATE TABLE account (
+        id TEXT PRIMARY KEY,
+        accountId TEXT NOT NULL,
+        providerId TEXT NOT NULL,
+        userId TEXT NOT NULL REFERENCES user(id),
+        accessToken TEXT,
+        refreshToken TEXT,
+        idToken TEXT,
+        accessTokenExpiresAt INTEGER,
+        refreshTokenExpiresAt INTEGER,
+        scope TEXT,
+        password TEXT,
+        createdAt INTEGER NOT NULL,
+        updatedAt INTEGER NOT NULL
+      );
+      CREATE TABLE verification (
+        id TEXT PRIMARY KEY,
+        identifier TEXT NOT NULL,
+        value TEXT NOT NULL,
+        expiresAt INTEGER NOT NULL,
+        createdAt INTEGER,
+        updatedAt INTEGER
+      );
+      CREATE TABLE admin_config (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updatedAt INTEGER NOT NULL
+      );
+    `);
+
+    const wrapStmt = (sqlStr: string, boundArgs: unknown[] = []) => {
+      const normalize = (v: unknown) => (v === undefined ? null : v);
+      const params = boundArgs.map(normalize) as (
+        | string
+        | number
+        | bigint
+        | Uint8Array
+        | null
+      )[];
+      return {
+        bind(...args: unknown[]) {
+          return wrapStmt(sqlStr, args);
+        },
+        async first<T = Record<string, unknown>>(col?: string): Promise<T | null> {
+          const stmt = sqlite.prepare(sqlStr);
+          const row = stmt.get(...params) as Record<string, unknown> | undefined;
+          if (!row) return null;
+          if (col) return (row[col] as T) ?? null;
+          return row as T;
+        },
+        async all<T = Record<string, unknown>>() {
+          const stmt = sqlite.prepare(sqlStr);
+          const results = stmt.all(...params) as T[];
+          return { results, success: true, meta: {} };
+        },
+        async raw<T = unknown[]>(): Promise<T[]> {
+          const stmt = sqlite.prepare(sqlStr);
+          const rows = stmt.all(...params) as Record<string, unknown>[];
+          return rows.map((r) => Object.values(r) as unknown as T);
+        },
+        async run() {
+          const stmt = sqlite.prepare(sqlStr);
+          const info = stmt.run(...params);
+          return {
+            results: [],
+            success: true,
+            meta: { changes: Number(info.changes ?? 0) },
+          };
+        },
+      };
+    };
+
+    const d1 = {
+      prepare(sqlStr: string) {
+        return wrapStmt(sqlStr);
+      },
+      async batch(stmts: ReturnType<typeof wrapStmt>[]) {
+        const out = [];
+        for (const s of stmts) out.push(await s.all());
+        return out;
+      },
+      async exec(sqlStr: string) {
+        sqlite.exec(sqlStr);
+        return { count: 1, duration: 0 };
+      },
+    } as unknown as D1Database;
+
+    return { sqlite, d1 };
+  }
+
+  function createExecCtx() {
+    const pending: Promise<unknown>[] = [];
+    const ctx = {
+      waitUntil(p: Promise<unknown>) {
+        pending.push(Promise.resolve(p));
+      },
+      passThroughOnException() {},
+    } as unknown as ExecutionContext;
+    return {
+      ctx,
+      flush: async () => {
+        await Promise.all(pending);
+      },
+    };
+  }
+
+  function makeJwt(claims: Record<string, unknown>): string {
+    const header = Buffer.from('{"alg":"none"}').toString("base64url");
+    const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
+    return `${header}.${payload}.sig`;
+  }
+
+  function getSetCookies(headers: Headers): string[] {
+    return typeof headers.getSetCookie === "function"
+      ? headers.getSetCookie()
+      : [headers.get("set-cookie")].filter((v): v is string => Boolean(v));
+  }
+
+  function extractCookieHeader(headers: Headers): string {
+    return getSetCookies(headers)
+      .map((c) => c.split(";")[0])
+      .join("; ");
+  }
+
+  function hasSessionCookie(headers: Headers): boolean {
+    return getSetCookies(headers).some(
+      (c) =>
+        /(?:^|;\s*)(?:__Secure-)?better-auth\.session_token=[^;]+/.test(c) &&
+        !c.includes("Max-Age=0"),
+    );
+  }
+
+  function createOAuthTestEnv(
+    d1: D1Database,
+    onTokenCall: () => void,
+    user: { sub: string; email: string; name: string },
+  ): Env {
+    return {
+      DB: d1,
+      BETTER_AUTH_URL: BASE_URL,
+      BETTER_AUTH_SECRET: "test-secret-oauth-state-binding-32chars!",
+      ADMIN_EMAILS: "admin@example.com",
+      SSO_BASE_URL: "https://sso.vedgupta.in",
+      SSO_CLIENT_ID: "realtime-interview-copilot-app",
+      SSO_CLIENT_SECRET: "test-sso-secret",
+      SSO_SERVICE: {
+        fetch: async (req: Request) => {
+          const url = new URL(req.url);
+          if (url.pathname === "/api/auth/oauth2/token") {
+            onTokenCall();
+            return new Response(
+              JSON.stringify({
+                access_token: `access_token_${Date.now()}`,
+                id_token: makeJwt({
+                  sub: user.sub,
+                  email: user.email,
+                  name: user.name,
+                  email_verified: true,
+                  iss: "https://sso.vedgupta.in",
+                  aud: "realtime-interview-copilot-app",
+                  exp: Math.floor(Date.now() / 1000) + 3600,
+                }),
+                expires_in: 3600,
+              }),
+              {
+                status: 200,
+                headers: { "content-type": "application/json" },
+              },
+            );
+          }
+          return new Response("Not found", { status: 404 });
+        },
+      } as unknown as Fetcher,
+    } as unknown as Env;
+  }
+
+  it("rejects cookie-less OAuth callbacks without issuing a session cookie or calling the token endpoint", async () => {
+    const { sqlite, d1 } = createSqliteD1();
+    const { ctx, flush } = createExecCtx();
+    let tokenEndpointCalls = 0;
+
+    const env = createOAuthTestEnv(
+      d1,
+      () => {
+        tokenEndpointCalls += 1;
+      },
+      {
+        sub: "sub-cookieless-1",
+        email: "test-account@example.com",
+        name: "Test Account",
+      },
+    );
+
+    const startRes = await worker.fetch(
+      new Request(`${BASE_URL}/api/sso/desktop/start`),
+      env,
+      ctx,
+    );
+    assert.equal(startRes.status, 302);
+    const stateCookie = extractCookieHeader(startRes.headers);
+    assert.ok(
+      stateCookie.includes("better-auth.state="),
+      `Expected state cookie from /api/sso/desktop/start, got: ${stateCookie}`,
+    );
+
+    const authUrl = new URL(startRes.headers.get("location") || "");
+    const state = authUrl.searchParams.get("state");
+    const redirectUri = authUrl.searchParams.get("redirect_uri");
+    assert.ok(state, "Expected state query parameter");
+    assert.ok(redirectUri, "Expected redirect_uri query parameter");
+
+    const callbackUrl = `${redirectUri}?code=test-code-123&state=${encodeURIComponent(state)}`;
+    const cb1Res = await worker.fetch(new Request(callbackUrl), env, ctx);
+    const cb2Res = await worker.fetch(new Request(callbackUrl), env, ctx);
+    await flush();
+
+    assert.equal(
+      hasSessionCookie(cb1Res.headers),
+      false,
+      "First cookie-less callback must not issue a session cookie",
+    );
+    assert.equal(
+      hasSessionCookie(cb2Res.headers),
+      false,
+      "Second cookie-less callback must not issue a session cookie",
+    );
+    assert.equal(
+      tokenEndpointCalls,
+      0,
+      "Cookie-less callbacks must be rejected before exchanging authorization code",
+    );
+
+    const sessionCount = sqlite
+      .prepare("SELECT COUNT(*) as cnt FROM session")
+      .get() as { cnt: number };
+    assert.equal(sessionCount.cnt, 0);
+  });
+
+  it("consumes OAuth state on first valid callback, rejects replay, and does not cache token exchanges", async () => {
+    const { sqlite, d1 } = createSqliteD1();
+    const { ctx, flush } = createExecCtx();
+    let tokenEndpointCalls = 0;
+
+    const env = createOAuthTestEnv(
+      d1,
+      () => {
+        tokenEndpointCalls += 1;
+      },
+      {
+        sub: "sub-single-use-1",
+        email: "single-use@example.com",
+        name: "Single Use User",
+      },
+    );
+
+    // 1. Start OAuth flow and capture state cookie + callback URL
+    const startRes = await worker.fetch(
+      new Request(`${BASE_URL}/api/sso/desktop/start`),
+      env,
+      ctx,
+    );
+    assert.equal(startRes.status, 302);
+    const stateCookie = extractCookieHeader(startRes.headers);
+    assert.ok(stateCookie.includes("better-auth.state="));
+
+    const authUrl = new URL(startRes.headers.get("location") || "");
+    const state = authUrl.searchParams.get("state")!;
+    const redirectUri = authUrl.searchParams.get("redirect_uri")!;
+    const callbackUrl = `${redirectUri}?code=single-use-code-456&state=${encodeURIComponent(state)}`;
+
+    const beforeCount = sqlite
+      .prepare("SELECT COUNT(*) as cnt FROM verification")
+      .get() as { cnt: number };
+    assert.equal(beforeCount.cnt, 1, "Expected one OAuth state row before callback");
+
+    // 2. First valid callback with initiating state cookie succeeds and deletes verification row
+    const cb1Res = await worker.fetch(
+      new Request(callbackUrl, { headers: { Cookie: stateCookie } }),
+      env,
+      ctx,
+    );
+    await flush();
+
+    assert.equal(cb1Res.status, 302);
+    assert.equal(
+      cb1Res.headers.get("location"),
+      `${BASE_URL}/api/sso/desktop/complete`,
+    );
+    assert.equal(
+      hasSessionCookie(cb1Res.headers),
+      true,
+      "Valid callback with matching state cookie must issue a session cookie",
+    );
+    assert.equal(tokenEndpointCalls, 1);
+
+    const afterCount = sqlite
+      .prepare("SELECT COUNT(*) as cnt FROM verification")
+      .get() as { cnt: number };
+    assert.equal(
+      afterCount.cnt,
+      0,
+      "OAuth verification row must be deleted immediately after first use",
+    );
+
+    // 3. Replaying the same (code, state) fails even if the state cookie is re-sent
+    const replayWithCookie = await worker.fetch(
+      new Request(callbackUrl, { headers: { Cookie: stateCookie } }),
+      env,
+      ctx,
+    );
+    const replayWithoutCookie = await worker.fetch(
+      new Request(callbackUrl),
+      env,
+      ctx,
+    );
+    await flush();
+
+    assert.equal(
+      hasSessionCookie(replayWithCookie.headers),
+      false,
+      "Replayed callback with cookie must not issue a session cookie",
+    );
+    assert.equal(
+      hasSessionCookie(replayWithoutCookie.headers),
+      false,
+      "Replayed callback without cookie must not issue a session cookie",
+    );
+    assert.equal(tokenEndpointCalls, 1);
+
+    // 4. A fresh OAuth flow reusing the same authorization code must still hit the IdP
+    // token endpoint directly (proving module-level tokenExchangeCache was removed)
+    const startRes2 = await worker.fetch(
+      new Request(`${BASE_URL}/api/sso/desktop/start`),
+      env,
+      ctx,
+    );
+    assert.equal(startRes2.status, 302);
+    const stateCookie2 = extractCookieHeader(startRes2.headers);
+    const authUrl2 = new URL(startRes2.headers.get("location") || "");
+    const state2 = authUrl2.searchParams.get("state")!;
+    const redirectUri2 = authUrl2.searchParams.get("redirect_uri")!;
+    const callbackUrl2 = `${redirectUri2}?code=single-use-code-456&state=${encodeURIComponent(state2)}`;
+
+    const cbSecondFlow = await worker.fetch(
+      new Request(callbackUrl2, { headers: { Cookie: stateCookie2 } }),
+      env,
+      ctx,
+    );
+    await flush();
+
+    assert.equal(cbSecondFlow.status, 302);
+    assert.equal(
+      tokenEndpointCalls,
+      2,
+      "Token exchange must not be served from an in-memory cache",
+    );
   });
 });

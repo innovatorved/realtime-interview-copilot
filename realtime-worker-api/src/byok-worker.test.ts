@@ -1057,12 +1057,17 @@ describe("SSO auto_approve_signups end-to-end", () => {
     assert.ok(state, "Expected OAuth state in redirect URL");
     assert.ok(redirectUri, "Expected OAuth redirect_uri in redirect URL");
 
+    const stateCookie = extractCookieHeader(startRes.headers);
+    assert.ok(stateCookie, "Expected OAuth state Set-Cookie header from start endpoint");
+
     const callbackUrl = new URL(redirectUri);
     callbackUrl.searchParams.set("code", opts.code);
     callbackUrl.searchParams.set("state", state);
 
     const callbackRes = await worker.fetch(
-      new Request(callbackUrl.toString()),
+      new Request(callbackUrl.toString(), {
+        headers: { Cookie: stateCookie },
+      }),
       env,
       ctx,
     );
