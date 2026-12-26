@@ -18,6 +18,7 @@ import { useEffect, useState } from "react";
 import { useAppBackdrop } from "@/components/AppBackdropContext";
 import { LogoMark } from "@/components/brand/v-logo";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
+import { BottomRightOverlayPortal } from "@/components/shell/BottomRightOverlayStack";
 import { SignalStrip } from "@/components/shell/SignalStrip";
 import { UserMenu } from "@/components/shell/UserMenu";
 import { WorkspaceTabs } from "@/components/shell/WorkspaceTabs";
@@ -440,19 +441,21 @@ export default function TitleBar() {
         </div>
       </div>
 
-      {updateToast && (
+      {updateToast && !compactMode && (
+        <BottomRightOverlayPortal>
         <div
           data-clickable
-          className="fixed bottom-14 right-4 z-[95] flex max-w-xs items-center gap-2 rounded-lg border border-border-subtle bg-surface-raised px-3 py-2 shadow-lg animate-fade-in-scale"
+            className="pointer-events-auto order-1 flex w-full items-center justify-between gap-3 rounded-xl border border-border-default bg-surface-elevated px-3.5 py-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.45)] animate-fade-in-scale"
           role="status"
         >
-          <span className="text-[11px] leading-snug text-text-secondary">
+            <span className="text-xs leading-snug text-text-primary">
             {updateToast}
           </span>
+            <div className="flex shrink-0 items-center gap-1.5">
           {updateStateType === "downloaded" && (
             <button
               type="button"
-              className="shrink-0 rounded-md bg-accent px-2 py-1 text-[10px] font-semibold text-accent-foreground hover:opacity-90"
+                  className="shrink-0 cursor-pointer rounded-lg bg-accent px-2.5 py-1 text-xs font-medium text-accent-foreground transition-colors hover:bg-accent-hover"
               onClick={() => {
                 setUpdateToast(null);
                 if (window.electronAPI?.updaterInstall) {
@@ -468,12 +471,14 @@ export default function TitleBar() {
           <button
             type="button"
             aria-label="Dismiss update notification"
-            className="shrink-0 rounded p-0.5 text-text-tertiary hover:text-text-primary"
+                className="shrink-0 cursor-pointer rounded-lg p-1 text-text-tertiary transition-colors hover:bg-surface-overlay hover:text-text-primary"
             onClick={() => setUpdateToast(null)}
           >
-            <X className="h-3 w-3" />
+                <X className="h-3.5 w-3.5" />
           </button>
         </div>
+          </div>
+        </BottomRightOverlayPortal>
       )}
     </div>
   );

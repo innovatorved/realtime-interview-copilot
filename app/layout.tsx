@@ -20,6 +20,7 @@ import { AskChatProvider } from "@/components/AskChatProvider";
 import { CopilotSessionProvider } from "@/components/CopilotSessionProvider";
 import { InterviewContextProvider } from "@/components/InterviewContextProvider";
 import { PostHogProvider } from "@/components/PostHogProvider";
+import { BottomRightOverlayProvider } from "@/components/shell/BottomRightOverlayStack";
 import { TabProvider } from "@/components/TabContext";
 import TitleBar from "@/components/TitleBar";
 import { TranscriptionProvider } from "@/components/TranscriptionContext";
@@ -90,8 +91,10 @@ export default function RootLayout({
                   <InterviewContextProvider>
                     <CopilotSessionProvider>
                       <AskChatProvider>
-                        <TitleBar />
-                        {children}
+                        <BottomRightOverlayProvider>
+                          <TitleBar />
+                          {children}
+                        </BottomRightOverlayProvider>
                       </AskChatProvider>
                     </CopilotSessionProvider>
                   </InterviewContextProvider>

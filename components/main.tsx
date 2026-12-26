@@ -357,7 +357,10 @@ export default function MainPage() {
           isElectron && "pt-8",
         )}
       >
-        <AppAnnouncements hideBanners={compactMode} />
+        <AppAnnouncements
+          hideBanners={compactMode}
+          hidePopups={compactMode}
+        />
 
         {!compactMode && visibleTopError && (
           <AlertBanner
