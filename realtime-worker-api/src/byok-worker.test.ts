@@ -1075,7 +1075,10 @@ describe("SSO auto_approve_signups end-to-end", () => {
     assert.ok(redirectUri, "Expected OAuth redirect_uri in redirect URL");
 
     const stateCookie = extractCookieHeader(startRes.headers);
-    assert.ok(stateCookie, "Expected OAuth state Set-Cookie header from start endpoint");
+    assert.ok(
+      stateCookie,
+      "Expected OAuth state Set-Cookie header from start endpoint",
+    );
 
     const callbackUrl = new URL(redirectUri);
     callbackUrl.searchParams.set("code", opts.code);
@@ -1129,11 +1132,11 @@ describe("SSO auto_approve_signups end-to-end", () => {
     {
       const { env, callbackRes, cookie, desktopState, codeVerifier } =
         await runSsoLogin(d1, {
-        code: "code_new_1",
-        sub: "sub_new_1",
-        email: "new@example.com",
-        name: "New User",
-      });
+          code: "code_new_1",
+          sub: "sub_new_1",
+          email: "new@example.com",
+          name: "New User",
+        });
       assert.equal(callbackRes.status, 302);
       assert.equal(
         callbackRes.headers.get("Location"),
@@ -1517,7 +1520,9 @@ describe("POST /api/auth/update-user privileged field mass-assignment protection
 
     const pendingRow = sqlite
       .prepare(`SELECT isApproved, role FROM user WHERE id = ?`)
-      .get("pending-user-1") as { isApproved: number; role: string } | undefined;
+      .get("pending-user-1") as
+      | { isApproved: number; role: string }
+      | undefined;
     assert.equal(pendingRow?.isApproved, 0);
     assert.equal(pendingRow?.role, "user");
 
@@ -1533,7 +1538,9 @@ describe("POST /api/auth/update-user privileged field mass-assignment protection
       c2,
     );
     assert.equal(pendingNotesRes.status, 403);
-    const pendingNotesBody = (await pendingNotesRes.json()) as { code?: string };
+    const pendingNotesBody = (await pendingNotesRes.json()) as {
+      code?: string;
+    };
     assert.equal(pendingNotesBody.code, "PENDING_APPROVAL");
 
     // 2. Banned user attempts self-unban
@@ -1560,7 +1567,9 @@ describe("POST /api/auth/update-user privileged field mass-assignment protection
 
     const bannedRow = sqlite
       .prepare(`SELECT isBanned, banReason FROM user WHERE id = ?`)
-      .get("banned-user-1") as { isBanned: number; banReason: string | null } | undefined;
+      .get("banned-user-1") as
+      | { isBanned: number; banReason: string | null }
+      | undefined;
     assert.equal(bannedRow?.isBanned, 1);
     assert.equal(bannedRow?.banReason, "Terms violation");
 
@@ -1879,9 +1888,13 @@ describe("GET /api/announcements/active", () => {
     const planKind = sqlite
       .prepare(`EXPLAIN QUERY PLAN ${annQueriesKind[0].sql}`)
       .all(
-        ...(annQueriesKind[0].args.map((v) =>
-          v === undefined ? null : v,
-        ) as (string | number | bigint | Uint8Array | null)[]),
+        ...(annQueriesKind[0].args.map((v) => (v === undefined ? null : v)) as (
+          | string
+          | number
+          | bigint
+          | Uint8Array
+          | null
+        )[]),
       ) as Array<{ detail: string }>;
     const planKindText = planKind.map((r) => r.detail).join("\n");
     assert.match(

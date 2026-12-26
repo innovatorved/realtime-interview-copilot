@@ -206,11 +206,11 @@ export async function streamChatCompletion({
     if (!res.ok || !res.body) {
       let text = errorText ?? "";
       if (errorText === undefined) {
-      try {
-        text = await res.text();
-      } catch {
-        /* ignore */
-      }
+        try {
+          text = await res.text();
+        } catch {
+          /* ignore */
+        }
       }
       throw new Error(formatProviderHttpError(res.status, text));
     }

@@ -192,6 +192,7 @@ function expandSegmentSpeakerRuns(seg: TranscriptionSegment): DiarizedTurn[] {
 
 interface TurnBuilder {
   speaker: number | null;
+  speakerRole?: DiarizedTurn["speakerRole"];
   parts: string[];
   startTime: number;
   endTime: number;
@@ -252,7 +253,8 @@ function evictFinalizedTurnsCache(incomingBytes: number): void {
   while (
     finalizedTurnsCache.length > 0 &&
     (finalizedTurnsCache.length >= FINALIZED_TURNS_CACHE_MAX_ENTRIES ||
-      finalizedTurnsCacheBytes + incomingBytes > FINALIZED_TURNS_CACHE_MAX_BYTES)
+      finalizedTurnsCacheBytes + incomingBytes >
+        FINALIZED_TURNS_CACHE_MAX_BYTES)
   ) {
     const oldest = finalizedTurnsCache.shift();
     if (oldest) {
@@ -302,25 +304,35 @@ function appendSegmentRangeToTurns(
     for (let r = 0; r < runs.length; r++) {
       const run = runs[r];
       let prevSpeaker: number | null | undefined;
+      let prevRole: DiarizedTurn["speakerRole"] | undefined;
       let prevEndTime = 0;
 
       if (newBuilders.length > 0) {
         const last = newBuilders[newBuilders.length - 1];
         prevSpeaker = last.speaker;
+        prevRole = last.speakerRole;
         prevEndTime = last.endTime;
       } else if (activeBuilder !== null) {
         prevSpeaker = activeBuilder.speaker;
+        prevRole = activeBuilder.speakerRole;
         prevEndTime = activeBuilder.endTime;
       } else if (prefixTurns.length > 0) {
         const last = prefixTurns[prefixTurns.length - 1];
         prevSpeaker = last.speaker;
+        prevRole = last.speakerRole;
         prevEndTime = last.endTime;
       }
 
+      const hasRole = run.speakerRole !== undefined && run.speakerRole !== null;
+      const prevHasRole = prevRole !== undefined && prevRole !== null;
       const sameSpeaker =
-        prevSpeaker !== undefined && prevSpeaker === run.speaker;
-      // For undiarized streams (OpenAI STT), start a new line after a clear pause.
+        prevSpeaker !== undefined &&
+        (hasRole || prevHasRole
+          ? prevRole === run.speakerRole
+          : prevSpeaker === run.speaker);
+      // For undiarized streams without role metadata, start a new line after a clear pause.
       const longPauseUndiarized =
+        !hasRole &&
         run.speaker === null &&
         prevSpeaker !== undefined &&
         prevEndTime > 0 &&
@@ -337,6 +349,7 @@ function appendSegmentRangeToTurns(
             const popped = prefixTurns.pop()!;
             activeBuilder = {
               speaker: popped.speaker,
+              speakerRole: popped.speakerRole,
               parts: [popped.text],
               startTime: popped.startTime,
               endTime: popped.endTime,
@@ -350,6 +363,7 @@ function appendSegmentRangeToTurns(
       } else {
         newBuilders.push({
           speaker: run.speaker,
+          speakerRole: run.speakerRole,
           parts: [run.text],
           startTime: run.startTime,
           endTime: run.endTime,
@@ -361,6 +375,9 @@ function appendSegmentRangeToTurns(
   if (activeBuilder !== null) {
     prefixTurns.push({
       speaker: activeBuilder.speaker,
+      ...(activeBuilder.speakerRole !== undefined
+        ? { speakerRole: activeBuilder.speakerRole }
+        : {}),
       text:
         activeBuilder.parts.length === 1
           ? activeBuilder.parts[0]
@@ -374,6 +391,7 @@ function appendSegmentRangeToTurns(
     const b = newBuilders[i];
     prefixTurns.push({
       speaker: b.speaker,
+      ...(b.speakerRole !== undefined ? { speakerRole: b.speakerRole } : {}),
       text: b.parts.length === 1 ? b.parts[0] : b.parts.join(" "),
       startTime: b.startTime,
       endTime: b.endTime,

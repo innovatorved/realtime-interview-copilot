@@ -190,8 +190,17 @@ before(async () => {
   }));
 
   bunTest.mock.module("../../electron/ipc/byok-store", () => ({
+    ensureByokConfigLoaded: async () => {},
     resolveStoredDeepgramToken: () => "dg-test-token",
     resolveStoredOpenAiSttToken: () => "sk-test-token",
+    resolveStoredDeepgramConfig: () => ({
+      token: "dg-test-token",
+      baseUrl: "wss://api.deepgram.com",
+    }),
+    resolveStoredOpenAiSttConfig: () => ({
+      token: "sk-test-token",
+      baseUrl: "wss://api.openai.com",
+    }),
   }));
 
   const byokWsPath = "../../electron/ipc/byok-ws";
@@ -471,7 +480,10 @@ describe("one-way IPC for transcription WebSocket sends", () => {
       `Expected non-blocking sendText dispatch (<25ms), got ${textElapsedMs.toFixed(2)}ms`,
     );
 
-    const blobs = Array.from({ length: 5 }, (_, i) => new Blob([new Uint8Array([i])]));
+    const blobs = Array.from(
+      { length: 5 },
+      (_, i) => new Blob([new Uint8Array([i])]),
+    );
     const blobStart = performance.now();
     for (const blob of blobs) {
       handle.sendBlob(blob);

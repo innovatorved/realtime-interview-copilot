@@ -11,7 +11,7 @@ import {
   ELECTRON_STORED_TOKEN_SENTINEL,
   type StoredProviderEndpoint,
   ensureByokConfigLoaded,
-  resolveStoredDeepgramToken,
+  resolveStoredDeepgramConfig,
   resolveStoredLlmConfig,
   resolveStoredLlmConfigById,
   resolveStoredOpenAiSttConfig,
@@ -85,7 +85,7 @@ function resolveBoundEndpoint(
         ok: false,
         error: "Stored provider credentials are not configured.",
       };
-  }
+    }
     if (
       candidateBaseUrl &&
       !matchesHttpBaseUrl(candidateBaseUrl, stored.baseUrl)
@@ -220,11 +220,11 @@ export function registerByokNetworkIpc(): void {
         if (!res.ok || !res.body) {
           let text = errorText ?? "";
           if (errorText === undefined) {
-          try {
-            text = await res.text();
-          } catch {
-            /* ignore */
-          }
+            try {
+              text = await res.text();
+            } catch {
+              /* ignore */
+            }
           }
           const msg = formatProviderHttpError(res.status, text);
           sendChunk({ streamId, done: true, error: msg });
@@ -388,11 +388,11 @@ export function registerByokNetworkIpc(): void {
 
       let bodyText = errorText ?? "";
       if (errorText === undefined) {
-      try {
-        bodyText = await res.text();
-      } catch {
-        /* ignore */
-      }
+        try {
+          bodyText = await res.text();
+        } catch {
+          /* ignore */
+        }
       }
       return {
         ok: false,
@@ -425,16 +425,28 @@ export function registerByokNetworkIpc(): void {
   ipcMain.handle(
     "byok:test-stt",
     async (_e, args: ByokTestSttArgs): Promise<ByokTestSttResult> => {
+      await ensureByokConfigLoaded();
       const provider = args?.provider === "deepgram" ? "deepgram" : "openai";
-      const baseUrl = String(args?.baseUrl || "").trim();
-      const apiKey =
-        provider === "deepgram"
-          ? resolveEffectiveKey(args?.apiKey, resolveStoredDeepgramToken)
-          : resolveEffectiveKey(args?.apiKey, () =>
-              args?.useLlmKey
-                ? resolveStoredLlmToken()
-                : resolveStoredOpenAiSttToken(),
-            );
+      const requestedBaseUrl = String(args?.baseUrl || "").trim();
+      const resolved = resolveBoundEndpoint(
+        args?.apiKey,
+        requestedBaseUrl,
+        () =>
+          provider === "deepgram"
+            ? resolveStoredDeepgramConfig()
+            : args?.useLlmKey
+              ? resolveStoredLlmConfig()
+              : resolveStoredOpenAiSttConfig(),
+        {
+          allowOmittedKeyForStored: false,
+          mismatchError:
+            "Stored STT API key cannot be used with a different Base URL. Enter a key for this endpoint.",
+        },
+      );
+      if (!resolved.ok) {
+        return { ok: false, message: resolved.error };
+      }
+      const { apiKey, baseUrl } = resolved;
 
       const urlValid =
         provider === "deepgram"

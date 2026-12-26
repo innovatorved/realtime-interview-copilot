@@ -54,12 +54,8 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
     micError,
   } = useTranscriptionSession();
   const { isSpeaking } = useTranscriptionSpeaking();
-  const {
-    toggleSystemChannel,
-    toggleMicChannel,
-    startSession,
-    stopSession,
-  } = useTranscriptionActions();
+  const { toggleSystemChannel, toggleMicChannel, startSession, stopSession } =
+    useTranscriptionActions();
   const audioLevel = useAudioLevel();
   const micAudioLevel = useMicAudioLevel();
 

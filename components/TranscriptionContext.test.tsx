@@ -413,6 +413,8 @@ mock.module("@/lib/transcription/deepgramSession", () => ({
         activeDeepgramCallbacks = null;
       },
       resetText: () => {},
+      setSystemEnabled: () => {},
+      setMicEnabled: async () => {},
     };
   },
 }));
@@ -562,7 +564,11 @@ describe("TranscriptionContext split & callback memoization", () => {
       const { transcribedText, transcriptionSegments } = useTranscriptionData();
       latestTranscribedText = transcribedText;
       latestSegmentCount = transcriptionSegments.length;
-      return React.createElement("div", { "data-testid": "transcript" }, transcribedText);
+      return React.createElement(
+        "div",
+        { "data-testid": "transcript" },
+        transcribedText,
+      );
     }
 
     const InstrumentedRecorder = instrumentMemoComponent<{ compact?: boolean }>(
@@ -587,7 +593,9 @@ describe("TranscriptionContext split & callback memoization", () => {
     }) {
       // Subscribes to high-frequency transcript data just like components/copilot.tsx.
       const { transcriptionSegments } = useTranscriptionData();
-      const [completion] = useState("## Answer\nUse a **token bucket** limiter.");
+      const [completion] = useState(
+        "## Answer\nUse a **token bucket** limiter.",
+      );
       const handleSave = useCallback(async () => {
         return addInSavedData({ data: completion, tag: "Copilot" });
       }, [addInSavedData, completion]);
@@ -598,7 +606,6 @@ describe("TranscriptionContext split & callback memoization", () => {
         React.createElement("span", null, transcriptionSegments.length),
         React.createElement(InstrumentedRecorder),
         React.createElement(InstrumentedOutputCard, {
-          completion,
           onSave: handleSave,
         }),
       );
@@ -759,7 +766,11 @@ describe("TranscriptionContext split & callback memoization", () => {
 
     // Acceptance criteria: ZERO re-renders across all 20 interim updates for
     // every non-transcript consumer and memoized card.
-    assert.equal(deltas.MainPage, 0, "MainPage must not re-render on interim updates");
+    assert.equal(
+      deltas.MainPage,
+      0,
+      "MainPage must not re-render on interim updates",
+    );
     assert.equal(
       deltas.AskChatProvider,
       0,
@@ -775,7 +786,11 @@ describe("TranscriptionContext split & callback memoization", () => {
       0,
       "RecorderTranscriber must not re-render on interim updates",
     );
-    assert.equal(deltas.History, 0, "History must not re-render on interim updates");
+    assert.equal(
+      deltas.History,
+      0,
+      "History must not re-render on interim updates",
+    );
     assert.equal(
       deltas.QuestionAssistant,
       0,

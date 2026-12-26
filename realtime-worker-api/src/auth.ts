@@ -36,9 +36,7 @@ function hasPrivilegedUserField(data: unknown): boolean {
   if (!data || typeof data !== "object" || Array.isArray(data)) return false;
   const record = data as Record<string, unknown>;
   return PRIVILEGED_USER_FIELDS.some(
-    (field) =>
-      Object.prototype.hasOwnProperty.call(record, field) &&
-      record[field] !== undefined,
+    (field) => Object.hasOwn(record, field) && record[field] !== undefined,
   );
 }
 function decodeJwtClaims(jwt: string): Record<string, unknown> | null {
@@ -117,7 +115,8 @@ export const auth = (env: Env, ctx?: Pick<ExecutionContext, "waitUntil">) => {
         create: {
           before: async (user) => {
             const email = user.email?.toLowerCase().trim() ?? "";
-            const isPrimaryAdmin = email.length > 0 && adminEmails.includes(email);
+            const isPrimaryAdmin =
+              email.length > 0 && adminEmails.includes(email);
             let isApproved = isPrimaryAdmin;
             if (!isApproved) {
               try {
@@ -192,63 +191,61 @@ export const auth = (env: Env, ctx?: Pick<ExecutionContext, "waitUntil">) => {
             scopes: ["openid", "profile", "email", "offline_access"],
             pkce: true,
             getToken: async ({ code, redirectURI, codeVerifier }) => {
-                const headers: Record<string, string> = {
-                  "content-type": "application/x-www-form-urlencoded",
-                  accept: "application/json",
-                  "user-agent": "realtime-interview-copilot/1.0",
-                };
-                const body = new URLSearchParams({
-                  grant_type: "authorization_code",
-                  code,
-                  redirect_uri: redirectURI,
-                });
+              const headers: Record<string, string> = {
+                "content-type": "application/x-www-form-urlencoded",
+                accept: "application/json",
+                "user-agent": "realtime-interview-copilot/1.0",
+              };
+              const body = new URLSearchParams({
+                grant_type: "authorization_code",
+                code,
+                redirect_uri: redirectURI,
+              });
 
-                if (ssoClientSecret) {
-                  const basic = btoa(`${ssoClientId}:${ssoClientSecret}`);
-                  headers.authorization = `Basic ${basic}`;
-                } else {
-                  body.set("client_id", ssoClientId);
-                }
+              if (ssoClientSecret) {
+                const basic = btoa(`${ssoClientId}:${ssoClientSecret}`);
+                headers.authorization = `Basic ${basic}`;
+              } else {
+                body.set("client_id", ssoClientId);
+              }
 
-                if (codeVerifier) {
-                  body.set("code_verifier", codeVerifier);
-                }
+              if (codeVerifier) {
+                body.set("code_verifier", codeVerifier);
+              }
 
-                const res = await ssoFetch(`${ssoBase}/api/auth/oauth2/token`, {
-                  method: "POST",
-                  headers,
-                  body: body.toString(),
-                });
+              const res = await ssoFetch(`${ssoBase}/api/auth/oauth2/token`, {
+                method: "POST",
+                headers,
+                body: body.toString(),
+              });
 
-                const text = await res.text();
-                if (!res.ok) {
-                  throw new Error(
-                    `SSO token exchange failed (${res.status}): ${text}`,
-                  );
-                }
-                const data = JSON.parse(text) as {
-                  access_token?: string;
-                  refresh_token?: string;
-                  id_token?: string;
-                  expires_in?: number;
-                  refresh_token_expires_in?: number;
-                  scope?: string;
-                };
-                return {
-                  accessToken: data.access_token,
-                  refreshToken: data.refresh_token,
-                  idToken: data.id_token,
-                  accessTokenExpiresAt: data.expires_in
-                    ? new Date(Date.now() + data.expires_in * 1000)
-                    : undefined,
-                  refreshTokenExpiresAt: data.refresh_token_expires_in
-                    ? new Date(
-                        Date.now() + data.refresh_token_expires_in * 1000,
-                      )
-                    : undefined,
-                  scopes: data.scope ? data.scope.split(" ") : [],
-                  raw: data as Record<string, unknown>,
-                };
+              const text = await res.text();
+              if (!res.ok) {
+                throw new Error(
+                  `SSO token exchange failed (${res.status}): ${text}`,
+                );
+              }
+              const data = JSON.parse(text) as {
+                access_token?: string;
+                refresh_token?: string;
+                id_token?: string;
+                expires_in?: number;
+                refresh_token_expires_in?: number;
+                scope?: string;
+              };
+              return {
+                accessToken: data.access_token,
+                refreshToken: data.refresh_token,
+                idToken: data.id_token,
+                accessTokenExpiresAt: data.expires_in
+                  ? new Date(Date.now() + data.expires_in * 1000)
+                  : undefined,
+                refreshTokenExpiresAt: data.refresh_token_expires_in
+                  ? new Date(Date.now() + data.refresh_token_expires_in * 1000)
+                  : undefined,
+                scopes: data.scope ? data.scope.split(" ") : [],
+                raw: data as Record<string, unknown>,
+              };
             },
             getUserInfo: async (tokens) => {
               // Fast path: decode id_token claims directly (saves 1 extra call to sso.vedgupta.in)

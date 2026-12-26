@@ -433,7 +433,7 @@ export function LlmSettingsSection({
         model,
         maxTokens: testMaxTokens,
         send: doPost,
-          });
+      });
 
       if (!res.ok) {
         const errBody =

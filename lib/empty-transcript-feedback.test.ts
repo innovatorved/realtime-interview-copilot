@@ -98,7 +98,6 @@ describe("Compact OutputPanel inline recovery", () => {
         chatMessages: [],
         chatError: null,
         chatIsStreaming: false,
-        completion: "",
         error: humanizeHttpStatus(0, { kind: "no-input", isListening: false }),
         errorVariant: "warning",
         errorAction: React.createElement(
@@ -126,7 +125,6 @@ describe("Compact OutputPanel inline recovery", () => {
         chatMessages: [],
         chatError: "Network error — check your connection and try again.",
         chatIsStreaming: false,
-        completion: "",
         error: humanizeHttpStatus(0, { kind: "no-input", isListening: false }),
         errorVariant: "warning",
         errorAction: React.createElement(

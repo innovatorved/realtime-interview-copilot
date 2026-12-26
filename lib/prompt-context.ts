@@ -77,26 +77,24 @@ function clipSingleBlock(text: string, maxTokens: number): string {
   const totalTokens = countTokensSafe(clean);
   if (totalTokens <= maxTokens) return clean;
 
-    const suffixTokens = getTruncationSuffixTokens();
-    const includeSuffix = maxTokens > suffixTokens + 4;
-  const contentBudget = includeSuffix
-    ? maxTokens - suffixTokens
-    : maxTokens;
+  const suffixTokens = getTruncationSuffixTokens();
+  const includeSuffix = maxTokens > suffixTokens + 4;
+  const contentBudget = includeSuffix ? maxTokens - suffixTokens : maxTokens;
   const ratio = contentBudget / Math.max(1, totalTokens);
-    let charCap = Math.max(1, Math.floor(clean.length * ratio * 0.92));
-    for (let i = 0; i < 6; i++) {
-      const slice = clean.slice(0, charCap).trimEnd();
+  let charCap = Math.max(1, Math.floor(clean.length * ratio * 0.92));
+  for (let i = 0; i < 6; i++) {
+    const slice = clean.slice(0, charCap).trimEnd();
     const count = countTokensSafe(slice);
-      if (count <= contentBudget) {
-        return includeSuffix ? `${slice}${TRUNCATION_SUFFIX}` : slice;
-      }
-      charCap = Math.max(
-        1,
-        Math.floor(((charCap * contentBudget) / Math.max(1, count)) * 0.9),
-      );
+    if (count <= contentBudget) {
+      return includeSuffix ? `${slice}${TRUNCATION_SUFFIX}` : slice;
     }
-    const fallback = clean.slice(0, charCap).trimEnd();
-    return includeSuffix ? `${fallback}${TRUNCATION_SUFFIX}` : fallback;
+    charCap = Math.max(
+      1,
+      Math.floor(((charCap * contentBudget) / Math.max(1, count)) * 0.9),
+    );
+  }
+  const fallback = clean.slice(0, charCap).trimEnd();
+  return includeSuffix ? `${fallback}${TRUNCATION_SUFFIX}` : fallback;
 }
 
 interface ContextSection {

@@ -46,7 +46,8 @@ export class BoundedLruCache<V> {
   }
 
   set(key: string, value: V, valueBytes = 0): void {
-    const entryBytes = key.length * 2 + Math.max(0, valueBytes) + ENTRY_OVERHEAD_BYTES;
+    const entryBytes =
+      key.length * 2 + Math.max(0, valueBytes) + ENTRY_OVERHEAD_BYTES;
 
     const existing = this.map.get(key);
     if (existing !== undefined) {
@@ -54,7 +55,11 @@ export class BoundedLruCache<V> {
       this.map.delete(key);
     }
 
-    if (this.maxEntries <= 0 || this.maxBytes <= 0 || entryBytes > this.maxBytes) {
+    if (
+      this.maxEntries <= 0 ||
+      this.maxBytes <= 0 ||
+      entryBytes > this.maxBytes
+    ) {
       return;
     }
 

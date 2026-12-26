@@ -122,10 +122,7 @@ function getOrCreateTurnMetrics(turn: DiarizedTurn): CachedTurnMetrics {
   ) {
     return existing;
   }
-  const line =
-    turn.speaker !== null
-      ? `[Speaker ${turn.speaker + 1}]: ${turn.text}`
-      : turn.text;
+  const line = `${formatTurnSpeakerPrefix(turn)}${turn.text}`;
   const metrics: CachedTurnMetrics = {
     speaker: turn.speaker,
     text: turn.text,
@@ -282,7 +279,7 @@ function buildTranscriptContextWindowFromTurns(
           if (cost > middleBudget && keptReversed.length === 0) {
             keptReversed.push(
               clipTextToTokenBudget(salientLines[i], middleBudget, true),
-      );
+            );
             break;
           }
           keptReversed.push(salientLines[i]);
@@ -377,7 +374,7 @@ export function buildSmartCopilotMessages({
         ? explicitQuestion.trim()
         : answerCursorIndex <= 0
           ? extractFocusQuestionFromTurns(groupedTurns)
-      : extractFocusQuestion(segments, answerCursorIndex, explicitQuestion);
+          : extractFocusQuestion(segments, answerCursorIndex, explicitQuestion);
 
   const qaTurns = turns.filter((t) => t.kind !== "summarizer");
   const selectedTurnsReversed: CopilotTurn[] = [];

@@ -3,9 +3,9 @@ import { performance } from "node:perf_hooks";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 import { auth } from "./auth";
+import type { Env } from "./env";
 import worker from "./index";
 import { createRecordAudit } from "./plugins/self-hosted-admin/internal/audit";
-import type { Env } from "./env";
 
 function createSqliteD1(opts?: { delayLastActiveMs?: number }) {
   const sqlite = new DatabaseSync(":memory:");
@@ -85,7 +85,9 @@ function createSqliteD1(opts?: { delayLastActiveMs?: number }) {
       opts?.delayLastActiveMs &&
       /update\s+["`]?user["`]?\s+set\s+["`]?lastActiveAt["`]?/i.test(sqlStr)
     ) {
-      await new Promise((resolve) => setTimeout(resolve, opts.delayLastActiveMs));
+      await new Promise((resolve) =>
+        setTimeout(resolve, opts.delayLastActiveMs),
+      );
     }
   };
 
@@ -101,7 +103,9 @@ function createSqliteD1(opts?: { delayLastActiveMs?: number }) {
       bind(...args: unknown[]) {
         return wrapStmt(sqlStr, args);
       },
-      async first<T = Record<string, unknown>>(col?: string): Promise<T | null> {
+      async first<T = Record<string, unknown>>(
+        col?: string,
+      ): Promise<T | null> {
         await maybeDelayLastActive(sqlStr);
         const row = sqlite.prepare(sqlStr).get(...params) as
           | Record<string, unknown>
@@ -117,7 +121,10 @@ function createSqliteD1(opts?: { delayLastActiveMs?: number }) {
       },
       async raw<T = unknown[]>(): Promise<T[]> {
         await maybeDelayLastActive(sqlStr);
-        const rows = sqlite.prepare(sqlStr).all(...params) as Record<string, unknown>[];
+        const rows = sqlite.prepare(sqlStr).all(...params) as Record<
+          string,
+          unknown
+        >[];
         return rows.map((r) => Object.values(r) as unknown as T);
       },
       async run() {
@@ -240,7 +247,10 @@ interface CapturedPostHogPayload {
   };
 }
 
-function installDelayedPostHogFetch(delayMs: number, opts?: { failWithError?: Error }) {
+function installDelayedPostHogFetch(
+  delayMs: number,
+  opts?: { failWithError?: Error },
+) {
   const origFetch = globalThis.fetch;
   const captured: CapturedPostHogPayload[] = [];
   let completedCalls = 0;
@@ -253,7 +263,9 @@ function installDelayedPostHogFetch(delayMs: number, opts?: { failWithError?: Er
         completedCalls += 1;
         throw opts.failWithError;
       }
-      const payload = JSON.parse(String(init?.body ?? "{}")) as CapturedPostHogPayload;
+      const payload = JSON.parse(
+        String(init?.body ?? "{}"),
+      ) as CapturedPostHogPayload;
       captured.push(payload);
       completedCalls += 1;
       return new Response(JSON.stringify({ status: 1 }), { status: 200 });
@@ -438,13 +450,27 @@ describe("auth(env, ctx) & worker.fetch non-blocking PostHog audit dispatch", ()
           elapsedMs < 50,
           `Expected adminUpdateUser (2 audit events) to complete in <50ms, took ${elapsedMs.toFixed(1)}ms`,
         );
-        assert.equal(pending.length, 2, "Expected 2 audit capture promises in waitUntil");
-        assert.equal(mock.getCompletedCalls(), 0, "PostHog fetch should still be in flight");
+        assert.equal(
+          pending.length,
+          2,
+          "Expected 2 audit capture promises in waitUntil",
+        );
+        assert.equal(
+          mock.getCompletedCalls(),
+          0,
+          "PostHog fetch should still be in flight",
+        );
 
         // Verify D1 writes committed synchronously before returning
         const userRow = sqlite
-          .prepare(`SELECT isApproved, isBanned, banReason FROM user WHERE id = ?`)
-          .get("target_1") as { isApproved: number; isBanned: number; banReason: string };
+          .prepare(
+            `SELECT isApproved, isBanned, banReason FROM user WHERE id = ?`,
+          )
+          .get("target_1") as {
+          isApproved: number;
+          isBanned: number;
+          banReason: string;
+        };
         assert.equal(userRow.isApproved, 1);
         assert.equal(userRow.isBanned, 1);
         assert.equal(userRow.banReason, "policy violation");
@@ -459,8 +485,14 @@ describe("auth(env, ctx) & worker.fetch non-blocking PostHog audit dispatch", ()
           mock.captured.map((e) => e.properties.event_type),
           ["user_approved", "user_banned"],
         );
-        assert.equal(mock.captured[0].properties.user_email, "target@example.com");
-        assert.equal(mock.captured[1].properties.user_email, "target@example.com");
+        assert.equal(
+          mock.captured[0].properties.user_email,
+          "target@example.com",
+        );
+        assert.equal(
+          mock.captured[1].properties.user_email,
+          "target@example.com",
+        );
       }
 
       // 2. adminDeleteUser via worker.fetch
@@ -495,7 +527,10 @@ describe("auth(env, ctx) & worker.fetch non-blocking PostHog audit dispatch", ()
         assert.equal(deletedRow, undefined);
 
         await flush();
-        assert.equal(mock.captured.at(-1)?.properties.event_type, "user_deleted");
+        assert.equal(
+          mock.captured.at(-1)?.properties.event_type,
+          "user_deleted",
+        );
         assert.equal(mock.captured.at(-1)?.properties.user_id, "target_2");
       }
     } finally {
@@ -532,7 +567,9 @@ describe("auth(env, ctx) & worker.fetch non-blocking PostHog audit dispatch", ()
                   access_token: `access_${code}`,
                   id_token: makeJwt({
                     sub: isBannedFlow ? "sub_banned_1" : "sub_active_1",
-                    email: isBannedFlow ? "banned@example.com" : "active@example.com",
+                    email: isBannedFlow
+                      ? "banned@example.com"
+                      : "active@example.com",
                     name: isBannedFlow ? "Banned User" : "Active User",
                     email_verified: true,
                     iss: "https://sso.vedgupta.in",
@@ -541,7 +578,10 @@ describe("auth(env, ctx) & worker.fetch non-blocking PostHog audit dispatch", ()
                   }),
                   expires_in: 3600,
                 }),
-                { status: 200, headers: { "content-type": "application/json" } },
+                {
+                  status: 200,
+                  headers: { "content-type": "application/json" },
+                },
               );
             }
             return new Response("Not found", { status: 404 });
@@ -552,7 +592,9 @@ describe("auth(env, ctx) & worker.fetch non-blocking PostHog audit dispatch", ()
       const startOAuth = async (code: string) => {
         const { ctx } = createExecCtx();
         const startRes = await worker.fetch(
-          new Request("https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/start"),
+          new Request(
+            "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/start",
+          ),
           env,
           ctx,
         );
@@ -560,7 +602,10 @@ describe("auth(env, ctx) & worker.fetch non-blocking PostHog audit dispatch", ()
         const authUrl = new URL(startRes.headers.get("Location")!);
         const callbackUrl = new URL(authUrl.searchParams.get("redirect_uri")!);
         callbackUrl.searchParams.set("code", code);
-        callbackUrl.searchParams.set("state", authUrl.searchParams.get("state")!);
+        callbackUrl.searchParams.set(
+          "state",
+          authUrl.searchParams.get("state")!,
+        );
         return callbackUrl.toString();
       };
 
@@ -581,7 +626,9 @@ describe("auth(env, ctx) & worker.fetch non-blocking PostHog audit dispatch", ()
         const setCookies =
           typeof res.headers.getSetCookie === "function"
             ? res.headers.getSetCookie()
-            : [res.headers.get("set-cookie")].filter((v): v is string => Boolean(v));
+            : [res.headers.get("set-cookie")].filter((v): v is string =>
+                Boolean(v),
+              );
         activeSessionCookie = setCookies.map((c) => c.split(";")[0]).join("; ");
 
         assert.ok(
@@ -606,9 +653,18 @@ describe("auth(env, ctx) & worker.fetch non-blocking PostHog audit dispatch", ()
         const afterFlush = sqlite
           .prepare(`SELECT lastActiveAt FROM user WHERE email = ?`)
           .get("active@example.com") as { lastActiveAt: number | null };
-        assert.ok(afterFlush.lastActiveAt !== null, "Expected lastActiveAt to be written via waitUntil");
-        assert.equal(mock.captured.at(-1)?.properties.event_type, "user_signed_in");
-        assert.equal(mock.captured.at(-1)?.properties.user_email, "active@example.com");
+        assert.ok(
+          afterFlush.lastActiveAt !== null,
+          "Expected lastActiveAt to be written via waitUntil",
+        );
+        assert.equal(
+          mock.captured.at(-1)?.properties.event_type,
+          "user_signed_in",
+        );
+        assert.equal(
+          mock.captured.at(-1)?.properties.user_email,
+          "active@example.com",
+        );
       }
 
       // 2. Banned OAuth login: deletes session synchronously before redirect, schedules security_blocked via waitUntil
@@ -620,7 +676,9 @@ describe("auth(env, ctx) & worker.fetch non-blocking PostHog audit dispatch", ()
         const elapsedMs = performance.now() - start;
 
         assert.equal(res.status, 302);
-        assert.ok((res.headers.get("Location") ?? "").includes("error=access_denied"));
+        assert.ok(
+          (res.headers.get("Location") ?? "").includes("error=access_denied"),
+        );
         assert.ok(
           elapsedMs < 250,
           `Expected banned OAuth login to return without waiting for 500ms PostHog, took ${elapsedMs.toFixed(1)}ms`,
@@ -634,8 +692,14 @@ describe("auth(env, ctx) & worker.fetch non-blocking PostHog audit dispatch", ()
         assert.equal(bannedSessions.cnt, 0);
 
         await flush();
-        assert.equal(mock.captured.at(-1)?.properties.event_type, "security_blocked");
-        assert.equal(mock.captured.at(-1)?.properties.user_email, "banned@example.com");
+        assert.equal(
+          mock.captured.at(-1)?.properties.event_type,
+          "security_blocked",
+        );
+        assert.equal(
+          mock.captured.at(-1)?.properties.user_email,
+          "banned@example.com",
+        );
       }
 
       // 3. Sign-out: returns immediately and schedules user_signed_out via waitUntil
@@ -643,16 +707,19 @@ describe("auth(env, ctx) & worker.fetch non-blocking PostHog audit dispatch", ()
         const { ctx, pending, flush } = createExecCtx();
         const start = performance.now();
         const res = await worker.fetch(
-          new Request("https://realtime-worker-api-prod.vedgupta.in/api/auth/sign-out", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Origin: "https://copilot.vedgupta.in",
-              "X-Requested-With": "RIC-Desktop",
-              Cookie: activeSessionCookie,
+          new Request(
+            "https://realtime-worker-api-prod.vedgupta.in/api/auth/sign-out",
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Origin: "https://copilot.vedgupta.in",
+                "X-Requested-With": "RIC-Desktop",
+                Cookie: activeSessionCookie,
+              },
+              body: "{}",
             },
-            body: "{}",
-          }),
+          ),
           env,
           ctx,
         );
@@ -666,8 +733,14 @@ describe("auth(env, ctx) & worker.fetch non-blocking PostHog audit dispatch", ()
         assert.equal(pending.length, 1);
 
         await flush();
-        assert.equal(mock.captured.at(-1)?.properties.event_type, "user_signed_out");
-        assert.equal(mock.captured.at(-1)?.properties.user_email, "active@example.com");
+        assert.equal(
+          mock.captured.at(-1)?.properties.event_type,
+          "user_signed_out",
+        );
+        assert.equal(
+          mock.captured.at(-1)?.properties.user_email,
+          "active@example.com",
+        );
       }
     } finally {
       mock.restore();

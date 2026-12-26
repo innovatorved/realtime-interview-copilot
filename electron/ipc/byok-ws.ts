@@ -106,7 +106,9 @@ function resolveWsTargetUrl(
     if (storedBaseUrl && safeHost(storedBaseUrl) !== OPENAI_REALTIME_HOST) {
       return null;
     }
-    const target = new URL(`wss://${OPENAI_REALTIME_HOST}${OPENAI_REALTIME_PATH}`);
+    const target = new URL(
+      `wss://${OPENAI_REALTIME_HOST}${OPENAI_REALTIME_PATH}`,
+    );
     for (const [k, v] of u.searchParams.entries()) {
       if (!ALLOWED_OPENAI_REALTIME_QUERY_PARAMS.has(k)) {
         return null;
@@ -140,7 +142,10 @@ function resolveWsTargetUrl(
   }
 
   const expectedHost = storedUrl.host.toLowerCase();
-  if (u.protocol !== expectedProtocol || u.host.toLowerCase() !== expectedHost) {
+  if (
+    u.protocol !== expectedProtocol ||
+    u.host.toLowerCase() !== expectedHost
+  ) {
     return null;
   }
 

@@ -302,9 +302,8 @@ describe("Electron BYOK IPC handlers bind stored credentials to provider origins
     await new Promise<void>((resolve) =>
       redirectTargetServer.listen(0, "127.0.0.1", () => resolve()),
     );
-    redirectTargetPort = (
-      redirectTargetServer.address() as { port: number }
-    ).port;
+    redirectTargetPort = (redirectTargetServer.address() as { port: number })
+      .port;
 
     server = http.createServer((req, res) => {
       recorded.push({
@@ -384,6 +383,7 @@ describe("Electron BYOK IPC handlers bind stored credentials to provider origins
         handle: (channel: string, fn: IpcHandler) => {
           handlers.set(channel, fn);
         },
+        on: () => {},
       },
     };
 

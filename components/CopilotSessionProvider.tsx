@@ -46,7 +46,11 @@ import {
   createAndStoreAiSessionId,
   getOrCreateAiSessionId,
 } from "@/lib/ai-observability";
-import { useTranscriptionSpeaking } from "@/components/TranscriptionContext";
+import {
+  useTranscriptionActions,
+  useTranscriptionData,
+  useTranscriptionSpeaking,
+} from "@/components/TranscriptionContext";
 
 export type AutoAnswerStatus = "off" | "listening" | "speaking" | "thinking";
 
@@ -575,7 +579,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
   return (
     <CopilotSessionContext.Provider value={value}>
       <CopilotCompletionContext.Provider value={completion}>
-      {children}
+        {children}
       </CopilotCompletionContext.Provider>
     </CopilotSessionContext.Provider>
   );

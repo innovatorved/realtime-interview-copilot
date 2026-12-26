@@ -512,7 +512,10 @@ describe("CopilotSessionProvider split completion context", () => {
     assert.ok(sessionRef.current);
     assert.equal(displayedCompletion, "Hydrated previous answer");
     assert.equal(sessionRef.current.hasCompletion, true);
-    assert.equal(sessionRef.current.getCompletion(), "Hydrated previous answer");
+    assert.equal(
+      sessionRef.current.getCompletion(),
+      "Hydrated previous answer",
+    );
 
     const turn1: CopilotTurn = {
       id: "t1",

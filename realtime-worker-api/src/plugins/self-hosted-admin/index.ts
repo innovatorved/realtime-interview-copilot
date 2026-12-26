@@ -51,8 +51,18 @@ export const selfHostedAdmin = (opts: SelfHostedAdminOptions) => {
     schema: {
       user: {
         fields: {
-          role: { type: "string", required: false, defaultValue: "user", input: false },
-          isBanned: { type: "boolean", required: false, defaultValue: false, input: false },
+          role: {
+            type: "string",
+            required: false,
+            defaultValue: "user",
+            input: false,
+          },
+          isBanned: {
+            type: "boolean",
+            required: false,
+            defaultValue: false,
+            input: false,
+          },
           banReason: { type: "string", required: false, input: false },
           lastActiveAt: { type: "date", required: false, input: false },
         },
@@ -154,14 +164,14 @@ export const selfHostedAdmin = (opts: SelfHostedAdminOptions) => {
                 userAgent: getUserAgentStr(ctx.headers),
               });
               const updateLastActive = (async () => {
-              try {
-                await db
-                  .update(user)
-                  .set({ lastActiveAt: new Date() })
-                  .where(eq(user.id, s.user.id));
-              } catch {
-                /* non-critical */
-              }
+                try {
+                  await db
+                    .update(user)
+                    .set({ lastActiveAt: new Date() })
+                    .where(eq(user.id, s.user.id));
+                } catch {
+                  /* non-critical */
+                }
               })();
               if (opts.waitUntil) {
                 opts.waitUntil(updateLastActive);

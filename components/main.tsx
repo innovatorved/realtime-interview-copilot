@@ -388,7 +388,7 @@ export default function MainPage() {
                 )}
               >
                 <Copilot
-                addInSavedData={addInSavedData}
+                  addInSavedData={addInSavedData}
                   isActive={activeTab === "copilot" && !compactMode}
                 />
               </div>
@@ -463,7 +463,7 @@ export default function MainPage() {
             {compactMode && (
               <div className="flex h-full min-h-0 flex-col">
                 <CompactCopilot
-                addInSavedData={addInSavedData}
+                  addInSavedData={addInSavedData}
                   onExitCompact={() => setCompactModePersisted(false)}
                   onCompactHeightChange={setCompactHeight}
                   topError={visibleTopError}

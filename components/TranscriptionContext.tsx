@@ -70,6 +70,10 @@ export interface TranscriptionSessionContextValue {
   isActive: boolean;
   isBusy: boolean;
   isReconnecting: boolean;
+  systemEnabled: boolean;
+  micEnabled: boolean;
+  micStatus: MicChannelStatus;
+  micError: string | null;
 }
 
 export interface TranscriptionSpeakingContextValue {
@@ -651,7 +655,6 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       },
     ) => {
       clearedOrStartedRef.current = true;
-      persistDirtyRef.current = false;
       lastSignaledSigRef.current = "";
       sessionHandleRef.current?.resetText();
       const cloned = segments.map((s) => ({
@@ -764,6 +767,10 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       isActive,
       isBusy,
       isReconnecting,
+      systemEnabled,
+      micEnabled,
+      micStatus,
+      micError,
     }),
     [
       sessionState,
@@ -773,6 +780,10 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       isActive,
       isBusy,
       isReconnecting,
+      systemEnabled,
+      micEnabled,
+      micStatus,
+      micError,
     ],
   );
 
@@ -803,11 +814,11 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       <TranscriptionSessionContext.Provider value={sessionValue}>
         <TranscriptionSpeakingContext.Provider value={speakingValue}>
           <TranscriptionDataContext.Provider value={dataValue}>
-      <AudioLevelContext.Provider value={audioLevel}>
-        <MicAudioLevelContext.Provider value={micAudioLevel}>
-          {children}
-        </MicAudioLevelContext.Provider>
-      </AudioLevelContext.Provider>
+            <AudioLevelContext.Provider value={audioLevel}>
+              <MicAudioLevelContext.Provider value={micAudioLevel}>
+                {children}
+              </MicAudioLevelContext.Provider>
+            </AudioLevelContext.Provider>
           </TranscriptionDataContext.Provider>
         </TranscriptionSpeakingContext.Provider>
       </TranscriptionSessionContext.Provider>

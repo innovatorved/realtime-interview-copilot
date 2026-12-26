@@ -20,6 +20,7 @@ import { useTab } from "@/components/TabContext";
 import {
   useTranscriptionActions,
   useTranscriptionData,
+  useTranscriptionSession,
 } from "@/components/TranscriptionContext";
 import { useAskMic } from "@/hooks/useAskMic";
 import { useAutoAnswer, useCopilotSubmit } from "@/hooks/useCopilotSubmit";

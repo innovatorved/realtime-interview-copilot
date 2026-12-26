@@ -11,6 +11,7 @@ import { useCopilotSession } from "@/components/CopilotSessionProvider";
 import {
   useTranscriptionActions,
   useTranscriptionData,
+  useTranscriptionSession,
 } from "@/components/TranscriptionContext";
 import {
   classifyErrorCode,

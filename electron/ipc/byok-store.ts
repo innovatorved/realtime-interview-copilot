@@ -258,7 +258,7 @@ export function initByokConfig(): Promise<void> {
           cachedConfig = cfg;
         }
       });
-    if (migratedFromLegacy) {
+      if (migratedFromLegacy) {
         // Transparently re-encrypt with the hostname-independent stable salt,
         // serialized so it can never overwrite a newer set or clear.
         void runSerialized(async () => {
@@ -266,12 +266,12 @@ export function initByokConfig(): Promise<void> {
             await saveConfig(cfg);
           }
         }).catch((err) =>
-        console.error(
-          "[byok] legacy salt migration re-encrypt failed:",
-          err instanceof Error ? err.message : err,
-        ),
-      );
-    }
+          console.error(
+            "[byok] legacy salt migration re-encrypt failed:",
+            err instanceof Error ? err.message : err,
+          ),
+        );
+      }
     })();
   }
   return initPromise;
@@ -330,7 +330,8 @@ export function resolveStoredDeepgramConfig(): StoredProviderEndpoint | null {
 export function resolveStoredOpenAiSttConfig(): StoredProviderEndpoint | null {
   const stt = cachedConfig.openaiStt;
   const useLlmKey = stt ? stt.useLlmKey : true;
-  const token = (useLlmKey ? cachedConfig.openai?.token : stt?.token)?.trim() || "";
+  const token =
+    (useLlmKey ? cachedConfig.openai?.token : stt?.token)?.trim() || "";
   if (!token) return null;
   const baseUrl =
     (useLlmKey ? cachedConfig.openai?.baseUrl : stt?.baseUrl)?.trim() ||
@@ -389,15 +390,15 @@ export async function clearByokConfig(): Promise<{ ok: true }> {
       await fs.promises.unlink(BYOK_FILE());
     } catch (err) {
       if (!isEnoent(err)) {
-      /* ignore */
-    }
+        /* ignore */
+      }
     }
     try {
       await fs.promises.unlink(KEY_FILE());
     } catch (err) {
       if (!isEnoent(err)) {
-      /* ignore */
-    }
+        /* ignore */
+      }
     }
     return { ok: true as const };
   });

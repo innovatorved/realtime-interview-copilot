@@ -43,6 +43,7 @@ import {
 } from "@/lib/types";
 
 interface InterviewContextFields {
+  activeProfileId?: string | null;
   name?: string;
   company?: string | null;
   stage?: string | null;

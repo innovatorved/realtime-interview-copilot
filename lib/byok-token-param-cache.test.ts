@@ -43,10 +43,7 @@ describe("BYOK token parameter support cache", () => {
     assert.equal(cold.response.status, 200);
     assert.equal(cold.tokenParamMode, "max_completion_tokens");
     assert.deepEqual(sentFields, ["max_completion_tokens"]);
-    assert.equal(
-      getCachedTokenParamMode(url, model),
-      "max_completion_tokens",
-    );
+    assert.equal(getCachedTokenParamMode(url, model), "max_completion_tokens");
 
     const warmFields: TokenParamField[] = [];
     const warm = await fetchWithTokenParamFallback({
@@ -177,10 +174,7 @@ describe("BYOK token parameter support cache", () => {
     assert.equal(res.response.status, 200);
     assert.equal(res.tokenParamMode, "max_completion_tokens");
     assert.deepEqual(attemptedFields, ["max_tokens", "max_completion_tokens"]);
-    assert.equal(
-      getCachedTokenParamMode(url, model),
-      "max_completion_tokens",
-    );
+    assert.equal(getCachedTokenParamMode(url, model), "max_completion_tokens");
   });
 
   it("does not retry or cache on non-token HTTP 400 errors", async () => {
@@ -496,7 +490,10 @@ describe("streamChatCompletion HTTP request count and TTFT with mock server", ()
   });
 
   it("warms the cache during connection test so the first chat turn sends only 1 HTTP request", async () => {
-    const mock = await startMockOpenAiServer({ mode: "max_tokens", delayMs: 5 });
+    const mock = await startMockOpenAiServer({
+      mode: "max_tokens",
+      delayMs: 5,
+    });
     try {
       const url = joinOpenAiUrl(mock.baseUrl, "/chat/completions");
       const model = "warmup-model";
@@ -544,10 +541,7 @@ describe("streamChatCompletion HTTP request count and TTFT with mock server", ()
 
       assert.equal(output, "Hello");
       assert.equal(mock.state.requests.length - beforeChat, 1);
-      assert.equal(
-        mock.state.requests[beforeChat]?.max_tokens,
-        512,
-      );
+      assert.equal(mock.state.requests[beforeChat]?.max_tokens, 512);
       assert.equal(
         "max_completion_tokens" in (mock.state.requests[beforeChat] ?? {}),
         false,

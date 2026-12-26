@@ -57,7 +57,9 @@ function createVerificationD1(): { sqlite: DatabaseSync; d1: D1Database } {
       bind(...args: unknown[]) {
         return wrapStmt(sqlStr, args);
       },
-      async first<T = Record<string, unknown>>(col?: string): Promise<T | null> {
+      async first<T = Record<string, unknown>>(
+        col?: string,
+      ): Promise<T | null> {
         const row = sqlite.prepare(sqlStr).get(...params) as
           | Record<string, unknown>
           | undefined;
@@ -276,8 +278,12 @@ describe("sso-desktop security hardening & banned user handling", () => {
 
   it("rejects desktop /api/sso/desktop/start requests missing PKCE or state parameters", async () => {
     const missingParamsRes = await handleDesktopSsoStart(
-      new Request("https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/start"),
-      { BETTER_AUTH_URL: "https://realtime-worker-api-prod.vedgupta.in" } as Env,
+      new Request(
+        "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/start",
+      ),
+      {
+        BETTER_AUTH_URL: "https://realtime-worker-api-prod.vedgupta.in",
+      } as Env,
     );
     assert.equal(missingParamsRes.status, 400);
     assert.equal(missingParamsRes.headers.get("X-Frame-Options"), "DENY");
@@ -290,7 +296,9 @@ describe("sso-desktop security hardening & banned user handling", () => {
       new Request(
         "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/start?state=valid_state_value_123456&code_challenge=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&code_challenge_method=plain",
       ),
-      { BETTER_AUTH_URL: "https://realtime-worker-api-prod.vedgupta.in" } as Env,
+      {
+        BETTER_AUTH_URL: "https://realtime-worker-api-prod.vedgupta.in",
+      } as Env,
     );
     assert.equal(wrongMethodRes.status, 400);
   });
@@ -551,9 +559,13 @@ describe("OAuth state cookie binding and single-use callbacks", () => {
         bind(...args: unknown[]) {
           return wrapStmt(sqlStr, args);
         },
-        async first<T = Record<string, unknown>>(col?: string): Promise<T | null> {
+        async first<T = Record<string, unknown>>(
+          col?: string,
+        ): Promise<T | null> {
           const stmt = sqlite.prepare(sqlStr);
-          const row = stmt.get(...params) as Record<string, unknown> | undefined;
+          const row = stmt.get(...params) as
+            | Record<string, unknown>
+            | undefined;
           if (!row) return null;
           if (col) return (row[col] as T) ?? null;
           return row as T;
@@ -781,7 +793,11 @@ describe("OAuth state cookie binding and single-use callbacks", () => {
     const beforeCount = sqlite
       .prepare("SELECT COUNT(*) as cnt FROM verification")
       .get() as { cnt: number };
-    assert.equal(beforeCount.cnt, 1, "Expected one OAuth state row before callback");
+    assert.equal(
+      beforeCount.cnt,
+      1,
+      "Expected one OAuth state row before callback",
+    );
 
     // 2. First valid callback with initiating state cookie succeeds and deletes verification row
     const cb1Res = await worker.fetch(

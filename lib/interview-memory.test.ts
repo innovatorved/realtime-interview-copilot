@@ -1473,11 +1473,18 @@ describe("bounded token caching and incremental turn windowing", () => {
 
     // 4. Finalized speaker-turn prefix cache stays bounded and handles interim updates
     clearGroupedTurnsCache();
-    for (let session = 0; session < FINALIZED_TURNS_CACHE_MAX_ENTRIES + 5; session++) {
+    for (
+      let session = 0;
+      session < FINALIZED_TURNS_CACHE_MAX_ENTRIES + 5;
+      session++
+    ) {
       const sessionSegs: TranscriptionSegment[] = [
         seg(`s${session}-1`, `Session ${session} intro.`, { speaker: 0 }),
         seg(`s${session}-2`, `Session ${session} follow-up.`, { speaker: 0 }),
-        seg(`s${session}-3`, `Interim words...`, { speaker: 1, isFinal: false }),
+        seg(`s${session}-3`, `Interim words...`, {
+          speaker: 1,
+          isFinal: false,
+        }),
       ];
       const turnsWithInterim = groupIntoSpeakerTurns(sessionSegs, true);
       assert.equal(turnsWithInterim.length, 2);
