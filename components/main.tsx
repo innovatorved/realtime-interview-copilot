@@ -266,7 +266,9 @@ export default function MainPage() {
   return (
     <div
       className={cn(
-        "flex h-screen flex-col overflow-hidden",
+        compactMode
+          ? "flex h-screen flex-col overflow-hidden"
+          : "flex min-h-dvh flex-col overflow-x-clip overflow-y-auto md:h-screen md:overflow-hidden",
         isElectron ? "bg-transparent" : "app-page-bg",
       )}
     >
@@ -276,7 +278,7 @@ export default function MainPage() {
         <header className="sticky top-0 z-40 border-b border-border-default bg-surface-raised">
           <SignalStrip activeTab={activeTab} />
           <nav
-            className="mx-auto flex h-12 max-w-6xl items-center gap-3 px-4 sm:gap-4 sm:px-6"
+            className="mx-auto flex min-h-12 max-w-6xl flex-wrap items-center gap-x-2 gap-y-1.5 px-3 py-1.5 sm:gap-x-4 sm:px-6"
             aria-label="Primary navigation"
           >
             <div className="flex min-w-0 shrink-0 items-center gap-2">
@@ -290,16 +292,15 @@ export default function MainPage() {
               activeTab={activeTab}
               onTabChange={setActiveTab}
               variant="header"
-              className="min-w-0 flex-1 justify-center"
+              className="min-w-0 flex-1 flex-wrap justify-center"
             />
 
-            <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <div className="ml-auto flex shrink-0 flex-wrap items-center gap-1 sm:gap-2">
               {session?.user && (
                 <UserMenu
                   user={session.user}
                   onLogout={() => void handleLogout()}
                   variant="header"
-                  className="hidden sm:flex"
                 />
               )}
               <Button
@@ -309,7 +310,7 @@ export default function MainPage() {
                 onClick={() => setPreflightOpen(true)}
                 title="Preflight Check — verify keys and system audio"
                 aria-label="Open Preflight Check"
-                className="relative gap-1.5"
+                className="relative h-7 w-7 gap-1.5 px-0 sm:h-8 sm:w-auto sm:px-2.5"
               >
                 <ListChecks className="h-3.5 w-3.5 shrink-0" aria-hidden />
                 <span className="hidden md:inline">Preflight</span>
@@ -317,7 +318,7 @@ export default function MainPage() {
                   !preflightOpen && (
                     <span
                       aria-hidden
-                      className="h-1.5 w-1.5 rounded-full bg-warning"
+                      className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-warning sm:static"
                     />
                   )}
               </Button>
@@ -332,14 +333,14 @@ export default function MainPage() {
                     : "Configure API keys in Settings (⌥S / Alt+S)"
                 }
                 aria-label="Open Settings"
-                className="relative gap-1.5"
+                className="relative h-7 w-7 gap-1.5 px-0 sm:h-8 sm:w-auto sm:px-2.5"
               >
                 <Settings className="h-3.5 w-3.5 shrink-0" aria-hidden />
                 <span className="hidden md:inline">Settings</span>
                 {byokReady === false && activeTab !== "settings" && (
                   <span
                     aria-hidden
-                    className="h-1.5 w-1.5 rounded-full bg-warning"
+                    className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-warning sm:static"
                   />
                 )}
               </Button>
@@ -350,7 +351,7 @@ export default function MainPage() {
                 onClick={() => setCompactModePersisted(true)}
                 title="Compact layout (picture-in-picture style)"
                 aria-label="Switch to compact mode"
-                className="gap-1.5"
+                className="h-7 w-7 gap-1.5 px-0 sm:h-8 sm:w-auto sm:px-2.5"
               >
                 <PictureInPicture2
                   className="h-3.5 w-3.5 shrink-0"
@@ -365,8 +366,8 @@ export default function MainPage() {
 
       <div
         className={cn(
-          "flex min-h-0 flex-1 flex-col overflow-hidden",
-          isElectron && "pt-8",
+          "flex min-h-0 flex-1 flex-col md:overflow-hidden",
+          isElectron && "pt-[var(--titlebar-height,2rem)]",
         )}
       >
         <AppAnnouncements hideBanners={compactMode} hidePopups={compactMode} />
@@ -379,11 +380,11 @@ export default function MainPage() {
           />
         )}
 
-        <main className="min-h-0 flex-1 overflow-hidden">
-          <div className="h-full min-h-0">
+        <main className="flex min-h-0 flex-1 flex-col md:overflow-hidden">
+          <div className="flex min-h-0 flex-1 flex-col md:h-full">
             <div
               className={cn(
-                "flex h-full min-h-0 flex-col",
+                "flex min-h-0 flex-1 flex-col md:h-full",
                 compactMode && "hidden",
               )}
               aria-hidden={compactMode}
@@ -393,7 +394,7 @@ export default function MainPage() {
                 role="tabpanel"
                 aria-labelledby="tab-copilot"
                 className={cn(
-                  "h-full min-h-0 transition-opacity duration-150",
+                  "min-h-0 flex-1 transition-opacity duration-150 md:h-full",
                   activeTab === "copilot"
                     ? "flex flex-col opacity-100"
                     : "hidden opacity-0",
@@ -410,7 +411,7 @@ export default function MainPage() {
                 role="tabpanel"
                 aria-labelledby="tab-ask-ai"
                 className={cn(
-                  "h-full min-h-0 transition-opacity duration-150",
+                  "min-h-0 flex-1 transition-opacity duration-150 md:h-full",
                   activeTab === "ask-ai"
                     ? "flex flex-col opacity-100"
                     : "hidden opacity-0",
@@ -427,13 +428,13 @@ export default function MainPage() {
                 role="tabpanel"
                 aria-labelledby="tab-notes"
                 className={cn(
-                  "h-full min-h-0 overflow-hidden transition-opacity duration-150",
+                  "min-h-0 flex-1 transition-opacity duration-150 md:h-full md:overflow-hidden",
                   activeTab === "notes"
                     ? "flex flex-col opacity-100"
                     : "hidden opacity-0",
                 )}
               >
-                <div className="h-full min-h-0 flex-1 overflow-hidden">
+                <div className="flex min-h-0 flex-1 flex-col md:h-full md:overflow-hidden">
                   <History
                     notes={notes}
                     archivedSessions={archivedSessions}
@@ -456,13 +457,13 @@ export default function MainPage() {
                 role="tabpanel"
                 aria-label="Settings"
                 className={cn(
-                  "h-full min-h-0 overflow-hidden transition-opacity duration-150",
+                  "min-h-0 flex-1 transition-opacity duration-150 md:h-full md:overflow-hidden",
                   activeTab === "settings"
                     ? "flex flex-col opacity-100"
                     : "hidden opacity-0",
                 )}
               >
-                <div className="h-full min-h-0 flex-1 overflow-hidden">
+                <div className="flex min-h-0 flex-1 flex-col md:h-full md:overflow-hidden">
                   <SettingsPanel
                     onBack={exitSettings}
                     initialSection={settingsSection}

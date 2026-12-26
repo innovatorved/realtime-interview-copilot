@@ -25,14 +25,14 @@ export function UserMenu({
       className={cn(
         "flex min-w-0 items-center gap-1.5",
         !isTitlebar &&
-          "max-w-[14rem] rounded-md border border-border-subtle bg-surface-overlay/70 pl-2.5 pr-1 py-0.5",
+          "max-w-[14rem] rounded-md sm:border sm:border-border-subtle sm:bg-surface-overlay/70 sm:py-0.5 sm:pl-2.5 sm:pr-1",
         className,
       )}
     >
       <span
         className={cn(
-          "min-w-0 truncate font-medium text-text-secondary",
-          isTitlebar ? "text-[10px] mr-0.5" : "text-xs hidden sm:inline",
+          "hidden min-w-0 truncate font-medium text-text-secondary sm:inline",
+          isTitlebar ? "mr-0.5 text-[10px]" : "text-xs",
         )}
         title={sessionUserTitle(user)}
       >

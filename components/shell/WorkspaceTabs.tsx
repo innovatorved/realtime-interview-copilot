@@ -53,8 +53,8 @@ export function WorkspaceTabs({
               "relative inline-flex items-center gap-1.5 outline-none transition-colors duration-150",
               "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-surface-raised",
               isTitlebar
-                ? "px-2.5 py-1 text-[11px] font-medium"
-                : "px-3 py-2 text-xs font-medium",
+                ? "px-2 py-1 text-[11px] font-medium sm:px-2.5"
+                : "px-2 py-1.5 text-xs font-medium sm:px-3 sm:py-2",
               isActive
                 ? "text-text-primary"
                 : "text-text-tertiary hover:text-text-secondary",

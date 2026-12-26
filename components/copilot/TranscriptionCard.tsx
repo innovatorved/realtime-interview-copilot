@@ -73,9 +73,9 @@ export const TranscriptionCard = memo(function TranscriptionCard({
 
   return (
     <div
-      className={`flex h-full min-h-0 flex-col overflow-hidden ${overlayPanel}`}
+      className={`flex min-h-0 flex-1 flex-col md:h-full md:overflow-hidden ${overlayPanel}`}
     >
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-border-default px-3 custom-scrollbar">
+      <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-default px-3 py-1.5 md:h-10 md:flex-nowrap md:overflow-x-auto md:py-0 custom-scrollbar">
         <div className="flex shrink-0 items-center gap-2.5">
           <span
             className={`flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-text-tertiary whitespace-nowrap ${overlayTextShadow}`}

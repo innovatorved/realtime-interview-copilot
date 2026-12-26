@@ -83,9 +83,9 @@ export const OutputCard = memo(function OutputCard({
 
   return (
     <div
-      className={`flex h-full min-h-0 flex-1 flex-col overflow-hidden ${overlayPanel}`}
+      className={`flex min-h-0 flex-1 flex-col md:h-full md:overflow-hidden ${overlayPanel}`}
     >
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border-default px-4">
+      <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-default px-3 py-1.5 sm:px-4">
         <div className="flex min-w-0 items-center gap-2.5">
           {isSummary ? (
             <span className="inline-flex shrink-0 items-center gap-1 rounded border border-info/30 bg-info/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-info">
