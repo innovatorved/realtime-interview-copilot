@@ -1,5 +1,6 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { bearer, genericOAuth } from "better-auth/plugins";
 import { eq } from "drizzle-orm";
 import { type Env, getDb } from "./db";
@@ -23,6 +24,23 @@ export const TRUSTED_ORIGINS = [
   "https://sso.vedgupta.in",
 ] as const;
 
+const PRIVILEGED_USER_FIELDS = [
+  "role",
+  "isApproved",
+  "isBanned",
+  "banReason",
+  "lastActiveAt",
+] as const;
+
+function hasPrivilegedUserField(data: unknown): boolean {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return false;
+  const record = data as Record<string, unknown>;
+  return PRIVILEGED_USER_FIELDS.some(
+    (field) =>
+      Object.prototype.hasOwnProperty.call(record, field) &&
+      record[field] !== undefined,
+  );
+}
 function decodeJwtClaims(jwt: string): Record<string, unknown> | null {
   try {
     const parts = jwt.split(".");
@@ -85,17 +103,70 @@ export const auth = (env: Env) => {
         enabled: false,
       },
     },
+    hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path === "/update-user" && hasPrivilegedUserField(ctx.body)) {
+          throw new APIError("BAD_REQUEST", {
+            message: "Cannot modify privileged user fields",
+          });
+        }
+      }),
+    },
+    databaseHooks: {
+      user: {
+        create: {
+          before: async (user) => {
+            const email = user.email?.toLowerCase().trim() ?? "";
+            const isPrimaryAdmin = email.length > 0 && adminEmails.includes(email);
+            let isApproved = isPrimaryAdmin;
+            if (!isApproved) {
+              try {
+                const [cfgRow] = await db
+                  .select({ value: schema.adminConfig.value })
+                  .from(schema.adminConfig)
+                  .where(eq(schema.adminConfig.key, "auto_approve_signups"))
+                  .limit(1);
+                if (cfgRow?.value === "true" || cfgRow?.value === "1") {
+                  isApproved = true;
+                }
+              } catch {
+                // Leave isApproved false on config lookup error
+              }
+            }
+            return {
+              data: {
+                ...user,
+                role: isPrimaryAdmin ? "admin" : "user",
+                isApproved,
+              },
+            };
+          },
+        },
+        update: {
+          before: async (data) => {
+            if (hasPrivilegedUserField(data)) {
+              throw new APIError("BAD_REQUEST", {
+                message: "Cannot modify privileged user fields",
+              });
+            }
+            return { data };
+          },
+        },
+      },
+    },
     user: {
       additionalFields: {
         role: {
           type: "string",
           required: false,
           defaultValue: "user",
+          input: false,
         },
         isApproved: {
           type: "boolean",
           required: false,
           defaultValue: false,
+          input: false,
         },
       },
     },

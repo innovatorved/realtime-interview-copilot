@@ -195,6 +195,7 @@ function seedUserAndSession(
     role: "admin" | "user";
     isApproved: boolean;
     isBanned?: boolean;
+    banReason?: string | null;
     token?: string;
     sessionId?: string;
   },
@@ -203,8 +204,8 @@ function seedUserAndSession(
   const expSec = nowSec + 3600;
   sqlite
     .prepare(
-      `INSERT INTO user (id, name, email, emailVerified, role, isApproved, isBanned, createdAt, updatedAt)
-       VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+      `INSERT INTO user (id, name, email, emailVerified, role, isApproved, isBanned, banReason, createdAt, updatedAt)
+       VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       opts.userId,
@@ -213,6 +214,7 @@ function seedUserAndSession(
       opts.role,
       opts.isApproved ? 1 : 0,
       opts.isBanned ? 1 : 0,
+      opts.banReason ?? null,
       nowSec,
       nowSec,
     );
@@ -1427,5 +1429,204 @@ describe("POST /api/auth/self-hosted-admin/announcements/reset", () => {
     assert.equal(activeAfterReset.announcements.length, 1);
     assert.equal(activeAfterReset.announcements[0].id, resetBody.id);
     assert.equal(activeAfterReset.announcements[0].title, "Star us");
+  });
+});
+
+describe("POST /api/auth/update-user privileged field mass-assignment protection", () => {
+  it("blocks pending self-approval/admin escalation and banned self-unban while preserving legitimate profile updates and admin controls", async () => {
+    const { sqlite, d1 } = createSqliteD1();
+    sqlite.exec(`
+      CREATE TABLE saved_note (
+        id TEXT PRIMARY KEY,
+        userId TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+        body TEXT NOT NULL,
+        tag TEXT NOT NULL DEFAULT 'Copilot',
+        createdAt INTEGER NOT NULL
+      );
+    `);
+
+    const baseUrl = "https://realtime-worker-api-prod.vedgupta.in";
+    const env = createTestEnv(d1);
+
+    seedUserAndSession(sqlite, {
+      userId: "pending-user-1",
+      email: "pending-user-1@example.com",
+      name: "Pending User",
+      role: "user",
+      isApproved: false,
+      isBanned: false,
+      token: "token-pending-1",
+      sessionId: "sess-pending-1",
+    });
+
+    seedUserAndSession(sqlite, {
+      userId: "banned-user-1",
+      email: "banned-user-1@example.com",
+      name: "Banned User",
+      role: "user",
+      isApproved: true,
+      isBanned: true,
+      banReason: "Terms violation",
+      token: "token-banned-1",
+      sessionId: "sess-banned-1",
+    });
+
+    seedUserAndSession(sqlite, {
+      userId: "approved-user-1",
+      email: "approved-user-1@example.com",
+      name: "Approved User",
+      role: "user",
+      isApproved: true,
+      isBanned: false,
+      token: "token-approved-1",
+      sessionId: "sess-approved-1",
+    });
+
+    seedUserAndSession(sqlite, {
+      userId: "admin-user-1",
+      email: "admin@vedgupta.in",
+      name: "Admin User",
+      role: "admin",
+      isApproved: true,
+      isBanned: false,
+      token: "token-admin-1",
+      sessionId: "sess-admin-1",
+    });
+
+    // 1. Pending user attempts self-approval and admin escalation
+    const { ctx: c1, flush: f1 } = createExecCtx();
+    const pendingUpdateRes = await worker.fetch(
+      new Request(`${baseUrl}/api/auth/update-user`, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer token-pending-1",
+          Origin: "https://copilot.vedgupta.in",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          name: "Pending User",
+          isApproved: true,
+          role: "admin",
+        }),
+      }),
+      env,
+      c1,
+    );
+    await f1();
+    assert.equal(pendingUpdateRes.status, 400);
+
+    const pendingRow = sqlite
+      .prepare(`SELECT isApproved, role FROM user WHERE id = ?`)
+      .get("pending-user-1") as { isApproved: number; role: string } | undefined;
+    assert.equal(pendingRow?.isApproved, 0);
+    assert.equal(pendingRow?.role, "user");
+
+    const { ctx: c2 } = createExecCtx();
+    const pendingNotesRes = await worker.fetch(
+      new Request(`${baseUrl}/api/notes`, {
+        headers: {
+          Authorization: "Bearer token-pending-1",
+          Origin: "https://copilot.vedgupta.in",
+        },
+      }),
+      env,
+      c2,
+    );
+    assert.equal(pendingNotesRes.status, 403);
+    const pendingNotesBody = (await pendingNotesRes.json()) as { code?: string };
+    assert.equal(pendingNotesBody.code, "PENDING_APPROVAL");
+
+    // 2. Banned user attempts self-unban
+    const { ctx: c3, flush: f3 } = createExecCtx();
+    const bannedUpdateRes = await worker.fetch(
+      new Request(`${baseUrl}/api/auth/update-user`, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer token-banned-1",
+          Origin: "https://copilot.vedgupta.in",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          name: "Banned User",
+          isBanned: false,
+          banReason: "",
+        }),
+      }),
+      env,
+      c3,
+    );
+    await f3();
+    assert.equal(bannedUpdateRes.status, 400);
+
+    const bannedRow = sqlite
+      .prepare(`SELECT isBanned, banReason FROM user WHERE id = ?`)
+      .get("banned-user-1") as { isBanned: number; banReason: string | null } | undefined;
+    assert.equal(bannedRow?.isBanned, 1);
+    assert.equal(bannedRow?.banReason, "Terms violation");
+
+    const { ctx: c4 } = createExecCtx();
+    const bannedNotesRes = await worker.fetch(
+      new Request(`${baseUrl}/api/notes`, {
+        headers: {
+          Authorization: "Bearer token-banned-1",
+          Origin: "https://copilot.vedgupta.in",
+        },
+      }),
+      env,
+      c4,
+    );
+    assert.equal(bannedNotesRes.status, 403);
+    const bannedNotesBody = (await bannedNotesRes.json()) as { code?: string };
+    assert.equal(bannedNotesBody.code, "BANNED_USER");
+
+    // 3. Legitimate non-privileged profile update still works
+    const { ctx: c5, flush: f5 } = createExecCtx();
+    const legitUpdateRes = await worker.fetch(
+      new Request(`${baseUrl}/api/auth/update-user`, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer token-approved-1",
+          Origin: "https://copilot.vedgupta.in",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ name: "Renamed Approved User" }),
+      }),
+      env,
+      c5,
+    );
+    await f5();
+    assert.equal(legitUpdateRes.status, 200);
+    const approvedRow = sqlite
+      .prepare(`SELECT name, role, isApproved, isBanned FROM user WHERE id = ?`)
+      .get("approved-user-1") as
+      | { name: string; role: string; isApproved: number; isBanned: number }
+      | undefined;
+    assert.equal(approvedRow?.name, "Renamed Approved User");
+    assert.equal(approvedRow?.role, "user");
+    assert.equal(approvedRow?.isApproved, 1);
+    assert.equal(approvedRow?.isBanned, 0);
+
+    // 4. Admin can still approve pending user via /api/auth/self-hosted-admin/update-user
+    const { ctx: c6, flush: f6 } = createExecCtx();
+    const adminApproveRes = await worker.fetch(
+      new Request(`${baseUrl}/api/auth/self-hosted-admin/update-user`, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer token-admin-1",
+          Origin: "https://admin.copilot.vedgupta.in",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ userId: "pending-user-1", isApproved: true }),
+      }),
+      env,
+      c6,
+    );
+    await f6();
+    assert.equal(adminApproveRes.status, 200);
+
+    const approvedPendingRow = sqlite
+      .prepare(`SELECT isApproved FROM user WHERE id = ?`)
+      .get("pending-user-1") as { isApproved: number } | undefined;
+    assert.equal(approvedPendingRow?.isApproved, 1);
   });
 });
