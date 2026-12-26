@@ -20,7 +20,7 @@ import {
   buildSmartCopilotMessages,
   COMPACT_CONTEXT_TOKENS,
   countFinalizedPrefix,
-  detectInterviewQuestion,
+  extractAutoAnswerQuestion,
   extractFocusQuestion,
   isContextLengthError,
   isSameInterviewQuestion,
@@ -477,11 +477,11 @@ export function useAutoAnswer({
     lastSeqRef.current = utteranceSeq;
 
     if (!autoAnswer || isBusy) return;
-    const question = extractFocusQuestion(
+    const question = extractAutoAnswerQuestion(
       transcriptionSegments,
       answerCursorIndex,
     );
-    if (!question || !detectInterviewQuestion(question)) return;
+    if (!question) return;
     let lastQaTurn = null;
     for (let i = turns.length - 1; i >= 0; i--) {
       if (turns[i].kind !== "summarizer") {

@@ -1,6 +1,10 @@
 /** Diarized turn grouping, interview question detection, and focus extraction. */
 
-import type { TranscriptionSegment } from "@/lib/types";
+import {
+  filterInterviewerSegments,
+  resolveSegmentSpeakerRole,
+} from "@/lib/transcription/speakerRoles";
+import type { SpeakerRole, TranscriptionSegment } from "@/lib/types";
 
 const FOCUS_QUESTION_MAX_CHARS = 1200;
 
@@ -15,6 +19,7 @@ export const CONSTRAINT_OR_METRIC_RE =
 
 export interface DiarizedTurn {
   speaker: number | null;
+  speakerRole?: SpeakerRole | null;
   text: string;
   startTime: number;
   endTime: number;
@@ -99,6 +104,23 @@ export function selectReadableSegments(
 /** Split a single Deepgram segment into contiguous per-speaker runs whenever
  *  `seg.words` contains multiple speakers (common during fast turn-taking). */
 function expandSegmentSpeakerRuns(seg: TranscriptionSegment): DiarizedTurn[] {
+  const role = resolveSegmentSpeakerRole(seg);
+  // When deterministic channel/role metadata is present, do not split by diarizer IDs
+  // across a single channel — keep the deterministic role for the whole segment.
+  if (role !== null) {
+    const text = seg.text.replace(/\s+/g, " ").trim();
+    if (!text) return [];
+    return [
+      {
+        speaker: typeof seg.speaker === "number" ? seg.speaker : null,
+        speakerRole: role,
+        text,
+        startTime: seg.startTime ?? 0,
+        endTime: seg.endTime ?? 0,
+      },
+    ];
+  }
+
   const words = Array.isArray(seg.words) ? seg.words : [];
   if (words.length > 1) {
     let firstSpeaker: number | null = null;
@@ -180,9 +202,21 @@ export function groupIntoSpeakerTurns(
     for (const run of runs) {
       const prev = turns[turns.length - 1];
 
-      const sameSpeaker = prev !== undefined && prev.speaker === run.speaker;
-      // For undiarized streams (OpenAI STT), start a new line after a clear pause.
+      const hasRole =
+        run.speakerRole !== undefined && run.speakerRole !== null;
+      const prevHasRole =
+        prev !== undefined &&
+        prev.speakerRole !== undefined &&
+        prev.speakerRole !== null;
+
+      const sameSpeaker =
+        prev !== undefined &&
+        (hasRole || prevHasRole
+          ? prev.speakerRole === run.speakerRole
+          : prev.speaker === run.speaker);
+      // For undiarized streams without role metadata, start a new line after a clear pause.
       const longPauseUndiarized =
+        !hasRole &&
         run.speaker === null &&
         prev !== undefined &&
         prev.endTime > 0 &&
@@ -201,11 +235,16 @@ export function groupIntoSpeakerTurns(
   return turns;
 }
 
+export function formatTurnSpeakerPrefix(turn: DiarizedTurn): string {
+  if (turn.speakerRole === "interviewer") return "[Interviewer]: ";
+  if (turn.speakerRole === "candidate") return "[Me]: ";
+  if (turn.speaker !== null) return `[Speaker ${turn.speaker + 1}]: `;
+  return "";
+}
+
 export function formatTurnsToText(turns: readonly DiarizedTurn[]): string {
   return turns
-    .map((t) =>
-      t.speaker !== null ? `[Speaker ${t.speaker + 1}]: ${t.text}` : t.text,
-    )
+    .map((t) => `${formatTurnSpeakerPrefix(t)}${t.text}`)
     .join("\n");
 }
 
@@ -311,4 +350,25 @@ export function extractFocusQuestion(
   }
 
   return candidateText.slice(-FOCUS_QUESTION_MAX_CHARS).trimStart();
+}
+
+/** Extract the latest unread interviewer question for hands-free Auto-Answer.
+ *  Strictly ignores candidate (`mic` / `candidate`) segments after `answerCursorIndex`
+ *  so candidate speech never self-triggers Auto-Answer. */
+export function extractAutoAnswerQuestion(
+  segments: readonly TranscriptionSegment[],
+  answerCursorIndex = 0,
+): string {
+  if (!segments || segments.length === 0) return "";
+  const clampedCursor = Math.max(
+    0,
+    Math.min(answerCursorIndex, segments.length),
+  );
+  const unreadInterviewer = filterInterviewerSegments(
+    segments.slice(clampedCursor),
+  );
+  if (unreadInterviewer.length === 0) return "";
+  const question = extractFocusQuestion(unreadInterviewer, 0);
+  if (!question || !detectInterviewQuestion(question)) return "";
+  return question;
 }

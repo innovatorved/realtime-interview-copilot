@@ -7,6 +7,7 @@ import {
   buildTranscriptContextWindow,
   countFinalizedPrefix,
   detectInterviewQuestion,
+  extractAutoAnswerQuestion,
   extractFocusQuestion,
   formatDiarizedTranscript,
   isContextLengthError,
@@ -15,6 +16,14 @@ import {
 } from "./interview-memory";
 import { buildAskThreadOpenAiMessages } from "./openai-stream";
 import { buildContextBlock, truncateContextForBudget } from "./prompt-context";
+import {
+  filterInterviewerSegments,
+  getSegmentSpeakerLabel,
+  isCandidateSegment,
+  isInterviewerSegment,
+  resolveSegmentSpeakerRole,
+} from "./transcription/speakerRoles";
+import { formatTranscriptMarkdown } from "./transcription/transcript-persistence";
 import type { TranscriptionSegment } from "./types";
 
 function seg(
@@ -30,6 +39,8 @@ function seg(
     endTime: opts.endTime ?? 1,
     isFinal: opts.isFinal ?? true,
     speaker: opts.speaker,
+    audioChannel: opts.audioChannel,
+    speakerRole: opts.speakerRole,
     timestamp: opts.timestamp ?? "2026-01-01T00:00:00.000Z",
   };
 }
@@ -589,6 +600,121 @@ describe("regression tests for real-world interview edge cases", () => {
         "How would you scale it across regions?",
       ),
       false,
+    );
+  });
+});
+
+describe("dual-channel speaker roles & Auto-Answer filtering", () => {
+  it("resolves Interviewer and Me roles deterministically from audioChannel and speakerRole", () => {
+    const interviewerSeg = seg("sys-1", "How would you design a rate limiter?", {
+      audioChannel: "system",
+      speakerRole: "interviewer",
+    });
+    const candidateSeg = seg("mic-1", "Should I optimize for latency or consistency?", {
+      audioChannel: "mic",
+      speakerRole: "candidate",
+    });
+    const channelOnlyMic = seg("mic-2", "Let me clarify the requirements.", {
+      audioChannel: "mic",
+    });
+    const legacySeg = seg("leg-1", "Legacy diarized segment.", { speaker: 0 });
+
+    assert.equal(resolveSegmentSpeakerRole(interviewerSeg), "interviewer");
+    assert.equal(resolveSegmentSpeakerRole(candidateSeg), "candidate");
+    assert.equal(resolveSegmentSpeakerRole(channelOnlyMic), "candidate");
+    assert.equal(resolveSegmentSpeakerRole(legacySeg), null);
+
+    assert.equal(isInterviewerSegment(interviewerSeg), true);
+    assert.equal(isCandidateSegment(candidateSeg), true);
+    assert.equal(isInterviewerSegment(candidateSeg), false);
+    assert.equal(isInterviewerSegment(legacySeg), true);
+
+    assert.equal(getSegmentSpeakerLabel(interviewerSeg), "Interviewer");
+    assert.equal(getSegmentSpeakerLabel(candidateSeg), "Me");
+    assert.equal(getSegmentSpeakerLabel(legacySeg), "Speaker 1");
+  });
+
+  it("never triggers Auto-Answer when the candidate speaks a question into the mic", () => {
+    const segments: TranscriptionSegment[] = [
+      seg("1", "How would you design a rate limiter across regions?", {
+        audioChannel: "system",
+        speakerRole: "interviewer",
+      }),
+      seg(
+        "2",
+        "Could you clarify whether we need strict global consistency or eventual consistency?",
+        {
+          audioChannel: "mic",
+          speakerRole: "candidate",
+        },
+      ),
+    ];
+
+    // After answering segment 0 (cursor = 1), only the candidate question is unread.
+    assert.equal(extractAutoAnswerQuestion(segments, 1), "");
+
+    // Candidate-only session never triggers Auto-Answer either.
+    assert.equal(extractAutoAnswerQuestion([segments[1]], 0), "");
+  });
+
+  it("triggers Auto-Answer for unread interviewer questions even when candidate spoke earlier", () => {
+    const segments: TranscriptionSegment[] = [
+      seg("1", "I previously built a Go service handling 100k RPS.", {
+        audioChannel: "mic",
+        speakerRole: "candidate",
+      }),
+      seg("2", "How would you handle cross-region failover without data loss?", {
+        audioChannel: "system",
+        speakerRole: "interviewer",
+      }),
+    ];
+
+    const question = extractAutoAnswerQuestion(segments, 0);
+    assert.equal(
+      question,
+      "How would you handle cross-region failover without data loss?",
+    );
+  });
+
+  it("formats dual-channel transcripts with Interviewer and Me prefixes for prompts, summaries, and Markdown export", () => {
+    const segments: TranscriptionSegment[] = [
+      seg("1", "Thanks for joining today.", {
+        startTime: 14,
+        audioChannel: "system",
+        speakerRole: "interviewer",
+      }),
+      seg("2", "Happy to be here.", {
+        startTime: 22,
+        audioChannel: "mic",
+        speakerRole: "candidate",
+      }),
+      seg("3", "How would you design a rate limiter?", {
+        startTime: 45,
+        audioChannel: "system",
+        speakerRole: "interviewer",
+      }),
+    ];
+
+    // Filtering for display preserves the original array for export/summary.
+    const interviewerOnly = filterInterviewerSegments(segments);
+    assert.equal(interviewerOnly.length, 2);
+    assert.equal(segments.length, 3);
+
+    const diarized = formatDiarizedTranscript(segments);
+    assert.equal(
+      diarized,
+      [
+        "[Interviewer]: Thanks for joining today.",
+        "[Me]: Happy to be here.",
+        "[Interviewer]: How would you design a rate limiter?",
+      ].join("\n"),
+    );
+
+    const md = formatTranscriptMarkdown(segments);
+    assert.ok(md.includes("- `00:14` **Interviewer**: Thanks for joining today."));
+    assert.ok(md.includes("- `00:22` **Me**: Happy to be here."));
+    assert.ok(
+      md.includes("- `00:45` **Interviewer**: How would you design a rate limiter?"),
     );
   });
 });

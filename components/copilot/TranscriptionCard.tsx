@@ -1,19 +1,22 @@
 "use client";
 
 import { Check, Copy, FileDown, FileText, Mic, Square } from "lucide-react";
-import { type RefObject, useState } from "react";
+import { type RefObject, useMemo, useState } from "react";
 import {
   overlayPanel,
   overlayTextShadow,
 } from "@/components/compact/compactTextStyles";
 import { TranscriptionDisplay } from "@/components/TranscriptionDisplay";
 import { copyToClipboard } from "@/lib/browser-utils";
+import { filterInterviewerSegments } from "@/lib/transcription/speakerRoles";
 import {
   downloadTranscriptMarkdown,
   formatTranscriptMarkdown,
 } from "@/lib/transcription/transcript-persistence";
 import type { TranscriptionSegment } from "@/lib/types";
 import { cn } from "@/lib/utils";
+
+type TranscriptSpeakerFilter = "all" | "interviewer";
 
 interface TranscriptionCardProps {
   transcriptionBoxRef: RefObject<HTMLDivElement | null>;
@@ -48,6 +51,16 @@ export function TranscriptionCard({
   summarizeDisabled = false,
 }: TranscriptionCardProps) {
   const [copied, setCopied] = useState(false);
+  const [speakerFilter, setSpeakerFilter] =
+    useState<TranscriptSpeakerFilter>("all");
+
+  const visibleSegments = useMemo(
+    () =>
+      speakerFilter === "interviewer"
+        ? filterInterviewerSegments(segments)
+        : segments,
+    [segments, speakerFilter],
+  );
 
   const handleCopy = async () => {
     if (segments.length === 0) return;
@@ -59,21 +72,55 @@ export function TranscriptionCard({
 
   return (
     <div className={`flex h-full min-h-0 flex-col overflow-hidden ${overlayPanel}`}>
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border-default px-4">
-        <span
-          className={`flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-text-tertiary ${overlayTextShadow}`}
-        >
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-border-default px-3 custom-scrollbar">
+        <div className="flex shrink-0 items-center gap-2.5">
           <span
-            className={cn(
-              "h-1.5 w-1.5 rounded-full",
-              isRecording
-                ? "animate-recording-pulse bg-signal-copilot"
-                : "bg-text-tertiary/40",
-            )}
-          />
-          Live transcript
-        </span>
-        <div className="flex items-center gap-1">
+            className={`flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-text-tertiary whitespace-nowrap ${overlayTextShadow}`}
+          >
+            <span
+              className={cn(
+                "h-1.5 w-1.5 rounded-full",
+                isRecording
+                  ? "animate-recording-pulse bg-signal-copilot"
+                  : "bg-text-tertiary/40",
+              )}
+            />
+            Live transcript
+          </span>
+          <div
+            role="group"
+            aria-label="Filter transcript by speaker"
+            className="inline-flex shrink-0 items-center rounded-md border border-border-default bg-surface-inset p-0.5"
+          >
+            <button
+              type="button"
+              aria-pressed={speakerFilter === "all"}
+              onClick={() => setSpeakerFilter("all")}
+              className={cn(
+                "rounded px-2 py-0.5 text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap",
+                speakerFilter === "all"
+                  ? "bg-surface-overlay text-text-primary"
+                  : "text-text-tertiary hover:text-text-secondary",
+              )}
+            >
+              All
+            </button>
+            <button
+              type="button"
+              aria-pressed={speakerFilter === "interviewer"}
+              onClick={() => setSpeakerFilter("interviewer")}
+              className={cn(
+                "rounded px-2 py-0.5 text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap",
+                speakerFilter === "interviewer"
+                  ? "bg-surface-overlay text-text-primary"
+                  : "text-text-tertiary hover:text-text-secondary",
+              )}
+            >
+              Interviewer only
+            </button>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
           {onSummarize && (
             <>
               <button
@@ -184,9 +231,27 @@ export function TranscriptionCard({
                   : "Click Start Listening above to capture live audio."}
               </p>
             </div>
+          ) : visibleSegments.length === 0 ? (
+            <div
+              className={`flex h-full min-h-[80px] flex-col items-start justify-center px-2 ${overlayTextShadow}`}
+            >
+              <p className="text-sm font-medium text-text-secondary">
+                No interviewer lines yet
+              </p>
+              <p className="mt-1 text-xs text-text-tertiary">
+                Your microphone lines are hidden by the Interviewer only filter.{" "}
+                <button
+                  type="button"
+                  onClick={() => setSpeakerFilter("all")}
+                  className="text-accent-text underline underline-offset-2 hover:text-accent cursor-pointer"
+                >
+                  Show all
+                </button>
+              </p>
+            </div>
           ) : (
             <TranscriptionDisplay
-              segments={segments}
+              segments={visibleSegments}
               focusedQuestion={focusedQuestion}
               onAnswerLine={onAnswerLine}
             />
