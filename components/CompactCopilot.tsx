@@ -86,7 +86,9 @@ export function CompactCopilot({
     clearTranscription,
   } = useTranscription();
   const {
-    completion,
+    hasCompletion,
+    getCompletion,
+    setCompletion,
     flag: sessionFlag,
     setFlag: setSessionFlag,
     outputMode,
@@ -447,23 +449,45 @@ export function CompactCopilot({
   ]);
 
   const handleSave = useCallback(async (): Promise<boolean> => {
-    if (!completion.trim()) return false;
+    const currentCompletion = getCompletion();
+    if (!currentCompletion.trim()) return false;
     const modeFlag = activeFlag ?? sessionFlag;
     const tag = modeFlag === FLAGS.SUMMARIZER ? "Summarizer" : "Copilot";
     const ok = await addInSavedData({
-      data: completion,
+      data: currentCompletion,
       tag,
     });
     if (ok !== false) {
       trackAnalyticsEvent("completion_saved", {
         mode: tag.toLowerCase(),
-        completion_length: completion.length,
+        completion_length: currentCompletion.length,
         surface: "compact",
       });
       return true;
     }
     return false;
-  }, [activeFlag, addInSavedData, completion, sessionFlag]);
+  }, [activeFlag, addInSavedData, getCompletion, sessionFlag]);
+
+  const handleToggleAutoAnswer = useCallback(() => {
+    setAutoAnswer(!autoAnswer);
+  }, [autoAnswer, setAutoAnswer]);
+
+  const handleCaptureScreenClick = useCallback(() => {
+    void handleCaptureScreen();
+  }, [handleCaptureScreen]);
+
+  const handleToggleContext = useCallback(() => {
+    setShowContext((s) => !s);
+  }, []);
+
+  const handleToggleOutputCollapsed = useCallback(() => {
+    setOutputCollapsed((c) => !c);
+  }, []);
+
+  const handleDismissError = useCallback(() => {
+    setError(null);
+    chatClearError();
+  }, [chatClearError, setError]);
 
   const clearAll = useCallback(() => {
     abortGeneration();
@@ -491,7 +515,7 @@ export function CompactCopilot({
   // (single-shot loading or chat streaming) and ANY actual content
   // (completion text, chat messages, or surfaced error) as output.
   const hasOutput =
-    completion.length > 0 ||
+    hasCompletion ||
     chatMessages.length > 0 ||
     isLoading ||
     chatIsStreaming ||
@@ -600,16 +624,16 @@ export function CompactCopilot({
         activeProfileName={profileName}
         hasOutput={hasOutput}
         outputCollapsed={outputCollapsed}
-        completion={completion}
+        hasCompletion={hasCompletion}
         autoAnswer={autoAnswer}
         autoAnswerStatus={autoAnswerStatus}
-        onToggleAutoAnswer={() => setAutoAnswer(!autoAnswer)}
-        onGenerate={(f) => handleGenerate(f)}
+        onToggleAutoAnswer={handleToggleAutoAnswer}
+        onGenerate={handleGenerate}
         onStop={stop}
-        onCaptureScreen={() => void handleCaptureScreen()}
+        onCaptureScreen={handleCaptureScreenClick}
         onToggleAskMode={toggleAskComposer}
-        onToggleContext={() => setShowContext((s) => !s)}
-        onToggleOutputCollapsed={() => setOutputCollapsed((c) => !c)}
+        onToggleContext={handleToggleContext}
+        onToggleOutputCollapsed={handleToggleOutputCollapsed}
         onSave={handleSave}
         onClearTranscription={handleClearTranscription}
         onClearAll={clearAll}
@@ -711,7 +735,6 @@ export function CompactCopilot({
           chatMessages={chatMessages}
           chatError={chatError}
           chatIsStreaming={chatIsStreaming}
-          completion={completion}
           error={error}
           errorVariant={isNoInputWarning ? "warning" : "error"}
           errorAction={noInputErrorAction}
@@ -731,10 +754,7 @@ export function CompactCopilot({
           chatUserLabel={
             session?.user ? sessionDisplayName(session.user) : undefined
           }
-          onDismissError={() => {
-            setError(null);
-            chatClearError();
-          }}
+          onDismissError={handleDismissError}
           onRetry={handleRetryOutputError}
           onOpenSettings={onOpenSettings}
         />

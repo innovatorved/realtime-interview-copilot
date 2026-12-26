@@ -66,6 +66,8 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     hasRestoredTranscript,
   } = useTranscription();
   const {
+    hasCompletion,
+    getCompletion,
     autoAnswer,
     setAutoAnswer,
     autoAnswerStatus,
@@ -98,7 +100,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
   );
 
   const {
-    completion,
+    setCompletion,
     isLoading,
     activeFlag,
     error,
@@ -190,24 +192,29 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
       window.removeEventListener(GLOBAL_SHORTCUT_DOM_EVENT, onGlobalAction);
   }, [activeFlag, compactMode, generate, handleSummarize, isLoading, stop]);
 
-  const handleSave = async (): Promise<boolean> => {
+  const handleSave = useCallback(async (): Promise<boolean> => {
+    const currentCompletion = getCompletion();
     const activeTurn =
       activeTurnIndex >= 0 ? turns[activeTurnIndex] : undefined;
     const resolvedMode =
       activeTurn?.kind === "summarizer" ? "summarizer" : "copilot";
     const ok = await addInSavedData({
-      data: completion,
+      data: currentCompletion,
       tag: resolvedMode === "copilot" ? "Copilot" : "Summarizer",
     });
     if (ok !== false) {
       trackAnalyticsEvent("completion_saved", {
         mode: resolvedMode,
-        completion_length: completion.length,
+        completion_length: currentCompletion.length,
       });
       return true;
     }
     return false;
-  };
+  }, [activeTurnIndex, addInSavedData, getCompletion, turns]);
+
+  const handleToggleAutoAnswer = useCallback(() => {
+    setAutoAnswer(!autoAnswer);
+  }, [autoAnswer, setAutoAnswer]);
 
   const handleNewSession = useCallback(() => {
     stop();
@@ -226,11 +233,11 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
   const isCopilotGenerating = isLoading && !isSummarizing;
   const activeTurn = activeTurnIndex >= 0 ? turns[activeTurnIndex] : undefined;
   const isSummaryOutput =
-    isSummarizing || (activeTurn?.kind === "summarizer" && Boolean(completion));
+    isSummarizing || (activeTurn?.kind === "summarizer" && hasCompletion);
 
   const hasSessionData =
     transcriptionSegments.length > 0 ||
-    completion.length > 0 ||
+    hasCompletion ||
     turns.length > 0 ||
     askMessages.length > 0;
 
@@ -301,7 +308,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
         isLoadingGenerate={isLoading}
         autoAnswer={autoAnswer}
         autoAnswerStatus={autoAnswerStatus}
-        onToggleAutoAnswer={() => setAutoAnswer(!autoAnswer)}
+        onToggleAutoAnswer={handleToggleAutoAnswer}
         onSubmit={submit}
         onStop={stop}
         onNewSession={handleNewSession}
@@ -354,7 +361,6 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
         </div>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <OutputCard
-            completion={completion}
             onSave={handleSave}
             focusedQuestion={focusedQuestion}
             isSummary={isSummaryOutput}
