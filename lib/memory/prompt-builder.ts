@@ -1,17 +1,19 @@
 /** Token-budgeted rolling prompt assembly for Copilot, Summarizer, and Ask AI. */
 
-import { encode } from "gpt-tokenizer";
 import { DEFAULT_PROMPTS } from "@/lib/openai-stream";
 import { truncateContextForBudget } from "@/lib/prompt-context";
 import {
   formatResponseStyleDirectives,
   type ResponsePreferences,
 } from "@/lib/prompt-storage";
+import { countTokens } from "@/lib/token-cache";
 import type { TranscriptionSegment } from "@/lib/types";
 import {
   CONSTRAINT_OR_METRIC_RE,
+  type DiarizedTurn,
   detectInterviewQuestion,
   extractFocusQuestion,
+  extractFocusQuestionFromTurns,
   formatTurnSpeakerPrefix,
   formatTurnsToText,
   groupIntoSpeakerTurns,
@@ -38,15 +40,6 @@ const CONTEXT_LENGTH_ERROR_RE =
 export function isContextLengthError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err ?? "");
   return CONTEXT_LENGTH_ERROR_RE.test(msg);
-}
-
-function countTokens(text: string): number {
-  if (!text) return 0;
-  try {
-    return encode(text).length;
-  } catch {
-    return Math.ceil(text.length / 4);
-  }
 }
 
 function clipTextToTokenBudget(
@@ -108,12 +101,65 @@ export interface TranscriptContextWindow {
   transcriptWindow: string;
 }
 
-/** Build a token-budgeted diarized transcript window. */
-export function buildTranscriptContextWindow(
-  segments: readonly TranscriptionSegment[],
+interface CachedTurnMetrics {
+  speaker: number | null;
+  text: string;
+  line: string;
+  tokens?: number;
+  isSalient?: boolean;
+  salientLine?: string;
+  salientTokens?: number;
+}
+
+const turnMetricsCache = new WeakMap<DiarizedTurn, CachedTurnMetrics>();
+
+function getOrCreateTurnMetrics(turn: DiarizedTurn): CachedTurnMetrics {
+  const existing = turnMetricsCache.get(turn);
+  if (
+    existing !== undefined &&
+    existing.speaker === turn.speaker &&
+    existing.text === turn.text
+  ) {
+    return existing;
+  }
+  const line =
+    turn.speaker !== null
+      ? `[Speaker ${turn.speaker + 1}]: ${turn.text}`
+      : turn.text;
+  const metrics: CachedTurnMetrics = {
+    speaker: turn.speaker,
+    text: turn.text,
+    line,
+  };
+  turnMetricsCache.set(turn, metrics);
+  return metrics;
+}
+
+function getTurnTokenCount(turn: DiarizedTurn): {
+  line: string;
+  tokens: number;
+} {
+  const metrics = getOrCreateTurnMetrics(turn);
+  if (metrics.tokens === undefined) {
+    metrics.tokens = countTokens(metrics.line);
+  }
+  return { line: metrics.line, tokens: metrics.tokens };
+}
+
+function getTurnSalience(turn: DiarizedTurn): CachedTurnMetrics | null {
+  const metrics = getOrCreateTurnMetrics(turn);
+  if (metrics.isSalient === undefined) {
+    metrics.isSalient =
+      detectInterviewQuestion(turn.text) ||
+      CONSTRAINT_OR_METRIC_RE.test(turn.text);
+  }
+  return metrics.isSalient ? metrics : null;
+}
+
+function buildTranscriptContextWindowFromTurns(
+  turns: readonly DiarizedTurn[],
   budgetTokens: number,
 ): TranscriptContextWindow {
-  const turns = groupIntoSpeakerTurns(segments, true);
   if (turns.length === 0 || budgetTokens <= 0) {
     return {
       isTruncated: false,
@@ -123,13 +169,31 @@ export function buildTranscriptContextWindow(
     };
   }
 
-  const fullText = formatTurnsToText(turns);
-  if (countTokens(fullText) <= budgetTokens) {
+  // Sum cached per-turn token counts (+1 newline overhead between turns) instead
+  // of synchronously encoding the full joined transcript, stopping early as soon
+  // as the budget is exceeded so non-salient middle turns are never tokenized.
+  let totalTokens = 0;
+  let overBudget = false;
+
+  for (let i = 0; i < turns.length; i++) {
+    const { tokens } = getTurnTokenCount(turns[i]);
+    totalTokens += tokens + (i > 0 ? 1 : 0);
+    if (totalTokens > budgetTokens) {
+      overBudget = true;
+      break;
+    }
+  }
+
+  if (!overBudget) {
+    const formattedLines = new Array<string>(turns.length);
+    for (let i = 0; i < turns.length; i++) {
+      formattedLines[i] = getOrCreateTurnMetrics(turns[i]).line;
+    }
     return {
       isTruncated: false,
       openingContext: "",
       middleDigest: "",
-      transcriptWindow: fullText,
+      transcriptWindow: formattedLines.join("\n"),
     };
   }
 
@@ -148,8 +212,8 @@ export function buildTranscriptContextWindow(
   let tailTokens = 0;
   let tailStartIdx = turns.length;
   for (let i = turns.length - 1; i >= 0; i--) {
-    const line = `${formatTurnSpeakerPrefix(turns[i])}${turns[i].text}`;
-    const cost = countTokens(line) + 1;
+    const { line, tokens } = getTurnTokenCount(turns[i]);
+    const cost = tokens + 1;
     if (tailTokens + cost > tailBudget && tailLinesReversed.length > 0) {
       break;
     }
@@ -169,8 +233,8 @@ export function buildTranscriptContextWindow(
   let headTokens = 0;
   let headEndIdx = 0;
   for (let i = 0; i < tailStartIdx; i++) {
-    const line = `${formatTurnSpeakerPrefix(turns[i])}${turns[i].text}`;
-    const cost = countTokens(line) + 1;
+    const { line, tokens } = getTurnTokenCount(turns[i]);
+    const cost = tokens + 1;
     if (headTokens + cost > headBudget) {
       if (headLines.length === 0 && headBudget >= 80) {
         headLines.push(clipTextToTokenBudget(line, headBudget, false));
@@ -186,23 +250,46 @@ export function buildTranscriptContextWindow(
   // 3. Extract high-signal lines (questions, constraints, metrics) from the middle.
   let middleDigest = "";
   if (headEndIdx < tailStartIdx && middleBudget >= 60) {
-    const middleTurns = turns.slice(headEndIdx, tailStartIdx);
-    const salient = middleTurns
-      .filter(
-        (t) =>
-          detectInterviewQuestion(t.text) ||
-          CONSTRAINT_OR_METRIC_RE.test(t.text),
-      )
-      .map((t) => {
-        const prefix = formatTurnSpeakerPrefix(t);
-        return `- ${prefix}${t.text}`;
-      });
-    if (salient.length > 0) {
-      middleDigest = clipTextToTokenBudget(
-        salient.join("\n"),
-        middleBudget,
-        true,
+    const salientLines: string[] = [];
+    const salientTokens: number[] = [];
+    let salientTotalTokens = 0;
+
+    for (let i = headEndIdx; i < tailStartIdx; i++) {
+      const metrics = getTurnSalience(turns[i]);
+      if (metrics !== null) {
+        if (metrics.salientLine === undefined) {
+          metrics.salientLine = `- ${metrics.line}`;
+          metrics.salientTokens = countTokens(metrics.salientLine);
+        }
+        const tok = metrics.salientTokens ?? countTokens(metrics.salientLine);
+        salientTotalTokens += tok + (salientLines.length > 0 ? 1 : 0);
+        salientLines.push(metrics.salientLine);
+        salientTokens.push(tok);
+      }
+    }
+
+    if (salientLines.length > 0) {
+      if (salientTotalTokens <= middleBudget) {
+        middleDigest = salientLines.join("\n");
+      } else {
+        const keptReversed: string[] = [];
+        let used = 0;
+        for (let i = salientLines.length - 1; i >= 0; i--) {
+          const cost = salientTokens[i] + (keptReversed.length > 0 ? 1 : 0);
+          if (used + cost > middleBudget && keptReversed.length > 0) {
+            break;
+          }
+          if (cost > middleBudget && keptReversed.length === 0) {
+            keptReversed.push(
+              clipTextToTokenBudget(salientLines[i], middleBudget, true),
       );
+            break;
+          }
+          keptReversed.push(salientLines[i]);
+          used += cost;
+        }
+        middleDigest = keptReversed.reverse().join("\n");
+      }
     }
   }
 
@@ -212,6 +299,17 @@ export function buildTranscriptContextWindow(
     middleDigest,
     transcriptWindow: tailLines.join("\n"),
   };
+}
+
+/** Build a token-budgeted diarized transcript window. */
+export function buildTranscriptContextWindow(
+  segments: readonly TranscriptionSegment[],
+  budgetTokens: number,
+): TranscriptContextWindow {
+  return buildTranscriptContextWindowFromTurns(
+    groupIntoSpeakerTurns(segments, true),
+    budgetTokens,
+  );
 }
 
 function summarizeDroppedTurns(
@@ -270,9 +368,15 @@ export function buildSmartCopilotMessages({
     ? truncateContextForBudget(personaPrompt, personaBudget)
     : "";
 
+  const groupedTurns = groupIntoSpeakerTurns(segments, true);
+
   const focusQuestion =
     flag === "summarizer"
       ? ""
+      : explicitQuestion?.trim()
+        ? explicitQuestion.trim()
+        : answerCursorIndex <= 0
+          ? extractFocusQuestionFromTurns(groupedTurns)
       : extractFocusQuestion(segments, answerCursorIndex, explicitQuestion);
 
   const qaTurns = turns.filter((t) => t.kind !== "summarizer");
@@ -350,8 +454,8 @@ export function buildSmartCopilotMessages({
       140,
   );
 
-  const transcriptCtx = buildTranscriptContextWindow(
-    segments,
+  const transcriptCtx = buildTranscriptContextWindowFromTurns(
+    groupedTurns,
     transcriptBudget,
   );
 
