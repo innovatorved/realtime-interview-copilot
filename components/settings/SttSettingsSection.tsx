@@ -12,8 +12,8 @@ import {
 import { trackAnalyticsEvent } from "@/lib/analytics";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { scrubSecrets } from "@/lib/api-errors";
 import {
   type ByokStatus,
@@ -35,6 +35,15 @@ import {
   OAI_STT_DEFAULT_MODEL,
   OAI_STT_MODEL_OPTIONS,
 } from "./constants";
+
+type SttFieldErrorKey =
+  | "oaiSttBase"
+  | "oaiSttKey"
+  | "oaiModelCustom"
+  | "dgBase"
+  | "dgModelCustom"
+  | "dgKey";
+type SttFieldErrors = Partial<Record<SttFieldErrorKey, string>>;
 
 interface SttSettingsSectionProps {
   status: ByokStatus | null;
@@ -72,7 +81,17 @@ export function SttSettingsSection({
     useState<SttProvider | null>(null);
   const [confirmRemoveOpenAi, setConfirmRemoveOpenAi] = useState(false);
   const [confirmRemoveDeepgram, setConfirmRemoveDeepgram] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<SttFieldErrors>({});
   const hasInitializedTabRef = useRef(false);
+
+  const clearFieldError = (field: SttFieldErrorKey) => {
+    setFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+  };
 
   const hasActiveDeepgram = Boolean(
     status?.sttProvider === "deepgram" && status.deepgram,
@@ -162,22 +181,35 @@ export function SttSettingsSection({
   const handleSaveOpenAiStt = async () => {
     onError(null);
     onInfo(null);
+    setFieldErrors((prev) => {
+      const next = { ...prev };
+      delete next.oaiModelCustom;
+      delete next.oaiSttKey;
+      delete next.oaiSttBase;
+      return next;
+    });
 
+    const nextErrors: SttFieldErrors = {};
     if (oaiModelSelect === "__custom__" && !oaiModelCustom.trim()) {
-      onError(
-        "Enter a custom OpenAI Speech-to-Text model name (or choose a preset).",
-      );
-      return;
+      nextErrors.oaiModelCustom =
+        "Enter a custom OpenAI Speech-to-Text model name (or choose a preset).";
     }
     const cleanedSttToken = sanitizeApiKey(oaiSttToken);
     if (!useLlmKey && !hasSavedSeparateSttKey && !cleanedSttToken) {
-      onError(
-        "Enter an OpenAI Speech-to-Text API key or enable reusing your AI Provider key.",
-      );
-      return;
+      nextErrors.oaiSttKey =
+        "Enter an OpenAI Speech-to-Text API key or enable reusing your AI Provider key.";
     }
     if (!useLlmKey && !oaiSttBase.trim()) {
-      onError("Enter a valid OpenAI Speech-to-Text Base URL.");
+      nextErrors.oaiSttBase = "Enter a valid OpenAI Speech-to-Text Base URL.";
+    }
+
+    const firstError =
+      nextErrors.oaiModelCustom ??
+      nextErrors.oaiSttKey ??
+      nextErrors.oaiSttBase;
+    if (firstError) {
+      setFieldErrors((prev) => ({ ...prev, ...nextErrors }));
+      onError(firstError);
       return;
     }
 
@@ -360,18 +392,32 @@ export function SttSettingsSection({
   const handleSaveDeepgram = async () => {
     onError(null);
     onInfo(null);
+    setFieldErrors((prev) => {
+      const next = { ...prev };
+      delete next.dgKey;
+      delete next.dgModelCustom;
+      delete next.dgBase;
+      return next;
+    });
 
+    const nextErrors: SttFieldErrors = {};
     const cleanedDgToken = sanitizeApiKey(dgToken);
     if (!status?.deepgram && !cleanedDgToken) {
-      onError("Enter your Deepgram API key.");
-      return;
+      nextErrors.dgKey = "Enter your Deepgram API key.";
     }
     if (dgModelSelect === "__custom__" && !dgModelCustom.trim()) {
-      onError("Enter a custom Deepgram model name (or choose a preset).");
-      return;
+      nextErrors.dgModelCustom =
+        "Enter a custom Deepgram model name (or choose a preset).";
     }
     if (!dgBase.trim()) {
-      onError("Enter a Deepgram Base URL.");
+      nextErrors.dgBase = "Enter a Deepgram Base URL.";
+    }
+
+    const firstError =
+      nextErrors.dgKey ?? nextErrors.dgModelCustom ?? nextErrors.dgBase;
+    if (firstError) {
+      setFieldErrors((prev) => ({ ...prev, ...nextErrors }));
+      onError(firstError);
       return;
     }
 
@@ -502,6 +548,7 @@ export function SttSettingsSection({
                   setProviderTab(item.id);
                   setConfirmRemoveOpenAi(false);
                   setConfirmRemoveDeepgram(false);
+                  setFieldErrors({});
                 }}
                 className={cn(
                   "flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
@@ -527,6 +574,7 @@ export function SttSettingsSection({
 
         {providerTab === "openai" ? (
           <form
+            noValidate
             className="space-y-4"
             onSubmit={(e) => {
               e.preventDefault();
@@ -542,7 +590,13 @@ export function SttSettingsSection({
                 name="useLlmKey"
                 type="checkbox"
                 checked={useLlmKey}
-                onChange={(e) => setUseLlmKey(e.target.checked)}
+                onChange={(e) => {
+                  setUseLlmKey(e.target.checked);
+                  if (e.target.checked) {
+                    clearFieldError("oaiSttBase");
+                    clearFieldError("oaiSttKey");
+                  }
+                }}
                 className="mt-0.5 h-3.5 w-3.5 rounded border-border-strong accent-accent cursor-pointer"
               />
               <span className="space-y-0.5">
@@ -559,75 +613,107 @@ export function SttSettingsSection({
 
             {!useLlmKey && (
               <div className="space-y-3 rounded-md border border-border-subtle bg-surface-inset p-3.5">
-                <div className="space-y-1.5">
-                  <Label htmlFor="oai-stt-base">
-                    OpenAI Speech-to-Text Base URL
-                  </Label>
-                  <Input
-                    id="oai-stt-base"
-                    value={oaiSttBase}
-                    onChange={(e) => setOaiSttBase(e.target.value)}
-                    placeholder={OAI_DEFAULT_BASE}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="oai-stt-key">
-                    OpenAI Speech-to-Text API Key
-                  </Label>
-                  <Input
-                    id="oai-stt-key"
-                    type="password"
-                    value={oaiSttToken}
-                    onChange={(e) => setOaiSttToken(e.target.value)}
-                    placeholder={
-                      hasSavedSeparateSttKey
-                        ? `Saved (••••${status?.openaiStt?.tokenLast4}) — leave blank to keep`
-                        : "sk-..."
-                    }
-                    autoComplete="off"
-                    spellCheck={false}
-                  />
-                </div>
+                <FormField
+                  id="oai-stt-base"
+                  label="OpenAI Speech-to-Text Base URL"
+                  error={fieldErrors.oaiSttBase}
+                >
+                  {(fieldProps) => (
+                    <Input
+                      {...fieldProps}
+                      value={oaiSttBase}
+                      onChange={(e) => {
+                        setOaiSttBase(e.target.value);
+                        clearFieldError("oaiSttBase");
+                      }}
+                      placeholder={OAI_DEFAULT_BASE}
+                    />
+                  )}
+                </FormField>
+                <FormField
+                  id="oai-stt-key"
+                  label="OpenAI Speech-to-Text API Key"
+                  error={fieldErrors.oaiSttKey}
+                >
+                  {(fieldProps) => (
+                    <Input
+                      {...fieldProps}
+                      type="password"
+                      value={oaiSttToken}
+                      onChange={(e) => {
+                        setOaiSttToken(e.target.value);
+                        clearFieldError("oaiSttKey");
+                      }}
+                      placeholder={
+                        hasSavedSeparateSttKey
+                          ? `Saved (••••${status?.openaiStt?.tokenLast4}) — leave blank to keep`
+                          : "sk-..."
+                      }
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                  )}
+                </FormField>
               </div>
             )}
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label htmlFor="oai-stt-model">Speech-to-Text Model</Label>
-                <select
-                  id="oai-stt-model"
-                  value={oaiModelSelect}
-                  onChange={(e) => setOaiModelSelect(e.target.value)}
-                  className="flex h-9 w-full rounded-md border border-border-default bg-surface-elevated px-3 text-[13px] text-text-primary focus-visible:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  {OAI_STT_MODEL_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
+                <FormField id="oai-stt-model" label="Speech-to-Text Model">
+                  {(fieldProps) => (
+                    <select
+                      {...fieldProps}
+                      value={oaiModelSelect}
+                      onChange={(e) => {
+                        setOaiModelSelect(e.target.value);
+                        if (e.target.value !== "__custom__") {
+                          clearFieldError("oaiModelCustom");
+                        }
+                      }}
+                      className="flex h-9 w-full rounded-md border border-border-default bg-surface-elevated px-3 text-[13px] text-text-primary focus-visible:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      {OAI_STT_MODEL_OPTIONS.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </FormField>
                 {oaiModelSelect === "__custom__" && (
-                  <Input
+                  <FormField
                     id="oai-stt-model-custom"
-                    name="oaiModelCustom"
-                    aria-label="Custom OpenAI Speech-to-Text model name"
-                    value={oaiModelCustom}
-                    onChange={(e) => setOaiModelCustom(e.target.value)}
-                    placeholder="e.g. whisper-large-v3-turbo"
-                    className="mt-1.5"
-                  />
+                    label="Custom OpenAI Speech-to-Text model name"
+                    hideLabel
+                    error={fieldErrors.oaiModelCustom}
+                    className="space-y-1"
+                  >
+                    {(fieldProps) => (
+                      <Input
+                        {...fieldProps}
+                        name="oaiModelCustom"
+                        value={oaiModelCustom}
+                        onChange={(e) => {
+                          setOaiModelCustom(e.target.value);
+                          clearFieldError("oaiModelCustom");
+                        }}
+                        placeholder="e.g. whisper-large-v3-turbo"
+                      />
+                    )}
+                  </FormField>
                 )}
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="oai-stt-lang">Language (optional)</Label>
-                <Input
-                  id="oai-stt-lang"
-                  value={oaiLanguage}
-                  onChange={(e) => setOaiLanguage(e.target.value)}
-                  placeholder="en (leave blank for auto)"
-                />
-              </div>
+              <FormField id="oai-stt-lang" label="Language (optional)">
+                {(fieldProps) => (
+                  <Input
+                    {...fieldProps}
+                    value={oaiLanguage}
+                    onChange={(e) => setOaiLanguage(e.target.value)}
+                    placeholder="en (leave blank for auto)"
+                  />
+                )}
+              </FormField>
             </div>
 
             <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-4">
@@ -724,90 +810,123 @@ export function SttSettingsSection({
           </form>
         ) : (
           <form
+            noValidate
             className="space-y-4"
             onSubmit={(e) => {
               e.preventDefault();
               void handleSaveDeepgram();
             }}
           >
-            <div className="space-y-1.5">
-              <Label htmlFor="dg-base">Base URL</Label>
-              <Input
-                id="dg-base"
-                name="dgBase"
-                value={dgBase}
-                onChange={(e) => setDgBase(e.target.value)}
-                placeholder={DG_DEFAULT_BASE}
-              />
-            </div>
+            <FormField id="dg-base" label="Base URL" error={fieldErrors.dgBase}>
+              {(fieldProps) => (
+                <Input
+                  {...fieldProps}
+                  name="dgBase"
+                  value={dgBase}
+                  onChange={(e) => {
+                    setDgBase(e.target.value);
+                    clearFieldError("dgBase");
+                  }}
+                  placeholder={DG_DEFAULT_BASE}
+                />
+              )}
+            </FormField>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label htmlFor="dg-model">Model</Label>
-                <select
-                  id="dg-model"
-                  name="dgModel"
-                  value={dgModelSelect}
-                  onChange={(e) => setDgModelSelect(e.target.value)}
-                  className="flex h-9 w-full rounded-md border border-border-default bg-surface-elevated px-3 text-[13px] text-text-primary focus-visible:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  {DG_MODEL_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
+                <FormField id="dg-model" label="Model">
+                  {(fieldProps) => (
+                    <select
+                      {...fieldProps}
+                      name="dgModel"
+                      value={dgModelSelect}
+                      onChange={(e) => {
+                        setDgModelSelect(e.target.value);
+                        if (e.target.value !== "__custom__") {
+                          clearFieldError("dgModelCustom");
+                        }
+                      }}
+                      className="flex h-9 w-full rounded-md border border-border-default bg-surface-elevated px-3 text-[13px] text-text-primary focus-visible:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      {DG_MODEL_OPTIONS.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </FormField>
                 {dgModelSelect === "__custom__" && (
-                  <Input
+                  <FormField
                     id="dg-model-custom"
-                    name="dgModelCustom"
-                    aria-label="Custom Deepgram model name"
-                    value={dgModelCustom}
-                    onChange={(e) => setDgModelCustom(e.target.value)}
-                    placeholder="e.g. nova-3-medical"
-                    className="mt-1.5"
-                  />
+                    label="Custom Deepgram model name"
+                    hideLabel
+                    error={fieldErrors.dgModelCustom}
+                    className="space-y-1"
+                  >
+                    {(fieldProps) => (
+                      <Input
+                        {...fieldProps}
+                        name="dgModelCustom"
+                        value={dgModelCustom}
+                        onChange={(e) => {
+                          setDgModelCustom(e.target.value);
+                          clearFieldError("dgModelCustom");
+                        }}
+                        placeholder="e.g. nova-3-medical"
+                      />
+                    )}
+                  </FormField>
                 )}
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="dg-language">Language</Label>
-                <select
-                  id="dg-language"
-                  name="dgLanguage"
-                  value={dgLanguage}
-                  onChange={(e) => setDgLanguage(e.target.value)}
-                  className="flex h-9 w-full rounded-md border border-border-default bg-surface-elevated px-3 text-[13px] text-text-primary focus-visible:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  {DG_LANGUAGE_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                  {!DG_LANGUAGE_OPTIONS.some((o) => o.value === dgLanguage) && (
-                    <option value={dgLanguage}>{dgLanguage}</option>
-                  )}
-                </select>
-              </div>
+              <FormField id="dg-language" label="Language">
+                {(fieldProps) => (
+                  <select
+                    {...fieldProps}
+                    name="dgLanguage"
+                    value={dgLanguage}
+                    onChange={(e) => setDgLanguage(e.target.value)}
+                    className="flex h-9 w-full rounded-md border border-border-default bg-surface-elevated px-3 text-[13px] text-text-primary focus-visible:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {DG_LANGUAGE_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                    {!DG_LANGUAGE_OPTIONS.some(
+                      (o) => o.value === dgLanguage,
+                    ) && <option value={dgLanguage}>{dgLanguage}</option>}
+                  </select>
+                )}
+              </FormField>
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="dg-key">Deepgram API Key</Label>
-              <Input
-                id="dg-key"
-                name="dgKey"
-                type="password"
-                value={dgToken}
-                onChange={(e) => setDgToken(e.target.value)}
-                placeholder={
-                  status?.deepgram
-                    ? `Saved (••••${status.deepgram.tokenLast4}) — leave blank to keep`
-                    : "Paste your Deepgram API key"
-                }
-                autoComplete="off"
-                spellCheck={false}
-              />
-            </div>
+            <FormField
+              id="dg-key"
+              label="Deepgram API Key"
+              error={fieldErrors.dgKey}
+            >
+              {(fieldProps) => (
+                <Input
+                  {...fieldProps}
+                  name="dgKey"
+                  type="password"
+                  value={dgToken}
+                  onChange={(e) => {
+                    setDgToken(e.target.value);
+                    clearFieldError("dgKey");
+                  }}
+                  placeholder={
+                    status?.deepgram
+                      ? `Saved (••••${status.deepgram.tokenLast4}) — leave blank to keep`
+                      : "Paste your Deepgram API key"
+                  }
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              )}
+            </FormField>
 
             <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-4">
               <Button type="submit" size="sm" disabled={saving}>

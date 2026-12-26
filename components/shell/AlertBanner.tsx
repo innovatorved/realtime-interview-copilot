@@ -46,7 +46,7 @@ export function AlertBanner({
 
   useEffect(() => {
     const el = textRef.current;
-    if (!el || expanded) return;
+    if (!el || !compact || expanded) return;
 
     const measure = () => {
       const overflowing = el.scrollHeight > el.clientHeight + 1;
@@ -64,7 +64,7 @@ export function AlertBanner({
       window.cancelAnimationFrame(rafId);
       observer.disconnect();
     };
-  }, [message, expanded]);
+  }, [compact, message, expanded]);
 
   const handleToggleExpanded = useCallback(() => {
     const nextExpanded = !expanded;
@@ -104,8 +104,8 @@ export function AlertBanner({
         <p
           ref={textRef}
           className={cn(
-            "min-w-0 flex-1 leading-snug break-words",
-            !expanded && "line-clamp-2",
+            "min-w-0 flex-1 leading-snug break-words whitespace-normal",
+            compact && !expanded && "line-clamp-2",
           )}
         >
           {message}
@@ -117,7 +117,7 @@ export function AlertBanner({
           compact ? "gap-1" : "gap-1.5",
         )}
       >
-        {(hasOverflow || expanded) && (
+        {compact && (hasOverflow || expanded) && (
           <button
             type="button"
             data-clickable={clickable ? "" : undefined}
