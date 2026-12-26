@@ -47,6 +47,7 @@ bun run build:check
 - **Pull Request & Push CI (`.github/workflows/ci.yml`)**: Runs Biome lint, `bunx tsc -p tsconfig.json --noEmit`, `bun run test`, and `bun run build:check` (`wrangler deploy --dry-run`) without requiring Cloudflare credentials.
 - **Production Deployment**: Managed automatically by **Cloudflare Workers Builds** (`realtime-worker-api-prod`).
 - **Remote D1 Migrations**: Apply pending migrations before or during release via Wrangler:
+
   ```bash
   cd realtime-worker-api
   bunx wrangler d1 migrations apply realtime-interview-copilot-db --remote
