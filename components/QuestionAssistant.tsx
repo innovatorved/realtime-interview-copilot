@@ -43,11 +43,7 @@ import {
 } from "@/lib/ask-thread-format";
 import { sessionDisplayName } from "@/lib/session-display";
 import { authClient } from "@/lib/auth-client";
-import {
-  copyToClipboard,
-  downloadTextFile,
-  isEditableTarget,
-} from "@/lib/browser-utils";
+import { copyToClipboard, downloadTextFile } from "@/lib/browser-utils";
 import { MAX_IMAGES } from "@/lib/constant";
 import type { HistoryData } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -203,8 +199,8 @@ export function QuestionAssistant({
     micPrefixRef.current = question ? `${question} ` : "";
   }, [question]);
 
-  // Push-to-talk: hold the mic button — or Space anywhere (Ctrl+Space
-  // as an override when the textarea has content) — to record. Release
+  // Push-to-talk: hold the mic button — or Ctrl+Space from anywhere
+  // (Space only on non-interactive regions) — to record. Release
   // auto-submits. Disabled while a completion is in flight so a stray
   // hold can't kick off a duplicate request mid-stream.
   const ptt = useMicPushToTalk(askMic, {
@@ -357,13 +353,8 @@ export function QuestionAssistant({
   useEffect(() => {
     if (!isActive) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (
-        e.key.toLowerCase() === "k" &&
-        !isEditableTarget(e.target) &&
-        !e.metaKey &&
-        !e.ctrlKey &&
-        !e.altKey
-      ) {
+      const modKey = e.metaKey || e.ctrlKey;
+      if (modKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
         inputRef.current?.focus();
       }
@@ -676,9 +667,9 @@ export function QuestionAssistant({
                 title={
                   askMic.state === "recording"
                     ? ptt.isTapLocked
-                      ? `Tap to stop & send (or ${formatShortcut(["Space"])})`
+                      ? `Tap to stop & send (or ${formatShortcut(["Ctrl", "Space"])})`
                       : "Release to send"
-                    : `Tap to start · Hold to push-to-talk (${formatShortcut(["Space"])})`
+                    : `Tap to start · Hold to push-to-talk (${formatShortcut(["Ctrl", "Space"])})`
                 }
                 className={cn(
                   "relative flex shrink-0 items-center gap-1 rounded-md p-1.5 transition-all select-none touch-none cursor-pointer",
@@ -694,7 +685,7 @@ export function QuestionAssistant({
               >
                 <Mic className="h-3.5 w-3.5" />
                 <Kbd
-                  keys="Space"
+                  keys={["Ctrl", "Space"]}
                   size="xs"
                   className="ml-0.5 hidden text-text-secondary sm:inline-flex"
                 />
@@ -835,8 +826,12 @@ export function QuestionAssistant({
                 </div>
                 <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] text-text-tertiary">
                   <span className="inline-flex items-center gap-1">
-                    <Kbd keys="Space" size="xs" />
+                    <Kbd keys={["Ctrl", "Space"]} size="xs" />
                     <span>talk</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <Kbd keys={["Mod", "K"]} size="xs" />
+                    <span>focus</span>
                   </span>
                   {isElectron && (
                     <span className="inline-flex items-center gap-1">

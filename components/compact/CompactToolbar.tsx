@@ -267,9 +267,9 @@ export const CompactToolbar = memo(function CompactToolbar({
         title={
           askMic.state === "recording"
             ? ptt.isTapLocked
-              ? `Tap to stop & send (${formatShortcut(["Mod", "Shift", "M"])} global or ${formatShortcut(["Space"])})`
+              ? `Tap to stop & send (${formatShortcut(["Mod", "Shift", "M"])} global or ${formatShortcut(["Ctrl", "Space"])})`
               : "Release to send"
-            : `Tap to start · Hold to push-to-talk (${formatShortcut(["Mod", "Shift", "M"])} global · ${formatShortcut(["Space"])})`
+            : `Tap to start · Hold to push-to-talk (${formatShortcut(["Mod", "Shift", "M"])} global · ${formatShortcut(["Ctrl", "Space"])})`
         }
         className={cn(
           "relative flex h-7 shrink-0 items-center gap-1 rounded-md px-2 transition-all select-none touch-none cursor-pointer",

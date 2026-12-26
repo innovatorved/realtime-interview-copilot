@@ -66,8 +66,14 @@ const IN_APP_SHORTCUTS: InAppShortcutItem[] = [
   {
     id: "ptt",
     label: "Push-to-Talk Mic (Ask AI)",
-    description: "Hold Space to dictate a question; release to auto-send.",
-    combos: [["Space"]],
+    description: "Hold Ctrl+Space to dictate a question; release to auto-send.",
+    combos: [["Ctrl", "Space"]],
+  },
+  {
+    id: "focus-ask",
+    label: "Focus Ask AI Input",
+    description: "Move keyboard focus directly to the Ask AI question input.",
+    combos: [["Mod", "K"]],
   },
   {
     id: "compact-ask",

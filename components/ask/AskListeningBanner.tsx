@@ -2,6 +2,7 @@
 
 import type { useAskMic } from "@/hooks/useAskMic";
 import type { useMicPushToTalk } from "@/hooks/useMicPushToTalk";
+import { formatShortcut } from "@/components/ui/Kbd";
 import { LevelMeter } from "@/components/ui/LevelMeter";
 import { cn } from "@/lib/utils";
 
@@ -27,7 +28,7 @@ export function AskListeningBanner({
   const message =
     askMic.state === "recording"
       ? ptt.isTapLocked
-        ? "Listening… tap mic or Space again to send"
+        ? `Listening… tap mic or ${formatShortcut(["Ctrl", "Space"])} again to send`
         : "Listening… release to send"
       : askMic.state === "connecting"
         ? "Connecting…"
