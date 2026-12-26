@@ -5,7 +5,7 @@
  *  using direct BYOK streaming + 3-tier rolling memory. */
 
 import { createAiObservabilityId } from "@/lib/ai-observability";
-import { trackAnalyticsEvent, trackAnalyticsException } from "@/lib/analytics";
+import { trackAnalyticsEvent } from "@/lib/analytics";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
 import {
@@ -14,30 +14,25 @@ import {
   useTranscriptionSession,
 } from "@/components/TranscriptionContext";
 import {
-  classifyErrorCode,
   humanizeError,
   humanizeHttpStatus,
   scrubSecrets,
 } from "@/lib/api-errors";
-import { getByok, safeHost } from "@/lib/byok-local";
+import { runByokCompletion } from "@/lib/byok-completion";
 import {
   buildSmartCopilotMessages,
   COMPACT_CONTEXT_TOKENS,
   countFinalizedPrefix,
   extractAutoAnswerQuestion,
   extractFocusQuestion,
-  isContextLengthError,
   isSameInterviewQuestion,
 } from "@/lib/interview-memory";
-import { streamChatCompletion } from "@/lib/openai-stream";
 import {
   COPILOT_SYSTEM_PROMPT_KEY,
   readPrompt,
   readResponsePreferences,
   SUMMARIZER_SYSTEM_PROMPT_KEY,
 } from "@/lib/prompt-storage";
-import { reportUsageTelemetry } from "@/lib/session-tracking";
-import { createStreamFlusher } from "@/lib/stream-flush";
 import { FLAGS } from "@/lib/types";
 
 interface UseCopilotSubmitArgs {
@@ -255,7 +250,6 @@ export function useCopilotSubmit({
       const reqController = new AbortController();
       controller.current = reqController;
 
-      const t0 = performance.now();
       const telemetryFlag = isSummarizer ? "SUMMARIZER" : "COPILOT";
       const promptChars = isSummarizer
         ? fallbackPrompt.trim().length
@@ -268,84 +262,42 @@ export function useCopilotSubmit({
         surface,
       });
 
-      let configuredModel = "";
-      let configuredHost = "";
-      let configuredProvider: "openai" | "openai_compatible" = "openai";
-      let hasConfig = false;
-      let acc = "";
-
       try {
-        const cfg = await getByok();
-        const o = cfg.openai;
-        if (!o?.token || !o.baseUrl || !o.modelName) {
-          throw new Error(
-            "Configure your OpenAI-compatible API key, base URL, and model in Settings.",
-          );
-        }
-
-        hasConfig = true;
-        configuredModel = o.modelName;
-        configuredHost = safeHost(o.baseUrl);
-        configuredProvider =
-          configuredHost === "api.openai.com" ? "openai" : "openai_compatible";
-
         const custom = isSummarizer
           ? readPrompt(SUMMARIZER_SYSTEM_PROMPT_KEY) || undefined
           : readPrompt(COPILOT_SYSTEM_PROMPT_KEY) || undefined;
         const responsePreferences = readResponsePreferences();
-        const buildMessages = (maxContextTokens?: number) =>
-          buildSmartCopilotMessages({
-            systemPrompt: custom,
-            personaPrompt: runBg,
-            segments: segmentsSnapshot,
-            turns: turnsRef.current,
-            answerCursorIndex: cursorSnapshot,
-            explicitQuestion: isSummarizer
-              ? hasTranscriptSegments
-                ? undefined
-                : fallbackPrompt.trim()
-              : focusQuestion,
-            maxContextTokens,
-            flag: isSummarizer ? "summarizer" : "copilot",
-            responsePreferences,
-          });
 
-        const aiTraceId = createAiObservabilityId("copilot-trace");
-        const flusher = createStreamFlusher(() => setCompletion(acc));
-        const runStream = (messages: ReturnType<typeof buildMessages>) =>
-          streamChatCompletion({
-            baseUrl: o.baseUrl,
-            apiKey: o.token,
-            model: o.modelName,
-            messages,
-            aiSessionId,
-            aiTraceId,
-            aiSpanName: isSummarizer
-              ? "interview_summary_completion"
-              : "copilot_completion",
-            signal: reqController.signal,
-            maxTokens: o.maxTokens,
-            reasoningEffort: o.reasoningEffort,
-            onDelta: (delta) => {
-              acc += delta;
-              flusher.schedule();
-            },
-          });
-
-        try {
-          try {
-            await runStream(buildMessages());
-          } catch (streamErr) {
-            if (acc.length === 0 && isContextLengthError(streamErr)) {
-              await runStream(buildMessages(COMPACT_CONTEXT_TOKENS));
-            } else {
-              throw streamErr;
-            }
-          }
-        } finally {
-          flusher.flush();
-          flusher.dispose();
-        }
+        const acc = await runByokCompletion({
+          buildMessages: (compact) =>
+            buildSmartCopilotMessages({
+              systemPrompt: custom,
+              personaPrompt: runBg,
+              segments: segmentsSnapshot,
+              turns: turnsRef.current,
+              answerCursorIndex: cursorSnapshot,
+              explicitQuestion: isSummarizer
+                ? hasTranscriptSegments
+                  ? undefined
+                  : fallbackPrompt.trim()
+                : focusQuestion,
+              maxContextTokens: compact ? COMPACT_CONTEXT_TOKENS : undefined,
+              flag: isSummarizer ? "summarizer" : "copilot",
+              responsePreferences,
+            }),
+          onUpdate: setCompletion,
+          aiSessionId,
+          aiTraceId: createAiObservabilityId("copilot-trace"),
+          aiSpanName: isSummarizer
+            ? "interview_summary_completion"
+            : "copilot_completion",
+          signal: reqController.signal,
+          flag: telemetryFlag,
+          promptChars,
+          hasImage: false,
+          imageCount: 0,
+          surface,
+        });
 
         if (acc.trim()) {
           if (isSummarizer) {
@@ -373,22 +325,6 @@ export function useCopilotSubmit({
           }
         }
 
-        reportUsageTelemetry({
-          action: "completion",
-          flag: telemetryFlag,
-          provider: configuredProvider,
-          model: configuredModel,
-          host: configuredHost || null,
-          promptChars,
-          responseChars: acc.length,
-          durationMs: Math.round(performance.now() - t0),
-          status: "ok",
-          errorCode: null,
-          hasImage: false,
-          imageCount: 0,
-          surface,
-        });
-
         lastFailedRef.current = null;
         setCanRegenerate(false);
       } catch (err: unknown) {
@@ -401,34 +337,6 @@ export function useCopilotSubmit({
           scrubSecrets(err instanceof Error ? err.message : String(err)),
         );
         setError(new Error(message), "generic");
-        try {
-          const safeErr =
-            err instanceof Error
-              ? new Error(scrubSecrets(err.message))
-              : new Error(message);
-          trackAnalyticsException(safeErr);
-        } catch {
-          /* ignore telemetry failure */
-        }
-
-        if (hasConfig) {
-          const code = classifyErrorCode(err);
-          reportUsageTelemetry({
-            action: "completion",
-            flag: telemetryFlag,
-            provider: configuredProvider,
-            model: configuredModel,
-            host: configuredHost || null,
-            promptChars,
-            responseChars: acc.length,
-            durationMs: Math.round(performance.now() - t0),
-            status: code === "rate_limited" ? "rate_limited" : "error",
-            errorCode: code,
-            hasImage: false,
-            imageCount: 0,
-            surface,
-          });
-        }
 
         lastFailedRef.current = {
           flag: runFlag,
