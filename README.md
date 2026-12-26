@@ -11,7 +11,7 @@ Desktop app for live interview assistance. Captures system audio, transcribes sp
 
 All AI and speech-to-text requests run directly from your computer to your chosen provider. In the desktop app, API keys are encrypted locally on disk (AES-256-GCM), stay strictly inside Electron's main process (never exposed to the renderer or our servers), and require no macOS Keychain password prompts.
 
-The backend handles only sign-in, account approval, optional cloud notes/context, and anonymized usage counts.
+The backend handles sign-in, account approval, terms acceptance, optional cloud notes/context, and account-linked metadata-only usage telemetry (no prompts, transcripts, or API keys). Release builds may also send identified PostHog diagnostics and non-content AI metrics with session recording disabled by default — see [PRIVACY.md](./PRIVACY.md) for details.
 
 ## Install
 

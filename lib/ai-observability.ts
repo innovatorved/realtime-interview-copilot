@@ -2,10 +2,21 @@ import posthog from "posthog-js";
 import { scrubSecrets } from "@/lib/api-errors";
 
 /**
- * Manual AI Observability intentionally captures prompt and completion content
- * by default. Set this to true before shipping sensitive AI content.
+ * AI Observability privacy mode is enabled by default so prompt/completion
+ * payloads and raw error strings are omitted from PostHog events in standard
+ * builds. Maintainers can explicitly opt in to content capture for
+ * non-sensitive debugging by setting
+ * `NEXT_PUBLIC_POSTHOG_AI_CAPTURE_CONTENT=true` at build time.
  */
-const AI_OBSERVABILITY_PRIVACY_MODE = false;
+export function isAiObservabilityPrivacyMode(
+  captureContentFlag: string | undefined = process.env
+    .NEXT_PUBLIC_POSTHOG_AI_CAPTURE_CONTENT,
+): boolean {
+  return captureContentFlag !== "true";
+}
+
+export const AI_OBSERVABILITY_PRIVACY_MODE =
+  process.env.NEXT_PUBLIC_POSTHOG_AI_CAPTURE_CONTENT !== "true";
 
 interface AiGenerationCapture {
   sessionId: string;
@@ -19,6 +30,7 @@ interface AiGenerationCapture {
   timeToFirstTokenSeconds?: number;
   maxTokens?: number;
   error?: string;
+  privacyMode?: boolean;
 }
 
 export function createAiObservabilityId(scope: string): string {
@@ -140,10 +152,12 @@ export function captureAiGeneration({
   timeToFirstTokenSeconds,
   maxTokens,
   error,
+  privacyMode,
 }: AiGenerationCapture): void {
   if (typeof window === "undefined") return;
 
   try {
+    const effectivePrivacyMode = privacyMode ?? isAiObservabilityPrivacyMode();
     const { sanitized, imageCount } = sanitizeMessagesForPostHog(messages);
     const properties: Record<string, unknown> = {
       $ai_trace_id: traceId,
@@ -162,12 +176,10 @@ export function captureAiGeneration({
       ...(error
         ? {
             $ai_is_error: true,
-            $ai_error: AI_OBSERVABILITY_PRIVACY_MODE
-              ? "AI request failed"
-              : error,
+            $ai_error: effectivePrivacyMode ? "AI request failed" : error,
           }
         : {}),
-      ...(AI_OBSERVABILITY_PRIVACY_MODE
+      ...(effectivePrivacyMode
         ? {}
         : {
             $ai_input: sanitized,
