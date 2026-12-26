@@ -10,16 +10,15 @@ import {
   FolderOpen,
   Loader2,
   Plus,
-  RotateCcw,
   Square,
   Trash2,
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import { memo, type RefObject, useState } from "react";
 import { AutoAnswerToggle } from "@/components/copilot/AutoAnswerToggle";
+import { InlineConfirmReset } from "@/components/copilot/InlineConfirmReset";
 import { InterviewContextEditor } from "@/components/InterviewContextEditor";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
-import { Button } from "@/components/ui/button";
 import { hasAttachedContext } from "@/lib/prompt-context";
 import { FLAGS, INTERVIEW_STAGE_OPTIONS } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -184,19 +183,13 @@ export const ContextCard = memo(function ContextCard({
             {/* Primary answer + session reset */}
             <div className="flex shrink-0 items-center gap-1.5">
               {onNewSession && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={onNewSession}
+                <InlineConfirmReset
+                  size="default"
+                  onConfirm={onNewSession}
                   disabled={!hasSessionData && !isLoadingGenerate}
                   title="Start a new session (clears transcript, outputs, history & Ask AI chat)"
-                  aria-label="Start a new session"
-                  className="h-8 gap-1.5 px-2.5 text-xs text-text-secondary hover:bg-destructive-muted hover:text-destructive disabled:opacity-40"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span className="hidden lg:inline">New</span>
-                </Button>
+                  ariaLabel="Start a new session"
+                />
               )}
               <button
                 type={isCopilotGenerating ? "button" : "submit"}

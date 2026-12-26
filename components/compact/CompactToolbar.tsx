@@ -16,12 +16,12 @@ import {
   MessageSquare,
   Mic,
   PanelTopOpen,
-  RotateCcw,
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import { memo, useCallback, useMemo, useState } from "react";
 import { LogoMark } from "@/components/brand/v-logo";
 import { AutoAnswerToggle } from "@/components/copilot/AutoAnswerToggle";
+import { InlineConfirmReset } from "@/components/copilot/InlineConfirmReset";
 import { overlayTextShadow } from "@/components/compact/compactTextStyles";
 import { Button } from "@/components/ui/button";
 import { formatShortcut } from "@/components/ui/Kbd";
@@ -397,18 +397,12 @@ export const CompactToolbar = memo(function CompactToolbar({
       )}
 
       {(hasOutput || transcribedText) && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={onClearAll}
+        <InlineConfirmReset
+          size="compact"
+          onConfirm={onClearAll}
           title="Start new session (clears transcript, outputs & chat)"
-          aria-label="Start new session"
-          className="h-7 gap-1 rounded-md px-1.5 text-text-tertiary hover:bg-destructive-muted hover:text-destructive"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          <span className="hidden lg:inline text-[10px] font-medium">New</span>
-        </Button>
+          ariaLabel="Start new session"
+        />
       )}
 
       {!isElectron && onExitCompact && (

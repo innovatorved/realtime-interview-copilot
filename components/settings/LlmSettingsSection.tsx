@@ -74,6 +74,7 @@ export function LlmSettingsSection({
   const [setActiveOnSave, setSetActiveOnSave] = useState(true);
   const [saving, setSaving] = useState(false);
   const [switchingId, setSwitchingId] = useState<string | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{
     ok: boolean;
@@ -100,6 +101,7 @@ export function LlmSettingsSection({
     setOaiReasoning(provider.reasoningEffort || "off");
     setOaiToken("");
     setCustomPresetSelected(false);
+    setConfirmRemove(false);
     setTestResult(null);
   };
 
@@ -115,6 +117,7 @@ export function LlmSettingsSection({
     setOaiToken("");
     setSetActiveOnSave(true);
     setCustomPresetSelected(false);
+    setConfirmRemove(false);
     setTestResult(null);
   };
 
@@ -262,6 +265,7 @@ export function LlmSettingsSection({
     }
 
     setSaving(true);
+    setConfirmRemove(false);
     try {
       const wasAddingNew = isAddingNew;
       const shouldActivate = editingProvider
@@ -323,6 +327,7 @@ export function LlmSettingsSection({
     onError(null);
     onInfo(null);
     setTestResult(null);
+    setConfirmRemove(false);
     setSwitchingId(providerId);
     try {
       const res = await setByok({ activeLlmProviderId: providerId });
@@ -471,6 +476,7 @@ export function LlmSettingsSection({
     onError(null);
     onInfo(null);
     setTestResult(null);
+    setConfirmRemove(false);
     const idToRemove = providerId ?? editingProvider?.id;
     const res = idToRemove
       ? await setByok({ removeLlmProviderId: idToRemove })
@@ -547,10 +553,13 @@ export function LlmSettingsSection({
               >
                 <span>{provider.name}</span>
                 {isActive && (
-                  <span
-                    className="h-1.5 w-1.5 rounded-full bg-accent"
-                    aria-label="Active"
-                  />
+                  <span className="inline-flex items-center gap-1 font-mono text-[10px] font-medium text-accent-text">
+                    <span
+                      className="h-1.5 w-1.5 rounded-full bg-accent"
+                      aria-hidden="true"
+                    />
+                    <span>Active</span>
+                  </span>
                 )}
               </button>
             );
@@ -857,17 +866,37 @@ export function LlmSettingsSection({
             Test Connection
           </Button>
 
-          {editingProvider && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => void handleRemove(editingProvider.id)}
-            >
-              <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-              Remove
-            </Button>
-          )}
+          {editingProvider &&
+            (!confirmRemove ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setConfirmRemove(true)}
+              >
+                <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                Remove
+              </Button>
+            ) : (
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  onClick={() => void handleRemove(editingProvider.id)}
+                >
+                  Confirm remove
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setConfirmRemove(false)}
+                >
+                  Cancel
+                </Button>
+              </div>
+            ))}
 
           {testResult && (
             <span
