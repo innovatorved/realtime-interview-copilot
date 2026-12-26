@@ -26,7 +26,12 @@ import {
   isSameInterviewQuestion,
 } from "@/lib/interview-memory";
 import { streamChatCompletion } from "@/lib/openai-stream";
-import { COPILOT_SYSTEM_PROMPT_KEY, readPrompt } from "@/lib/prompt-storage";
+import {
+  COPILOT_SYSTEM_PROMPT_KEY,
+  readPrompt,
+  readResponsePreferences,
+  SUMMARIZER_SYSTEM_PROMPT_KEY,
+} from "@/lib/prompt-storage";
 import { reportUsageTelemetry } from "@/lib/session-tracking";
 import { createStreamFlusher } from "@/lib/stream-flush";
 import { FLAGS } from "@/lib/types";
@@ -289,8 +294,9 @@ export function useCopilotSubmit({
           configuredHost === "api.openai.com" ? "openai" : "openai_compatible";
 
         const custom = isSummarizer
-          ? undefined
+          ? readPrompt(SUMMARIZER_SYSTEM_PROMPT_KEY) || undefined
           : readPrompt(COPILOT_SYSTEM_PROMPT_KEY) || undefined;
+        const responsePreferences = readResponsePreferences();
         const buildMessages = (maxContextTokens?: number) =>
           buildSmartCopilotMessages({
             systemPrompt: custom,
@@ -305,6 +311,7 @@ export function useCopilotSubmit({
               : focusQuestion,
             maxContextTokens,
             flag: isSummarizer ? "summarizer" : "copilot",
+            responsePreferences,
           });
 
         const aiTraceId = createAiObservabilityId("copilot-trace");

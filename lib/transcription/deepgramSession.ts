@@ -395,6 +395,7 @@ export async function startDeepgramSession(
       baseUrl: stt.baseUrl,
       token: stt.token,
       model: stt.model,
+      language: stt.language,
       pipeline: "system",
     });
     if (stale) {

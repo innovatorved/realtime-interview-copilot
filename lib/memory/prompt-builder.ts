@@ -3,6 +3,10 @@
 import { encode } from "gpt-tokenizer";
 import { DEFAULT_PROMPTS } from "@/lib/openai-stream";
 import { truncateContextForBudget } from "@/lib/prompt-context";
+import {
+  formatResponseStyleDirectives,
+  type ResponsePreferences,
+} from "@/lib/prompt-storage";
 import type { TranscriptionSegment } from "@/lib/types";
 import {
   CONSTRAINT_OR_METRIC_RE,
@@ -235,6 +239,7 @@ export interface BuildSmartCopilotMessagesArgs {
   explicitQuestion?: string;
   maxContextTokens?: number;
   flag?: "copilot" | "summarizer";
+  responsePreferences?: Partial<ResponsePreferences> | null;
 }
 
 /** Full-context diarized prompt builder using `gpt-tokenizer`. */
@@ -247,13 +252,21 @@ export function buildSmartCopilotMessages({
   explicitQuestion,
   maxContextTokens = DEFAULT_MAX_CONTEXT_TOKENS,
   flag = "copilot",
+  responsePreferences,
 }: BuildSmartCopilotMessagesArgs): SmartMemoryMessage[] {
   const totalBudget = Math.max(1500, maxContextTokens);
-  const baseSystem =
+  const rawSystem =
     systemPrompt?.trim() ||
     (flag === "summarizer"
       ? DEFAULT_PROMPTS.summarizer
       : DEFAULT_PROMPTS.copilot);
+  const styleDirectives = formatResponseStyleDirectives(
+    responsePreferences,
+    flag,
+  );
+  const baseSystem = styleDirectives
+    ? `${rawSystem}\n\n${styleDirectives}`
+    : rawSystem;
 
   const personaBudget = Math.min(6000, Math.floor(totalBudget * 0.28));
   const clippedPersona = personaPrompt?.trim()

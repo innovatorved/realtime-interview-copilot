@@ -19,7 +19,11 @@ import {
   streamChatCompletion,
 } from "@/lib/openai-stream";
 import { truncateContextForBudget } from "@/lib/prompt-context";
-import { ASK_SYSTEM_PROMPT_KEY, readPrompt } from "@/lib/prompt-storage";
+import {
+  ASK_SYSTEM_PROMPT_KEY,
+  readPrompt,
+  readResponsePreferences,
+} from "@/lib/prompt-storage";
 import { reportUsageTelemetry } from "@/lib/session-tracking";
 import { createStreamFlusher } from "@/lib/stream-flush";
 
@@ -352,6 +356,7 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
           configuredHost === "api.openai.com" ? "openai" : "openai_compatible";
 
         const customAskPrompt = readPrompt(ASK_SYSTEM_PROMPT_KEY);
+        const responsePreferences = readResponsePreferences();
         const buildMessages = (compact: boolean) => {
           const hist = compact
             ? trimForServer(trimmedHistory, Math.min(cap, 6))
@@ -364,6 +369,7 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
             customAskPrompt || undefined,
             effectiveBg,
             liveContext,
+            responsePreferences,
           );
         };
 

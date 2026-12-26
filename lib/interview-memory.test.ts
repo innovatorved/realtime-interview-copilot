@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { encode } from "gpt-tokenizer";
+import { buildMaskedByokStatus, mergeByokPartial } from "./byok-shared";
 import {
   buildAskLiveContext,
   buildSmartCopilotMessages,
@@ -13,8 +14,20 @@ import {
   isSameInterviewQuestion,
   type CopilotTurn,
 } from "./interview-memory";
-import { buildAskThreadOpenAiMessages } from "./openai-stream";
+import {
+  buildAskThreadOpenAiMessages,
+  DEFAULT_ASK_SYSTEM_PROMPT,
+  DEFAULT_COPILOT_PROMPT,
+  DEFAULT_PROMPTS,
+  DEFAULT_SUMMARIZER_PROMPT,
+} from "./openai-stream";
 import { buildContextBlock, truncateContextForBudget } from "./prompt-context";
+import {
+  DEFAULT_RESPONSE_PREFERENCES,
+  formatResponseStyleDirectives,
+  normalizeResponsePreferences,
+} from "./prompt-storage";
+import { buildByokQueryString } from "./transcription/deepgramLiveConnection";
 import type { TranscriptionSegment } from "./types";
 
 function seg(
@@ -590,5 +603,181 @@ describe("regression tests for real-world interview edge cases", () => {
       ),
       false,
     );
+  });
+});
+
+describe("response style preferences & inspectable prompt templates", () => {
+  it("exports built-in default prompts for Copilot, Summarizer, and Ask AI", () => {
+    assert.ok(DEFAULT_COPILOT_PROMPT.includes("acting AS the candidate"));
+    assert.ok(DEFAULT_SUMMARIZER_PROMPT.includes("meeting and interview note-taker"));
+    assert.ok(DEFAULT_ASK_SYSTEM_PROMPT.includes("real-time interview coach"));
+    assert.equal(DEFAULT_PROMPTS.copilot, DEFAULT_COPILOT_PROMPT);
+    assert.equal(DEFAULT_PROMPTS.summarizer, DEFAULT_SUMMARIZER_PROMPT);
+    assert.equal(DEFAULT_PROMPTS.ask, DEFAULT_ASK_SYSTEM_PROMPT);
+  });
+
+  it("omits style directives when preferences match defaults", () => {
+    assert.equal(
+      formatResponseStyleDirectives(DEFAULT_RESPONSE_PREFERENCES, "copilot"),
+      "",
+    );
+    assert.equal(formatResponseStyleDirectives(undefined, "summarizer"), "");
+    assert.equal(formatResponseStyleDirectives(null, "ask"), "");
+  });
+
+  it("normalizes partial or invalid response preferences safely", () => {
+    const normalized = normalizeResponsePreferences({
+      answerLength: "invalid",
+      tone: "executive",
+      answerLanguage: "  Spanish ",
+      codingLanguage: "",
+    });
+    assert.deepEqual(normalized, {
+      answerLength: "default",
+      tone: "executive",
+      answerLanguage: "Spanish",
+      codingLanguage: "auto",
+    });
+  });
+
+  it("appends response style directives after base/custom prompt in Copilot and Summarizer modes", () => {
+    const segments: TranscriptionSegment[] = [
+      seg("1", "How do you implement an LRU cache?", { speaker: 0 }),
+    ];
+    const prefs = {
+      answerLength: "concise" as const,
+      tone: "executive" as const,
+      answerLanguage: "English",
+      codingLanguage: "Python",
+    };
+
+    const copilotMsgs = buildSmartCopilotMessages({
+      segments,
+      personaPrompt: "Staff Engineer resume",
+      responsePreferences: prefs,
+      flag: "copilot",
+    });
+    const copilotSys = copilotMsgs[0].content;
+    const baseIdx = copilotSys.indexOf(DEFAULT_COPILOT_PROMPT);
+    const prefIdx = copilotSys.indexOf("[RESPONSE PREFERENCES]:");
+    const ctxIdx = copilotSys.indexOf("[INTERVIEW CONTEXT]:");
+    assert.ok(baseIdx === 0);
+    assert.ok(prefIdx > baseIdx);
+    assert.ok(ctxIdx > prefIdx);
+    assert.ok(copilotSys.includes("Concise"));
+    assert.ok(copilotSys.includes("Executive"));
+    assert.ok(copilotSys.includes("Respond in English"));
+    assert.ok(copilotSys.includes("use Python"));
+
+    const customSummarizer = "Summarize in 3 executive bullets.";
+    const summarizerMsgs = buildSmartCopilotMessages({
+      systemPrompt: customSummarizer,
+      segments,
+      responsePreferences: {
+        answerLength: "detailed",
+        tone: "conversational",
+        answerLanguage: "French",
+        codingLanguage: "auto",
+      },
+      flag: "summarizer",
+    });
+    const sumSys = summarizerMsgs[0].content;
+    assert.ok(sumSys.startsWith(customSummarizer));
+    assert.ok(sumSys.includes("Summary length: Detailed"));
+    assert.ok(sumSys.includes("Tone: Conversational"));
+    assert.ok(sumSys.includes("Respond in French"));
+  });
+
+  it("appends response style directives after base/custom prompt in Ask AI messages", () => {
+    const msgs = buildAskThreadOpenAiMessages(
+      [{ role: "user", text: "Show me a binary search implementation." }],
+      undefined,
+      "Senior backend candidate",
+      "[LIVE INTERVIEW TRANSCRIPT (ongoing session)]:\n[Speaker 1]: Implement binary search.",
+      {
+        answerLength: "concise",
+        tone: "direct",
+        answerLanguage: "English",
+        codingLanguage: "Go",
+      },
+    );
+    const sys = String(msgs[0].content);
+    const baseIdx = sys.indexOf(DEFAULT_ASK_SYSTEM_PROMPT);
+    const prefIdx = sys.indexOf("[RESPONSE PREFERENCES]:");
+    const ctxIdx = sys.indexOf("[INTERVIEW CONTEXT]:");
+    assert.ok(baseIdx === 0);
+    assert.ok(prefIdx > baseIdx);
+    assert.ok(ctxIdx > prefIdx);
+    assert.ok(sys.includes("Answer length: Concise"));
+    assert.ok(sys.includes("Respond in English"));
+    assert.ok(sys.includes("use Go"));
+  });
+});
+
+describe("Deepgram language persistence & query string forwarding", () => {
+  it("defaults to language=multi for system pipeline and forwards explicit language for system and mic", () => {
+    const defaultSystem = new URLSearchParams(
+      buildByokQueryString({
+        baseUrl: "https://api.deepgram.com",
+        token: "dg-test",
+        model: "nova-3",
+        pipeline: "system",
+      }),
+    );
+    assert.equal(defaultSystem.get("language"), "multi");
+    assert.equal(defaultSystem.get("diarize"), "true");
+
+    const pinnedSystem = new URLSearchParams(
+      buildByokQueryString({
+        baseUrl: "https://api.deepgram.com",
+        token: "dg-test",
+        model: "nova-3",
+        language: "en-US",
+        pipeline: "system",
+      }),
+    );
+    assert.equal(pinnedSystem.get("language"), "en-US");
+
+    const defaultMic = new URLSearchParams(
+      buildByokQueryString({
+        baseUrl: "https://api.deepgram.com",
+        token: "dg-test",
+        model: "nova-3",
+        pipeline: "mic",
+      }),
+    );
+    assert.equal(defaultMic.get("language"), null);
+
+    const pinnedMic = new URLSearchParams(
+      buildByokQueryString({
+        baseUrl: "https://api.deepgram.com",
+        token: "dg-test",
+        model: "nova-3",
+        language: "es",
+        pipeline: "mic",
+      }),
+    );
+    assert.equal(pinnedMic.get("language"), "es");
+  });
+
+  it("persists and exposes deepgram.language through mergeByokPartial and buildMaskedByokStatus", () => {
+    const merged = mergeByokPartial(
+      {},
+      {
+        sttProvider: "deepgram",
+        deepgram: {
+          token: "dg-secret-1234",
+          baseUrl: "https://api.deepgram.com",
+          model: "nova-3",
+          language: "en",
+        },
+      },
+    );
+    assert.equal(merged.ok, true);
+    if (!merged.ok) return;
+    assert.equal(merged.next.deepgram?.language, "en");
+
+    const status = buildMaskedByokStatus(merged.next, false);
+    assert.equal(status.deepgram?.language, "en");
   });
 });
