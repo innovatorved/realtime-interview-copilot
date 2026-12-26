@@ -14,6 +14,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { scrubSecrets } from "@/lib/api-errors";
 import {
   type ByokStatus,
@@ -524,9 +525,18 @@ export function SttSettingsSection({
         )}
       </header>
 
-      <div className="space-y-5">
-        <div
-          role="tablist"
+      <Tabs
+        value={providerTab}
+        onValueChange={(next) => {
+          setProviderTab(next as SttProvider);
+          setConfirmRemoveOpenAi(false);
+          setConfirmRemoveDeepgram(false);
+          setFieldErrors({});
+        }}
+        idPrefix="stt-provider"
+        className="space-y-5"
+      >
+        <TabsList
           aria-label="Speech-to-Text provider"
           className="grid grid-cols-2 gap-1 rounded-lg border border-border-default bg-surface-inset p-1"
         >
@@ -539,17 +549,9 @@ export function SttSettingsSection({
             const isTabActive =
               item.id === "deepgram" ? hasActiveDeepgram : hasActiveOpenAiStt;
             return (
-              <button
+              <TabsTrigger
                 key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={providerTab === item.id}
-                onClick={() => {
-                  setProviderTab(item.id);
-                  setConfirmRemoveOpenAi(false);
-                  setConfirmRemoveDeepgram(false);
-                  setFieldErrors({});
-                }}
+                value={item.id}
                 className={cn(
                   "flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
                   providerTab === item.id
@@ -567,20 +569,22 @@ export function SttSettingsSection({
                     <span>Active</span>
                   </span>
                 )}
-              </button>
+              </TabsTrigger>
             );
           })}
-        </div>
+        </TabsList>
 
-        {providerTab === "openai" ? (
-          <form
-            noValidate
-            className="space-y-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void handleSaveOpenAiStt();
-            }}
-          >
+        <div>
+          <TabsContent value="openai" forceMount>
+            {providerTab === "openai" && (
+              <form
+                noValidate
+                className="space-y-4"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleSaveOpenAiStt();
+                }}
+              >
             <label
               htmlFor="oai-stt-reuse-llm"
               className="flex items-start gap-2.5 rounded-md border border-border-default bg-surface-elevated px-3 py-2.5 text-xs cursor-pointer"
@@ -807,16 +811,20 @@ export function SttSettingsSection({
                 <span>{testResult.message}</span>
               </div>
             )}
-          </form>
-        ) : (
-          <form
-            noValidate
-            className="space-y-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void handleSaveDeepgram();
-            }}
-          >
+              </form>
+            )}
+          </TabsContent>
+
+          <TabsContent value="deepgram" forceMount>
+            {providerTab === "deepgram" && (
+              <form
+                noValidate
+                className="space-y-4"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleSaveDeepgram();
+                }}
+              >
             <FormField id="dg-base" label="Base URL" error={fieldErrors.dgBase}>
               {(fieldProps) => (
                 <Input
@@ -1018,9 +1026,11 @@ export function SttSettingsSection({
                 <span>{testResult.message}</span>
               </div>
             )}
-          </form>
-        )}
-      </div>
+              </form>
+            )}
+          </TabsContent>
+        </div>
+      </Tabs>
     </section>
   );
 }

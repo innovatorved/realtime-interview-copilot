@@ -4,6 +4,7 @@ import { ChevronDown, Copy, RotateCcw, Save } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { trackAnalyticsEvent } from "@/lib/analytics";
 import {
@@ -287,76 +288,79 @@ export function PromptsSettingsSection({
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div
-            role="tablist"
-            aria-label="Prompt Template Type"
-            className="inline-flex gap-1 rounded-lg border border-border-default bg-surface-inset p-1"
-          >
-            {TEMPLATE_TABS.map((tab) => {
-              const selected = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={cn(
-                    "rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
-                    selected
-                      ? "bg-accent text-accent-foreground"
-                      : "text-text-secondary hover:text-text-primary",
-                  )}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
+        <Tabs
+          value={activeTab}
+          onValueChange={(next) => setActiveTab(next as PromptMode)}
+          idPrefix="prompt-template"
+          panelId="prompt-template-panel"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <TabsList
+              aria-label="Prompt Template Type"
+              className="inline-flex gap-1 rounded-lg border border-border-default bg-surface-inset p-1"
+            >
+              {TEMPLATE_TABS.map((tab) => {
+                const selected = activeTab === tab.id;
+                return (
+                  <TabsTrigger
+                    key={tab.id}
+                    value={tab.id}
+                    className={cn(
+                      "rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                      selected
+                        ? "bg-accent text-accent-foreground"
+                        : "text-text-secondary hover:text-text-primary",
+                    )}
+                  >
+                    {tab.label}
+                  </TabsTrigger>
+                );
+              })}
+            </TabsList>
+
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={handleLoadDefault}
+              >
+                <Copy className="mr-1.5 h-3 w-3" />
+                Load Default
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={handleResetDefault}
+              >
+                <RotateCcw className="mr-1.5 h-3 w-3" />
+                Reset to Default
+              </Button>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              onClick={handleLoadDefault}
-            >
-              <Copy className="mr-1.5 h-3 w-3" />
-              Load Default
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={handleResetDefault}
-            >
-              <RotateCcw className="mr-1.5 h-3 w-3" />
-              Reset to Default
-            </Button>
-          </div>
-        </div>
-
-        <div className="space-y-1.5">
-          <Label htmlFor="prompt-editor" className="sr-only">
-            {currentTab.label} System Prompt
-          </Label>
-          <Textarea
-            id="prompt-editor"
-            name={`${activeTab}Prompt`}
-            value={currentPromptValue}
-            onChange={(e) =>
-              setPrompts((prev) => ({
-                ...prev,
-                [activeTab]: e.target.value,
-              }))
-            }
-            placeholder={currentTab.placeholder}
-            rows={7}
-            spellCheck={false}
-            className="min-h-[160px] bg-surface-inset font-mono text-xs leading-relaxed"
-          />
-        </div>
+          <TabsContent value={activeTab} className="space-y-1.5">
+            <Label htmlFor="prompt-editor" className="sr-only">
+              {currentTab.label} System Prompt
+            </Label>
+            <Textarea
+              id="prompt-editor"
+              name={`${activeTab}Prompt`}
+              value={currentPromptValue}
+              onChange={(e) =>
+                setPrompts((prev) => ({
+                  ...prev,
+                  [activeTab]: e.target.value,
+                }))
+              }
+              placeholder={currentTab.placeholder}
+              rows={7}
+              spellCheck={false}
+              className="min-h-[160px] bg-surface-inset font-mono text-xs leading-relaxed"
+            />
+          </TabsContent>
+        </Tabs>
 
         <details className="group rounded-lg border border-border-subtle bg-surface-inset/70">
           <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2 text-xs font-medium text-text-secondary transition-colors hover:text-text-primary">

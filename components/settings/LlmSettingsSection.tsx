@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatConnectionTestError, scrubSecrets } from "@/lib/api-errors";
 import { openExternalUrl } from "@/lib/browser-utils";
 import {
@@ -575,103 +576,35 @@ export function LlmSettingsSection({
     }
   };
 
-  return (
-    <section className="w-full">
-      <header className="mb-4 flex flex-wrap items-start justify-between gap-2 border-b border-border-subtle pb-3">
-        <div>
-          <h2 className="text-[15px] font-semibold text-text-primary">
-            AI Provider
-          </h2>
-          <p className="mt-0.5 text-xs text-text-secondary">
-            Direct completions from your device to OpenAI or any
-            OpenAI-compatible endpoint.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void openExternalUrl(PROVIDER_DOCS_URL)}
-            className="inline-flex items-center gap-1 rounded-md border border-border-default bg-surface-elevated px-2 py-1 text-[11px] font-medium text-text-secondary transition-colors hover:text-text-primary cursor-pointer"
-          >
-            Setup Guide
-            <ExternalLink className="h-3 w-3" />
-          </button>
-          {status?.openai && (
-            <span className="eco-pill">
-              <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-              {status.openai.modelName} · ••••{status.openai.tokenLast4}
-            </span>
-          )}
-        </div>
-      </header>
+  const selectedSavedProviderTab = isAddingNew
+    ? "__add__"
+    : (editingProviderId ?? savedProviders[0]?.id ?? "__add__");
 
-      {savedProviders.length > 0 && (
-        <div
-          role="tablist"
-          aria-label="Saved AI providers"
-          className="mb-4 flex flex-wrap items-center gap-1 rounded-lg border border-border-default bg-surface-inset p-1"
-        >
-          {savedProviders.map((provider) => {
-            const isActive = provider.id === activeProviderId;
-            const isSelected =
-              !isAddingNew && provider.id === editingProviderId;
-            return (
-              <button
-                key={provider.id}
-                type="button"
-                role="tab"
-                aria-selected={isSelected}
-                onClick={() => loadProviderIntoForm(provider)}
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
-                  isSelected
-                    ? "border border-border-default bg-surface-elevated text-text-primary"
-                    : "text-text-tertiary hover:text-text-secondary",
-                )}
-                title={
-                  isActive
-                    ? `${provider.name} (active) · ${provider.modelName}`
-                    : `${provider.name} · ${provider.modelName}`
-                }
-              >
-                <span>{provider.name}</span>
-                {isActive && (
-                  <span className="inline-flex items-center gap-1 font-mono text-[10px] font-medium text-accent-text">
-                    <span
-                      className="h-1.5 w-1.5 rounded-full bg-accent"
-                      aria-hidden="true"
-                    />
-                    <span>Active</span>
-                  </span>
-                )}
-              </button>
-            );
-          })}
-          <button
-            type="button"
-            role="tab"
-            aria-selected={isAddingNew}
-            onClick={startAddingProvider}
-            className={cn(
-              "inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
-              isAddingNew
-                ? "border border-border-default bg-surface-elevated text-text-primary"
-                : "text-text-tertiary hover:text-text-secondary",
-            )}
-          >
-            <Plus className="h-3 w-3" />
-            Add
-          </button>
-        </div>
-      )}
+  const handleSavedProviderTabChange = (nextValue: string) => {
+    if (nextValue === "__add__") {
+      startAddingProvider();
+      return;
+    }
+    const provider = savedProviders.find((p) => p.id === nextValue);
+    if (provider) {
+      loadProviderIntoForm(provider);
+    }
+  };
 
-      <form
-        noValidate
-        className="space-y-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void handleSave();
-        }}
+  const providerForm = (
+    <form
+      noValidate
+      className="space-y-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void handleSave();
+      }}
+    >
+      <Tabs
+        value={activePreset}
+        onValueChange={(next) => applyPreset(next as LlmPreset)}
+        idPrefix="llm-provider-mode"
+        panelId="llm-provider-mode-panel"
       >
         <div className="space-y-1.5">
           <span
@@ -680,8 +613,7 @@ export function LlmSettingsSection({
           >
             Provider Mode
           </span>
-          <div
-            role="tablist"
+          <TabsList
             aria-labelledby="llm-provider-mode-label"
             className="grid grid-cols-2 gap-1 rounded-lg border border-border-default bg-surface-inset p-1"
           >
@@ -691,12 +623,9 @@ export function LlmSettingsSection({
                 { id: "compatible", label: "OpenAI-Compatible" },
               ] as const
             ).map((preset) => (
-              <button
+              <TabsTrigger
                 key={preset.id}
-                type="button"
-                role="tab"
-                aria-selected={activePreset === preset.id}
-                onClick={() => applyPreset(preset.id)}
+                value={preset.id}
                 className={cn(
                   "rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
                   activePreset === preset.id
@@ -705,11 +634,14 @@ export function LlmSettingsSection({
                 )}
               >
                 {preset.label}
-              </button>
+              </TabsTrigger>
             ))}
-          </div>
+          </TabsList>
+        </div>
+
+        <TabsContent value={activePreset} className="space-y-4">
           {activePreset === "compatible" && (
-            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+            <div className="-mt-1.5 flex flex-wrap items-center gap-1.5">
               <span className="text-[11px] text-text-tertiary">
                 Quick fill:
               </span>
@@ -1078,6 +1010,8 @@ export function LlmSettingsSection({
             </div>
           )}
         </div>
+        </TabsContent>
+      </Tabs>
 
         {!editingProvider && savedProviders.length > 0 && (
           <label className="flex items-center gap-2 text-xs text-text-secondary cursor-pointer select-none">
@@ -1143,6 +1077,103 @@ export function LlmSettingsSection({
           </div>
         )}
       </form>
+  );
+
+  return (
+    <section className="w-full">
+      <header className="mb-4 flex flex-wrap items-start justify-between gap-2 border-b border-border-subtle pb-3">
+        <div>
+          <h2 className="text-[15px] font-semibold text-text-primary">
+            AI Provider
+          </h2>
+          <p className="mt-0.5 text-xs text-text-secondary">
+            Direct completions from your device to OpenAI or any
+            OpenAI-compatible endpoint.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void openExternalUrl(PROVIDER_DOCS_URL)}
+            className="inline-flex items-center gap-1 rounded-md border border-border-default bg-surface-elevated px-2 py-1 text-[11px] font-medium text-text-secondary transition-colors hover:text-text-primary cursor-pointer"
+          >
+            Setup Guide
+            <ExternalLink className="h-3 w-3" />
+          </button>
+          {status?.openai && (
+            <span className="eco-pill">
+              <span className="h-1.5 w-1.5 rounded-full bg-accent" />
+              {status.openai.modelName} · ••••{status.openai.tokenLast4}
+            </span>
+          )}
+        </div>
+      </header>
+
+      {savedProviders.length > 0 ? (
+        <Tabs
+          value={selectedSavedProviderTab}
+          onValueChange={handleSavedProviderTabChange}
+          idPrefix="llm-saved-provider"
+          panelId="llm-saved-provider-panel"
+        >
+          <TabsList
+            aria-label="Saved AI providers"
+            className="mb-4 flex flex-wrap items-center gap-1 rounded-lg border border-border-default bg-surface-inset p-1"
+          >
+            {savedProviders.map((provider) => {
+              const isActive = provider.id === activeProviderId;
+              const isSelected =
+                !isAddingNew && provider.id === editingProviderId;
+              return (
+                <TabsTrigger
+                  key={provider.id}
+                  value={provider.id}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                    isSelected
+                      ? "border border-border-default bg-surface-elevated text-text-primary"
+                      : "text-text-tertiary hover:text-text-secondary",
+                  )}
+                  title={
+                    isActive
+                      ? `${provider.name} (active) · ${provider.modelName}`
+                      : `${provider.name} · ${provider.modelName}`
+                  }
+                >
+                  <span>{provider.name}</span>
+                  {isActive && (
+                    <span className="inline-flex items-center gap-1 font-mono text-[10px] font-medium text-accent-text">
+                      <span
+                        className="h-1.5 w-1.5 rounded-full bg-accent"
+                        aria-hidden="true"
+                      />
+                      <span>Active</span>
+                    </span>
+                  )}
+                </TabsTrigger>
+              );
+            })}
+            <TabsTrigger
+              value="__add__"
+              className={cn(
+                "inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                isAddingNew
+                  ? "border border-border-default bg-surface-elevated text-text-primary"
+                  : "text-text-tertiary hover:text-text-secondary",
+              )}
+            >
+              <Plus className="h-3 w-3" aria-hidden="true" />
+              Add
+            </TabsTrigger>
+          </TabsList>
+
+          <TabsContent value={selectedSavedProviderTab}>
+            {providerForm}
+          </TabsContent>
+        </Tabs>
+      ) : (
+        providerForm
+      )}
     </section>
   );
 }
