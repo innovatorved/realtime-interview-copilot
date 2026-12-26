@@ -137,7 +137,8 @@ export function TermsPrivacyModal({
                   AI Prompts &amp; Answers:
                 </strong>{" "}
                 Custom system prompts, chat threads, and generated answers stay
-                between your device and your configured AI Provider.
+                between your device and your configured AI Provider (omitted
+                from backend logs and default PostHog analytics).
               </li>
             </ul>
             <div className="border-t border-border-subtle pt-2">
@@ -185,32 +186,36 @@ export function TermsPrivacyModal({
                 <strong className="text-text-primary">
                   Account &amp; Access Control:
                 </strong>{" "}
-                VedGupta SSO identity, email address, IP address, user-agent /
-                device info, account approval status, ban enforcement, and
-                session revocation.
+                VedGupta SSO identity, email address, display name, IP address,
+                user-agent / device info, account approval status, ban
+                enforcement, session revocation, and terms acceptance records (
+                <code className="font-mono text-[10px]">/api/events/track</code>
+                ; legacy{" "}
+                <code className="font-mono text-[10px]">/api/sessions/*</code>{" "}
+                routes are retired no-ops).
               </li>
               <li>
                 <strong className="text-text-primary">
-                  Session &amp; Feature Telemetry:
-                </strong>{" "}
-                Live session start/stop timestamps and feature usage counts
-                (recording, screen capture, Ask AI, mode switch, terms
-                acceptance).
-              </li>
-              <li>
-                <strong className="text-text-primary">
-                  Non-Secret Usage Metadata:
+                  Account-Linked Usage Metadata:
                 </strong>{" "}
                 Provider and model names used, API host name, prompt/response
                 character counts, audio seconds, latency, and sanitized error
-                codes (API keys are scrubbed and blocked).
+                codes linked to your account (
+                <code className="font-mono text-[10px]">/api/usage/report</code>
+                ; API keys are scrubbed and blocked, and prompt/answer text is
+                never stored).
               </li>
               <li>
                 <strong className="text-text-primary">
-                  App Diagnostics (PostHog):
+                  App Diagnostics &amp; Analytics (PostHog):
                 </strong>{" "}
-                Pageviews, release version, and unhandled application errors
-                without API keys, audio, or transcript content.
+                When signed in, PostHog identifies your profile with user ID,
+                email, and display name, and receives pageviews, product events,
+                desktop lifecycle logs, release version, unhandled errors, and
+                metadata-only AI generation metrics (model, provider, latency,
+                error flags) without prompt text, generated answers,
+                transcripts, or API keys. Session recordings are disabled by
+                default.
               </li>
               <li>
                 <strong className="text-text-primary">

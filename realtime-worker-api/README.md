@@ -10,7 +10,7 @@
 The `realtime-worker-api` is a Cloudflare Worker (D1 + KV + Better Auth) that handles:
 
 - **Authentication**: VedGupta SSO (`sso.vedgupta.in`) OAuth 2.1 + PKCE + desktop deep-link ticket exchange (`realtime-copilot://auth-callback`)
-- **User Data**: Saved notes (`/api/notes`), Markdown/HTML note export (`/api/export`), and interview context (`/api/interview-context`)
+- **User Data**: Saved notes (`/api/notes`), Markdown/HTML note export (`/api/export`), interview context (`/api/interview-context`), and interview profiles (`/api/interview-profiles`)
 - **BYOK Telemetry**: Metadata-only usage reporting (`/api/usage/report`, `/api/usage/me`) and compliance events (`/api/events/track`) — AI completions and STT run client-side with user-supplied keys
 - **Announcements**: Version- and platform-targeted banners/popups (`/api/announcements/*`)
 - **Admin Control Plane**: Self-hosted Better Auth plugin at `/api/auth/self-hosted-admin/*`
@@ -78,18 +78,19 @@ bun run build:check
 
 ## Active Endpoints
 
-| Method & Path                                                          | Description                                             |
-| ---------------------------------------------------------------------- | ------------------------------------------------------- |
-| `GET /api/health`                                                      | Liveness + D1 connectivity check (`mode: "byok_local"`) |
-| `GET /api/sso/desktop/start`                                           | Start VedGupta SSO OAuth flow                           |
-| `GET /api/sso/desktop/complete`                                        | OAuth landing page; mints single-use desktop ticket     |
-| `GET / POST /api/sso/desktop/exchange`                                 | Poll or consume single-use desktop SSO ticket           |
-| `GET / POST /api/notes`, `DELETE /api/notes/:id`                       | Per-user saved notes CRUD                               |
-| `GET / PATCH /api/interview-context`                                   | Per-user resume, job description, and interview notes   |
-| `POST /api/export`                                                     | Export saved notes as Markdown or printable HTML        |
-| `GET /api/usage/me`, `POST /api/usage/report`                          | User usage summary and BYOK metadata telemetry          |
-| `POST /api/events/track`                                               | Compliance event tracking (`terms_accepted`)            |
-| `GET /api/announcements/active`, `POST /api/announcements/:id/dismiss` | Active announcements and dismissals                     |
-| `* /api/auth/*`                                                        | Better Auth + `/api/auth/self-hosted-admin/*` endpoints |
+| Method & Path                                                                                                                   | Description                                             |
+| ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `GET /api/health`                                                                                                               | Liveness + D1 connectivity check (`mode: "byok_local"`) |
+| `GET /api/sso/desktop/start`                                                                                                    | Start VedGupta SSO OAuth flow                           |
+| `GET /api/sso/desktop/complete`                                                                                                 | OAuth landing page; mints single-use desktop ticket     |
+| `GET / POST /api/sso/desktop/exchange`                                                                                          | Poll or consume single-use desktop SSO ticket           |
+| `GET / POST /api/notes`, `DELETE /api/notes/:id`                                                                                | Per-user saved notes CRUD                               |
+| `GET / PATCH /api/interview-context`                                                                                            | Per-user resume, job description, and interview notes   |
+| `GET / POST /api/interview-profiles`, `PATCH / DELETE /api/interview-profiles/:id`, `POST /api/interview-profiles/:id/activate` | Per-user interview profiles CRUD and activation         |
+| `POST /api/export`                                                                                                              | Export saved notes as Markdown or printable HTML        |
+| `GET /api/usage/me`, `POST /api/usage/report`                                                                                   | User usage summary and BYOK metadata telemetry          |
+| `POST /api/events/track`                                                                                                        | Compliance event tracking (`terms_accepted`)            |
+| `GET /api/announcements/active`, `POST /api/announcements/:id/dismiss`, `POST /api/announcements/:id/ack`                       | Active announcements, dismissals, and acknowledgements  |
+| `* /api/auth/*`                                                                                                                 | Better Auth + `/api/auth/self-hosted-admin/*` endpoints |
 
-Retired endpoints (`/api/completion`, `/api/deepgram`, `/api/deepgram/ask`) return `410 BYOK_REQUIRED`. Legacy email/password auth routes and `/api/support/messages*` return `403`.
+Retired endpoints (`/api/completion`, `/api/deepgram`, `/api/deepgram/ask`) return `410 BYOK_REQUIRED`. Legacy email/password auth routes and `/api/support/messages*` return `403`. Retired session tracking endpoints (`POST /api/sessions/start`, `/api/sessions/end`, `/api/sessions/end-all`, and `/api/sessions/heartbeat`) remain as zero-D1, zero-auth HTTP `200` no-op stubs for older desktop clients.

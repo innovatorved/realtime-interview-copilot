@@ -51,14 +51,21 @@ agree to these Terms of Service and our [Privacy Policy](./PRIVACY.md).
 ## 4. Data & Privacy
 
 - As detailed in [PRIVACY.md](./PRIVACY.md):
-  - **Local Only:** Your API keys (AES-256-GCM encrypted in `byok.enc`), live
-    audio streams, live transcripts, screenshots, Q&A turn history, and prompts
-    stay on your device or go directly from your device to the OpenAI,
-    OpenAI-compatible, or Deepgram providers you configure.
-  - **Platform Visibility:** The platform collects SSO identity/IP/device
-    metadata, session start/stop markers, metadata-only usage telemetry
-    (provider/model names, character/duration counts, sanitized error codes),
-    PostHog app diagnostics, and cloud-saved Notes & Interview Context.
+  - **Local Only:** Your API keys (AES-256-GCM encrypted in `byok.enc` /
+    `byok.key`), live audio streams, live transcripts, screenshots, Q&A turn
+    history, prompts, and generated AI answers stay on your device or go
+    directly from your device to the OpenAI, OpenAI-compatible, or Deepgram
+    providers you configure (and are not sent to Worker, Admin, or PostHog
+    servers in default builds).
+  - **Platform Visibility:** The platform collects VedGupta SSO
+    identity/IP/device metadata, terms acceptance records (`/api/events/track`;
+    legacy `/api/sessions/*` routes are retired no-ops), account-linked
+    metadata-only usage telemetry (`/api/usage/report`: user ID/email, IP,
+    user-agent, provider/model/host names, character/duration counts, latency,
+    sanitized error codes), PostHog analytics and diagnostics (identified by
+    user ID, email, and name when signed in; metadata-only AI observability
+    without prompt or answer content; session recordings disabled by default),
+    and cloud-saved Notes & Interview Context.
 
 ---
 
