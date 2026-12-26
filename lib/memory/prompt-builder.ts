@@ -20,7 +20,7 @@ import {
 } from "./question-detector";
 import type { ArchivedAskMessage, CopilotTurn } from "./turn-store";
 
-export interface SmartMemoryMessage {
+interface SmartMemoryMessage {
   role: "system" | "user" | "assistant";
   content: string;
 }
@@ -94,7 +94,7 @@ function clipTextToTokenBudget(
   return countTokens(fallback) <= maxTokens ? fallback : "";
 }
 
-export interface TranscriptContextWindow {
+interface TranscriptContextWindow {
   isTruncated: boolean;
   openingContext: string;
   middleDigest: string;
@@ -322,7 +322,7 @@ function summarizeDroppedTurns(
   return clipTextToTokenBudget(lines.join("\n"), budgetTokens, true);
 }
 
-export interface BuildSmartCopilotMessagesArgs {
+interface BuildSmartCopilotMessagesArgs {
   systemPrompt?: string;
   personaPrompt?: string;
   segments: TranscriptionSegment[];
@@ -588,7 +588,7 @@ export function buildAskLiveContext(
   return parts.join("\n\n");
 }
 
-export const DEBRIEF_SYSTEM_PROMPT = `You are an expert technical interview coach producing a structured post-interview debrief from a recorded interview transcript, Copilot Q&A turns, and Ask AI side-questions.
+const DEBRIEF_SYSTEM_PROMPT = `You are an expert technical interview coach producing a structured post-interview debrief from a recorded interview transcript, Copilot Q&A turns, and Ask AI side-questions.
 
 Respond in clean Markdown with EXACTLY these four level-2 headings in order:
 ## Key Moments
@@ -605,7 +605,7 @@ Respond in clean Markdown with EXACTLY these four level-2 headings in order:
 
 Ground every point in the provided session content. Keep bullets crisp and high-signal.`;
 
-export interface BuildDebriefPromptMessagesArgs {
+interface BuildDebriefPromptMessagesArgs {
   personaPrompt?: string;
   segments: TranscriptionSegment[];
   turns?: CopilotTurn[];

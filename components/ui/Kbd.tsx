@@ -1,7 +1,7 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 
-export interface KbdProps extends React.HTMLAttributes<HTMLSpanElement> {
+interface KbdProps extends React.HTMLAttributes<HTMLSpanElement> {
   /**
    * Sequence of keys to render. Pass either literal labels ("Esc", "↵",
    * "A") or one of the platform-aware tokens which automatically render

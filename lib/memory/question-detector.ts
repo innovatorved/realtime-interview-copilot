@@ -83,7 +83,7 @@ export function countFinalizedPrefix(
 
 /** Keep all finalized segments plus any trailing interim segments after the
  *  last final (so live words spoken right before pressing Enter are never lost). */
-export function selectReadableSegments(
+function selectReadableSegments(
   segments: readonly TranscriptionSegment[],
   includeInterim = true,
 ): TranscriptionSegment[] {
@@ -207,7 +207,7 @@ interface FinalizedTurnsCacheEntry {
 }
 
 export const FINALIZED_TURNS_CACHE_MAX_ENTRIES = 8;
-export const FINALIZED_TURNS_CACHE_MAX_BYTES = 2 * 1024 * 1024;
+const FINALIZED_TURNS_CACHE_MAX_BYTES = 2 * 1024 * 1024;
 
 const finalizedTurnsCache: FinalizedTurnsCacheEntry[] = [];
 let finalizedTurnsCacheBytes = 0;

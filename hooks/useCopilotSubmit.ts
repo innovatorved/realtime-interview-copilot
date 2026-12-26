@@ -51,7 +51,7 @@ interface UseCopilotSubmitArgs {
   onStart?: (runFlag: FLAGS) => void;
 }
 
-export type CopilotErrorKind = "no-input" | "generic" | null;
+type CopilotErrorKind = "no-input" | "generic" | null;
 
 export interface CopilotSubmitHandle {
   setCompletion: React.Dispatch<React.SetStateAction<string>>;
