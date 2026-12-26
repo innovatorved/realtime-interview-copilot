@@ -56,6 +56,7 @@ export function CompactCopilot({
     useInterviewContext();
   const {
     transcribedText,
+    transcriptionSegments,
     getTranscribedText,
     clearTranscription,
   } = useTranscription();
@@ -70,6 +71,7 @@ export function CompactCopilot({
     setAutoAnswer,
     autoAnswerStatus,
     focusedQuestion,
+    setFocusedQuestion,
     turns,
     activeTurnIndex,
     canGoPrevTurn,
@@ -83,6 +85,8 @@ export function CompactCopilot({
   const [captureError, setCaptureError] = useState<string | null>(null);
   const [showContext, setShowContext] = useState<boolean>(false);
   const [outputCollapsed, setOutputCollapsed] = useState<boolean>(false);
+  const [transcriptCollapsed, setTranscriptCollapsed] =
+    useState<boolean>(false);
   const { data: session } = authClient.useSession();
   const askInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -173,6 +177,17 @@ export function CompactCopilot({
       void generate(flag);
     },
     [generate],
+  );
+
+  const handleAnswerLine = useCallback(
+    (lineText: string) => {
+      const trimmed = lineText.trim();
+      if (!trimmed || isLoading) return;
+      setAskMode(false);
+      setFocusedQuestion(trimmed);
+      void submitQuestion(trimmed, FLAGS.COPILOT);
+    },
+    [isLoading, setFocusedQuestion, submitQuestion],
   );
 
   useAutoAnswer({
@@ -408,6 +423,7 @@ export function CompactCopilot({
     setError(null);
     chatReset();
     clearTurns();
+    setTranscriptCollapsed(false);
     setOutputMode("transcript");
     setSessionFlag(FLAGS.COPILOT);
   }, [
@@ -434,17 +450,16 @@ export function CompactCopilot({
     chatError !== null;
   const hasVisibleOutput = hasOutput && !outputCollapsed;
 
-  const showLiveTranscript =
-    transcribedText.trim().length > 0 &&
-    !askMode &&
-    !hasVisibleOutput &&
-    !showContext;
+  const showLiveTranscript = transcriptionSegments.some(
+    (segment) => segment.text.trim().length > 0,
+  );
 
   const compactLayout: CompactLayoutState = {
     showContext,
     askMode,
     hasVisibleOutput,
     hasTranscript: showLiveTranscript,
+    transcriptCollapsed,
     hasAttachedImages: attachedImages.length > 0,
   };
   const compactHeight = resolveCompactHeight(compactLayout);
@@ -471,6 +486,12 @@ export function CompactCopilot({
         hasContextAttached={contextAttached}
         hasOutput={hasOutput}
         outputCollapsed={outputCollapsed}
+        showTranscriptPreview={transcriptCollapsed || !showLiveTranscript}
+        onExpandTranscript={
+          showLiveTranscript && transcriptCollapsed
+            ? () => setTranscriptCollapsed(false)
+            : undefined
+        }
         completion={completion}
         autoAnswer={autoAnswer}
         autoAnswerStatus={autoAnswerStatus}
@@ -487,7 +508,17 @@ export function CompactCopilot({
         onExitCompact={onExitCompact}
       />
 
-      {showLiveTranscript && <CompactLiveTranscript text={transcribedText} />}
+      {showLiveTranscript && (
+        <CompactLiveTranscript
+          segments={transcriptionSegments}
+          mode={hasVisibleOutput ? "ticker" : "list"}
+          collapsed={transcriptCollapsed}
+          onToggleCollapsed={() => setTranscriptCollapsed((c) => !c)}
+          focusedQuestion={focusedQuestion}
+          onAnswerLine={handleAnswerLine}
+          isAnswerBusy={isLoading}
+        />
+      )}
 
       {showContext && (
         <CompactContextDrawer

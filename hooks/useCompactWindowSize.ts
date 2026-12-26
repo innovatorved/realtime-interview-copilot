@@ -14,6 +14,8 @@ const FULL_WINDOW = { width: 1180, height: 640 } as const;
 /** Toolbar-only idle height (TitleBar 32px + CompactToolbar 41px). */
 export const COMPACT_HEIGHT_IDLE = 76;
 const COMPACT_HEIGHT_TRANSCRIPT = 280;
+const COMPACT_HEIGHT_TICKER_EXTRA = 72;
+const COMPACT_HEIGHT_TRANSCRIPT_COLLAPSED_EXTRA = 28;
 const COMPACT_HEIGHT_COMPOSER = 160;
 const COMPACT_HEIGHT_COMPOSER_IMAGES = 210;
 /** Unified compact height whenever output (Copilot, Summarize, or Ask AI) is visible. */
@@ -27,6 +29,7 @@ export type CompactLayoutState = {
   askMode: boolean;
   hasVisibleOutput: boolean;
   hasTranscript: boolean;
+  transcriptCollapsed?: boolean;
   hasAttachedImages: boolean;
 };
 
@@ -37,6 +40,7 @@ export function resolveCompactHeight(state: CompactLayoutState): number {
     askMode,
     hasVisibleOutput,
     hasTranscript,
+    transcriptCollapsed = false,
     hasAttachedImages,
   } = state;
 
@@ -44,6 +48,11 @@ export function resolveCompactHeight(state: CompactLayoutState): number {
 
   if (hasVisibleOutput) {
     height = COMPACT_HEIGHT_OUTPUT_COMPOSER;
+    if (hasTranscript) {
+      height += transcriptCollapsed
+        ? COMPACT_HEIGHT_TRANSCRIPT_COLLAPSED_EXTRA
+        : COMPACT_HEIGHT_TICKER_EXTRA;
+    }
     if (askMode) {
       height += hasAttachedImages
         ? COMPACT_HEIGHT_COMPOSER_IMAGES_EXTRA
@@ -53,8 +62,15 @@ export function resolveCompactHeight(state: CompactLayoutState): number {
     height = hasAttachedImages
       ? COMPACT_HEIGHT_COMPOSER_IMAGES
       : COMPACT_HEIGHT_COMPOSER;
+    if (hasTranscript) {
+      height += transcriptCollapsed
+        ? COMPACT_HEIGHT_TRANSCRIPT_COLLAPSED_EXTRA
+        : COMPACT_HEIGHT_TICKER_EXTRA;
+    }
   } else if (hasTranscript) {
-    height = COMPACT_HEIGHT_TRANSCRIPT;
+    height = transcriptCollapsed
+      ? COMPACT_HEIGHT_IDLE + COMPACT_HEIGHT_TRANSCRIPT_COLLAPSED_EXTRA
+      : COMPACT_HEIGHT_TRANSCRIPT;
   }
 
   if (showContext) {

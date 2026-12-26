@@ -56,6 +56,8 @@ interface CompactToolbarProps {
   hasContextAttached?: boolean;
   hasOutput: boolean;
   outputCollapsed: boolean;
+  showTranscriptPreview?: boolean;
+  onExpandTranscript?: () => void;
   completion: string;
   autoAnswer: boolean;
   autoAnswerStatus: "off" | "listening" | "speaking" | "thinking";
@@ -88,6 +90,8 @@ export function CompactToolbar({
   hasContextAttached = false,
   hasOutput,
   outputCollapsed,
+  showTranscriptPreview,
+  onExpandTranscript,
   completion,
   autoAnswer,
   autoAnswerStatus,
@@ -348,15 +352,29 @@ export function CompactToolbar({
 
       <div className="flex-1" />
 
-      {collapsedTranscript && !hasOutput && (
-        <span
-          className={`hidden max-w-[32ch] truncate text-[10px] italic text-text-tertiary sm:inline ${overlayTextShadow}`}
-          title={transcribedText}
-        >
-          {collapsedTranscript.length > 40
-            ? `${collapsedTranscript.slice(0, 40)}…`
-            : collapsedTranscript}
-        </span>
+      {collapsedTranscript && (showTranscriptPreview ?? !hasOutput) && (
+        onExpandTranscript ? (
+          <button
+            type="button"
+            onClick={onExpandTranscript}
+            className={`hidden max-w-[32ch] truncate text-[10px] italic text-text-tertiary transition-colors hover:text-text-secondary sm:inline cursor-pointer ${overlayTextShadow}`}
+            title={`${transcribedText}\n\nClick to expand live transcript`}
+            aria-label="Expand live transcript"
+          >
+            {collapsedTranscript.length > 40
+              ? `${collapsedTranscript.slice(0, 40)}…`
+              : collapsedTranscript}
+          </button>
+        ) : (
+          <span
+            className={`hidden max-w-[32ch] truncate text-[10px] italic text-text-tertiary sm:inline ${overlayTextShadow}`}
+            title={transcribedText}
+          >
+            {collapsedTranscript.length > 40
+              ? `${collapsedTranscript.slice(0, 40)}…`
+              : collapsedTranscript}
+          </span>
+        )
       )}
 
       {transcribedText.trim() && (
