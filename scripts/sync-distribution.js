@@ -33,8 +33,12 @@ try {
   /* use default */
 }
 
-// Bundled .app name is set from APP_DISPLAY_NAME by apply-app-constants.js during build.
+// Bundled .app name and artifact prefix are set from APP_DISPLAY_NAME by apply-app-constants.js during build.
 const appBundleName = `${displayName}.app`;
+const artifactDotPrefix = displayName.replace(/ /g, ".");
+const artifactRegexPrefix = displayName
+  .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  .replace(/ /g, "[ .]");
 
 const refName = (
   process.env.RELEASE_TAG?.trim() ||
@@ -81,14 +85,20 @@ function sha256File(filePath) {
 
 function versionFromDmgFilename(name) {
   const m = name.match(
-    /^Realtime[ .]Interview[ .]Copilot[ .]Beta-(\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?)-mac-arm64\.dmg$/i,
+    new RegExp(
+      `^${artifactRegexPrefix}-(\\d+\\.\\d+\\.\\d+(?:-[a-zA-Z0-9.-]+)?)-mac-arm64\\.dmg$`,
+      "i",
+    ),
   );
   return m ? m[1] : null;
 }
 
 function versionFromExeFilename(name) {
   const m = name.match(
-    /^Realtime[ .]Interview[ .]Copilot[ .]Beta-(\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?)-win-x64\.exe$/i,
+    new RegExp(
+      `^${artifactRegexPrefix}-(\\d+\\.\\d+\\.\\d+(?:-[a-zA-Z0-9.-]+)?)-win-x64\\.exe$`,
+      "i",
+    ),
   );
   return m ? m[1] : null;
 }
@@ -148,7 +158,7 @@ cask "${HOMEBREW.cask}" do
   version "${version}"
   sha256 "${sha256}"
 
-  url "https://github.com/${SOURCE.owner}/${SOURCE.repo}/releases/download/v#{version}/Realtime.Interview.Copilot.Beta-#{version}-mac-arm64.dmg"
+  url "https://github.com/${SOURCE.owner}/${SOURCE.repo}/releases/download/v#{version}/${artifactDotPrefix}-#{version}-mac-arm64.dmg"
   name "${displayName}"
   desc "Real-time AI copilot for interviews (beta)"
   homepage "https://github.com/${SOURCE.owner}/${SOURCE.repo}"
@@ -198,7 +208,7 @@ end
 }
 
 function installerUrl(version) {
-  return `https://github.com/${SOURCE.owner}/${SOURCE.repo}/releases/download/v${version}/Realtime.Interview.Copilot.Beta-${version}-win-x64.exe`;
+  return `https://github.com/${SOURCE.owner}/${SOURCE.repo}/releases/download/v${version}/${artifactDotPrefix}-${version}-win-x64.exe`;
 }
 
 function writeWingetManifests(version, sha256) {
@@ -292,8 +302,8 @@ const exeFiles = fs
 async function main() {
   if (tapDir) {
     const dmg = pickAsset(dmgFiles, refVersion, versionFromDmgFilename, "DMG");
-    const expectedCi = `Realtime Interview Copilot Beta-${dmg.version}-mac-arm64.dmg`;
-    const expectedRelease = `Realtime.Interview.Copilot.Beta-${dmg.version}-mac-arm64.dmg`;
+    const expectedCi = `${displayName}-${dmg.version}-mac-arm64.dmg`;
+    const expectedRelease = `${artifactDotPrefix}-${dmg.version}-mac-arm64.dmg`;
     if (dmg.name !== expectedCi && dmg.name !== expectedRelease) {
       console.error(
         `Unexpected DMG name ${dmg.name} (expected ${expectedCi} or ${expectedRelease})`,
@@ -305,8 +315,8 @@ async function main() {
 
   if (wingetDir) {
     const exe = pickAsset(exeFiles, refVersion, versionFromExeFilename, "EXE");
-    const expectedCi = `Realtime Interview Copilot Beta-${exe.version}-win-x64.exe`;
-    const expectedRelease = `Realtime.Interview.Copilot.Beta-${exe.version}-win-x64.exe`;
+    const expectedCi = `${displayName}-${exe.version}-win-x64.exe`;
+    const expectedRelease = `${artifactDotPrefix}-${exe.version}-win-x64.exe`;
     if (exe.name !== expectedCi && exe.name !== expectedRelease) {
       console.error(
         `Unexpected EXE name ${exe.name} (expected ${expectedCi} or ${expectedRelease})`,

@@ -221,13 +221,19 @@ jobs:
             exit 1
           fi
 
+          APP_NAME="$(sed -n 's/^export const APP_DISPLAY_NAME = "\([^"]*\)".*/\1/p' lib/constant.ts | head -n 1)"
+          if [ -z "$APP_NAME" ]; then
+            APP_NAME="Meeting Copilot"
+          fi
+          APP_NAME_DOTS="${APP_NAME// /.}"
+
           missing=0
 
           check_installer_and_blockmap() {
             local suffix="$1"
             local label="$2"
-            local space_path="$ASSETS_DIR/Realtime Interview Copilot Beta-${VERSION}-${suffix}"
-            local dot_path="$ASSETS_DIR/Realtime.Interview.Copilot.Beta-${VERSION}-${suffix}"
+            local space_path="$ASSETS_DIR/${APP_NAME}-${VERSION}-${suffix}"
+            local dot_path="$ASSETS_DIR/${APP_NAME_DOTS}-${VERSION}-${suffix}"
             local matched=""
 
             if [ -f "$space_path" ]; then
