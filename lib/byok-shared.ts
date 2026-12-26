@@ -4,6 +4,38 @@ import * as shared from "./byok-shared.mjs";
 export const DEFAULT_OPENAI_BASE_URL: string = shared.DEFAULT_OPENAI_BASE_URL;
 export const DEFAULT_OPENAI_STT_MODEL: string = shared.DEFAULT_OPENAI_STT_MODEL;
 export const SSE_BUFFER_MAX: number = shared.SSE_BUFFER_MAX;
+export const TOKEN_PARAM_CACHE_MAX: number = shared.TOKEN_PARAM_CACHE_MAX;
+
+export type TokenParamMode = "max_completion_tokens" | "max_tokens" | "none";
+export type TokenParamField = "max_completion_tokens" | "max_tokens" | null;
+
+export interface FetchWithTokenParamFallbackOptions {
+  url: string;
+  model: string;
+  maxTokens?: number;
+  send: (tokenField: TokenParamField) => Promise<Response>;
+}
+
+export interface FetchWithTokenParamFallbackResult {
+  response: Response;
+  errorText?: string;
+  tokenParamMode?: TokenParamMode;
+}
+
+export const getCachedTokenParamMode: (
+  completionsUrl: string,
+  model: string,
+) => TokenParamMode | undefined = shared.getCachedTokenParamMode;
+export const setCachedTokenParamMode: (
+  completionsUrl: string,
+  model: string,
+  mode: TokenParamMode,
+) => void = shared.setCachedTokenParamMode;
+export const clearTokenParamCache: () => void = shared.clearTokenParamCache;
+export const fetchWithTokenParamFallback =
+  shared.fetchWithTokenParamFallback as (
+    options: FetchWithTokenParamFallbackOptions,
+  ) => Promise<FetchWithTokenParamFallbackResult>;
 
 export const scrubSecrets: (msg: string) => string = shared.scrubSecrets;
 export const sanitizeApiKey: (raw: unknown) => string = shared.sanitizeApiKey;
