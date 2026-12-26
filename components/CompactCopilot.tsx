@@ -61,12 +61,14 @@ export function CompactCopilot({
   onDismissTopError,
   onOpenSettings,
 }: CompactCopilotProps) {
-  const { compactMode } = useTab();
+  const { compactMode, setActiveTab } = useTab();
   const { isElectron } = useAppBackdrop();
   const { interviewNotes, resumeText, jobDescription, setInterviewNotes } =
     useInterviewContext();
   const {
     transcribedText,
+    sessionState,
+    startSession,
     getTranscribedText,
     clearTranscription,
     startSession,
@@ -154,6 +156,7 @@ export function CompactCopilot({
     isLoading,
     activeFlag,
     error: generateError,
+    errorKind: generateErrorKind,
     setError: setGenerateError,
     generate,
     submitQuestion,
@@ -186,6 +189,7 @@ export function CompactCopilot({
   const handleGenerate = useCallback(
     (flag: FLAGS) => {
       setAskMode(false);
+      setOutputCollapsed(false);
       void generate(flag);
     },
     [generate],
@@ -320,7 +324,6 @@ export function CompactCopilot({
       if (modKey && (e.key === "Enter" || e.key === "Return")) {
         // Let the Ask drawer handle Enter / Mod+Enter for chat submit.
         if (isEditableTarget(e.target)) return;
-        if (!getTranscribedText().trim()) return;
         const wantSummarize = e.shiftKey;
         const wantFlag = wantSummarize ? FLAGS.SUMMARIZER : FLAGS.COPILOT;
         if (isLoading) {
@@ -346,7 +349,6 @@ export function CompactCopilot({
     abortGeneration,
     activeFlag,
     compactMode,
-    getTranscribedText,
     handleGenerate,
     isLoading,
     toggleAskComposer,
@@ -361,7 +363,7 @@ export function CompactCopilot({
       if (action === "generate-answer") {
         if (isLoading && activeFlag === FLAGS.COPILOT) {
           abortGeneration();
-        } else if (!isLoading && getTranscribedText().trim()) {
+        } else if (!isLoading) {
           handleGenerate(FLAGS.COPILOT);
         }
         return;
@@ -369,7 +371,7 @@ export function CompactCopilot({
       if (action === "generate-summary") {
         if (isLoading && activeFlag === FLAGS.SUMMARIZER) {
           abortGeneration();
-        } else if (!isLoading && getTranscribedText().trim()) {
+        } else if (!isLoading) {
           handleGenerate(FLAGS.SUMMARIZER);
         }
         return;
@@ -391,7 +393,6 @@ export function CompactCopilot({
     activeFlag,
     askMic,
     compactMode,
-    getTranscribedText,
     handleGenerate,
     isAnyStreaming,
     isLoading,
@@ -496,6 +497,41 @@ export function CompactCopilot({
   useLayoutEffect(() => {
     onCompactHeightChange?.(compactHeight);
   }, [compactHeight, onCompactHeightChange]);
+
+  const isNoInputWarning =
+    !captureError && !chatError && generateErrorKind === "no-input";
+  const isStartListeningDisabled = sessionState !== "idle";
+
+  const handleCheckAudio = useCallback(() => {
+    onExitCompact?.();
+    setActiveTab("settings");
+  }, [onExitCompact, setActiveTab]);
+
+  const noInputErrorAction = isNoInputWarning ? (
+    <>
+      {sessionState !== "live" && (
+        <button
+          type="button"
+          disabled={isStartListeningDisabled}
+          onClick={() => void startSession()}
+          className="cursor-pointer rounded-md bg-accent px-2 py-0.5 text-[10px] font-medium text-accent-foreground transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {sessionState === "reconnecting"
+            ? "Reconnecting…"
+            : sessionState === "connecting" || sessionState === "fetching-key"
+              ? "Starting…"
+              : "Start Listening"}
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={handleCheckAudio}
+        className="cursor-pointer text-[10px] text-text-secondary underline underline-offset-2 transition-colors hover:text-text-primary"
+      >
+        Check Audio
+      </button>
+    </>
+  ) : undefined;
 
   return (
     <div className="flex flex-col h-full min-h-0 bg-transparent">
@@ -619,6 +655,8 @@ export function CompactCopilot({
           chatIsStreaming={chatIsStreaming}
           completion={completion}
           error={error}
+          errorVariant={isNoInputWarning ? "warning" : "error"}
+          errorAction={noInputErrorAction}
           activeFlag={activeFlag}
           focusedQuestion={focusedQuestion}
           isSummary={

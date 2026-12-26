@@ -1,5 +1,6 @@
 "use client";
 
+import { AlertTriangle } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface AlertBannerProps {
@@ -27,18 +28,26 @@ export function AlertBanner({
     <div
       role="alert"
       className={cn(
-        "flex items-start justify-between gap-3 border px-3 py-2 text-xs",
+        "flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border px-3 py-2 text-xs",
         variantClasses[variant],
         className,
       )}
     >
-      <span className="min-w-0 flex-1 truncate">{message}</span>
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        {variant === "warning" && (
+          <AlertTriangle
+            className="h-3.5 w-3.5 shrink-0 text-warning"
+            aria-hidden
+          />
+        )}
+        <span className="min-w-0 break-words">{message}</span>
+      </div>
+      <div className="flex shrink-0 items-center gap-2.5">
         {action}
         {onDismiss && (
           <button
             type="button"
-            className="text-current opacity-80 hover:opacity-100"
+            className="cursor-pointer text-current opacity-80 transition-opacity hover:opacity-100"
             onClick={onDismiss}
           >
             Dismiss
