@@ -4,7 +4,7 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center whitespace-nowrap rounded-md text-[13px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface-base disabled:pointer-events-none disabled:opacity-50",
+  "inline-flex min-h-6 min-w-6 items-center justify-center whitespace-nowrap rounded-md text-[13px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface-base disabled:pointer-events-none disabled:opacity-50",
   {
     variants: {
       variant: {
@@ -23,6 +23,7 @@ const buttonVariants = cva(
         default: "h-9 px-3.5 py-2",
         sm: "h-8 rounded-md px-2.5 text-xs",
         icon: "h-8 w-8",
+        "icon-sm": "h-6 w-6",
       },
     },
     defaultVariants: {
@@ -40,14 +41,17 @@ type AccessibleIconLabelProps =
   | { "aria-labelledby": string; "aria-label"?: string };
 
 type StandardButtonProps = ButtonBaseProps & {
-  size?: Exclude<VariantProps<typeof buttonVariants>["size"], "icon">;
+  size?: Exclude<
+    VariantProps<typeof buttonVariants>["size"],
+    "icon" | "icon-sm"
+  >;
 };
 
 type IconButtonProps = Omit<ButtonBaseProps, "aria-label" | "aria-labelledby"> &
   AccessibleIconLabelProps;
 
 type IconSizedButtonProps = IconButtonProps & {
-  size: "icon";
+  size: "icon" | "icon-sm";
 };
 
 type ButtonProps = StandardButtonProps | IconSizedButtonProps;
@@ -79,5 +83,5 @@ function IconButton({
   );
 }
 
-export { Button, IconButton };
+export { Button, IconButton, buttonVariants };
 export type { ButtonProps, IconButtonProps };

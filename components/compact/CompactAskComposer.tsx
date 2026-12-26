@@ -91,7 +91,7 @@ export function CompactAskComposer({
 
       {attachedImages.length > 0 && (
         <div className="flex items-center gap-2">
-          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto custom-scrollbar">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5 overflow-x-auto pt-2.5 pr-2.5 custom-scrollbar">
             {attachedImages.map((src, idx) => (
               <div
                 key={`${src.length}-${src.slice(-32)}`}
@@ -107,9 +107,9 @@ export function CompactAskComposer({
                   type="button"
                   onClick={() => removeImageAt(idx)}
                   aria-label={`Remove screenshot ${idx + 1}`}
-                  className="absolute -right-1 -top-1 rounded-full border border-border-subtle bg-surface-raised p-0.5 text-text-tertiary hover:text-text-primary"
+                  className="absolute -right-2 -top-2 inline-flex h-6 w-6 items-center justify-center rounded-full border border-border-subtle bg-surface-raised text-text-tertiary hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
                 >
-                  <X className="h-2.5 w-2.5" aria-hidden="true" />
+                  <X className="h-3 w-3" aria-hidden="true" />
                 </button>
               </div>
             ))}

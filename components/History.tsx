@@ -401,19 +401,23 @@ export default function History({
                         {firstLine}
                       </p>
                     </button>
-                    <input
-                      type="checkbox"
-                      checked={isSelected}
-                      onChange={() => toggleSelect(note.id)}
-                      aria-label="Select note for export"
+                    <label
                       title="Select for export"
                       className={cn(
-                        "mt-0.5 h-3.5 w-3.5 shrink-0 cursor-pointer accent-accent transition-opacity",
+                        "-mr-1 -mt-0.5 inline-flex min-h-6 min-w-6 shrink-0 cursor-pointer items-center justify-center rounded transition-opacity focus-within:ring-2 focus-within:ring-ring",
                         isSelected
                           ? "opacity-100"
-                          : "opacity-0 group-hover:opacity-100 focus:opacity-100",
+                          : "opacity-0 group-hover:opacity-100 focus-within:opacity-100",
                       )}
-                    />
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelect(note.id)}
+                        aria-label="Select note for export"
+                        className="h-3.5 w-3.5 cursor-pointer accent-accent focus-visible:outline-none"
+                      />
+                    </label>
                   </div>
                 );
               })}

@@ -57,7 +57,7 @@ export function SessionUndoToast() {
             type="button"
             onClick={dismissUndo}
             aria-label="Dismiss notification"
-            className="rounded-md p-1 text-text-tertiary transition-colors hover:bg-surface-active hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-text-tertiary transition-colors hover:bg-surface-active hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
           >
             <X className="h-3.5 w-3.5" />
           </button>

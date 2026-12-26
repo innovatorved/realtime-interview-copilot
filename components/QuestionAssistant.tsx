@@ -563,7 +563,7 @@ export function QuestionAssistant({
               hints at the remaining slots so the cap isn't surprising. */}
           {attachedImages.length > 0 && (
             <div className="mb-1.5 flex items-center gap-2 rounded-lg border border-accent/20 bg-accent-muted/40 p-1.5 animate-fade-in-scale">
-              <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto custom-scrollbar">
+              <div className="flex-1 min-w-0 flex items-center gap-2.5 overflow-x-auto pt-2.5 pr-2.5 custom-scrollbar">
                 {attachedImages.map((src, idx) => (
                   <div
                     key={`${src.length}-${src.slice(-32)}`}
@@ -579,9 +579,9 @@ export function QuestionAssistant({
                       type="button"
                       onClick={() => removeImageAt(idx)}
                       aria-label={`Remove screenshot ${idx + 1}`}
-                      className="absolute -top-1.5 -right-1.5 rounded-full border border-border-default bg-surface-raised p-0.5 text-text-secondary opacity-85 transition-opacity hover:bg-surface-elevated hover:text-text-primary hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="absolute -top-2 -right-2 inline-flex h-6 w-6 items-center justify-center rounded-full border border-border-default bg-surface-raised text-text-secondary opacity-85 transition-opacity hover:bg-surface-elevated hover:text-text-primary hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
                     >
-                      <X className="w-2.5 h-2.5" />
+                      <X className="w-3 h-3" />
                     </button>
                   </div>
                 ))}

@@ -185,7 +185,7 @@ function BannerItem({
           type="button"
           aria-label="Dismiss"
           onClick={onDismiss}
-          className="-mr-1 -mt-1 shrink-0 rounded p-1 text-text-tertiary transition-colors hover:bg-surface-overlay hover:text-text-primary cursor-pointer"
+          className="-mr-1 -mt-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-text-tertiary transition-colors hover:bg-surface-overlay hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
           data-clickable
         >
           <X className="h-3.5 w-3.5" />
