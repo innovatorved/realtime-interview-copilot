@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { formatAccessibleShortcut } from "../components/ui/Kbd";
 import {
   sanitizeShortcutOverrides,
   validateAndNormalizeAccelerator,
@@ -140,6 +141,45 @@ describe("acceleratorToKbdKeys", () => {
       "Alt",
       "↑",
     ]);
+  });
+
+  it("formats recorder display tokens and modifier-only previews into spoken shortcuts", () => {
+    const macKeys = acceleratorToKbdKeys("CommandOrControl+Shift+E");
+    assert.equal(
+      formatAccessibleShortcut(macKeys, { isMac: true }),
+      "Command + Shift + E",
+    );
+    assert.equal(
+      formatAccessibleShortcut(macKeys, { isMac: false }),
+      "Control + Shift + E",
+    );
+
+    const arrowKeys = acceleratorToKbdKeys("Control+Alt+Up");
+    assert.equal(
+      formatAccessibleShortcut(arrowKeys, { isMac: true }),
+      "Control + Option + Up Arrow",
+    );
+    assert.equal(
+      formatAccessibleShortcut(arrowKeys, { isMac: false }),
+      "Control + Alt + Up Arrow",
+    );
+
+    const preview = captureShortcutFromKeyEvent(
+      {
+        key: "Shift",
+        code: "ShiftLeft",
+        metaKey: true,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: true,
+      },
+      { isMac: true },
+    );
+    assert.equal(preview.kind, "modifier-only");
+    assert.equal(
+      formatAccessibleShortcut([...preview.previewKeys, "…"], { isMac: true }),
+      "Command + Shift",
+    );
   });
 });
 
