@@ -5,27 +5,17 @@
 import {
   ArrowRight,
   ChevronDown,
-  FileText,
   Loader2,
   RotateCcw,
   Square,
-  Upload,
-  X,
 } from "lucide-react";
 import dynamic from "next/dynamic";
-import {
-  type ChangeEvent,
-  memo,
-  type RefObject,
-  useRef,
-  useState,
-} from "react";
+import { memo, type RefObject, useState } from "react";
 import { AutoAnswerToggle } from "@/components/copilot/AutoAnswerToggle";
+import { InterviewContextEditor } from "@/components/InterviewContextEditor";
+import { useInterviewContext } from "@/components/InterviewContextProvider";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { hasAttachedContext } from "@/lib/prompt-context";
-import { parseResumeFile, RESUME_MAX_CHARS } from "@/lib/resume-parser";
 import { FLAGS } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -37,16 +27,6 @@ const RecorderTranscriber = dynamic(() => import("@/components/recorder"), {
 });
 
 interface ContextCardProps {
-  interviewNotes: string;
-  onInterviewNotesChange: (value: string) => void;
-  resumeText: string | null;
-  resumeFileName: string | null;
-  jobDescription: string;
-  onJobDescriptionChange: (value: string) => void;
-  onResumeParsed: (text: string, fileName: string) => void;
-  onClearResume: () => void;
-  isSaving?: boolean;
-  isLoading?: boolean;
   formRef: RefObject<HTMLFormElement | null>;
   activeFlag: FLAGS | null;
   isLoadingGenerate: boolean;
@@ -61,16 +41,6 @@ interface ContextCardProps {
 }
 
 export const ContextCard = memo(function ContextCard({
-  interviewNotes,
-  onInterviewNotesChange,
-  resumeText,
-  resumeFileName,
-  jobDescription,
-  onJobDescriptionChange,
-  onResumeParsed,
-  onClearResume,
-  isSaving = false,
-  isLoading = false,
   formRef,
   activeFlag,
   isLoadingGenerate,
@@ -83,39 +53,12 @@ export const ContextCard = memo(function ContextCard({
   hasSessionData = false,
   hasTranscript = false,
 }: ContextCardProps) {
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [parseError, setParseError] = useState<string | null>(null);
-  const [parseNotice, setParseNotice] = useState<string | null>(null);
-  const [isParsing, setIsParsing] = useState(false);
+  const { resumeText, jobDescription, isSaving } = useInterviewContext();
   const [detailsOpen, setDetailsOpen] = useState(false);
 
   const attached = hasAttachedContext({ resumeText, jobDescription });
   const isSummarizing = isLoadingGenerate && activeFlag === FLAGS.SUMMARIZER;
   const isCopilotGenerating = isLoadingGenerate && !isSummarizing;
-
-  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    setParseError(null);
-    setParseNotice(null);
-    setIsParsing(true);
-    try {
-      const { text, fileName, truncated } = await parseResumeFile(file);
-      onResumeParsed(text, fileName);
-      if (truncated) {
-        setParseNotice(
-          `Resume trimmed to the first ${RESUME_MAX_CHARS.toLocaleString()} characters to keep prompts fast.`,
-        );
-      }
-    } catch (err: unknown) {
-      setParseError(
-        err instanceof Error ? err.message : "Failed to parse file",
-      );
-    } finally {
-      setIsParsing(false);
-    }
-  };
 
   return (
     <div className="app-toolbar shrink-0 overflow-hidden rounded-lg border border-border-default">
@@ -224,92 +167,7 @@ export const ContextCard = memo(function ContextCard({
           </div>
         </div>
 
-        {detailsOpen && (
-          <div className="space-y-2 border-t border-border-default px-3 py-2">
-            <div>
-              <Label
-                htmlFor="interview_notes"
-                className="mb-1 block font-mono text-[10px] uppercase tracking-[0.04em] text-text-secondary"
-              >
-                Interview notes
-              </Label>
-              <Textarea
-                id="interview_notes"
-                placeholder="Role focus, talking points, or interview topic..."
-                className="min-h-[64px] max-h-[96px] resize-none border-border-default bg-surface-elevated/80 text-xs backdrop-blur-[2px]"
-                value={interviewNotes}
-                onChange={(e) => onInterviewNotesChange(e.target.value)}
-                disabled={isLoading}
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".pdf,.txt,.docx,application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                className="hidden"
-                onChange={(e) => void handleFileChange(e)}
-              />
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                className="h-7 gap-1.5 text-[10px]"
-                disabled={isParsing || isLoading}
-                onClick={() => fileInputRef.current?.click()}
-              >
-                {isParsing ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                ) : (
-                  <Upload className="h-3 w-3" />
-                )}
-                Upload resume
-              </Button>
-              {resumeFileName && (
-                <span className="inline-flex max-w-[160px] items-center gap-1 text-[10px] text-text-secondary">
-                  <FileText className="h-3 w-3 shrink-0" />
-                  <span className="truncate" title={resumeFileName}>
-                    {resumeFileName}
-                  </span>
-                  <button
-                    type="button"
-                    className="shrink-0 text-text-tertiary hover:text-text-primary"
-                    aria-label="Clear resume"
-                    onClick={() => {
-                      setParseNotice(null);
-                      onClearResume();
-                    }}
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </span>
-              )}
-            </div>
-            {parseError && (
-              <p className="text-[10px] text-destructive">{parseError}</p>
-            )}
-            {parseNotice && !parseError && (
-              <p className="text-[10px] text-warning">{parseNotice}</p>
-            )}
-            <div>
-              <Label
-                htmlFor="job_description"
-                className="mb-1 block font-mono text-[10px] uppercase tracking-[0.04em] text-text-secondary"
-              >
-                Job description
-              </Label>
-              <Textarea
-                id="job_description"
-                placeholder="Paste the job description..."
-                className="min-h-[56px] max-h-[80px] resize-none border-border-default bg-surface-elevated/80 text-xs backdrop-blur-[2px]"
-                value={jobDescription}
-                onChange={(e) => onJobDescriptionChange(e.target.value)}
-                disabled={isLoading}
-              />
-            </div>
-          </div>
-        )}
+        {detailsOpen && <InterviewContextEditor variant="default" />}
       </form>
     </div>
   );

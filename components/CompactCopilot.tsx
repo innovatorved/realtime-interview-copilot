@@ -52,8 +52,7 @@ export function CompactCopilot({
 }: CompactCopilotProps) {
   const { compactMode } = useTab();
   const { isElectron } = useAppBackdrop();
-  const { interviewNotes, resumeText, jobDescription, setInterviewNotes } =
-    useInterviewContext();
+  const { interviewNotes, resumeText, jobDescription } = useInterviewContext();
   const {
     transcribedText,
     getTranscribedText,
@@ -489,13 +488,7 @@ export function CompactCopilot({
 
       {showLiveTranscript && <CompactLiveTranscript text={transcribedText} />}
 
-      {showContext && (
-        <CompactContextDrawer
-          bg={interviewNotes}
-          onChange={setInterviewNotes}
-          hasSavedResumeOrJd={contextAttached}
-        />
-      )}
+      {showContext && <CompactContextDrawer />}
 
       {askMode && (
         <CompactAskComposer

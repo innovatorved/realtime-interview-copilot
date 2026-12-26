@@ -31,14 +31,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
   const {
     interviewNotes,
     resumeText,
-    resumeFileName,
     jobDescription,
-    setInterviewNotes,
-    setJobDescription,
-    setResumeParsed,
-    clearResume,
-    isLoading: contextLoading,
-    isSaving,
     error: contextError,
   } = useInterviewContext();
 
@@ -257,16 +250,6 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
       )}
 
       <ContextCard
-        interviewNotes={interviewNotes}
-        onInterviewNotesChange={setInterviewNotes}
-        resumeText={resumeText}
-        resumeFileName={resumeFileName}
-        jobDescription={jobDescription}
-        onJobDescriptionChange={setJobDescription}
-        onResumeParsed={setResumeParsed}
-        onClearResume={clearResume}
-        isSaving={isSaving}
-        isLoading={contextLoading}
         formRef={formRef}
         activeFlag={activeFlag}
         isLoadingGenerate={isLoading}
