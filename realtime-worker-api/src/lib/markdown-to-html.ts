@@ -13,8 +13,11 @@
 
 import { escapeHtml } from "./html";
 
+const NULL_CHAR = String.fromCharCode(0);
+const PLACEHOLDER_RE = new RegExp(`${NULL_CHAR}(\\d+)${NULL_CHAR}`, "g");
+
 export function renderMarkdownToHtml(md: string): string {
-  const escaped = escapeHtml(md.replace(/\u0000/g, ""));
+  const escaped = escapeHtml(md.replaceAll(NULL_CHAR, ""));
   const lines = escaped.split(/\r?\n/);
   const out: string[] = [];
 
@@ -35,20 +38,24 @@ export function renderMarkdownToHtml(md: string): string {
     const stash = (html: string) => {
       const idx = tokens.length;
       tokens.push(html);
-      return `\u0000${idx}\u0000`;
+      return `${NULL_CHAR}${idx}${NULL_CHAR}`;
     };
     const processed = s
-      .replace(/`([^`]+)`/g, (_m, code: string) => stash(`<code>${code}</code>`))
+      .replace(/`([^`]+)`/g, (_m, code: string) =>
+        stash(`<code>${code}</code>`),
+      )
       .replace(
         /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
         (_m, label: string, href: string) =>
-          stash(`<a href="${href}" rel="noopener noreferrer nofollow">${label}</a>`),
+          stash(
+            `<a href="${href}" rel="noopener noreferrer nofollow">${label}</a>`,
+          ),
       )
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
       .replace(/__([^_]+)__/g, "<strong>$1</strong>")
       .replace(/(^|[\s(])\*([^*\n]+)\*/g, "$1<em>$2</em>")
       .replace(/(^|[\s(])_([^_\n]+)_/g, "$1<em>$2</em>");
-    return processed.replace(/\u0000(\d+)\u0000/g, (_m, idx: string) => {
+    return processed.replace(PLACEHOLDER_RE, (_m, idx: string) => {
       return tokens[Number(idx)] ?? "";
     });
   };

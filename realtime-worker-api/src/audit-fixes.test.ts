@@ -1,23 +1,25 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import type { Env } from "./env";
 import { renderMarkdownToHtml } from "./lib/markdown-to-html";
-import { csrfCheck } from "./middleware/csrf";
+import { authErrorResponse } from "./middleware/auth";
 import { withCors } from "./middleware/cors";
+import { csrfCheck } from "./middleware/csrf";
 import {
   CLIENT_TRACKED_ACTIONS,
   IMPORTANT_EVENT_ACTIONS,
 } from "./plugins/self-hosted-admin/constants";
-import { authErrorResponse } from "./middleware/auth";
 import {
   handleDesktopSsoComplete,
   renderHtml,
   resolveDesktopSsoCallbackUrl,
 } from "./routes/sso-desktop";
-import type { Env } from "./env";
 
 describe("renderMarkdownToHtml", () => {
   it("renders markdown links with href=$2 (URL) and label=$1", () => {
-    const html = renderMarkdownToHtml("Visit [Docs](https://example.com/docs) now");
+    const html = renderMarkdownToHtml(
+      "Visit [Docs](https://example.com/docs) now",
+    );
     assert.equal(
       html,
       '<p>Visit <a href="https://example.com/docs" rel="noopener noreferrer nofollow">Docs</a> now</p>',
@@ -27,33 +29,45 @@ describe("renderMarkdownToHtml", () => {
 
 describe("csrfCheck & withCors", () => {
   it("enforces X-Requested-With on root /completion and /deepgram aliases", () => {
-    const reqNoHeader = new Request("https://realtime-worker-api-prod.vedgupta.in/completion", {
-      method: "POST",
-      headers: { Origin: "https://copilot.vedgupta.in" },
-    });
+    const reqNoHeader = new Request(
+      "https://realtime-worker-api-prod.vedgupta.in/completion",
+      {
+        method: "POST",
+        headers: { Origin: "https://copilot.vedgupta.in" },
+      },
+    );
     assert.equal(csrfCheck(reqNoHeader), "missing_client_header");
 
-    const reqWithHeader = new Request("https://realtime-worker-api-prod.vedgupta.in/completion", {
-      method: "POST",
-      headers: {
-        Origin: "https://copilot.vedgupta.in",
-        "X-Requested-With": "RIC-Desktop",
+    const reqWithHeader = new Request(
+      "https://realtime-worker-api-prod.vedgupta.in/completion",
+      {
+        method: "POST",
+        headers: {
+          Origin: "https://copilot.vedgupta.in",
+          "X-Requested-With": "RIC-Desktop",
+        },
       },
-    });
+    );
     assert.equal(csrfCheck(reqWithHeader), null);
 
-    const dgNoHeader = new Request("https://realtime-worker-api-prod.vedgupta.in/deepgram", {
-      method: "POST",
-      headers: { Origin: "null" },
-    });
+    const dgNoHeader = new Request(
+      "https://realtime-worker-api-prod.vedgupta.in/deepgram",
+      {
+        method: "POST",
+        headers: { Origin: "null" },
+      },
+    );
     assert.equal(csrfCheck(dgNoHeader), "missing_client_header");
   });
 
   it("never reflects Origin: null in Access-Control-Allow-Origin", () => {
-    const nullOriginReq = new Request("https://realtime-worker-api-prod.vedgupta.in/api/health", {
-      method: "GET",
-      headers: { Origin: "null" },
-    });
+    const nullOriginReq = new Request(
+      "https://realtime-worker-api-prod.vedgupta.in/api/health",
+      {
+        method: "GET",
+        headers: { Origin: "null" },
+      },
+    );
     const res = withCors(new Response("ok"), nullOriginReq);
     assert.notEqual(res.headers.get("Access-Control-Allow-Origin"), "null");
     assert.equal(
@@ -85,15 +99,25 @@ describe("sso-desktop security hardening & banned user handling", () => {
     assert.equal(res.status, 400);
     const html = await res.text();
     assert.ok(!html.includes("<script>alert(document.domain)</script>"));
-    assert.ok(html.includes("&lt;script&gt;alert(document.domain)&lt;/script&gt;"));
+    assert.ok(
+      html.includes("&lt;script&gt;alert(document.domain)&lt;/script&gt;"),
+    );
   });
 
   it("escapes title in renderHtml", async () => {
-    const res = renderHtml('</title><script>alert("xss")</script>', "<p>Body</p>", 403);
+    const res = renderHtml(
+      '</title><script>alert("xss")</script>',
+      "<p>Body</p>",
+      403,
+    );
     assert.equal(res.status, 403);
     const html = await res.text();
     assert.ok(!html.includes('</title><script>alert("xss")</script>'));
-    assert.ok(html.includes("&lt;/title&gt;&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;"));
+    assert.ok(
+      html.includes(
+        "&lt;/title&gt;&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;",
+      ),
+    );
   });
 
   it("validates webCallback against allowed web origins in resolveDesktopSsoCallbackUrl", () => {
@@ -115,11 +139,7 @@ describe("sso-desktop security hardening & banned user handling", () => {
       `${baseURL}/api/sso/desktop/complete`,
     );
     assert.equal(
-      resolveDesktopSsoCallbackUrl(
-        "web",
-        "javascript:alert(1)",
-        baseURL,
-      ),
+      resolveDesktopSsoCallbackUrl("web", "javascript:alert(1)", baseURL),
       `${baseURL}/api/sso/desktop/complete`,
     );
     assert.equal(

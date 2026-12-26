@@ -1,9 +1,12 @@
 /** GET /api/health — lightweight liveness for status pages. */
 
-import { jsonResponse } from "../lib/http";
 import type { Env } from "../env";
+import { jsonResponse } from "../lib/http";
 
-export async function handleHealth(_request: Request, env: Env): Promise<Response> {
+export async function handleHealth(
+  _request: Request,
+  env: Env,
+): Promise<Response> {
   const started = Date.now();
   let dbOk = false;
   try {

@@ -1,7 +1,7 @@
 /** Pure helpers (no closure deps) used across endpoints. */
 
-import { sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { APIError } from "better-auth/api";
+import { type AnyColumn, type SQL, sql } from "drizzle-orm";
 import { chunkArray, escapeLikePattern } from "../../lib/collections";
 import { MAX_QUERY_LEN, USAGE_WINDOW_MS } from "./constants";
 
@@ -43,7 +43,9 @@ export function likeEscaped(column: AnyColumn, rawTerm: string): SQL {
 }
 
 function formatZodError(error: import("zod").ZodError): string {
-  return error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+  return error.issues
+    .map((i) => `${i.path.join(".")}: ${i.message}`)
+    .join("; ");
 }
 
 /** Parse and validate admin GET query params with Zod. Throws BAD_REQUEST on failure. */
@@ -59,7 +61,9 @@ export function parseAdminQuery<T extends import("zod").ZodTypeAny>(
   }
   const parsed = schema.safeParse(input);
   if (!parsed.success) {
-    throw new APIError("BAD_REQUEST", { message: formatZodError(parsed.error) });
+    throw new APIError("BAD_REQUEST", {
+      message: formatZodError(parsed.error),
+    });
   }
   return parsed.data;
 }

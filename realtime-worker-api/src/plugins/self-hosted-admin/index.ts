@@ -12,10 +12,6 @@ import {
 import { eq } from "drizzle-orm";
 import { user } from "../../db/schema";
 import { getClientIpFromHeaders } from "../../lib/ip";
-import { getUserAgentStr } from "./helpers";
-import { createRecordAudit } from "./internal/audit";
-import { createAdminSet } from "./internal/admin-set";
-import { createRequireAdminMiddleware } from "./middleware";
 import { announcementEndpoints } from "./endpoints/announcements";
 import { auditEndpoints } from "./endpoints/audit";
 import { cleanupEndpoints } from "./endpoints/cleanup";
@@ -26,6 +22,10 @@ import { importantEventsEndpoints } from "./endpoints/important-events";
 import { sessionEndpoints } from "./endpoints/sessions";
 import { usageEndpoints } from "./endpoints/usage";
 import { userEndpoints } from "./endpoints/users";
+import { getUserAgentStr } from "./helpers";
+import { createAdminSet } from "./internal/admin-set";
+import { createRecordAudit } from "./internal/audit";
+import { createRequireAdminMiddleware } from "./middleware";
 import type { AdminDeps, SelfHostedAdminOptions } from "./types";
 
 export const selfHostedAdmin = (opts: SelfHostedAdminOptions) => {

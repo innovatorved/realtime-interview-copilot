@@ -4,19 +4,19 @@
  *  rows into `usage_event`. Shares `CLIENT_TRACKED_ACTIONS` with the
  *  admin plugin's `IMPORTANT_EVENT_ACTIONS`. */
 
+import type { Env } from "../env";
+import { jsonResponse } from "../lib/http";
+import { SAFE_SESSION_ID_RE } from "../lib/ids";
 import {
   authErrorResponse,
   getAuthenticatedUser,
   isAuthed,
 } from "../middleware/auth";
-import { jsonResponse } from "../lib/http";
-import { SAFE_SESSION_ID_RE } from "../lib/ids";
 import {
   CLIENT_TRACKED_ACTIONS,
   LEGACY_DROPPED_CLIENT_ACTIONS,
 } from "../plugins/self-hosted-admin/constants";
 import { recordUsage } from "../usage";
-import type { Env } from "../env";
 
 const ALLOWED_TRACKED_ACTIONS = new Set<string>(CLIENT_TRACKED_ACTIONS);
 const LEGACY_DROPPED_ACTIONS = new Set<string>(LEGACY_DROPPED_CLIENT_ACTIONS);

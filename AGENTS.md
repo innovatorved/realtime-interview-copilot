@@ -3,9 +3,9 @@
 ## Commands
 
 - Package manager is **Bun** (`bun@1.3.10`); Node 22+ required. Use `bun install`, not npm/yarn.
-- `bun run lint` — ESLint (root). `bun run fix` — Biome format/write.
+- `bun run lint` — ESLint (root). `bun run fix` — Biome format/write (root). Worker lint/format: `cd realtime-worker-api && bun run lint` (Biome check) and `bun run fix` (Biome check + write).
 - Root unit tests: `bun run test` (discovers tests across root source directories, excluding `realtime-worker-api/`).
-- Worker checks (mirroring CI): `cd realtime-worker-api && bunx tsc -p tsconfig.json --noEmit && bun run test && bun run build:check` (`test` uses Node test runner + tsx; `build:check` runs `wrangler deploy --dry-run` without Cloudflare credentials).
+- Worker checks (mirroring CI): `cd realtime-worker-api && bun run lint && bunx tsc -p tsconfig.json --noEmit && bun run test && bun run build:check` (`test` uses Node test runner + tsx; `build:check` runs `wrangler deploy --dry-run` without Cloudflare credentials).
 - Typecheck Electron code: `bun run build:electron` (runs `tsc -p tsconfig.electron.json`).
 - Dev app: `bun run electron:dev` (builds electron, starts Next dev on PORT=3000, waits for it, then launches Electron).
 - Production package: `bun run electron:build` (must run in this order internally: `build:electron` → `next build` → `scripts/apply-app-constants.js` → `electron-builder`). `clean` removes `.next out dist electron/*.js`.

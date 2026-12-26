@@ -1,15 +1,12 @@
 /** Better Auth session listing + revocation. */
 
-import { and, count, desc, eq, or } from "drizzle-orm";
 import { createAuthEndpoint, sessionMiddleware } from "better-auth/api";
+import { and, count, desc, eq, or } from "drizzle-orm";
 import { session, user } from "../../../db/schema";
 import { DEFAULT_LIMIT } from "../constants";
 import { likeEscaped, parseAdminQuery, sanitizeSearch } from "../helpers";
-import {
-  revokeAllSessionsSchema,
-  revokeSessionSchema,
-} from "../schemas";
 import { listSessionsQuerySchema } from "../query-schemas";
+import { revokeAllSessionsSchema, revokeSessionSchema } from "../schemas";
 import type { AdminDeps } from "../types";
 
 export function sessionEndpoints(deps: AdminDeps) {
@@ -21,7 +18,11 @@ export function sessionEndpoints(deps: AdminDeps) {
       async (ctx) => {
         const db = opts.getDb();
         const url = new URL(ctx.request?.url ?? "http://localhost");
-        const query = parseAdminQuery(url, listSessionsQuerySchema, ["limit", "offset", "q"]);
+        const query = parseAdminQuery(url, listSessionsQuerySchema, [
+          "limit",
+          "offset",
+          "q",
+        ]);
         const limit = query.limit ?? DEFAULT_LIMIT;
         const offset = query.offset ?? 0;
         const q = sanitizeSearch(query.q ?? null);
@@ -39,16 +40,30 @@ export function sessionEndpoints(deps: AdminDeps) {
 
         const conditions: ReturnType<typeof eq>[] = [];
         if (q) {
-          conditions.push(or(likeEscaped(user.email, q), likeEscaped(user.name, q))!);
+          const searchCondition = or(
+            likeEscaped(user.email, q),
+            likeEscaped(user.name, q),
+          );
+          if (searchCondition) conditions.push(searchCondition);
         }
         const where = conditions.length > 0 ? and(...conditions) : undefined;
 
-        const baseQuery = db.select(baseSelect).from(session).innerJoin(user, eq(session.userId, user.id));
+        const baseQuery = db
+          .select(baseSelect)
+          .from(session)
+          .innerJoin(user, eq(session.userId, user.id));
 
         const [rows, [{ total }]] = await Promise.all([
           where
-            ? baseQuery.where(where).orderBy(desc(session.updatedAt)).limit(limit).offset(offset)
-            : baseQuery.orderBy(desc(session.updatedAt)).limit(limit).offset(offset),
+            ? baseQuery
+                .where(where)
+                .orderBy(desc(session.updatedAt))
+                .limit(limit)
+                .offset(offset)
+            : baseQuery
+                .orderBy(desc(session.updatedAt))
+                .limit(limit)
+                .offset(offset),
           where
             ? db
                 .select({ total: count() })
@@ -63,7 +78,11 @@ export function sessionEndpoints(deps: AdminDeps) {
 
     adminRevokeSession: createAuthEndpoint(
       "/self-hosted-admin/revoke-session",
-      { method: "POST", use: [sessionMiddleware, requireAdmin], body: revokeSessionSchema },
+      {
+        method: "POST",
+        use: [sessionMiddleware, requireAdmin],
+        body: revokeSessionSchema,
+      },
       async (ctx) => {
         const adminEmail = ctx.context.session.user.email;
         const db = opts.getDb();
@@ -79,7 +98,11 @@ export function sessionEndpoints(deps: AdminDeps) {
 
     adminRevokeAllSessions: createAuthEndpoint(
       "/self-hosted-admin/revoke-all-sessions",
-      { method: "POST", use: [sessionMiddleware, requireAdmin], body: revokeAllSessionsSchema },
+      {
+        method: "POST",
+        use: [sessionMiddleware, requireAdmin],
+        body: revokeAllSessionsSchema,
+      },
       async (ctx) => {
         const adminEmail = ctx.context.session.user.email;
         const db = opts.getDb();

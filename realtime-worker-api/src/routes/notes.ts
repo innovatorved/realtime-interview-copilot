@@ -3,15 +3,15 @@
 import { and, count, desc, eq, sql } from "drizzle-orm";
 import { getDb } from "../db";
 import { savedNote } from "../db/schema";
+import type { Env } from "../env";
+import { escapeLikePattern } from "../lib/collections";
+import { jsonResponse } from "../lib/http";
+import { SAFE_RESOURCE_ID_RE } from "../lib/ids";
 import {
   authErrorResponse,
   getAuthenticatedUser,
   isAuthed,
 } from "../middleware/auth";
-import { escapeLikePattern } from "../lib/collections";
-import { jsonResponse } from "../lib/http";
-import { SAFE_RESOURCE_ID_RE } from "../lib/ids";
-import type { Env } from "../env";
 
 const MAX_NOTE_CONTENT_CHARS = 50_000;
 const MAX_NOTE_TAG_CHARS = 100;
@@ -31,7 +31,8 @@ export async function handleGetNotes(
   const rawLimit = Number.parseInt(url.searchParams.get("limit") ?? "20", 10);
   const page =
     Number.isFinite(rawPage) && rawPage >= 1 ? Math.min(10_000, rawPage) : 1;
-  const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(50, rawLimit) : 20;
+  const limit =
+    Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(50, rawLimit) : 20;
   const search = (url.searchParams.get("q") ?? "").trim().slice(0, 120);
   const tag = (url.searchParams.get("tag") ?? "").trim().slice(0, 64);
   const offset = (page - 1) * limit;
@@ -39,7 +40,9 @@ export async function handleGetNotes(
   const conditions = [eq(savedNote.userId, user.id)];
   if (search) {
     const escaped = escapeLikePattern(search);
-    conditions.push(sql`${savedNote.content} LIKE ${`%${escaped}%`} ESCAPE '\\'`);
+    conditions.push(
+      sql`${savedNote.content} LIKE ${`%${escaped}%`} ESCAPE '\\'`,
+    );
   }
   if (tag) {
     conditions.push(eq(savedNote.tag, tag));

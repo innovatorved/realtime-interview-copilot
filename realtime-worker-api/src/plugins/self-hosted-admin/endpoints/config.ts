@@ -1,7 +1,7 @@
 /** Runtime system config endpoints (/self-hosted-admin/signup-settings). */
 
-import { eq } from "drizzle-orm";
 import { createAuthEndpoint, sessionMiddleware } from "better-auth/api";
+import { eq } from "drizzle-orm";
 import { adminConfig } from "../../../db/schema";
 import { adminSignupSettingsSchema } from "../schemas";
 import type { AdminDeps } from "../types";
@@ -19,8 +19,7 @@ export function configEndpoints(deps: AdminDeps) {
           .from(adminConfig)
           .where(eq(adminConfig.key, "auto_approve_signups"))
           .limit(1);
-        const autoApproveSignups =
-          row?.value === "true" || row?.value === "1";
+        const autoApproveSignups = row?.value === "true" || row?.value === "1";
         return ctx.json({ autoApproveSignups });
       },
     ),

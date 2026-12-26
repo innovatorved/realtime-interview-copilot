@@ -3,14 +3,14 @@
 import { eq } from "drizzle-orm";
 import { getDb } from "../db";
 import { userInterviewContext } from "../db/schema";
+import type { Env } from "../env";
+import { jsonResponse } from "../lib/http";
 import {
   authErrorResponse,
   getAuthenticatedUser,
   isAuthed,
 } from "../middleware/auth";
-import { jsonResponse } from "../lib/http";
 import { interviewContextPatchSchema } from "../schemas/interview-context";
-import type { Env } from "../env";
 
 const EMPTY_CONTEXT = {
   interviewNotes: null as string | null,
@@ -65,9 +65,14 @@ export async function handlePatchInterviewContext(
   const parsed = interviewContextPatchSchema.safeParse(body);
   if (!parsed.success) {
     const msg = parsed.error.issues
-      .map((i) => (i.path.length > 0 ? `${i.path.join(".")}: ${i.message}` : i.message))
+      .map((i) =>
+        i.path.length > 0 ? `${i.path.join(".")}: ${i.message}` : i.message,
+      )
       .join("; ");
-    return jsonResponse({ error: msg || "Invalid interview context payload" }, 400);
+    return jsonResponse(
+      { error: msg || "Invalid interview context payload" },
+      400,
+    );
   }
 
   const db = getDb(env);
