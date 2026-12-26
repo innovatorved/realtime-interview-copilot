@@ -276,34 +276,44 @@ describe("sso-desktop security hardening & banned user handling", () => {
     );
   });
 
-  it("rejects desktop /api/sso/desktop/start requests missing PKCE or state parameters", async () => {
-    const missingParamsRes = await handleDesktopSsoStart(
-      new Request(
-        "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/start",
-      ),
-      {
-        BETTER_AUTH_URL: "https://realtime-worker-api-prod.vedgupta.in",
-      } as Env,
-    );
-    assert.equal(missingParamsRes.status, 400);
-    assert.equal(missingParamsRes.headers.get("X-Frame-Options"), "DENY");
-    assert.equal(
-      missingParamsRes.headers.get("Content-Security-Policy"),
-      "frame-ancestors 'none'",
-    );
+  it("rejects partial or malformed PKCE/state parameters on /api/sso/desktop/start with 400", async () => {
+    const env = {
+      BETTER_AUTH_URL: "https://realtime-worker-api-prod.vedgupta.in",
+    } as Env;
+    const validState = "valid_state_value_123456";
+    const validChallenge = "a".repeat(43);
 
-    const wrongMethodRes = await handleDesktopSsoStart(
-      new Request(
-        "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/start?state=valid_state_value_123456&code_challenge=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&code_challenge_method=plain",
-      ),
-      {
-        BETTER_AUTH_URL: "https://realtime-worker-api-prod.vedgupta.in",
-      } as Env,
-    );
-    assert.equal(wrongMethodRes.status, 400);
+    const invalidUrls = [
+      // state only (missing code_challenge & code_challenge_method)
+      `https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/start?state=${validState}`,
+      // code_challenge only
+      `https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/start?code_challenge=${validChallenge}`,
+      // code_challenge_method only
+      "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/start?code_challenge_method=S256",
+      // state + code_challenge without method
+      `https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/start?state=${validState}&code_challenge=${validChallenge}`,
+      // empty state param
+      "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/start?state=",
+      // unsupported code_challenge_method=plain
+      `https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/start?state=${validState}&code_challenge=${validChallenge}&code_challenge_method=plain`,
+      // malformed (too short) state
+      `https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/start?state=short&code_challenge=${validChallenge}&code_challenge_method=S256`,
+      // malformed (too short) code_challenge
+      `https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/start?state=${validState}&code_challenge=short&code_challenge_method=S256`,
+    ];
+
+    for (const url of invalidUrls) {
+      const res = await handleDesktopSsoStart(new Request(url), env);
+      assert.equal(res.status, 400, `Expected 400 for ${url}`);
+      assert.equal(res.headers.get("X-Frame-Options"), "DENY");
+      assert.equal(
+        res.headers.get("Content-Security-Policy"),
+        "frame-ancestors 'none'",
+      );
+    }
   });
 
-  it("enforces PKCE S256 code_verifier and state in POST /api/sso/desktop/exchange", async () => {
+  it("enforces PKCE S256 + state on PKCE tickets, prevents downgrade, and supports single-use legacy tickets in POST /api/sso/desktop/exchange", async () => {
     const { sqlite, d1 } = createVerificationD1();
     const env = { DB: d1 } as Env;
     const nowSec = Math.floor(Date.now() / 1000);
@@ -332,156 +342,150 @@ describe("sso-desktop security hardening & banned user handling", () => {
         );
     };
 
-    // 1. Missing code_verifier -> 400
-    insertTicket("ticket_missing_verifier_1", {
+    const postExchange = (body: Record<string, unknown>) =>
+      handleDesktopSsoExchange(
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/exchange",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          },
+        ),
+        env,
+      );
+
+    // 1. PKCE ticket with missing code_verifier & state (downgrade attempt) -> 401 and consumed
+    insertTicket("ticket_missing_both_1", {
       token: "sess_tok_1",
       userId: "user_1",
       codeChallenge: validChallenge,
       state: validState,
     });
-    const missingVerifierRes = await handleDesktopSsoExchange(
-      new Request(
-        "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/exchange",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ticket: "ticket_missing_verifier_1" }),
-        },
-      ),
-      env,
-    );
-    assert.equal(missingVerifierRes.status, 400);
+    const missingBothRes = await postExchange({
+      ticket: "ticket_missing_both_1",
+    });
+    assert.equal(missingBothRes.status, 401);
+    // Replay of burned ticket even with valid PKCE credentials -> 401
+    const burnedReplayRes = await postExchange({
+      ticket: "ticket_missing_both_1",
+      code_verifier: validVerifier,
+      state: validState,
+    });
+    assert.equal(burnedReplayRes.status, 401);
 
-    // 2. Missing state -> 400
-    const missingStateRes = await handleDesktopSsoExchange(
-      new Request(
-        "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/exchange",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            ticket: "ticket_missing_verifier_1",
-            code_verifier: validVerifier,
-          }),
-        },
-      ),
-      env,
-    );
-    assert.equal(missingStateRes.status, 400);
+    // 2. PKCE ticket with missing state -> 401
+    insertTicket("ticket_missing_state_1", {
+      token: "sess_tok_1b",
+      userId: "user_1b",
+      codeChallenge: validChallenge,
+      state: validState,
+    });
+    const missingStateRes = await postExchange({
+      ticket: "ticket_missing_state_1",
+      code_verifier: validVerifier,
+    });
+    assert.equal(missingStateRes.status, 401);
 
-    // 3. Wrong code_verifier -> 401
+    // 3. PKCE ticket with missing code_verifier -> 401
+    insertTicket("ticket_missing_verifier_1", {
+      token: "sess_tok_1c",
+      userId: "user_1c",
+      codeChallenge: validChallenge,
+      state: validState,
+    });
+    const missingVerifierRes = await postExchange({
+      ticket: "ticket_missing_verifier_1",
+      state: validState,
+    });
+    assert.equal(missingVerifierRes.status, 401);
+
+    // 4. Wrong code_verifier -> 401
     insertTicket("ticket_wrong_verifier_1", {
       token: "sess_tok_2",
       userId: "user_2",
       codeChallenge: validChallenge,
       state: validState,
     });
-    const wrongVerifierRes = await handleDesktopSsoExchange(
-      new Request(
-        "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/exchange",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            ticket: "ticket_wrong_verifier_1",
-            code_verifier: "w".repeat(48),
-            state: validState,
-          }),
-        },
-      ),
-      env,
-    );
+    const wrongVerifierRes = await postExchange({
+      ticket: "ticket_wrong_verifier_1",
+      code_verifier: "w".repeat(48),
+      state: validState,
+    });
     assert.equal(wrongVerifierRes.status, 401);
 
-    // 4. Wrong state -> 401
+    // 5. Wrong state -> 401
     insertTicket("ticket_wrong_state_1", {
       token: "sess_tok_3",
       userId: "user_3",
       codeChallenge: validChallenge,
       state: validState,
     });
-    const wrongStateRes = await handleDesktopSsoExchange(
-      new Request(
-        "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/exchange",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            ticket: "ticket_wrong_state_1",
-            code_verifier: validVerifier,
-            state: "different_state_value_987654",
-          }),
-        },
-      ),
-      env,
-    );
+    const wrongStateRes = await postExchange({
+      ticket: "ticket_wrong_state_1",
+      code_verifier: validVerifier,
+      state: "different_state_value_987654",
+    });
     assert.equal(wrongStateRes.status, 401);
 
-    // 5. Unbound legacy ticket (missing codeChallenge/state) -> 401
+    // 6. Legacy ticket with unexpected PKCE fields -> 401
     insertTicket("ticket_unbound_legacy_1", {
       token: "sess_tok_legacy",
       userId: "user_legacy",
+      legacy: true,
     });
-    const unboundRes = await handleDesktopSsoExchange(
-      new Request(
-        "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/exchange",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            ticket: "ticket_unbound_legacy_1",
-            code_verifier: validVerifier,
-            state: validState,
-          }),
-        },
-      ),
-      env,
-    );
-    assert.equal(unboundRes.status, 401);
+    const legacyWithPkceRes = await postExchange({
+      ticket: "ticket_unbound_legacy_1",
+      code_verifier: validVerifier,
+      state: validState,
+    });
+    assert.equal(legacyWithPkceRes.status, 401);
 
-    // 6. Valid S256 code_verifier and matching state -> 200 with { token, userId }
+    // 7. Legacy ticket with { ticket } only -> 200, then replay -> 401
+    insertTicket("ticket_valid_legacy_1", {
+      token: "sess_tok_legacy_ok",
+      userId: "user_legacy_ok",
+      legacy: true,
+    });
+    const validLegacyRes = await postExchange({
+      ticket: "ticket_valid_legacy_1",
+    });
+    assert.equal(validLegacyRes.status, 200);
+    const legacyBody = (await validLegacyRes.json()) as {
+      token: string;
+      userId: string;
+    };
+    assert.equal(legacyBody.token, "sess_tok_legacy_ok");
+    assert.equal(legacyBody.userId, "user_legacy_ok");
+
+    const replayLegacyRes = await postExchange({
+      ticket: "ticket_valid_legacy_1",
+    });
+    assert.equal(replayLegacyRes.status, 401);
+
+    // 8. Valid S256 code_verifier and matching state -> 200 with { token, userId }
     insertTicket("ticket_valid_pkce_1", {
       token: "sess_tok_ok",
       userId: "user_ok",
       codeChallenge: validChallenge,
       state: validState,
     });
-    const validRes = await handleDesktopSsoExchange(
-      new Request(
-        "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/exchange",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            ticket: "ticket_valid_pkce_1",
-            code_verifier: validVerifier,
-            state: validState,
-          }),
-        },
-      ),
-      env,
-    );
+    const validRes = await postExchange({
+      ticket: "ticket_valid_pkce_1",
+      code_verifier: validVerifier,
+      state: validState,
+    });
     assert.equal(validRes.status, 200);
     const body = (await validRes.json()) as { token: string; userId: string };
     assert.equal(body.token, "sess_tok_ok");
     assert.equal(body.userId, "user_ok");
 
-    // 7. Replay of already-consumed ticket -> 401
-    const replayRes = await handleDesktopSsoExchange(
-      new Request(
-        "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/exchange",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            ticket: "ticket_valid_pkce_1",
-            code_verifier: validVerifier,
-            state: validState,
-          }),
-        },
-      ),
-      env,
-    );
+    // 9. Replay of already-consumed PKCE ticket -> 401
+    const replayRes = await postExchange({
+      ticket: "ticket_valid_pkce_1",
+      code_verifier: validVerifier,
+      state: validState,
+    });
     assert.equal(replayRes.status, 401);
   });
 });
@@ -890,5 +894,230 @@ describe("OAuth state cookie binding and single-use callbacks", () => {
       2,
       "Token exchange must not be served from an in-memory cache",
     );
+  });
+
+  it("supports end-to-end legacy desktop SSO flow without PKCE/state while enforcing single-use ticket exchange", async () => {
+    const { sqlite, d1 } = createSqliteD1();
+    const { ctx, flush } = createExecCtx();
+    let tokenEndpointCalls = 0;
+
+    const env = createOAuthTestEnv(
+      d1,
+      () => {
+        tokenEndpointCalls += 1;
+      },
+      {
+        sub: "sub-legacy-desktop-1",
+        email: "legacy-desktop@example.com",
+        name: "Legacy Desktop User",
+      },
+    );
+
+    // 1. Older desktop app calls /api/sso/desktop/start with no PKCE/state params
+    const startRes = await worker.fetch(
+      new Request(`${BASE_URL}/api/sso/desktop/start`),
+      env,
+      ctx,
+    );
+    assert.equal(startRes.status, 302);
+    const stateCookie = extractCookieHeader(startRes.headers);
+    assert.ok(stateCookie.includes("better-auth.state="));
+
+    const pkceRows = sqlite
+      .prepare(
+        "SELECT COUNT(*) as cnt FROM verification WHERE identifier LIKE 'sso_desktop_pkce:%'",
+      )
+      .get() as { cnt: number };
+    assert.equal(pkceRows.cnt, 0, "Legacy start must not create PKCE state");
+
+    const authUrl = new URL(startRes.headers.get("location") || "");
+    const oauthState = authUrl.searchParams.get("state");
+    const redirectUri = authUrl.searchParams.get("redirect_uri");
+    assert.ok(oauthState);
+    assert.ok(redirectUri);
+
+    // 2. Complete OAuth callback -> redirects to /api/sso/desktop/complete without state param
+    const callbackRes = await worker.fetch(
+      new Request(
+        `${redirectUri}?code=legacy-code-123&state=${encodeURIComponent(oauthState)}`,
+        { headers: { Cookie: stateCookie } },
+      ),
+      env,
+      ctx,
+    );
+    await flush();
+    assert.equal(callbackRes.status, 302);
+    assert.equal(tokenEndpointCalls, 1);
+    assert.equal(
+      callbackRes.headers.get("Location"),
+      `${BASE_URL}/api/sso/desktop/complete`,
+    );
+
+    const sessionCookie = extractCookieHeader(callbackRes.headers);
+    assert.ok(hasSessionCookie(callbackRes.headers));
+
+    // 3. /api/sso/desktop/complete without state issues legacy ticket and deep link without state
+    const completeRes = await worker.fetch(
+      new Request(`${BASE_URL}/api/sso/desktop/complete`, {
+        headers: { Cookie: sessionCookie },
+      }),
+      env,
+      ctx,
+    );
+    assert.equal(completeRes.status, 200);
+    const html = await completeRes.text();
+    const ticketMatch = html.match(/var rawTicket = "([^"]+)"/);
+    assert.ok(ticketMatch?.[1], "Expected ticket in complete HTML");
+    const ticket = ticketMatch[1];
+
+    assert.ok(
+      html.includes(
+        `realtime-copilot://auth-callback?ticket=${encodeURIComponent(ticket)}"`,
+      ),
+      "Expected legacy deep link without state parameter",
+    );
+    assert.ok(!html.includes("&state="));
+
+    const ticketRow = sqlite
+      .prepare("SELECT value FROM verification WHERE identifier = ?")
+      .get(`sso_desktop_ticket:${ticket}`) as { value: string } | undefined;
+    assert.ok(ticketRow, "Expected ticket row in D1 verification table");
+    const ticketPayload = JSON.parse(ticketRow.value) as Record<
+      string,
+      unknown
+    >;
+    assert.equal(ticketPayload.legacy, true);
+    assert.equal(ticketPayload.codeChallenge, undefined);
+    assert.equal(ticketPayload.state, undefined);
+
+    // 4. Older desktop app exchanges { ticket } only -> 200
+    const exchangeRes = await worker.fetch(
+      new Request(`${BASE_URL}/api/sso/desktop/exchange`, {
+        method: "POST",
+        headers: {
+          Origin: "null",
+          "Content-Type": "application/json",
+          "X-Requested-With": "RIC-Desktop",
+        },
+        body: JSON.stringify({ ticket }),
+      }),
+      env,
+      ctx,
+    );
+    assert.equal(exchangeRes.status, 200);
+    const exchangeBody = (await exchangeRes.json()) as {
+      token: string;
+      userId: string;
+    };
+    assert.ok(exchangeBody.token);
+    assert.ok(exchangeBody.userId);
+
+    // 5. Replaying legacy ticket -> 401
+    const replayRes = await worker.fetch(
+      new Request(`${BASE_URL}/api/sso/desktop/exchange`, {
+        method: "POST",
+        headers: {
+          Origin: "null",
+          "Content-Type": "application/json",
+          "X-Requested-With": "RIC-Desktop",
+        },
+        body: JSON.stringify({ ticket }),
+      }),
+      env,
+      ctx,
+    );
+    assert.equal(replayRes.status, 401);
+  });
+
+  it("enforces full PKCE S256 + state end-to-end and rejects invalid state on /complete and downgrade on /exchange", async () => {
+    const { d1 } = createSqliteD1();
+    const { ctx, flush } = createExecCtx();
+
+    const env = createOAuthTestEnv(d1, () => {}, {
+      sub: "sub-pkce-e2e-1",
+      email: "pkce-e2e@example.com",
+      name: "PKCE E2E User",
+    });
+
+    const verifier = "p".repeat(48);
+    const challenge = sha256Base64Url(verifier);
+    const desktopState = "desktop_pkce_state_e2e_123456";
+
+    const startRes = await worker.fetch(
+      new Request(
+        `${BASE_URL}/api/sso/desktop/start?state=${encodeURIComponent(desktopState)}&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256`,
+      ),
+      env,
+      ctx,
+    );
+    assert.equal(startRes.status, 302);
+    const stateCookie = extractCookieHeader(startRes.headers);
+    const authUrl = new URL(startRes.headers.get("location") || "");
+    const oauthState = authUrl.searchParams.get("state");
+    const redirectUri = authUrl.searchParams.get("redirect_uri");
+    assert.ok(oauthState);
+    assert.ok(redirectUri);
+
+    const callbackRes = await worker.fetch(
+      new Request(
+        `${redirectUri}?code=pkce-code-123&state=${encodeURIComponent(oauthState)}`,
+        { headers: { Cookie: stateCookie } },
+      ),
+      env,
+      ctx,
+    );
+    await flush();
+    assert.equal(callbackRes.status, 302);
+    assert.equal(
+      callbackRes.headers.get("Location"),
+      `${BASE_URL}/api/sso/desktop/complete?state=${encodeURIComponent(desktopState)}`,
+    );
+    const sessionCookie = extractCookieHeader(callbackRes.headers);
+
+    // Invalid/empty state param on /complete is rejected with 400
+    const badStateCompleteRes = await worker.fetch(
+      new Request(`${BASE_URL}/api/sso/desktop/complete?state=`, {
+        headers: { Cookie: sessionCookie },
+      }),
+      env,
+      ctx,
+    );
+    assert.equal(badStateCompleteRes.status, 400);
+
+    // Valid state on /complete issues PKCE-bound ticket
+    const completeRes = await worker.fetch(
+      new Request(
+        `${BASE_URL}/api/sso/desktop/complete?state=${encodeURIComponent(desktopState)}`,
+        { headers: { Cookie: sessionCookie } },
+      ),
+      env,
+      ctx,
+    );
+    assert.equal(completeRes.status, 200);
+    const html = await completeRes.text();
+    const ticketMatch = html.match(/var rawTicket = "([^"]+)"/);
+    assert.ok(ticketMatch?.[1]);
+    const ticket = ticketMatch[1];
+    assert.ok(
+      html.includes(
+        `realtime-copilot://auth-callback?ticket=${encodeURIComponent(ticket)}&state=${encodeURIComponent(desktopState)}`,
+      ),
+    );
+
+    // Attempting legacy { ticket }-only downgrade on a PKCE ticket -> 401
+    const downgradeRes = await worker.fetch(
+      new Request(`${BASE_URL}/api/sso/desktop/exchange`, {
+        method: "POST",
+        headers: {
+          Origin: "null",
+          "Content-Type": "application/json",
+          "X-Requested-With": "RIC-Desktop",
+        },
+        body: JSON.stringify({ ticket }),
+      }),
+      env,
+      ctx,
+    );
+    assert.equal(downgradeRes.status, 401);
   });
 });

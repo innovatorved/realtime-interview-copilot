@@ -1171,25 +1171,6 @@ describe("SSO auto_approve_signups end-to-end", () => {
       const ticketMatch = html.match(/var rawTicket = "([^"]+)"/);
       assert.ok(ticketMatch?.[1], "Expected ticket in complete HTML");
 
-      // Unbound exchange without code_verifier/state is rejected
-      const unboundExchangeRes = await worker.fetch(
-        new Request(
-          "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/exchange",
-          {
-            method: "POST",
-            headers: {
-              Origin: "null",
-              "Content-Type": "application/json",
-              "X-Requested-With": "RIC-Desktop",
-            },
-            body: JSON.stringify({ ticket: ticketMatch[1] }),
-          },
-        ),
-        env,
-        ctx,
-      );
-      assert.equal(unboundExchangeRes.status, 400);
-
       // Bound exchange with valid code_verifier + state succeeds
       const validExchangeRes = await worker.fetch(
         new Request(
@@ -1218,6 +1199,29 @@ describe("SSO auto_approve_signups end-to-end", () => {
       };
       assert.ok(exchangeBody.token);
       assert.ok(exchangeBody.userId);
+
+      // Replaying the same ticket is rejected
+      const replayExchangeRes = await worker.fetch(
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/sso/desktop/exchange",
+          {
+            method: "POST",
+            headers: {
+              Origin: "null",
+              "Content-Type": "application/json",
+              "X-Requested-With": "RIC-Desktop",
+            },
+            body: JSON.stringify({
+              ticket: ticketMatch[1],
+              code_verifier: codeVerifier,
+              state: desktopState,
+            }),
+          },
+        ),
+        env,
+        ctx,
+      );
+      assert.equal(replayExchangeRes.status, 401);
     }
 
     // 2. Existing unapproved non-banned user with auto_approve_signups = true -> updated to isApproved = 1
