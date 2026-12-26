@@ -91,8 +91,6 @@ export const joinOpenAiUrl: (base: string, suffix: string) => string =
   shared.joinOpenAiUrl;
 export const buildDeepgramProjectsUrl: (base: string) => string =
   shared.buildDeepgramProjectsUrl;
-export const isOpenRouterHost: (baseUrl: string) => boolean =
-  shared.isOpenRouterHost;
 export const inferProviderName: (baseUrl: string) => string =
   shared.inferProviderName;
 export const formatProviderHttpError: (
