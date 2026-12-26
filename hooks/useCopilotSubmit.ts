@@ -42,13 +42,16 @@ interface UseCopilotSubmitArgs {
   onStart?: (runFlag: FLAGS) => void;
 }
 
+export type CopilotErrorKind = "no-input" | "generic" | null;
+
 export interface CopilotSubmitHandle {
   completion: string;
   setCompletion: React.Dispatch<React.SetStateAction<string>>;
   isLoading: boolean;
   activeFlag: FLAGS | null;
   error: Error | null;
-  setError: (err: Error | null) => void;
+  errorKind: CopilotErrorKind;
+  setError: (err: Error | null, kind?: CopilotErrorKind) => void;
   generate: (runFlag: FLAGS, explicitQuestion?: string) => Promise<void>;
   submit: (e: React.FormEvent<HTMLFormElement>) => Promise<void>;
   submitQuestion: (questionText: string, runFlag?: FLAGS) => Promise<void>;
@@ -84,13 +87,29 @@ export function useCopilotSubmit({
     setFocusedQuestion,
     pushCompletedTurn,
   } = useCopilotSession();
-  const { transcriptionSegments, answerCursorIndex, markAnsweredUpTo } =
-    useTranscription();
+  const {
+    transcribedText,
+    transcriptionSegments,
+    sessionState,
+    errorMessage: transcriptionError,
+    answerCursorIndex,
+    markAnsweredUpTo,
+  } = useTranscription();
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [activeFlag, setActiveFlag] = useState<FLAGS | null>(null);
-  const [error, setError] = useState<Error | null>(null);
+  const [error, setErrorState] = useState<Error | null>(null);
+  const [errorKind, setErrorKind] = useState<CopilotErrorKind>(null);
   const [canRegenerate, setCanRegenerate] = useState(false);
+
+  const setError = useCallback(
+    (err: Error | null, kind?: CopilotErrorKind) => {
+      setErrorState(err);
+      setErrorKind(err ? (kind ?? "generic") : null);
+    },
+    [],
+  );
+
   const controller = useRef<AbortController | null>(null);
   const lastFailedRef = useRef<{
     flag: FLAGS;
@@ -101,6 +120,8 @@ export function useCopilotSubmit({
 
   const segmentsRef = useRef(transcriptionSegments);
   segmentsRef.current = transcriptionSegments;
+  const sessionStateRef = useRef(sessionState);
+  sessionStateRef.current = sessionState;
   const cursorRef = useRef(answerCursorIndex);
   cursorRef.current = answerCursorIndex;
   const turnsRef = useRef(turns);
@@ -137,6 +158,38 @@ export function useCopilotSubmit({
     };
   }, []);
 
+  // Auto-clear empty-transcript warnings once new speech arrives.
+  useEffect(() => {
+    if (errorKind !== "no-input") return;
+    const hasTranscript =
+      transcribedText.trim().length > 0 ||
+      transcriptionSegments.some((s) => Boolean(s.text?.trim()));
+    if (hasTranscript) {
+      setError(null);
+    }
+  }, [errorKind, setError, transcribedText, transcriptionSegments]);
+
+  // Clear empty-transcript warnings when a transcription/audio permission error
+  // appears so the underlying STT error stays visible.
+  useEffect(() => {
+    if (errorKind === "no-input" && transcriptionError) {
+      setError(null);
+    }
+  }, [errorKind, setError, transcriptionError]);
+
+  // Keep empty-transcript copy in sync if the user starts or stops listening
+  // while the warning banner is open.
+  useEffect(() => {
+    if (errorKind !== "no-input") return;
+    const nextMessage = humanizeHttpStatus(0, {
+      kind: "no-input",
+      isListening: sessionState === "live",
+    });
+    setErrorState((prev) =>
+      prev && prev.message === nextMessage ? prev : new Error(nextMessage),
+    );
+  }, [errorKind, sessionState]);
+
   const runCompletion = useCallback(
     async (
       runFlag: FLAGS,
@@ -163,11 +216,29 @@ export function useCopilotSubmit({
 
       if (isSummarizer) {
         if (!hasTranscriptSegments && !fallbackPrompt.trim()) {
-          setError(new Error(humanizeHttpStatus(0, { kind: "no-input" })));
+          setCanRegenerate(false);
+          setError(
+            new Error(
+              humanizeHttpStatus(0, {
+                kind: "no-input",
+                isListening: sessionStateRef.current === "live",
+              }),
+            ),
+            "no-input",
+          );
           return;
         }
       } else if (!focusQuestion.trim()) {
-        setError(new Error(humanizeHttpStatus(0, { kind: "no-input" })));
+        setCanRegenerate(false);
+        setError(
+          new Error(
+            humanizeHttpStatus(0, {
+              kind: "no-input",
+              isListening: sessionStateRef.current === "live",
+            }),
+          ),
+          "no-input",
+        );
         return;
       }
 
@@ -323,7 +394,7 @@ export function useCopilotSubmit({
           "Stream error:",
           scrubSecrets(err instanceof Error ? err.message : String(err)),
         );
-        setError(new Error(message));
+        setError(new Error(message), "generic");
         try {
           const safeErr =
             err instanceof Error
@@ -374,6 +445,7 @@ export function useCopilotSubmit({
       pushCompletedTurn,
       setAutoAnswerStatus,
       setCompletion,
+      setError,
       setFocusedQuestion,
       surface,
       aiSessionId,
@@ -423,6 +495,7 @@ export function useCopilotSubmit({
       isLoading,
       activeFlag,
       error,
+      errorKind,
       setError,
       generate,
       submit,
@@ -437,6 +510,8 @@ export function useCopilotSubmit({
       isLoading,
       activeFlag,
       error,
+      errorKind,
+      setError,
       generate,
       submit,
       submitQuestion,

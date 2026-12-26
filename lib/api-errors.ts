@@ -63,11 +63,13 @@ export function classifyErrorCode(err: unknown): string {
  */
 export function humanizeHttpStatus(
   status: number,
-  opts: { kind?: "no-input" | "generic" } = {},
+  opts: { kind?: "no-input" | "generic"; isListening?: boolean } = {},
 ): string {
-  const { kind = "generic" } = opts;
+  const { kind = "generic", isListening = false } = opts;
   if (kind === "no-input") {
-    return "No data to work on yet — start transcription or type a question first.";
+    return isListening
+      ? "Listening, but no speech captured yet. Check your audio source or wait for speech."
+      : "No transcript yet. Start listening to capture audio.";
   }
   if (status === 400 || status === 422) {
     return "Nothing to send — start transcription or type a question first.";

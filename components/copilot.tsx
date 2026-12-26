@@ -27,7 +27,7 @@ interface CopilotProps {
 
 export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
   const isClientReady = useClientReady();
-  const { compactMode } = useTab();
+  const { compactMode, setActiveTab } = useTab();
   const {
     interviewNotes,
     resumeText,
@@ -45,6 +45,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
   const {
     transcriptionSegments,
     sessionState,
+    startSession,
     clearTranscription,
     getTranscribedText,
     hasRestoredTranscript,
@@ -87,6 +88,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     isLoading,
     activeFlag,
     error,
+    errorKind,
     setError,
     generate,
     submit,
@@ -160,7 +162,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
       if (action === "generate-answer") {
         if (isLoading && activeFlag !== FLAGS.SUMMARIZER) {
           stop();
-        } else if (!isLoading && getTranscribedText().trim()) {
+        } else if (!isLoading) {
           void generate(FLAGS.COPILOT);
         }
         return;
@@ -176,7 +178,6 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     activeFlag,
     compactMode,
     generate,
-    getTranscribedText,
     handleSummarize,
     isLoading,
     stop,
@@ -235,27 +236,37 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
   }
 
   const displayError = error ?? (contextError ? new Error(contextError) : null);
+  const isNoInputWarning = Boolean(error && errorKind === "no-input");
+  const isStartListeningDisabled = sessionState !== "idle";
+
+  const noInputAction = isNoInputWarning ? (
+    <>
+      {sessionState !== "live" && (
+        <button
+          type="button"
+          disabled={isStartListeningDisabled}
+          onClick={() => void startSession()}
+          className="cursor-pointer rounded-full bg-accent px-3 py-1 text-xs font-medium text-accent-foreground transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {sessionState === "reconnecting"
+            ? "Reconnecting…"
+            : sessionState === "connecting" || sessionState === "fetching-key"
+              ? "Starting…"
+              : "Start Listening"}
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={() => setActiveTab("settings")}
+        className="cursor-pointer text-xs text-text-secondary underline underline-offset-4 transition-colors hover:text-text-primary"
+      >
+        Check Audio
+      </button>
+    </>
+  ) : undefined;
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col overflow-hidden px-3 py-3 sm:px-4 sm:py-4">
-      {displayError && (
-        <AlertBanner
-          message={displayError.message}
-          className="fixed left-1/2 top-12 z-[60] max-w-md -translate-x-1/2 rounded-md animate-fade-in-scale"
-          action={
-            canRegenerate && error ? (
-              <button
-                type="button"
-                className="underline underline-offset-2"
-                onClick={() => void regenerate()}
-              >
-                Retry
-              </button>
-            ) : undefined
-          }
-        />
-      )}
-
       <ContextCard
         interviewNotes={interviewNotes}
         onInterviewNotesChange={setInterviewNotes}
@@ -280,7 +291,32 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
         hasTranscript={transcriptionSegments.length > 0}
       />
 
-      <div className="mt-3 flex min-h-0 flex-1 flex-col gap-0 overflow-hidden rounded-lg border border-border-default bg-transparent md:flex-row">
+      <div className="relative mt-3 flex min-h-0 flex-1 flex-col gap-0 overflow-hidden rounded-lg border border-border-default bg-transparent md:flex-row">
+        {displayError && (
+          <AlertBanner
+            message={displayError.message}
+            variant={isNoInputWarning ? "warning" : "error"}
+            onDismiss={error ? () => setError(null) : undefined}
+            className={
+              isNoInputWarning
+                ? "absolute left-1/2 top-2 z-20 w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 rounded-lg backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.45)] animate-fade-in-scale"
+                : "absolute left-1/2 top-2 z-20 max-w-md -translate-x-1/2 rounded-md animate-fade-in-scale"
+            }
+            action={
+              isNoInputWarning ? (
+                noInputAction
+              ) : canRegenerate && error ? (
+                <button
+                  type="button"
+                  className="underline underline-offset-2"
+                  onClick={() => void regenerate()}
+                >
+                  Retry
+                </button>
+              ) : undefined
+            }
+          />
+        )}
         <div className="flex min-h-[200px] min-w-0 flex-1 flex-col border-border-default md:max-w-[45%] md:border-r">
           <TranscriptionCard
             transcriptionBoxRef={transcriptionBoxRef}

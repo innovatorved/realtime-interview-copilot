@@ -10,7 +10,8 @@
  *    - a "generating…" indicator with the appropriate copy
  */
 
-import { CornerDownRight, FileText, X } from "lucide-react";
+import { AlertTriangle, CornerDownRight, FileText, X } from "lucide-react";
+import type { ReactNode } from "react";
 import {
   compactTextSurface,
   overlayErrorBlock,
@@ -31,6 +32,8 @@ interface OutputPanelProps {
   chatIsStreaming: boolean;
   completion: string;
   error: string | null;
+  errorVariant?: "error" | "warning";
+  errorAction?: ReactNode;
   activeFlag: FLAGS | null;
   focusedQuestion?: string;
   isSummary?: boolean;
@@ -47,28 +50,52 @@ interface OutputPanelProps {
 function InlineError({
   message,
   onDismiss,
+  variant = "error",
+  action,
 }: {
   message: string;
   onDismiss?: () => void;
+  variant?: "error" | "warning";
+  action?: ReactNode;
 }) {
+  const isWarning = variant === "warning";
   return (
     <div
       data-clickable
       role="alert"
-      className={`flex items-start justify-between gap-2 px-2 py-1.5 text-[11px] text-destructive ${overlayErrorBlock}`}
+      className={
+        isWarning
+          ? "flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 rounded-md border border-warning/30 bg-warning/10 px-2 py-1.5 text-[11px] text-warning backdrop-blur-[2px]"
+          : `flex items-start justify-between gap-2 px-2 py-1.5 text-[11px] text-destructive ${overlayErrorBlock}`
+      }
     >
-      <span className="min-w-0 flex-1 break-words">{message}</span>
-      {onDismiss && (
-        <button
-          type="button"
-          onClick={onDismiss}
-          aria-label="Dismiss error"
-          title="Dismiss error"
-          className="-mr-0.5 shrink-0 rounded p-0.5 text-destructive/80 transition-colors hover:bg-destructive-muted hover:text-destructive cursor-pointer"
-        >
-          <X className="h-3 w-3" />
-        </button>
-      )}
+      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        {isWarning && (
+          <AlertTriangle
+            className="h-3 w-3 shrink-0 text-warning"
+            aria-hidden
+          />
+        )}
+        <span className="min-w-0 break-words">{message}</span>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {action}
+        {onDismiss && (
+          <button
+            type="button"
+            onClick={onDismiss}
+            aria-label={isWarning ? "Dismiss warning" : "Dismiss error"}
+            title={isWarning ? "Dismiss warning" : "Dismiss error"}
+            className={
+              isWarning
+                ? "-mr-0.5 shrink-0 cursor-pointer rounded p-0.5 text-warning/80 transition-colors hover:bg-warning/15 hover:text-warning"
+                : "-mr-0.5 shrink-0 cursor-pointer rounded p-0.5 text-destructive/80 transition-colors hover:bg-destructive-muted hover:text-destructive"
+            }
+          >
+            <X className="h-3 w-3" />
+          </button>
+        )}
+      </div>
     </div>
   );
 }
@@ -80,6 +107,8 @@ export function OutputPanel({
   chatIsStreaming,
   completion,
   error,
+  errorVariant = "error",
+  errorAction,
   activeFlag,
   focusedQuestion,
   isSummary = false,
@@ -103,6 +132,8 @@ export function OutputPanel({
           {(chatError || error) && (
             <InlineError
               message={(chatError ?? error)!}
+              variant={chatError ? "error" : errorVariant}
+              action={chatError ? undefined : errorAction}
               onDismiss={onDismissError}
             />
           )}
@@ -124,7 +155,12 @@ export function OutputPanel({
           ) : null}
         </div>
       ) : error ? (
-        <InlineError message={error} onDismiss={onDismissError} />
+        <InlineError
+          message={error}
+          variant={errorVariant}
+          action={errorAction}
+          onDismiss={onDismissError}
+        />
       ) : completion ? (
         <div
           data-clickable
