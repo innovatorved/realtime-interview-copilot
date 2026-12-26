@@ -778,9 +778,9 @@ export function QuestionAssistant({
           data-copilot-scroll
           onScroll={handleScroll}
           aria-busy={isLoading ? "true" : undefined}
-          className="h-full overflow-y-auto custom-scrollbar"
+          className="h-full overflow-y-auto custom-scrollbar scroll-pb-[var(--scroll-offset-overlay-bottom)]"
         >
-          <div className="w-full max-w-3xl mx-auto px-3 py-3 pb-8">
+          <div className="w-full max-w-3xl mx-auto px-3 py-3 pb-16">
             {error && (
               <div
                 role="alert"

@@ -267,7 +267,7 @@ export default function SettingsPanel({
 
       {/* Full-Height Independent Scrollable Content Pane */}
       <div className="h-full min-h-0 min-w-0 flex-1 overflow-y-auto custom-scrollbar">
-        <div className="mx-auto w-full max-w-2xl space-y-4 px-6 py-5 sm:px-8 sm:py-6">
+        <div className="mx-auto w-full max-w-2xl space-y-4 px-6 pt-5 pb-44 sm:px-8 sm:pt-6">
           {status !== null && !byokReady && (
             <section
               aria-labelledby="quick-setup-heading"

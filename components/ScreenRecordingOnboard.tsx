@@ -19,6 +19,7 @@ import {
 import { useAppBackdrop } from "@/components/AppBackdropContext";
 import { BottomRightOverlayPortal } from "@/components/shell/BottomRightOverlayStack";
 import { useTab } from "@/components/TabContext";
+import { useDismissOnEscape } from "@/hooks/useDismissOnEscape";
 import {
   detectPreflightPlatform,
   getOsAudioGuidance,
@@ -248,6 +249,50 @@ export function ScreenRecordingOnboard({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isElectron, isMac, status, dismissedModal]);
+
+  const isNonMacGuidanceVisible =
+    isElectron && !suppressed && !isMac && !dismissedModal && !compactMode;
+  const isJustGrantedToastVisible =
+    isElectron && !suppressed && isMac && status === "granted" && justGranted;
+  const isMacNeedsAction =
+    isElectron &&
+    !suppressed &&
+    isMac &&
+    status !== null &&
+    status !== "granted";
+  const isMacCompactChipVisible =
+    isMacNeedsAction && compactMode && !reminderHidden;
+  const isMacReminderPillVisible =
+    isMacNeedsAction && !compactMode && dismissedModal && !reminderHidden;
+
+  const handleDismissOverlayOnEscape = useCallback(() => {
+    if (isNonMacGuidanceVisible) {
+      dismiss();
+      return;
+    }
+    if (isJustGrantedToastVisible) {
+      setJustGranted(false);
+      return;
+    }
+    if (isMacCompactChipVisible || isMacReminderPillVisible) {
+      dismissReminderForSession();
+    }
+  }, [
+    dismiss,
+    dismissReminderForSession,
+    isJustGrantedToastVisible,
+    isMacCompactChipVisible,
+    isMacReminderPillVisible,
+    isNonMacGuidanceVisible,
+  ]);
+
+  useDismissOnEscape(
+    isNonMacGuidanceVisible ||
+      isJustGrantedToastVisible ||
+      isMacCompactChipVisible ||
+      isMacReminderPillVisible,
+    handleDismissOverlayOnEscape,
+  );
 
   // Hide Electron-only OS onboarding in browser dev mode or while Preflight Drawer is open.
   if (!isElectron || suppressed) return null;

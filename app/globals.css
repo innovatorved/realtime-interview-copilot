@@ -26,6 +26,10 @@
   --info: oklch(0.65 0.12 240);
 
   --app-backdrop-opacity: 1;
+
+  --scroll-offset-top: 4rem;
+  --scroll-offset-bottom: 11rem;
+  --scroll-offset-overlay-bottom: 4.5rem;
 }
 
 @theme {
@@ -78,6 +82,12 @@ html {
   background-color: transparent;
   color-scheme: dark;
   accent-color: var(--accent);
+}
+
+html,
+body {
+  scroll-padding-top: var(--scroll-offset-top);
+  scroll-padding-bottom: var(--scroll-offset-bottom);
 }
 
 ::selection {
@@ -201,6 +211,11 @@ html {
     background-color: var(--surface-raised);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-md);
+  }
+
+  .custom-scrollbar {
+    scroll-padding-top: var(--scroll-offset-top);
+    scroll-padding-bottom: var(--scroll-offset-bottom);
   }
 
   .custom-scrollbar::-webkit-scrollbar {

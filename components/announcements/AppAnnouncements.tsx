@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { BottomRightOverlayPortal } from "@/components/shell/BottomRightOverlayStack";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
-import { trackAnalyticsEvent } from "@/lib/analytics";
 import { useAnnouncements } from "@/hooks/useAnnouncements";
+import { useDismissOnEscape } from "@/hooks/useDismissOnEscape";
+import { trackAnalyticsEvent } from "@/lib/analytics";
 import type { AppAnnouncement, AnnouncementSeverity } from "@/lib/types";
 import {
   AlertCircle,
@@ -92,6 +93,22 @@ export function AppAnnouncements({
 
   const showBanners = !hideBanners && banners.length > 0;
   const showPopups = !hidePopups && popups.length > 0;
+  const dismissableBanners = useMemo(
+    () => (showBanners ? banners.filter((b) => b.dismissable) : []),
+    [showBanners, banners],
+  );
+
+  const handleDismissBannersOnEscape = useCallback(() => {
+    for (const banner of dismissableBanners) {
+      dismissBannerLocal(banner.id);
+    }
+  }, [dismissBannerLocal, dismissableBanners]);
+
+  useDismissOnEscape(
+    !showPopups && dismissableBanners.length > 0,
+    handleDismissBannersOnEscape,
+  );
+
   if (!showBanners && !showPopups) return null;
 
   return (
@@ -179,11 +196,17 @@ function BannerItem({
             {announcement.ctaLabel} →
           </button>
         )}
+        {announcement.dismissable && (
+          <p className="text-right font-mono text-[10px] text-text-tertiary">
+            Esc to dismiss
+          </p>
+        )}
       </div>
       {announcement.dismissable && (
         <button
           type="button"
           aria-label="Dismiss"
+          title="Dismiss (Esc)"
           onClick={onDismiss}
           className="-mr-1 -mt-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-text-tertiary transition-colors hover:bg-surface-overlay hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
           data-clickable

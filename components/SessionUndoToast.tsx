@@ -3,6 +3,7 @@
 import { RotateCcw, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
+import { useDismissOnEscape } from "@/hooks/useDismissOnEscape";
 import { SESSION_UNDO_WINDOW_MS } from "@/lib/interview-memory";
 
 /**
@@ -19,6 +20,8 @@ export function SessionUndoToast() {
     const id = window.setInterval(tick, 100);
     return () => window.clearInterval(id);
   }, [pendingUndo]);
+
+  useDismissOnEscape(Boolean(pendingUndo), dismissUndo);
 
   if (!pendingUndo) return null;
 
