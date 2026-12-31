@@ -42,7 +42,7 @@ You can run Meeting Copilot for free using Groq (LLM) + Deepgram (Speech-to-Text
 - **Together:** Base URL `https://api.together.xyz/v1`
 - **Local Ollama:** Base URL `http://localhost:11434/v1` · Model e.g. `qwen2.5-coder`
 - **LM Studio:** Base URL `http://localhost:1234/v1`
-- **NexRoute:** Base URL `https://nexroute.run/v1` · Permanent free tier for chat (`granite-4.0-h-micro`) and embeddings (`bge-base-en-v1.5`): 10,000 tokens / 20 requests a day by e-mail sign-up, 30,000 / 60 with a linked Telegram account (which also adds a one-time $0.30 credit) · Transcription `whisper-large-v3-turbo` at $0.000079 per minute of audio (paid, not in the free tier)
+- **NexRoute:** Base URL `https://nexroute.run/v1` · Permanent free tier for chat (`granite-4.0-h-micro`) and embeddings (`bge-base-en-v1.5`): 100,000 tokens / 200 requests a day for every account by e-mail sign-up, forever free, with no Telegram, phone or KYC; a linked Telegram account is optional, does not change the quota and pays only a one-time $0.30 credit; `max_tokens` above 2048 is treated as 2048 for free requests · Transcription `whisper-large-v3-turbo` at $0.000079 per minute of audio (paid, not in the free tier)
 
 ---
 
