@@ -14,6 +14,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   verify:
     name: Verify (CI)
@@ -25,6 +29,7 @@ jobs:
     name: Build ${{ matrix.os }}
     needs: verify
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -165,6 +170,7 @@ jobs:
     name: Publish GitHub Release
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
       id-token: write
@@ -343,6 +349,10 @@ jobs:
     name: Sync Homebrew + WinGet hubs
     needs: release
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: release-sync-distribution
+      cancel-in-progress: false
     if: ${{ !(contains(needs.release.outputs.tag, 'alpha') || contains(needs.release.outputs.tag, 'rc')) }}
     steps:
       - name: Checkout source repo
