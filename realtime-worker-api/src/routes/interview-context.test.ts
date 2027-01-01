@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { describe, it } from "node:test";
+import { afterEach, describe, it } from "node:test";
 import { getDb } from "../db";
 import { interviewProfile, userInterviewContext } from "../db/schema";
+import type { Env } from "../env";
+import { _setSessionLoaderForTest } from "../middleware/auth";
 import {
   interviewProfileCreateSchema,
   interviewProfilePatchSchema,
@@ -19,6 +21,13 @@ import {
   deleteUserProfile,
   ensureUserProfiles,
   getActiveUserContext,
+  handleActivateInterviewProfile,
+  handleCreateInterviewProfile,
+  handleDeleteInterviewProfile,
+  handleGetInterviewContext,
+  handleListInterviewProfiles,
+  handlePatchInterviewContext,
+  handleUpdateInterviewProfile,
   patchActiveUserContext,
   updateUserProfile,
 } from "./interview-context";
@@ -388,5 +397,540 @@ describe("interview profiles D1 service & migration", () => {
     assert.equal(del3.profiles[0].interviewNotes, null);
     assert.equal(del3.profiles[0].resumeText, null);
     assert.equal(del3.profiles[0].jobDescription, null);
+  });
+});
+
+describe("interview context & profiles HTTP route handlers", () => {
+  const mockCtx = {
+    waitUntil() {},
+    passThroughOnException() {},
+  } as unknown as ExecutionContext;
+
+  const makeEnv = (d1: D1Database) => ({ DB: d1 }) as unknown as Env;
+
+  const setAuthedUser = (
+    user: {
+      id: string;
+      email: string;
+      name: string;
+      isApproved?: boolean;
+      isBanned?: boolean;
+    } | null,
+  ) => {
+    _setSessionLoaderForTest(async () => (user ? { user } : null));
+  };
+
+  const approvedUser1 = {
+    id: "user-1",
+    email: "alex@example.com",
+    name: "Alex Chen",
+    isApproved: true,
+    isBanned: false,
+  };
+
+  const approvedUser2 = {
+    id: "user-2",
+    email: "sam@example.com",
+    name: "Sam Lee",
+    isApproved: true,
+    isBanned: false,
+  };
+
+  const jsonRequest = (method: string, url: string, body: unknown) =>
+    new Request(url, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  const rawRequest = (method: string, url: string, rawBody: string) =>
+    new Request(url, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: rawBody,
+    });
+
+  afterEach(() => {
+    _setSessionLoaderForTest();
+  });
+
+  it("rejects unauthenticated, pending-approval, and banned requests across handlers", async () => {
+    const { d1 } = createTestD1();
+    const env = makeEnv(d1);
+
+    setAuthedUser(null);
+    const unauthResponses = await Promise.all([
+      handleGetInterviewContext(
+        new Request("https://api.example.com/api/interview-context"),
+        env,
+        mockCtx,
+      ),
+      handlePatchInterviewContext(
+        jsonRequest("PATCH", "https://api.example.com/api/interview-context", {
+          interviewNotes: "test",
+        }),
+        env,
+        mockCtx,
+      ),
+      handleListInterviewProfiles(
+        new Request("https://api.example.com/api/interview-profiles"),
+        env,
+        mockCtx,
+      ),
+      handleCreateInterviewProfile(
+        jsonRequest("POST", "https://api.example.com/api/interview-profiles", {
+          name: "Test",
+        }),
+        env,
+        mockCtx,
+      ),
+      handleUpdateInterviewProfile(
+        jsonRequest(
+          "PATCH",
+          "https://api.example.com/api/interview-profiles/profile-1",
+          { name: "Updated" },
+        ),
+        env,
+        mockCtx,
+        "profile-1",
+      ),
+      handleActivateInterviewProfile(
+        new Request(
+          "https://api.example.com/api/interview-profiles/profile-1/activate",
+          { method: "POST" },
+        ),
+        env,
+        mockCtx,
+        "profile-1",
+      ),
+      handleDeleteInterviewProfile(
+        new Request(
+          "https://api.example.com/api/interview-profiles/profile-1",
+          { method: "DELETE" },
+        ),
+        env,
+        mockCtx,
+        "profile-1",
+      ),
+    ]);
+
+    for (const res of unauthResponses) {
+      assert.equal(res.status, 401);
+      assert.deepEqual(await res.json(), { error: "Unauthorized" });
+    }
+
+    setAuthedUser({ ...approvedUser1, isApproved: false, isBanned: false });
+    const pendingRes = await handleGetInterviewContext(
+      new Request("https://api.example.com/api/interview-context"),
+      env,
+      mockCtx,
+    );
+    assert.equal(pendingRes.status, 403);
+    assert.deepEqual(await pendingRes.json(), {
+      error: "Account pending approval",
+      code: "PENDING_APPROVAL",
+    });
+
+    setAuthedUser({ ...approvedUser1, isApproved: true, isBanned: true });
+    const bannedRes = await handleListInterviewProfiles(
+      new Request("https://api.example.com/api/interview-profiles"),
+      env,
+      mockCtx,
+    );
+    assert.equal(bannedRes.status, 403);
+    assert.deepEqual(await bannedRes.json(), {
+      error: "Account suspended",
+      code: "BANNED_USER",
+    });
+  });
+
+  it("handles GET and PATCH /api/interview-context validation and success paths", async () => {
+    const { d1 } = createTestD1();
+    const env = makeEnv(d1);
+    setAuthedUser(approvedUser1);
+
+    const emptyGet = await handleGetInterviewContext(
+      new Request("https://api.example.com/api/interview-context"),
+      env,
+      mockCtx,
+    );
+    assert.equal(emptyGet.status, 200);
+    const emptyBody = (await emptyGet.json()) as {
+      context: { interviewNotes: string | null; updatedAt: string | null };
+    };
+    assert.equal(emptyBody.context.interviewNotes, null);
+    assert.equal(emptyBody.context.updatedAt, null);
+
+    const badJson = await handlePatchInterviewContext(
+      rawRequest(
+        "PATCH",
+        "https://api.example.com/api/interview-context",
+        "{not-json",
+      ),
+      env,
+      mockCtx,
+    );
+    assert.equal(badJson.status, 400);
+    assert.deepEqual(await badJson.json(), { error: "Invalid JSON" });
+
+    const invalidPayload = await handlePatchInterviewContext(
+      jsonRequest("PATCH", "https://api.example.com/api/interview-context", {
+        interviewNotes: "x".repeat(MAX_INTERVIEW_NOTES_CHARS + 1),
+      }),
+      env,
+      mockCtx,
+    );
+    assert.equal(invalidPayload.status, 400);
+    const invalidPayloadBody = (await invalidPayload.json()) as {
+      error: string;
+    };
+    assert.match(invalidPayloadBody.error, /interviewNotes:/);
+
+    const patchRes = await handlePatchInterviewContext(
+      jsonRequest("PATCH", "https://api.example.com/api/interview-context", {
+        interviewNotes: "Focus on latency budgets",
+        resumeText: "Alex Resume",
+        resumeFileName: "alex.pdf",
+        jobDescription: "Staff Systems Engineer",
+      }),
+      env,
+      mockCtx,
+    );
+    assert.equal(patchRes.status, 200);
+    const patchBody = (await patchRes.json()) as {
+      ok: boolean;
+      context: {
+        interviewNotes: string | null;
+        resumeText: string | null;
+        resumeFileName: string | null;
+        jobDescription: string | null;
+      };
+    };
+    assert.equal(patchBody.ok, true);
+    assert.equal(patchBody.context.interviewNotes, "Focus on latency budgets");
+    assert.equal(patchBody.context.resumeFileName, "alex.pdf");
+
+    const loadedGet = await handleGetInterviewContext(
+      new Request("https://api.example.com/api/interview-context"),
+      env,
+      mockCtx,
+    );
+    assert.equal(loadedGet.status, 200);
+    const loadedBody = (await loadedGet.json()) as {
+      context: { jobDescription: string | null };
+    };
+    assert.equal(loadedBody.context.jobDescription, "Staff Systems Engineer");
+  });
+
+  it("handles GET and POST /api/interview-profiles validation, 201 creation, and 20-profile limit", async () => {
+    const { d1 } = createTestD1();
+    const env = makeEnv(d1);
+    setAuthedUser(approvedUser1);
+
+    const emptyList = await handleListInterviewProfiles(
+      new Request("https://api.example.com/api/interview-profiles"),
+      env,
+      mockCtx,
+    );
+    assert.equal(emptyList.status, 200);
+    assert.deepEqual(await emptyList.json(), {
+      profiles: [],
+      activeProfileId: null,
+    });
+
+    const badJson = await handleCreateInterviewProfile(
+      rawRequest(
+        "POST",
+        "https://api.example.com/api/interview-profiles",
+        "not-json",
+      ),
+      env,
+      mockCtx,
+    );
+    assert.equal(badJson.status, 400);
+    assert.deepEqual(await badJson.json(), { error: "Invalid JSON" });
+
+    const invalidSchema = await handleCreateInterviewProfile(
+      jsonRequest("POST", "https://api.example.com/api/interview-profiles", {
+        name: "   ",
+      }),
+      env,
+      mockCtx,
+    );
+    assert.equal(invalidSchema.status, 400);
+    const invalidSchemaBody = (await invalidSchema.json()) as { error: string };
+    assert.match(invalidSchemaBody.error, /name:/);
+
+    const createRes = await handleCreateInterviewProfile(
+      jsonRequest("POST", "https://api.example.com/api/interview-profiles", {
+        name: "Stripe · Staff Backend",
+        company: "Stripe",
+        stage: "System Design",
+        interviewNotes: "Idempotency",
+      }),
+      env,
+      mockCtx,
+    );
+    assert.equal(createRes.status, 201);
+    const createdBody = (await createRes.json()) as {
+      profile: { id: string; name: string; isActive: boolean };
+      activeProfileId: string;
+    };
+    assert.equal(createdBody.profile.name, "Stripe · Staff Backend");
+    assert.equal(createdBody.profile.isActive, true);
+    assert.equal(createdBody.activeProfileId, createdBody.profile.id);
+
+    const listRes = await handleListInterviewProfiles(
+      new Request("https://api.example.com/api/interview-profiles"),
+      env,
+      mockCtx,
+    );
+    assert.equal(listRes.status, 200);
+    const listBody = (await listRes.json()) as {
+      profiles: Array<{ id: string }>;
+      activeProfileId: string | null;
+    };
+    assert.equal(listBody.profiles.length, 1);
+    assert.equal(listBody.activeProfileId, createdBody.profile.id);
+
+    for (let i = 2; i <= MAX_PROFILES_PER_USER; i++) {
+      const res = await handleCreateInterviewProfile(
+        jsonRequest("POST", "https://api.example.com/api/interview-profiles", {
+          name: `Profile ${i}`,
+        }),
+        env,
+        mockCtx,
+      );
+      assert.equal(res.status, 201);
+    }
+
+    const overflowRes = await handleCreateInterviewProfile(
+      jsonRequest("POST", "https://api.example.com/api/interview-profiles", {
+        name: "Profile 21",
+      }),
+      env,
+      mockCtx,
+    );
+    assert.equal(overflowRes.status, 400);
+    assert.deepEqual(await overflowRes.json(), {
+      error: `You can save up to ${MAX_PROFILES_PER_USER} interview profiles.`,
+    });
+  });
+
+  it("handles PATCH, POST /activate, and DELETE /api/interview-profiles/:id guards, 404s, and success", async () => {
+    const { d1 } = createTestD1();
+    const env = makeEnv(d1);
+    setAuthedUser(approvedUser1);
+
+    const p1Res = await handleCreateInterviewProfile(
+      jsonRequest("POST", "https://api.example.com/api/interview-profiles", {
+        name: "Stripe",
+        company: "Stripe",
+      }),
+      env,
+      mockCtx,
+    );
+    const p1 = (
+      (await p1Res.json()) as { profile: { id: string; name: string } }
+    ).profile;
+
+    const p2Res = await handleCreateInterviewProfile(
+      jsonRequest("POST", "https://api.example.com/api/interview-profiles", {
+        name: "Cloudflare",
+        company: "Cloudflare",
+      }),
+      env,
+      mockCtx,
+    );
+    const p2 = (
+      (await p2Res.json()) as { profile: { id: string; name: string } }
+    ).profile;
+
+    // Invalid profile ID -> 400 across all three :id handlers
+    const badId = "../etc/passwd";
+    for (const res of [
+      await handleUpdateInterviewProfile(
+        jsonRequest(
+          "PATCH",
+          `https://api.example.com/api/interview-profiles/${badId}`,
+          { name: "Nope" },
+        ),
+        env,
+        mockCtx,
+        badId,
+      ),
+      await handleActivateInterviewProfile(
+        new Request(
+          `https://api.example.com/api/interview-profiles/${badId}/activate`,
+          { method: "POST" },
+        ),
+        env,
+        mockCtx,
+        badId,
+      ),
+      await handleDeleteInterviewProfile(
+        new Request(`https://api.example.com/api/interview-profiles/${badId}`, {
+          method: "DELETE",
+        }),
+        env,
+        mockCtx,
+        badId,
+      ),
+    ]) {
+      assert.equal(res.status, 400);
+      assert.deepEqual(await res.json(), { error: "Invalid profile id" });
+    }
+
+    // PATCH invalid JSON and Zod validation errors
+    const patchBadJson = await handleUpdateInterviewProfile(
+      rawRequest(
+        "PATCH",
+        `https://api.example.com/api/interview-profiles/${p1.id}`,
+        "{bad",
+      ),
+      env,
+      mockCtx,
+      p1.id,
+    );
+    assert.equal(patchBadJson.status, 400);
+    assert.deepEqual(await patchBadJson.json(), { error: "Invalid JSON" });
+
+    const patchBadSchema = await handleUpdateInterviewProfile(
+      jsonRequest(
+        "PATCH",
+        `https://api.example.com/api/interview-profiles/${p1.id}`,
+        { resumeText: "r".repeat(MAX_RESUME_TEXT_CHARS + 1) },
+      ),
+      env,
+      mockCtx,
+      p1.id,
+    );
+    assert.equal(patchBadSchema.status, 400);
+    const patchBadSchemaBody = (await patchBadSchema.json()) as {
+      error: string;
+    };
+    assert.match(patchBadSchemaBody.error, /resumeText:/);
+
+    // Unknown ID -> 404 across all three :id handlers
+    const missingId = "nonexistent-profile-id";
+    for (const res of [
+      await handleUpdateInterviewProfile(
+        jsonRequest(
+          "PATCH",
+          `https://api.example.com/api/interview-profiles/${missingId}`,
+          { name: "Missing" },
+        ),
+        env,
+        mockCtx,
+        missingId,
+      ),
+      await handleActivateInterviewProfile(
+        new Request(
+          `https://api.example.com/api/interview-profiles/${missingId}/activate`,
+          { method: "POST" },
+        ),
+        env,
+        mockCtx,
+        missingId,
+      ),
+      await handleDeleteInterviewProfile(
+        new Request(
+          `https://api.example.com/api/interview-profiles/${missingId}`,
+          { method: "DELETE" },
+        ),
+        env,
+        mockCtx,
+        missingId,
+      ),
+    ]) {
+      assert.equal(res.status, 404);
+      assert.deepEqual(await res.json(), {
+        error: "Interview profile not found",
+      });
+    }
+
+    // Cross-user isolation -> 404 when user-2 targets user-1's profile
+    setAuthedUser(approvedUser2);
+    const crossUserUpdate = await handleUpdateInterviewProfile(
+      jsonRequest(
+        "PATCH",
+        `https://api.example.com/api/interview-profiles/${p1.id}`,
+        { name: "Hijacked" },
+      ),
+      env,
+      mockCtx,
+      p1.id,
+    );
+    assert.equal(crossUserUpdate.status, 404);
+    assert.deepEqual(await crossUserUpdate.json(), {
+      error: "Interview profile not found",
+    });
+
+    // Success paths for PATCH, POST /activate, and DELETE as user-1
+    setAuthedUser(approvedUser1);
+    const updateRes = await handleUpdateInterviewProfile(
+      jsonRequest(
+        "PATCH",
+        `https://api.example.com/api/interview-profiles/${p1.id}`,
+        { stage: "Final Round", interviewNotes: "Distributed locking" },
+      ),
+      env,
+      mockCtx,
+      p1.id,
+    );
+    assert.equal(updateRes.status, 200);
+    const updateBody = (await updateRes.json()) as {
+      ok: boolean;
+      profile: {
+        id: string;
+        stage: string | null;
+        interviewNotes: string | null;
+      };
+    };
+    assert.equal(updateBody.ok, true);
+    assert.equal(updateBody.profile.id, p1.id);
+    assert.equal(updateBody.profile.stage, "Final Round");
+    assert.equal(updateBody.profile.interviewNotes, "Distributed locking");
+
+    const activateRes = await handleActivateInterviewProfile(
+      new Request(
+        `https://api.example.com/api/interview-profiles/${p1.id}/activate`,
+        { method: "POST" },
+      ),
+      env,
+      mockCtx,
+      p1.id,
+    );
+    assert.equal(activateRes.status, 200);
+    const activateBody = (await activateRes.json()) as {
+      ok: boolean;
+      profile: { id: string; isActive: boolean };
+      activeProfileId: string;
+    };
+    assert.equal(activateBody.ok, true);
+    assert.equal(activateBody.profile.id, p1.id);
+    assert.equal(activateBody.profile.isActive, true);
+    assert.equal(activateBody.activeProfileId, p1.id);
+
+    const deleteRes = await handleDeleteInterviewProfile(
+      new Request(`https://api.example.com/api/interview-profiles/${p1.id}`, {
+        method: "DELETE",
+      }),
+      env,
+      mockCtx,
+      p1.id,
+    );
+    assert.equal(deleteRes.status, 200);
+    const deleteBody = (await deleteRes.json()) as {
+      ok: boolean;
+      deletedId: string;
+      activeProfileId: string;
+      profiles: Array<{ id: string }>;
+    };
+    assert.equal(deleteBody.ok, true);
+    assert.equal(deleteBody.deletedId, p1.id);
+    assert.equal(deleteBody.activeProfileId, p2.id);
+    assert.equal(deleteBody.profiles.length, 1);
+    assert.equal(deleteBody.profiles[0].id, p2.id);
   });
 });

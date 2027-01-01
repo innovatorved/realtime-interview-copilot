@@ -2,6 +2,7 @@
  *  interview contexts (resume, JD, notes, company, stage) with legacy fallback. */
 
 import { and, desc, eq } from "drizzle-orm";
+import type { z } from "zod";
 import { getDb } from "../db";
 import { interviewProfile, userInterviewContext } from "../db/schema";
 import type { Env } from "../env";
@@ -69,26 +70,73 @@ function normalizeOptionalText(
   return trimmed.length > 0 ? trimmed : null;
 }
 
-function sortByCreatedDesc(rows: InterviewProfileRow[]): InterviewProfileRow[] {
+interface OptionalContextFields {
+  interviewNotes?: string | null;
+  resumeText?: string | null;
+  resumeFileName?: string | null;
+  jobDescription?: string | null;
+}
+
+const CONTEXT_FIELD_KEYS = [
+  "interviewNotes",
+  "resumeText",
+  "resumeFileName",
+  "jobDescription",
+] as const;
+
+function assignOptionalContextFields(
+  target: Partial<typeof interviewProfile.$inferInsert>,
+  fields: OptionalContextFields,
+): void {
+  for (const key of CONTEXT_FIELD_KEYS) {
+    if (fields[key] !== undefined) target[key] = fields[key];
+  }
+}
+
+function ownedProfileWhere(userId: string, profileId: string) {
+  return and(
+    eq(interviewProfile.id, profileId),
+    eq(interviewProfile.userId, userId),
+  );
+}
+
+function sortByTimestampDesc(
+  rows: InterviewProfileRow[],
+  field: "createdAt" | "updatedAt",
+): InterviewProfileRow[] {
   return [...rows].sort((a, b) => {
     const aTime =
-      a.createdAt instanceof Date ? a.createdAt.getTime() : Number(a.createdAt);
+      a[field] instanceof Date ? a[field].getTime() : Number(a[field]);
     const bTime =
-      b.createdAt instanceof Date ? b.createdAt.getTime() : Number(b.createdAt);
-    if (bTime !== aTime) return bTime - aTime;
-    return a.id.localeCompare(b.id);
+      b[field] instanceof Date ? b[field].getTime() : Number(b[field]);
+    return bTime !== aTime ? bTime - aTime : a.id.localeCompare(b.id);
   });
 }
 
-function sortByUpdatedDesc(rows: InterviewProfileRow[]): InterviewProfileRow[] {
-  return [...rows].sort((a, b) => {
-    const aTime =
-      a.updatedAt instanceof Date ? a.updatedAt.getTime() : Number(a.updatedAt);
-    const bTime =
-      b.updatedAt instanceof Date ? b.updatedAt.getTime() : Number(b.updatedAt);
-    if (bTime !== aTime) return bTime - aTime;
-    return a.id.localeCompare(b.id);
-  });
+async function findOwnedProfile(
+  db: WorkerDb,
+  userId: string,
+  profileId: string,
+): Promise<InterviewProfileRow | null> {
+  const [target] = await db
+    .select()
+    .from(interviewProfile)
+    .where(ownedProfileWhere(userId, profileId));
+  return target ?? null;
+}
+
+async function updateOwnedProfile(
+  db: WorkerDb,
+  userId: string,
+  profileId: string,
+  updateSet: Partial<typeof interviewProfile.$inferInsert>,
+): Promise<InterviewProfileRow | null> {
+  const [updated] = await db
+    .update(interviewProfile)
+    .set(updateSet)
+    .where(ownedProfileWhere(userId, profileId))
+    .returning();
+  return updated ?? null;
 }
 
 /**
@@ -148,17 +196,9 @@ export async function ensureUserProfiles(
 
   let activeProfile = rows.find((r) => Boolean(r.isActive)) ?? null;
   if (!activeProfile) {
-    const mostRecent = sortByUpdatedDesc(rows)[0];
+    const mostRecent = sortByTimestampDesc(rows, "updatedAt")[0];
     if (mostRecent) {
-      await db
-        .update(interviewProfile)
-        .set({ isActive: true })
-        .where(
-          and(
-            eq(interviewProfile.id, mostRecent.id),
-            eq(interviewProfile.userId, userId),
-          ),
-        );
+      await updateOwnedProfile(db, userId, mostRecent.id, { isActive: true });
       rows = rows.map((r) =>
         r.id === mostRecent.id ? { ...r, isActive: true } : r,
       );
@@ -166,7 +206,7 @@ export async function ensureUserProfiles(
     }
   }
 
-  return { profiles: sortByCreatedDesc(rows), activeProfile };
+  return { profiles: sortByTimestampDesc(rows, "createdAt"), activeProfile };
 }
 
 export async function getActiveUserContext(db: WorkerDb, userId: string) {
@@ -177,12 +217,7 @@ export async function getActiveUserContext(db: WorkerDb, userId: string) {
 export async function patchActiveUserContext(
   db: WorkerDb,
   userId: string,
-  fields: {
-    interviewNotes?: string | null;
-    resumeText?: string | null;
-    resumeFileName?: string | null;
-    jobDescription?: string | null;
-  },
+  fields: OptionalContextFields,
 ) {
   const { activeProfile } = await ensureUserProfiles(db, userId);
   const now = new Date();
@@ -191,29 +226,14 @@ export async function patchActiveUserContext(
     const updateSet: Partial<typeof interviewProfile.$inferInsert> = {
       updatedAt: now,
     };
-    if (fields.interviewNotes !== undefined) {
-      updateSet.interviewNotes = fields.interviewNotes;
-    }
-    if (fields.resumeText !== undefined) {
-      updateSet.resumeText = fields.resumeText;
-    }
-    if (fields.resumeFileName !== undefined) {
-      updateSet.resumeFileName = fields.resumeFileName;
-    }
-    if (fields.jobDescription !== undefined) {
-      updateSet.jobDescription = fields.jobDescription;
-    }
+    assignOptionalContextFields(updateSet, fields);
 
-    const [updated] = await db
-      .update(interviewProfile)
-      .set(updateSet)
-      .where(
-        and(
-          eq(interviewProfile.id, activeProfile.id),
-          eq(interviewProfile.userId, userId),
-        ),
-      )
-      .returning();
+    const updated = await updateOwnedProfile(
+      db,
+      userId,
+      activeProfile.id,
+      updateSet,
+    );
 
     return toLegacyContext(updated ?? activeProfile);
   }
@@ -242,14 +262,10 @@ export async function patchActiveUserContext(
 export async function createUserProfile(
   db: WorkerDb,
   userId: string,
-  input: {
+  input: OptionalContextFields & {
     name?: string;
     company?: string | null;
     stage?: string | null;
-    interviewNotes?: string | null;
-    resumeText?: string | null;
-    resumeFileName?: string | null;
-    jobDescription?: string | null;
     isActive?: boolean;
   },
 ): Promise<
@@ -305,19 +321,14 @@ export async function updateUserProfile(
   db: WorkerDb,
   userId: string,
   profileId: string,
-  fields: {
+  fields: OptionalContextFields & {
     name?: string;
     company?: string | null;
     stage?: string | null;
-    interviewNotes?: string | null;
-    resumeText?: string | null;
-    resumeFileName?: string | null;
-    jobDescription?: string | null;
   },
 ): Promise<InterviewProfileRow | null> {
-  const now = new Date();
   const updateSet: Partial<typeof interviewProfile.$inferInsert> = {
-    updatedAt: now,
+    updatedAt: new Date(),
   };
 
   if (fields.name !== undefined) {
@@ -329,31 +340,9 @@ export async function updateUserProfile(
   if (fields.stage !== undefined) {
     updateSet.stage = normalizeOptionalText(fields.stage) ?? null;
   }
-  if (fields.interviewNotes !== undefined) {
-    updateSet.interviewNotes = fields.interviewNotes;
-  }
-  if (fields.resumeText !== undefined) {
-    updateSet.resumeText = fields.resumeText;
-  }
-  if (fields.resumeFileName !== undefined) {
-    updateSet.resumeFileName = fields.resumeFileName;
-  }
-  if (fields.jobDescription !== undefined) {
-    updateSet.jobDescription = fields.jobDescription;
-  }
+  assignOptionalContextFields(updateSet, fields);
 
-  const [updated] = await db
-    .update(interviewProfile)
-    .set(updateSet)
-    .where(
-      and(
-        eq(interviewProfile.id, profileId),
-        eq(interviewProfile.userId, userId),
-      ),
-    )
-    .returning();
-
-  return updated ?? null;
+  return updateOwnedProfile(db, userId, profileId, updateSet);
 }
 
 export async function activateUserProfile(
@@ -361,16 +350,7 @@ export async function activateUserProfile(
   userId: string,
   profileId: string,
 ): Promise<InterviewProfileRow | null> {
-  const [target] = await db
-    .select()
-    .from(interviewProfile)
-    .where(
-      and(
-        eq(interviewProfile.id, profileId),
-        eq(interviewProfile.userId, userId),
-      ),
-    );
-
+  const target = await findOwnedProfile(db, userId, profileId);
   if (!target) return null;
 
   await db
@@ -378,16 +358,9 @@ export async function activateUserProfile(
     .set({ isActive: false })
     .where(eq(interviewProfile.userId, userId));
 
-  const [activated] = await db
-    .update(interviewProfile)
-    .set({ isActive: true })
-    .where(
-      and(
-        eq(interviewProfile.id, profileId),
-        eq(interviewProfile.userId, userId),
-      ),
-    )
-    .returning();
+  const activated = await updateOwnedProfile(db, userId, profileId, {
+    isActive: true,
+  });
 
   return activated ?? { ...target, isActive: true };
 }
@@ -401,26 +374,10 @@ export async function deleteUserProfile(
   activeProfileId: string;
   profiles: InterviewProfileRow[];
 } | null> {
-  const [target] = await db
-    .select()
-    .from(interviewProfile)
-    .where(
-      and(
-        eq(interviewProfile.id, profileId),
-        eq(interviewProfile.userId, userId),
-      ),
-    );
-
+  const target = await findOwnedProfile(db, userId, profileId);
   if (!target) return null;
 
-  await db
-    .delete(interviewProfile)
-    .where(
-      and(
-        eq(interviewProfile.id, profileId),
-        eq(interviewProfile.userId, userId),
-      ),
-    );
+  await db.delete(interviewProfile).where(ownedProfileWhere(userId, profileId));
 
   const remaining = await db
     .select()
@@ -459,20 +416,12 @@ export async function deleteUserProfile(
   let active = remaining.find((r) => Boolean(r.isActive)) ?? null;
 
   if (target.isActive || !active) {
-    const mostRecent = sortByUpdatedDesc(remaining)[0];
+    const mostRecent = sortByTimestampDesc(remaining, "updatedAt")[0];
     await db
       .update(interviewProfile)
       .set({ isActive: false })
       .where(eq(interviewProfile.userId, userId));
-    await db
-      .update(interviewProfile)
-      .set({ isActive: true })
-      .where(
-        and(
-          eq(interviewProfile.id, mostRecent.id),
-          eq(interviewProfile.userId, userId),
-        ),
-      );
+    await updateOwnedProfile(db, userId, mostRecent.id, { isActive: true });
     nextProfiles = remaining.map((r) => ({
       ...r,
       isActive: r.id === mostRecent.id,
@@ -483,24 +432,89 @@ export async function deleteUserProfile(
   return {
     deletedId: profileId,
     activeProfileId: active.id,
-    profiles: sortByCreatedDesc(nextProfiles),
+    profiles: sortByTimestampDesc(nextProfiles, "createdAt"),
   };
 }
 
 // ---------------------------------------------------------------------------
-// HTTP Route Handlers
+// HTTP Route Helpers & Handlers
 // ---------------------------------------------------------------------------
+
+async function requireAuthenticatedUser(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
+): Promise<{ ok: true; userId: string } | { ok: false; response: Response }> {
+  const auth = await getAuthenticatedUser(request, env, ctx);
+  if (!isAuthed(auth)) {
+    return { ok: false, response: authErrorResponse(auth.error) };
+  }
+  return { ok: true, userId: auth.id };
+}
+
+async function requireAuthedProfileRequest(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  profileId: string,
+): Promise<{ ok: true; userId: string } | { ok: false; response: Response }> {
+  const auth = await requireAuthenticatedUser(request, env, ctx);
+  if (!auth.ok) return auth;
+
+  if (!SAFE_RESOURCE_ID_RE.test(profileId)) {
+    return {
+      ok: false,
+      response: jsonResponse({ error: "Invalid profile id" }, 400),
+    };
+  }
+  return auth;
+}
+
+function profileNotFoundResponse(): Response {
+  return jsonResponse({ error: "Interview profile not found" }, 404);
+}
+
+async function parseJsonBody<T>(
+  request: Request,
+  schema: z.ZodType<T>,
+  fallbackMessage: string,
+): Promise<{ ok: true; data: T } | { ok: false; response: Response }> {
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return {
+      ok: false,
+      response: jsonResponse({ error: "Invalid JSON" }, 400),
+    };
+  }
+
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
+    const msg = parsed.error.issues
+      .map((i) =>
+        i.path.length > 0 ? `${i.path.join(".")}: ${i.message}` : i.message,
+      )
+      .join("; ");
+    return {
+      ok: false,
+      response: jsonResponse({ error: msg || fallbackMessage }, 400),
+    };
+  }
+
+  return { ok: true, data: parsed.data };
+}
 
 export async function handleGetInterviewContext(
   request: Request,
   env: Env,
   ctx: ExecutionContext,
 ): Promise<Response> {
-  const auth = await getAuthenticatedUser(request, env, ctx);
-  if (!isAuthed(auth)) return authErrorResponse(auth.error);
+  const auth = await requireAuthenticatedUser(request, env, ctx);
+  if (!auth.ok) return auth.response;
 
   const db = getDb(env);
-  const context = await getActiveUserContext(db, auth.id);
+  const context = await getActiveUserContext(db, auth.userId);
   return jsonResponse({ context });
 }
 
@@ -509,31 +523,18 @@ export async function handlePatchInterviewContext(
   env: Env,
   ctx: ExecutionContext,
 ): Promise<Response> {
-  const auth = await getAuthenticatedUser(request, env, ctx);
-  if (!isAuthed(auth)) return authErrorResponse(auth.error);
+  const auth = await requireAuthenticatedUser(request, env, ctx);
+  if (!auth.ok) return auth.response;
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return jsonResponse({ error: "Invalid JSON" }, 400);
-  }
-
-  const parsed = interviewContextPatchSchema.safeParse(body);
-  if (!parsed.success) {
-    const msg = parsed.error.issues
-      .map((i) =>
-        i.path.length > 0 ? `${i.path.join(".")}: ${i.message}` : i.message,
-      )
-      .join("; ");
-    return jsonResponse(
-      { error: msg || "Invalid interview context payload" },
-      400,
-    );
-  }
+  const parsed = await parseJsonBody(
+    request,
+    interviewContextPatchSchema,
+    "Invalid interview context payload",
+  );
+  if (!parsed.ok) return parsed.response;
 
   const db = getDb(env);
-  const context = await patchActiveUserContext(db, auth.id, parsed.data);
+  const context = await patchActiveUserContext(db, auth.userId, parsed.data);
   return jsonResponse({ ok: true, context });
 }
 
@@ -542,11 +543,11 @@ export async function handleListInterviewProfiles(
   env: Env,
   ctx: ExecutionContext,
 ): Promise<Response> {
-  const auth = await getAuthenticatedUser(request, env, ctx);
-  if (!isAuthed(auth)) return authErrorResponse(auth.error);
+  const auth = await requireAuthenticatedUser(request, env, ctx);
+  if (!auth.ok) return auth.response;
 
   const db = getDb(env);
-  const { profiles, activeProfile } = await ensureUserProfiles(db, auth.id);
+  const { profiles, activeProfile } = await ensureUserProfiles(db, auth.userId);
 
   return jsonResponse({
     profiles: profiles.map(formatProfile),
@@ -559,31 +560,18 @@ export async function handleCreateInterviewProfile(
   env: Env,
   ctx: ExecutionContext,
 ): Promise<Response> {
-  const auth = await getAuthenticatedUser(request, env, ctx);
-  if (!isAuthed(auth)) return authErrorResponse(auth.error);
+  const auth = await requireAuthenticatedUser(request, env, ctx);
+  if (!auth.ok) return auth.response;
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return jsonResponse({ error: "Invalid JSON" }, 400);
-  }
-
-  const parsed = interviewProfileCreateSchema.safeParse(body);
-  if (!parsed.success) {
-    const msg = parsed.error.issues
-      .map((i) =>
-        i.path.length > 0 ? `${i.path.join(".")}: ${i.message}` : i.message,
-      )
-      .join("; ");
-    return jsonResponse(
-      { error: msg || "Invalid interview profile payload" },
-      400,
-    );
-  }
+  const parsed = await parseJsonBody(
+    request,
+    interviewProfileCreateSchema,
+    "Invalid interview profile payload",
+  );
+  if (!parsed.ok) return parsed.response;
 
   const db = getDb(env);
-  const result = await createUserProfile(db, auth.id, parsed.data);
+  const result = await createUserProfile(db, auth.userId, parsed.data);
   if (!result.ok) {
     return jsonResponse({ error: result.error }, result.status);
   }
@@ -603,38 +591,24 @@ export async function handleUpdateInterviewProfile(
   ctx: ExecutionContext,
   profileId: string,
 ): Promise<Response> {
-  const auth = await getAuthenticatedUser(request, env, ctx);
-  if (!isAuthed(auth)) return authErrorResponse(auth.error);
+  const auth = await requireAuthedProfileRequest(request, env, ctx, profileId);
+  if (!auth.ok) return auth.response;
 
-  if (!SAFE_RESOURCE_ID_RE.test(profileId)) {
-    return jsonResponse({ error: "Invalid profile id" }, 400);
-  }
-
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return jsonResponse({ error: "Invalid JSON" }, 400);
-  }
-
-  const parsed = interviewProfilePatchSchema.safeParse(body);
-  if (!parsed.success) {
-    const msg = parsed.error.issues
-      .map((i) =>
-        i.path.length > 0 ? `${i.path.join(".")}: ${i.message}` : i.message,
-      )
-      .join("; ");
-    return jsonResponse(
-      { error: msg || "Invalid interview profile payload" },
-      400,
-    );
-  }
+  const parsed = await parseJsonBody(
+    request,
+    interviewProfilePatchSchema,
+    "Invalid interview profile payload",
+  );
+  if (!parsed.ok) return parsed.response;
 
   const db = getDb(env);
-  const updated = await updateUserProfile(db, auth.id, profileId, parsed.data);
-  if (!updated) {
-    return jsonResponse({ error: "Interview profile not found" }, 404);
-  }
+  const updated = await updateUserProfile(
+    db,
+    auth.userId,
+    profileId,
+    parsed.data,
+  );
+  if (!updated) return profileNotFoundResponse();
 
   return jsonResponse({ ok: true, profile: formatProfile(updated) });
 }
@@ -645,18 +619,12 @@ export async function handleActivateInterviewProfile(
   ctx: ExecutionContext,
   profileId: string,
 ): Promise<Response> {
-  const auth = await getAuthenticatedUser(request, env, ctx);
-  if (!isAuthed(auth)) return authErrorResponse(auth.error);
-
-  if (!SAFE_RESOURCE_ID_RE.test(profileId)) {
-    return jsonResponse({ error: "Invalid profile id" }, 400);
-  }
+  const auth = await requireAuthedProfileRequest(request, env, ctx, profileId);
+  if (!auth.ok) return auth.response;
 
   const db = getDb(env);
-  const activated = await activateUserProfile(db, auth.id, profileId);
-  if (!activated) {
-    return jsonResponse({ error: "Interview profile not found" }, 404);
-  }
+  const activated = await activateUserProfile(db, auth.userId, profileId);
+  if (!activated) return profileNotFoundResponse();
 
   return jsonResponse({
     ok: true,
@@ -671,18 +639,12 @@ export async function handleDeleteInterviewProfile(
   ctx: ExecutionContext,
   profileId: string,
 ): Promise<Response> {
-  const auth = await getAuthenticatedUser(request, env, ctx);
-  if (!isAuthed(auth)) return authErrorResponse(auth.error);
-
-  if (!SAFE_RESOURCE_ID_RE.test(profileId)) {
-    return jsonResponse({ error: "Invalid profile id" }, 400);
-  }
+  const auth = await requireAuthedProfileRequest(request, env, ctx, profileId);
+  if (!auth.ok) return auth.response;
 
   const db = getDb(env);
-  const result = await deleteUserProfile(db, auth.id, profileId);
-  if (!result) {
-    return jsonResponse({ error: "Interview profile not found" }, 404);
-  }
+  const result = await deleteUserProfile(db, auth.userId, profileId);
+  if (!result) return profileNotFoundResponse();
 
   return jsonResponse({
     ok: true,
