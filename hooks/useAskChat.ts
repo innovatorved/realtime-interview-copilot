@@ -97,7 +97,7 @@ export interface UseAskChatHandle {
   restoreMessages: (messages: ChatMessage[]) => void;
   /** Clear just the last transport error without touching the message thread. */
   clearError: () => void;
-  /** Retry the last failed send (same user message). */
+  /** Re-run the last send (replaces the latest completed turn or retries a failed send). */
   regenerate: () => Promise<void>;
   canRegenerate: boolean;
 }
@@ -160,6 +160,26 @@ function capThread(history: ChatMessage[]): ChatMessage[] {
   return trimForServer(history, MAX_THREAD_MESSAGES);
 }
 
+function extractLastUserSend(
+  history: ChatMessage[],
+): { text: string; images?: string[] } | null {
+  if (history.length < 2) return null;
+  const tail = history[history.length - 1];
+  const prev = history[history.length - 2];
+  if (
+    tail?.role === "assistant" &&
+    !tail.pending &&
+    prev?.role === "user" &&
+    (prev.text.trim().length > 0 || (prev.images?.length ?? 0) > 0)
+  ) {
+    return {
+      text: prev.text,
+      images: prev.images?.length ? [...prev.images] : undefined,
+    };
+  }
+  return null;
+}
+
 export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
   const {
     storageKey,
@@ -174,7 +194,9 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
   );
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [canRegenerate, setCanRegenerate] = useState(false);
+  const [canRegenerate, setCanRegenerate] = useState(() =>
+    Boolean(extractLastUserSend(messages)),
+  );
 
   const controllerRef = useRef<AbortController | null>(null);
   const aiSessionStorageKey = storageKey
@@ -183,12 +205,12 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
   const aiSessionIdRef = useRef(
     getOrCreateAiSessionId(aiSessionStorageKey, "ask"),
   );
-  const lastFailedSendRef = useRef<{
+  const lastSendRef = useRef<{
     text: string;
     images?: string[];
     userMsgId?: string;
     assistantMsgId?: string;
-  } | null>(null);
+  } | null>(extractLastUserSend(messages));
   const messagesRef = useRef<ChatMessage[]>(messages);
   messagesRef.current = messages;
   const optsRef = useRef({
@@ -282,7 +304,7 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
     setError(null);
     setIsLoading(false);
     setCanRegenerate(false);
-    lastFailedSendRef.current = null;
+    lastSendRef.current = null;
     aiSessionIdRef.current = createAndStoreAiSessionId(
       aiSessionStorageKey,
       "ask",
@@ -314,8 +336,9 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
     setMessages(normalized);
     setError(null);
     setIsLoading(false);
-    setCanRegenerate(false);
-    lastFailedSendRef.current = null;
+    const restoredLastSend = extractLastUserSend(normalized);
+    setCanRegenerate(Boolean(restoredLastSend));
+    lastSendRef.current = restoredLastSend;
     persistControllerRef.current?.sync(
       optsRef.current.storageKey,
       normalized,
@@ -467,8 +490,11 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
               : msg,
           ),
         );
-        lastFailedSendRef.current = null;
-        setCanRegenerate(false);
+        lastSendRef.current = {
+          text: trimmed,
+          images: hasImages && images ? [...images] : undefined,
+        };
+        setCanRegenerate(true);
       } catch (err) {
         if (err instanceof Error && err.name === "AbortError") {
           setMessages((prev) => {
@@ -481,15 +507,20 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
               m.id === targetAssistantId ? { ...m, pending: false } : m,
             );
           });
+          lastSendRef.current = {
+            text: trimmed,
+            images: hasImages && images ? [...images] : undefined,
+          };
+          setCanRegenerate(true);
         } else {
           const humanized =
             err instanceof Error
               ? scrubSecrets(humanizeError(err, { scope: "byok" }))
               : "Something went wrong.";
           setError(humanized || "Something went wrong. Please try again.");
-          lastFailedSendRef.current = {
+          lastSendRef.current = {
             text: trimmed,
-            images: hasImages ? images : undefined,
+            images: hasImages && images ? [...images] : undefined,
             userMsgId: activeUserMsgId,
             assistantMsgId: hasPartialText ? targetAssistantId : undefined,
           };
@@ -525,9 +556,23 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
   );
 
   const regenerate = useCallback(async () => {
-    const last = lastFailedSendRef.current;
-    if (!last || controllerRef.current) return;
     const current = messagesRef.current;
+    const last: {
+      text: string;
+      images?: string[];
+      userMsgId?: string;
+      assistantMsgId?: string;
+    } | null = lastSendRef.current ?? extractLastUserSend(current);
+    if (!last || controllerRef.current) return;
+
+    const matchesLast = (msg: ChatMessage | undefined) => {
+      if (!msg || msg.role !== "user" || msg.text !== last.text) return false;
+      return (
+        (msg.images?.length ?? 0) === (last.images?.length ?? 0) &&
+        (msg.images ?? []).every((img, idx) => img === last.images?.[idx])
+      );
+    };
+
     const tail = current[current.length - 1];
     const prevTail = current[current.length - 2];
     const hasPreservedPartial = Boolean(
@@ -548,11 +593,13 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
       return;
     }
 
-    const sameImages =
-      (tail?.images?.length ?? 0) === (last.images?.length ?? 0) &&
-      (tail?.images ?? []).every((img, idx) => img === last.images?.[idx]);
-    if (tail && tail.role === "user" && tail.text === last.text && sameImages) {
-      const trimmed = current.slice(0, -1);
+    let trimmed = current;
+    if (tail?.role === "assistant" && matchesLast(prevTail)) {
+      trimmed = current.slice(0, -2);
+    } else if (matchesLast(tail)) {
+      trimmed = current.slice(0, -1);
+    }
+    if (trimmed !== current) {
       messagesRef.current = trimmed;
       setMessages(trimmed);
     }

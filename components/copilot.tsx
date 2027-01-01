@@ -118,6 +118,7 @@ export function Copilot({
     generate,
     submit,
     submitQuestion,
+    refine,
     stop,
     regenerate,
     canRegenerate,
@@ -435,6 +436,15 @@ export function Copilot({
             onPrevTurn={goPrevTurn}
             onNextTurn={goNextTurn}
             onTryMockInterview={() => setActiveTab("mock")}
+            onRefine={(preset) => {
+              setNarrowPane("secondary");
+              void refine(preset);
+            }}
+            onRegenerate={() => {
+              setNarrowPane("secondary");
+              void regenerate();
+            }}
+            canRegenerate={canRegenerate}
           />
         }
       />

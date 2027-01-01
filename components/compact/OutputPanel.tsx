@@ -38,6 +38,7 @@ import {
 import { ReadAloudListenButton } from "@/components/copilot/ReadAloudControls";
 import { TurnStepper } from "@/components/copilot/TurnStepper";
 import SafeMarkdown from "@/components/SafeMarkdown";
+import { AnswerRefinementBar } from "@/components/ui/AnswerRefinementBar";
 import { ChatThread } from "@/components/ui/ChatThread";
 import { useIsMac } from "@/components/ui/Kbd";
 import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
@@ -46,6 +47,7 @@ import { useStickToBottom } from "@/hooks/useStickToBottom";
 import { isSettingsRelatedError } from "@/lib/api-errors";
 import { copyToClipboard } from "@/lib/browser-utils";
 import { resolveOutputPanelViewState } from "@/lib/output-view-state";
+import type { RefinementPreset } from "@/lib/refinement-presets";
 import type { FLAGS } from "@/lib/types";
 
 export type CompactOutputMode = "transcript" | "chat";
@@ -72,6 +74,12 @@ interface OutputPanelProps {
   onNextTurn?: () => void;
   onDismissError?: () => void;
   onRetry?: () => void;
+  onRefine?: (preset: RefinementPreset) => void;
+  onRegenerate?: () => void;
+  canRegenerate?: boolean;
+  onChatRefine?: (preset: RefinementPreset) => void;
+  onChatRegenerate?: () => void;
+  chatCanRegenerate?: boolean;
   onOpenSettings?: () => void;
   chatUserLabel?: string;
 }
@@ -181,6 +189,12 @@ export const OutputPanel = memo(function OutputPanel({
   onNextTurn,
   onDismissError,
   onRetry,
+  onRefine,
+  onRegenerate,
+  canRegenerate = false,
+  onChatRefine,
+  onChatRegenerate,
+  chatCanRegenerate = false,
   onOpenSettings,
   chatUserLabel,
 }: OutputPanelProps) {
@@ -287,6 +301,10 @@ export const OutputPanel = memo(function OutputPanel({
                 messages={chatMessages}
                 density="compact"
                 userLabel={chatUserLabel}
+                onRefine={onChatRefine}
+                onRegenerate={onChatRegenerate}
+                canRegenerate={chatCanRegenerate}
+                isBusy={isLoading || chatIsStreaming}
                 className="compact-scaled-chat"
               />
             ) : viewState.body === "loading" ? (
@@ -371,7 +389,8 @@ export const OutputPanel = memo(function OutputPanel({
             >
               {(showCompletionHeader ||
                 isRegenerating ||
-                (Boolean(viewState.inlineError) && errorVariant !== "warning") ||
+                (Boolean(viewState.inlineError) &&
+                  errorVariant !== "warning") ||
                 isIncompleteTurn ||
                 (readAloudSupported &&
                   (completion.trim() || isReadAloudSpeaking))) && (
@@ -468,6 +487,15 @@ export const OutputPanel = memo(function OutputPanel({
               <div className="compact-scaled-prose prose prose-invert prose-sm max-w-none break-words prose-p:my-1.5 prose-ul:my-1.5 prose-ol:my-1.5 prose-pre:my-2 prose-pre:rounded-md prose-headings:my-2 prose-headings:font-semibold prose-code:text-accent-text prose-code:before:content-none prose-code:after:content-none prose-a:text-accent-text">
                 <SafeMarkdown>{completion}</SafeMarkdown>
               </div>
+              {!isLoading && !isSummary && completion.trim() && (
+                <AnswerRefinementBar
+                  density="compact"
+                  onRefine={onRefine}
+                  onRegenerate={onRegenerate}
+                  canRegenerate={canRegenerate}
+                  disabled={isLoading}
+                />
+              )}
             </div>
           </div>
         ) : viewState.kind === "loading" ? (

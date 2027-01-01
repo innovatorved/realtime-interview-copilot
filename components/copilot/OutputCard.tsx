@@ -25,12 +25,14 @@ import {
 } from "@/components/copilot/ReadAloudControls";
 import { TurnStepper } from "@/components/copilot/TurnStepper";
 import SafeMarkdown from "@/components/SafeMarkdown";
+import { AnswerRefinementBar } from "@/components/ui/AnswerRefinementBar";
 import { ActionButton, Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/Kbd";
 import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import { useStickToBottom } from "@/hooks/useStickToBottom";
 import { copyToClipboard, downloadTextFile } from "@/lib/browser-utils";
 import { resolveOutputCardViewState } from "@/lib/output-view-state";
+import type { RefinementPreset } from "@/lib/refinement-presets";
 
 interface OutputCardProps {
   onSave: () => Promise<boolean> | boolean | void;
@@ -47,6 +49,9 @@ interface OutputCardProps {
   onPrevTurn?: () => void;
   onNextTurn?: () => void;
   onTryMockInterview?: () => void;
+  onRefine?: (preset: RefinementPreset) => void;
+  onRegenerate?: () => void;
+  canRegenerate?: boolean;
 }
 
 export const OutputCard = memo(function OutputCard({
@@ -64,6 +69,9 @@ export const OutputCard = memo(function OutputCard({
   onPrevTurn,
   onNextTurn,
   onTryMockInterview,
+  onRefine,
+  onRegenerate,
+  canRegenerate = false,
 }: OutputCardProps) {
   const completion = useCopilotCompletion();
   const { isSupported: readAloudSupported } = useCopilotReadAloud();
@@ -313,6 +321,15 @@ export const OutputCard = memo(function OutputCard({
           </div>
         )}
       </div>
+
+      {viewState.kind === "content" && !isLoading && !isSummary && (
+        <AnswerRefinementBar
+          onRefine={onRefine}
+          onRegenerate={onRegenerate}
+          canRegenerate={canRegenerate}
+          disabled={isLoading}
+        />
+      )}
     </div>
   );
 });
