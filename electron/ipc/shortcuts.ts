@@ -63,6 +63,10 @@ const SHORTCUT_RUNNERS: Record<
     dispatchToRenderer(getWindow, "toggle-ask-mic", { reveal: true }),
   "toggle-transcription": (getWindow) =>
     dispatchToRenderer(getWindow, "toggle-transcription"),
+  "toggle-system-audio": (getWindow) =>
+    dispatchToRenderer(getWindow, "toggle-system-audio"),
+  "toggle-mic-audio": (getWindow) =>
+    dispatchToRenderer(getWindow, "toggle-mic-audio"),
   "toggle-visibility": (getWindow) => {
     const w = getWindow();
     if (w && !w.isDestroyed()) {

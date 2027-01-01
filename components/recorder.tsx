@@ -5,9 +5,11 @@
  *
  * The live STT session, media streams and transcribed text live in
  * `TranscriptionProvider`. This component renders the Start/Stop control,
- * `System · Interviewer` toggle, split `Mic · Me` toggle + inline microphone
- * device picker popover, one-click circular-arrow reconnect button, and
- * non-blocking audio recovery status in both full and compact toolbars.
+ * independent `System · Interviewer` toggle, split `Mic · Me` toggle + inline
+ * microphone device picker popover, one-click circular-arrow reconnect button,
+ * live audio level meters, non-blocking audio recovery status, and dynamic
+ * keyboard shortcut hints (`Alt+Shift+S` and `M` by default) in both full and
+ * compact toolbars.
  */
 
 import {
@@ -30,8 +32,8 @@ import {
   useTranscriptionSpeaking,
 } from "@/components/TranscriptionContext";
 import { ActionButton } from "@/components/ui/button";
-import { formatShortcut } from "@/components/ui/Kbd";
 import { LevelMeter } from "@/components/ui/LevelMeter";
+import { useActiveShortcuts } from "@/hooks/useActiveShortcuts";
 import { cn } from "@/lib/utils";
 
 interface RecorderTranscriberProps {
@@ -95,8 +97,11 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
       ? audioRecoveryNotice
       : null;
 
-  const systemShortcut = formatShortcut(["Mod", "Shift", "S"]);
-  const micShortcut = formatShortcut(["Mod", "Shift", "M"]);
+  const { getFormatted, getKeys } = useActiveShortcuts();
+  const systemShortcut = getFormatted("toggle-system-audio");
+  const micShortcut = getFormatted("toggle-mic-audio");
+  const systemShortcutKeys = getKeys("toggle-system-audio");
+  const micShortcutKeys = getKeys("toggle-mic-audio");
 
   const systemTooltip = isSystemPaused
     ? "System audio paused — click Reconnect to resume"
@@ -456,7 +461,7 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
               ? "Interviewer system audio is on. Click to pause"
               : "Interviewer system audio is paused. Click to resume"
         }
-        shortcut={!isSystemPaused ? ["Mod", "Shift", "S"] : undefined}
+        shortcut={!isSystemPaused ? systemShortcutKeys : undefined}
         shortcutPlacement="none"
         icon={
           isSystemPaused ? (
@@ -525,7 +530,7 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
               ? "Your microphone is on. Click to mute"
               : "Your microphone is muted. Click to enable"
           }
-          shortcut={["Mod", "Shift", "M"]}
+          shortcut={micShortcutKeys}
           shortcutPlacement="none"
           icon={
             micEffectivelyOn ? (

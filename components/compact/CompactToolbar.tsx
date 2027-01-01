@@ -24,8 +24,9 @@ import { CompactToolbarTranscriptPreview } from "@/components/compact/CompactToo
 import { AutoAnswerToggle } from "@/components/copilot/AutoAnswerToggle";
 import { InlineConfirmReset } from "@/components/copilot/InlineConfirmReset";
 import { Button } from "@/components/ui/button";
-import { formatShortcut } from "@/components/ui/Kbd";
+import { formatShortcut, useIsMac } from "@/components/ui/Kbd";
 import { LevelMeter } from "@/components/ui/LevelMeter";
+import { useActiveShortcuts } from "@/hooks/useActiveShortcuts";
 import type { useAskMic } from "@/hooks/useAskMic";
 import type { useMicPushToTalk } from "@/hooks/useMicPushToTalk";
 import { FLAGS } from "@/lib/types";
@@ -116,6 +117,13 @@ export const CompactToolbar = memo(function CompactToolbar({
   onExitCompact,
 }: CompactToolbarProps) {
   const [saved, setSaved] = useState(false);
+  const isMac = useIsMac();
+  const { getFormatted } = useActiveShortcuts();
+  const answerShortcut = getFormatted("generate-answer");
+  const summaryShortcut = getFormatted("generate-summary");
+  const listenShortcut = getFormatted("toggle-transcription");
+  const askMicShortcut = getFormatted("toggle-ask-mic");
+  const captureShortcut = getFormatted("capture-and-ask");
   const handleSaveClick = useCallback(async () => {
     if (!canSave) return;
     const ok = await onSave();
@@ -165,10 +173,10 @@ export const CompactToolbar = memo(function CompactToolbar({
         }
         title={
           isLoading && activeFlag === FLAGS.COPILOT
-            ? `Stop generating (${formatShortcut(["Mod", "Shift", "G"])})`
+            ? `Stop generating (${answerShortcut})`
             : effectiveHasTranscript
-              ? `Answer the latest question (${formatShortcut(["Mod", "Shift", "G"])} global · ${formatShortcut(["Mod", "Enter"])})`
-              : `Start transcription first (${formatShortcut(["Mod", "Shift", "L"])})`
+              ? `Answer the latest question (${answerShortcut} global · ${formatShortcut(["Mod", "Enter"], { isMac })})`
+              : `Start transcription first (${listenShortcut})`
         }
         aria-label={
           isLoading && activeFlag === FLAGS.COPILOT
@@ -205,10 +213,10 @@ export const CompactToolbar = memo(function CompactToolbar({
         }
         title={
           isLoading && activeFlag === FLAGS.SUMMARIZER
-            ? `Stop summarizing (${formatShortcut(["Mod", "Shift", "S"])})`
+            ? `Stop summarizing (${summaryShortcut})`
             : effectiveHasTranscript
-              ? `Summarize full transcript into notes (${formatShortcut(["Mod", "Shift", "S"])} global · ${formatShortcut(["Mod", "Shift", "Enter"])})`
-              : `Start transcription first to summarize (${formatShortcut(["Mod", "Shift", "L"])})`
+              ? `Summarize full transcript into notes (${summaryShortcut} global)`
+              : `Start transcription first to summarize (${listenShortcut})`
         }
         aria-label={
           isLoading && activeFlag === FLAGS.SUMMARIZER
@@ -269,9 +277,9 @@ export const CompactToolbar = memo(function CompactToolbar({
         title={
           askMic.state === "recording"
             ? ptt.isTapLocked
-              ? `Tap to stop & send (${formatShortcut(["Mod", "Shift", "M"])} global or ${formatShortcut(["Ctrl", "Space"])})`
+              ? `Tap to stop & send (${askMicShortcut} global or ${formatShortcut(["Ctrl", "Space"], { isMac })})`
               : "Release to send"
-            : `Tap to start · Hold to push-to-talk (${formatShortcut(["Mod", "Shift", "M"])} global · ${formatShortcut(["Ctrl", "Space"])})`
+            : `Tap to start · Hold to push-to-talk (${askMicShortcut} global · ${formatShortcut(["Ctrl", "Space"], { isMac })})`
         }
         className={cn(
           "relative flex h-7 shrink-0 items-center gap-1 rounded-md px-2 transition-all select-none touch-none cursor-pointer",
@@ -309,7 +317,7 @@ export const CompactToolbar = memo(function CompactToolbar({
           title={
             attachedImages.length >= maxImages
               ? `Maximum ${maxImages} screenshots attached`
-              : `Screenshot for Ask AI (${formatShortcut(["Mod", "Shift", "1"])})${attachedImages.length > 0 ? ` — ${attachedImages.length}/${maxImages}` : ""}`
+              : `Screenshot for Ask AI (${captureShortcut})${attachedImages.length > 0 ? ` — ${attachedImages.length}/${maxImages}` : ""}`
           }
           className={cn(
             "relative h-7 w-7 shrink-0 rounded-md p-0",
