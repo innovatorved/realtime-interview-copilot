@@ -4,6 +4,8 @@ import {
   Check,
   ChevronDown,
   Copy,
+  Download,
+  FileDown,
   Loader2,
   Play,
   Sparkles,
@@ -27,9 +29,9 @@ import {
   type ArchivedSessionSnapshot,
   type SessionDebrief,
 } from "@/lib/interview-memory";
+import { formatArchivedSessionMarkdown } from "@/lib/history/session-export";
 import { streamChatCompletion } from "@/lib/openai-stream";
 import { buildContextBlock } from "@/lib/prompt-context";
-import { formatTranscriptMarkdown } from "@/lib/transcription/transcript-persistence";
 import { cn } from "@/lib/utils";
 
 interface SessionDetailPaneProps {
@@ -41,6 +43,11 @@ interface SessionDetailPaneProps {
     debrief: SessionDebrief | null,
   ) => Promise<void> | void;
   onRequestDelete: (sessionId: string) => void;
+  onExportSession?: (
+    format: "markdown" | "pdf",
+    session: ArchivedSessionSnapshot,
+  ) => void;
+  isExporting?: boolean;
 }
 
 function formatClock(seconds: number): string {
@@ -72,23 +79,10 @@ function formatArchiveReason(
   return "Auto-archived on New Session";
 }
 
-function buildCopyableSessionText(session: ArchivedSessionSnapshot): string {
-  if (session.segments.length > 0) {
-    return formatTranscriptMarkdown(session.segments);
-  }
-  const blocks: string[] = [`# ${session.title}`];
-  for (const turn of session.turns) {
-    blocks.push(`### Q: ${turn.question}\n\n${turn.answer}`);
-  }
-  for (const msg of session.askMessages) {
-    blocks.push(
-      `### ${msg.role === "user" ? "Ask AI Question" : "Ask AI Answer"}\n\n${msg.text}`,
-    );
-  }
-  if (blocks.length === 1 && session.completion.trim()) {
-    blocks.push(session.completion.trim());
-  }
-  return blocks.join("\n\n---\n\n");
+export function buildCopyableSessionText(
+  session: ArchivedSessionSnapshot,
+): string {
+  return formatArchivedSessionMarkdown(session);
 }
 
 export function SessionDetailPane({
@@ -97,6 +91,8 @@ export function SessionDetailPane({
   onResumeSession,
   onUpdateDebrief,
   onRequestDelete,
+  onExportSession,
+  isExporting = false,
 }: SessionDetailPaneProps) {
   const { interviewNotes, resumeText, jobDescription } = useInterviewContext();
   const [copiedTranscript, setCopiedTranscript] = useState(false);
@@ -274,7 +270,7 @@ export function SessionDetailPane({
   const debrief = session.debrief ?? null;
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-4 pb-24 sm:px-7 sm:py-6 md:px-10 md:py-7">
+    <div className="mx-auto w-full max-w-4xl space-y-6 px-4 py-4 pb-24 sm:px-7 sm:py-6 md:px-10 md:py-7">
       {/* Reading Header */}
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
@@ -327,7 +323,31 @@ export function SessionDetailPane({
             type="button"
             variant="secondary"
             size="sm"
-            className="h-7 gap-1.5 text-xs"
+            className="h-7 gap-1.5 px-2.5 text-xs"
+            disabled={isExporting || !onExportSession}
+            title="Export this session as Markdown (.md)"
+            onClick={() => onExportSession?.("markdown", session)}
+          >
+            <FileDown className="h-3.5 w-3.5" />
+            <span>Export .md</span>
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            className="h-7 gap-1.5 px-2.5 text-xs"
+            disabled={isExporting || !onExportSession}
+            title="Export this session as PDF"
+            onClick={() => onExportSession?.("pdf", session)}
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Export PDF</span>
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            className="h-7 gap-1.5 px-2.5 text-xs"
             onClick={() => void handleCopyTranscript()}
           >
             {copiedTranscript ? (
@@ -338,7 +358,7 @@ export function SessionDetailPane({
             ) : (
               <>
                 <Copy className="h-3.5 w-3.5" />
-                <span>Copy Transcript</span>
+                <span>Copy Session</span>
               </>
             )}
           </Button>
@@ -346,7 +366,7 @@ export function SessionDetailPane({
             type="button"
             variant="ghost"
             size="sm"
-            className="h-7 gap-1.5 text-xs text-destructive hover:bg-destructive-muted hover:text-destructive"
+            className="h-7 gap-1.5 px-2.5 text-xs text-destructive hover:bg-destructive-muted hover:text-destructive"
             onClick={() => onRequestDelete(session.id)}
           >
             <Trash2 className="h-3.5 w-3.5" />
