@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { trackAnalyticsEvent } from "@/lib/analytics";
 import { useEffect, useRef, useState } from "react";
+import { usePauseTimingPreset } from "@/components/TranscriptionContext";
 import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
@@ -25,6 +26,7 @@ import {
 } from "@/lib/byok-local";
 import { sanitizeApiKey } from "@/lib/byok-shared";
 import { testSttConnection } from "@/lib/byok-stt-test";
+import { PAUSE_TIMING_PRESETS } from "@/lib/transcription/pauseTimingPresets";
 import { cn } from "@/lib/utils";
 import {
   DG_DEFAULT_BASE,
@@ -59,6 +61,7 @@ export function SttSettingsSection({
   onError,
   onInfo,
 }: SttSettingsSectionProps) {
+  const { pauseTimingPreset, setPauseTimingPreset } = usePauseTimingPreset();
   const [providerTab, setProviderTab] = useState<SttProvider>("openai");
   const [useLlmKey, setUseLlmKey] = useState(true);
   const [oaiSttBase, setOaiSttBase] = useState(OAI_DEFAULT_BASE);
@@ -524,6 +527,66 @@ export function SttSettingsSection({
           <span className="eco-pill eco-pill--amber">Not configured</span>
         )}
       </header>
+
+      <div className="mb-5 rounded-lg border border-border-default bg-surface-inset/70 p-3.5">
+        <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-semibold text-text-primary">
+              Pause Timing
+            </h3>
+            <p className="mt-0.5 text-[11px] text-text-secondary">
+              Controls how long Auto-Answer waits during pauses before
+              answering. Applies to both OpenAI Realtime and Deepgram.
+            </p>
+          </div>
+        </div>
+        <div
+          role="radiogroup"
+          aria-label="Pause timing"
+          className="grid grid-cols-1 gap-2 sm:grid-cols-3"
+        >
+          {PAUSE_TIMING_PRESETS.map((preset) => {
+            const isSelected = preset.id === pauseTimingPreset;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                role="radio"
+                aria-checked={isSelected}
+                onClick={() => setPauseTimingPreset(preset.id)}
+                className={cn(
+                  "flex flex-col items-start gap-1 rounded-md border px-3 py-2 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  isSelected
+                    ? "border-accent/40 bg-accent-muted text-accent-text"
+                    : "border-border-default bg-surface-elevated/80 text-text-primary hover:bg-surface-overlay",
+                )}
+              >
+                <div className="flex w-full items-center justify-between gap-2">
+                  <span
+                    className={cn(
+                      "text-xs font-semibold",
+                      isSelected ? "text-accent-text" : "text-text-primary",
+                    )}
+                  >
+                    {preset.label}
+                  </span>
+                  <span
+                    className={cn(
+                      "font-mono text-[10px]",
+                      isSelected ? "text-accent-text/90" : "text-text-tertiary",
+                    )}
+                  >
+                    {preset.pauseHint}
+                  </span>
+                </div>
+                <span className="text-[11px] text-text-secondary">
+                  {preset.description}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       <Tabs
         value={providerTab}

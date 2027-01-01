@@ -39,6 +39,11 @@ import {
   type SlicedAudioTranscriptionHandle,
 } from "@/lib/transcription/openaiRealtimeStt";
 import {
+  computeDeepgramGraceHoldMs,
+  normalizePauseTimingPreset,
+  type PauseTimingPresetId,
+} from "@/lib/transcription/pauseTimingPresets";
+import {
   extractDeepgramTranscript,
   reportSttUsageTelemetry,
   stopMediaRecorderSafe,
@@ -93,6 +98,7 @@ export interface DeepgramSessionCallbacks {
   initialText?: string;
   initialSystemEnabled?: boolean;
   initialMicEnabled?: boolean;
+  initialPauseTimingPreset?: PauseTimingPresetId;
   nextSegmentId: () => string;
   onState: (state: SessionState) => void;
   onError: (message: string) => void;
@@ -110,6 +116,7 @@ export interface DeepgramSessionHandle {
   resetText: () => void;
   setSystemEnabled: (enabled: boolean) => void;
   setMicEnabled: (enabled: boolean) => Promise<void>;
+  setPauseTimingPreset: (preset: PauseTimingPresetId) => void;
 }
 
 function createChannelRuntime(
@@ -167,6 +174,7 @@ export async function startDeepgramSession(
     initialText = "",
     initialSystemEnabled = true,
     initialMicEnabled = true,
+    initialPauseTimingPreset,
     nextSegmentId,
     onState,
     onError,
@@ -190,9 +198,40 @@ export async function startDeepgramSession(
   let recordingStartedAtMs: number | null = null;
   let telemetryReported = false;
   let micStartingPromise: Promise<void> | null = null;
+  let currentPauseTimingPreset: PauseTimingPresetId =
+    normalizePauseTimingPreset(initialPauseTimingPreset);
+  let connectedDeepgramPreset: PauseTimingPresetId | null = null;
+  let deepgramGraceTimer: ReturnType<typeof setTimeout> | null = null;
 
   let activeStt: ResolvedSttConfig | null = null;
   let finalizedText = initialText.trim();
+
+  function clearDeepgramGraceTimer() {
+    if (deepgramGraceTimer !== null) {
+      clearTimeout(deepgramGraceTimer);
+      deepgramGraceTimer = null;
+    }
+  }
+
+  function scheduleDeepgramSystemUtteranceEnd() {
+    const graceMs = computeDeepgramGraceHoldMs(
+      connectedDeepgramPreset,
+      currentPauseTimingPreset,
+    );
+    if (graceMs <= 0) {
+      clearDeepgramGraceTimer();
+      onSpeechActivity?.(false);
+      onUtteranceEnd?.();
+      return;
+    }
+    if (deepgramGraceTimer !== null) return;
+    deepgramGraceTimer = setTimeout(() => {
+      deepgramGraceTimer = null;
+      if (stale || !systemRt.enabled) return;
+      onSpeechActivity?.(false);
+      onUtteranceEnd?.();
+    }, graceMs);
+  }
 
   function setState(s: SessionState) {
     currentState = s;
@@ -225,6 +264,10 @@ export async function startDeepgramSession(
   }
 
   function teardownChannelTransport(rt: ChannelRuntime) {
+    if (rt.channel === "system") {
+      clearDeepgramGraceTimer();
+      connectedDeepgramPreset = null;
+    }
     stopMediaRecorderSafe(rt.mediaRecorder);
     rt.mediaRecorder = null;
     if (rt.openAiPcm) {
@@ -356,14 +399,16 @@ export async function startDeepgramSession(
       if (stale || rt.deepgramConn !== conn || !rt.enabled) return;
 
       if (isDeepgramSpeechStartedMessage(data)) {
-        if (isSystem) onSpeechActivity?.(true);
+        if (isSystem) {
+          clearDeepgramGraceTimer();
+          onSpeechActivity?.(true);
+        }
         return;
       }
 
       if (isDeepgramUtteranceEndMessage(data)) {
         if (isSystem) {
-          onSpeechActivity?.(false);
-          onUtteranceEnd?.();
+          scheduleDeepgramSystemUtteranceEnd();
         }
         return;
       }
@@ -376,6 +421,10 @@ export async function startDeepgramSession(
       const caption = extractDeepgramTranscript(data);
 
       if (caption === "") return;
+
+      if (isSystem) {
+        clearDeepgramGraceTimer();
+      }
 
       const isFinal = Boolean(data.is_final);
       const speechFinal = Boolean(data.speech_final);
@@ -444,8 +493,7 @@ export async function startDeepgramSession(
       onSegment(segment);
 
       if (isSystem && speechFinal && isFinal) {
-        onSpeechActivity?.(false);
-        onUtteranceEnd?.();
+        scheduleDeepgramSystemUtteranceEnd();
       }
     });
   }
@@ -522,12 +570,14 @@ export async function startDeepgramSession(
     media: MediaStream,
   ) {
     const isSystem = rt.channel === "system";
+    const connectPreset = currentPauseTimingPreset;
     const conn = await connectDeepgramLiveFromByok({
       baseUrl: stt.baseUrl,
       token: stt.token,
       model: stt.model,
       language: stt.language,
       pipeline: isSystem ? "system" : "mic",
+      pauseTimingPreset: connectPreset,
     });
     if (
       stale ||
@@ -537,6 +587,9 @@ export async function startDeepgramSession(
       return;
     }
     rt.deepgramConn = conn;
+    if (isSystem) {
+      connectedDeepgramPreset = connectPreset;
+    }
     bindDeepgramMessageHandler(rt, conn);
 
     conn.on("open", () => {
@@ -612,6 +665,7 @@ export async function startDeepgramSession(
       token: stt.token,
       model: stt.model,
       language: stt.language,
+      pauseTimingPreset: currentPauseTimingPreset,
       autoCommitOnSilence: true,
       onOpen: () => {
         if (stale || rt.openAiRt !== rtHandle) {
@@ -924,6 +978,7 @@ export async function startDeepgramSession(
         }
       }
       if (!enabled) {
+        clearDeepgramGraceTimer();
         systemRt.interimId = null;
         onSpeechActivity?.(false);
       }
@@ -936,6 +991,22 @@ export async function startDeepgramSession(
       }
       if (stale || !activeStt || !systemRt.stream) return;
       await startMicCapture();
+    },
+    setPauseTimingPreset(preset: PauseTimingPresetId) {
+      const normalized = normalizePauseTimingPreset(preset);
+      currentPauseTimingPreset = normalized;
+      systemRt.openAiRt?.updatePauseTimingPreset(normalized);
+      micRt.openAiRt?.updatePauseTimingPreset(normalized);
+      if (
+        deepgramGraceTimer !== null &&
+        computeDeepgramGraceHoldMs(connectedDeepgramPreset, normalized) <= 0
+      ) {
+        clearDeepgramGraceTimer();
+        if (!stale && systemRt.enabled) {
+          onSpeechActivity?.(false);
+          onUtteranceEnd?.();
+        }
+      }
     },
   };
 

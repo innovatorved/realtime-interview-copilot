@@ -27,6 +27,15 @@ import {
   type SessionState,
   startDeepgramSession,
 } from "@/lib/transcription/deepgramSession";
+import {
+  DEFAULT_PAUSE_TIMING_PRESET,
+  getPauseTimingPreset,
+  loadPauseTimingPreset,
+  normalizePauseTimingPreset,
+  type PauseTimingPresetConfig,
+  type PauseTimingPresetId,
+  savePauseTimingPreset,
+} from "@/lib/transcription/pauseTimingPresets";
 import { mergeSegments } from "@/lib/transcription/segmentMerger";
 import { isInterviewerSegment } from "@/lib/transcription/speakerRoles";
 import {
@@ -42,6 +51,7 @@ import type { TranscriptionSegment } from "@/lib/types";
 export interface TranscriptionActionsContextValue {
   toggleSystemChannel: () => void;
   toggleMicChannel: () => Promise<void>;
+  setPauseTimingPreset: (preset: PauseTimingPresetId) => void;
   markAnsweredUpTo: (segmentCount?: number) => void;
   startSession: () => Promise<void>;
   stopSession: () => void;
@@ -74,6 +84,7 @@ export interface TranscriptionSessionContextValue {
   micEnabled: boolean;
   micStatus: MicChannelStatus;
   micError: string | null;
+  pauseTimingPreset: PauseTimingPresetId;
 }
 
 export interface TranscriptionSpeakingContextValue {
@@ -106,8 +117,6 @@ const AudioLevelContext = createContext<number>(0);
 const MicAudioLevelContext = createContext<number>(0);
 
 const SPEECH_THRESHOLD = 0.045;
-const SILENCE_HANGOVER_MS = 900;
-const UTTERANCE_DEBOUNCE_MS = 650;
 
 export function TranscriptionProvider({ children }: { children: ReactNode }) {
   const isClientReady = useClientReady();
@@ -128,6 +137,8 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
   const [micEnabled, setMicEnabled] = useState(true);
   const [micStatus, setMicStatus] = useState<MicChannelStatus>("off");
   const [micError, setMicError] = useState<string | null>(null);
+  const [pauseTimingPreset, setPauseTimingPresetState] =
+    useState<PauseTimingPresetId>(DEFAULT_PAUSE_TIMING_PRESET);
   const [utteranceSeq, setUtteranceSeq] = useState(0);
   const [answerCursorIndex, setAnswerCursorIndex] = useState(0);
 
@@ -150,6 +161,12 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
   micEnabledRef.current = micEnabled;
   const micStatusRef = useRef(micStatus);
   micStatusRef.current = micStatus;
+  const pauseTimingPresetRef = useRef<PauseTimingPresetId>(pauseTimingPreset);
+  const pauseTimingConfigRef = useRef<PauseTimingPresetConfig>(
+    getPauseTimingPreset(pauseTimingPreset),
+  );
+  pauseTimingPresetRef.current = pauseTimingPreset;
+  pauseTimingConfigRef.current = getPauseTimingPreset(pauseTimingPreset);
 
   const sessionHandleRef = useRef<DeepgramSessionHandle | null>(null);
   const segmentCounterRef = useRef<number>(0);
@@ -201,7 +218,12 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     if (sig === lastSignaledSigRef.current) return;
 
     const now = Date.now();
-    if (now - lastUtteranceBumpAtRef.current < UTTERANCE_DEBOUNCE_MS) return;
+    if (
+      now - lastUtteranceBumpAtRef.current <
+      pauseTimingConfigRef.current.utteranceDebounceMs
+    ) {
+      return;
+    }
 
     lastSignaledSigRef.current = sig;
     lastUtteranceBumpAtRef.current = now;
@@ -290,7 +312,7 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
             }
           } else if (
             localSpeaking &&
-            now - lastSpeechMs >= SILENCE_HANGOVER_MS
+            now - lastSpeechMs >= pauseTimingConfigRef.current.silenceHangoverMs
           ) {
             localSpeaking = false;
             setIsSpeaking(false);
@@ -468,6 +490,15 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const setPauseTimingPreset = useCallback((next: PauseTimingPresetId) => {
+    const normalized = normalizePauseTimingPreset(next);
+    pauseTimingPresetRef.current = normalized;
+    pauseTimingConfigRef.current = getPauseTimingPreset(normalized);
+    savePauseTimingPreset(normalized);
+    setPauseTimingPresetState(normalized);
+    sessionHandleRef.current?.setPauseTimingPreset?.(normalized);
+  }, []);
+
   const markAnsweredUpTo = useCallback((segmentCount?: number) => {
     const len = transcriptionSegmentsRef.current.length;
     const target = typeof segmentCount === "number" ? segmentCount : len;
@@ -491,6 +522,7 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       initialText: transcribedTextRef.current,
       initialSystemEnabled: systemEnabledRef.current,
       initialMicEnabled: micEnabledRef.current,
+      initialPauseTimingPreset: pauseTimingPresetRef.current,
       nextSegmentId: () => `segment-${segmentCounterRef.current++}`,
       onState: (s) => {
         if (sessionIdRef.current !== thisSession) return;
@@ -713,6 +745,14 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
 
   const dismissError = useCallback(() => setErrorMessage(null), []);
 
+  // Hydrate persisted pause-timing preset on client mount without SSR mismatch.
+  useEffect(() => {
+    const savedPreset = loadPauseTimingPreset();
+    pauseTimingPresetRef.current = savedPreset;
+    pauseTimingConfigRef.current = getPauseTimingPreset(savedPreset);
+    setPauseTimingPresetState(savedPreset);
+  }, []);
+
   // Hydrate synchronously from localStorage tail, then merge larger IndexedDB history if available.
   useEffect(() => {
     const saved = loadPersistedSegments();
@@ -764,6 +804,7 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     () => ({
       toggleSystemChannel,
       toggleMicChannel,
+      setPauseTimingPreset,
       markAnsweredUpTo,
       startSession,
       stopSession,
@@ -776,6 +817,7 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     [
       toggleSystemChannel,
       toggleMicChannel,
+      setPauseTimingPreset,
       markAnsweredUpTo,
       startSession,
       stopSession,
@@ -800,6 +842,7 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       micEnabled,
       micStatus,
       micError,
+      pauseTimingPreset,
     }),
     [
       sessionState,
@@ -813,6 +856,7 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       micEnabled,
       micStatus,
       micError,
+      pauseTimingPreset,
     ],
   );
 
@@ -901,6 +945,38 @@ export function useTranscriptionData(): TranscriptionDataContextValue {
     );
   }
   return ctx;
+}
+
+export function usePauseTimingPreset(): {
+  pauseTimingPreset: PauseTimingPresetId;
+  setPauseTimingPreset: (preset: PauseTimingPresetId) => void;
+} {
+  const session = useContext(TranscriptionSessionContext);
+  const actions = useContext(TranscriptionActionsContext);
+  const [fallbackPreset, setFallbackPreset] = useState<PauseTimingPresetId>(
+    DEFAULT_PAUSE_TIMING_PRESET,
+  );
+
+  useEffect(() => {
+    if (session) return;
+    setFallbackPreset(loadPauseTimingPreset());
+  }, [session]);
+
+  const setFallback = useCallback((next: PauseTimingPresetId) => {
+    const saved = savePauseTimingPreset(next);
+    setFallbackPreset(saved);
+  }, []);
+
+  if (session && actions) {
+    return {
+      pauseTimingPreset: session.pauseTimingPreset,
+      setPauseTimingPreset: actions.setPauseTimingPreset,
+    };
+  }
+  return {
+    pauseTimingPreset: fallbackPreset,
+    setPauseTimingPreset: setFallback,
+  };
 }
 
 export function useTranscription(): TranscriptionContextValue {

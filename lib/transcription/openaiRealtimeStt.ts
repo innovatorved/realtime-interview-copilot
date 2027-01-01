@@ -11,6 +11,10 @@ import {
   DEEPGRAM_RECONNECT_MAX_ATTEMPTS,
   deepgramReconnectDelayMs,
 } from "./deepgramLiveConnection";
+import {
+  getPauseTimingPreset,
+  type PauseTimingPresetId,
+} from "./pauseTimingPresets";
 import { openSttSocket } from "./sttSocket";
 
 function isLiveTranscribeModel(model: string): boolean {
@@ -39,6 +43,8 @@ interface OpenAiRealtimeSttOptions {
   token: string;
   model: string;
   language?: string;
+  /** Pause timing preset controlling server_vad silence_duration_ms and RMS commit chunks. */
+  pauseTimingPreset?: PauseTimingPresetId;
   /**
    * When true and using `gpt-live-transcribe` (which requires `turn_detection: null`),
    * run lightweight client-side RMS VAD and auto-commit on silence pauses.
@@ -56,6 +62,7 @@ interface OpenAiRealtimeSttOptions {
 export interface OpenAiRealtimeSttHandle {
   appendAudio: (base64Pcm: string, rms?: number) => void;
   commitBuffer: () => void;
+  updatePauseTimingPreset: (preset: PauseTimingPresetId) => void;
   close: () => void;
 }
 
@@ -69,6 +76,7 @@ export function startOpenAiRealtimeStt(
     token,
     model,
     language,
+    pauseTimingPreset,
     autoCommitOnSilence = false,
     onOpen,
     onInterim,
@@ -82,15 +90,63 @@ export function startOpenAiRealtimeStt(
   const isLiveTranscribe = isLiveTranscribeModel(model);
   const interimByItem = new Map<string, string>();
   let closed = false;
+  let activePreset = getPauseTimingPreset(pauseTimingPreset);
 
   // Client-side RMS VAD state for `gpt-live-transcribe`, which does not support
   // `server_vad` / `semantic_vad` and requires explicit `input_audio_buffer.commit`.
   const SPEECH_RMS = 0.012;
-  const SILENCE_CHUNKS_TO_COMMIT = 4; // ~600 ms at 150 ms/chunk
+  let silenceChunksToCommit = activePreset.openaiSilenceChunksToCommit;
   const MAX_SPEECH_CHUNKS = 80; // ~12 s max utterance before forced commit
   let speechActive = false;
   let speechChunks = 0;
   let silenceChunks = 0;
+
+  const buildSessionUpdatePayload = () => {
+    const languages = language
+      ? language
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+    const inputConfig = isLiveTranscribe
+      ? {
+          format: {
+            type: "audio/pcm",
+            rate: 24000,
+          },
+          transcription: {
+            model,
+            delay: "low",
+            ...(languages.length > 0 ? { languages } : {}),
+          },
+          turn_detection: null,
+        }
+      : {
+          format: {
+            type: "audio/pcm",
+            rate: 24000,
+          },
+          transcription: {
+            model,
+            ...(language ? { language } : {}),
+          },
+          turn_detection: {
+            type: "server_vad",
+            threshold: 0.5,
+            prefix_padding_ms: 300,
+            silence_duration_ms: activePreset.openaiSilenceDurationMs,
+          },
+        };
+    return JSON.stringify({
+      type: "session.update",
+      session: {
+        type: "transcription",
+        audio: {
+          input: inputConfig,
+        },
+      },
+    });
+  };
 
   const socket = openSttSocket({
     provider: "openai-realtime",
@@ -99,52 +155,7 @@ export function startOpenAiRealtimeStt(
     onOpen() {
       if (closed) return;
       try {
-        const languages = language
-          ? language
-              .split(",")
-              .map((s) => s.trim())
-              .filter(Boolean)
-          : [];
-        const inputConfig = isLiveTranscribe
-          ? {
-              format: {
-                type: "audio/pcm",
-                rate: 24000,
-              },
-              transcription: {
-                model,
-                delay: "low",
-                ...(languages.length > 0 ? { languages } : {}),
-              },
-              turn_detection: null,
-            }
-          : {
-              format: {
-                type: "audio/pcm",
-                rate: 24000,
-              },
-              transcription: {
-                model,
-                ...(language ? { language } : {}),
-              },
-              turn_detection: {
-                type: "server_vad",
-                threshold: 0.5,
-                prefix_padding_ms: 300,
-                silence_duration_ms: 400,
-              },
-            };
-        socket.sendText(
-          JSON.stringify({
-            type: "session.update",
-            session: {
-              type: "transcription",
-              audio: {
-                input: inputConfig,
-              },
-            },
-          }),
-        );
+        socket.sendText(buildSessionUpdatePayload());
         onOpen?.();
       } catch (err) {
         onError(
@@ -277,7 +288,7 @@ export function startOpenAiRealtimeStt(
           }
         } else if (speechActive) {
           silenceChunks++;
-          if (silenceChunks >= SILENCE_CHUNKS_TO_COMMIT) {
+          if (silenceChunks >= silenceChunksToCommit) {
             commitBuffer();
             onSpeechStopped?.();
           }
@@ -285,6 +296,19 @@ export function startOpenAiRealtimeStt(
       }
     },
     commitBuffer,
+    updatePauseTimingPreset(nextPreset: PauseTimingPresetId) {
+      const resolved = getPauseTimingPreset(nextPreset);
+      if (resolved.id === activePreset.id) return;
+      activePreset = resolved;
+      silenceChunksToCommit = resolved.openaiSilenceChunksToCommit;
+      if (!isLiveTranscribe && !closed && socket.isOpen()) {
+        try {
+          socket.sendText(buildSessionUpdatePayload());
+        } catch {
+          /* ignore transient send error on closing socket */
+        }
+      }
+    },
     close() {
       if (closed) return;
       closed = true;

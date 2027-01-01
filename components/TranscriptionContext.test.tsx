@@ -484,6 +484,7 @@ mock.module("@/lib/transcription/deepgramSession", () => ({
       resetText: () => {},
       setSystemEnabled: () => {},
       setMicEnabled: async () => {},
+      setPauseTimingPreset: () => {},
     };
   },
 }));

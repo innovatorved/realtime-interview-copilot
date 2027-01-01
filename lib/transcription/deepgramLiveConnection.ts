@@ -4,6 +4,10 @@
  *  and reverse proxies via Deepgram's browser subprotocol auth (`["token", key]`). */
 
 import { deepgramWssUrl } from "@/lib/byok-local";
+import {
+  getPauseTimingPreset,
+  type PauseTimingPresetId,
+} from "./pauseTimingPresets";
 import { openSttSocket, type SttSocketHandle } from "./sttSocket";
 
 /** Minimal surface we use from the live WebSocket connection. */
@@ -22,6 +26,8 @@ interface ByokListenOptions {
   language?: string;
   /** System-audio uses diarize + multi-lang; Ask mic uses a simpler query. */
   pipeline?: "system" | "mic";
+  /** Pause timing preset controlling endpointing & utterance_end_ms. */
+  pauseTimingPreset?: PauseTimingPresetId;
 }
 
 function createDeferredWebSocketConnection(
@@ -91,15 +97,16 @@ export function buildByokQueryString(options: ByokListenOptions): string {
     }
     return params.toString();
   }
+  const preset = getPauseTimingPreset(options.pauseTimingPreset);
   return new URLSearchParams({
     model,
     diarize: "true",
     language,
     smart_format: "true",
     interim_results: "true",
-    endpointing: "450",
+    endpointing: String(preset.deepgramEndpointingMs),
     vad_events: "true",
-    utterance_end_ms: "1000",
+    utterance_end_ms: String(preset.deepgramUtteranceEndMs),
   }).toString();
 }
 
