@@ -4,7 +4,9 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AutoAnswerToggle } from "@/components/copilot/AutoAnswerToggle";
 import { TranscriptionCard } from "@/components/copilot/TranscriptionCard";
-import { getSettingsUpdateStatus } from "@/components/SettingsPanel";
+// Import from settings/constants rather than SettingsPanel to avoid statically
+// evaluating @radix-ui/react-dialog before modal.test.tsx installs happy-dom.
+import { getSettingsUpdateStatus } from "@/components/settings/constants";
 import { getSettingsUpdateMeta } from "@/components/TitleBar";
 import {
   STATUS_INDICATOR_GLYPH_NAME,

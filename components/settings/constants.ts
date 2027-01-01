@@ -1,3 +1,5 @@
+import type { StatusIndicatorVariant } from "@/components/ui/status-indicator";
+import type { UpdaterStatusPayload } from "@/electron";
 import type { ReasoningEffort } from "@/lib/byok-local";
 
 export type SettingsSection =
@@ -118,3 +120,18 @@ export const DG_LANGUAGE_OPTIONS = [
   { value: "ru", label: "Russian" },
   { value: "tr", label: "Turkish" },
 ];
+
+export function getSettingsUpdateStatus(
+  updaterStateType: UpdaterStatusPayload["type"] | null,
+): { variant: StatusIndicatorVariant; label: string } | undefined {
+  if (updaterStateType === "downloaded") {
+    return { variant: "downloaded", label: "Update ready to install" };
+  }
+  if (updaterStateType === "downloading") {
+    return { variant: "updating", label: "Downloading update" };
+  }
+  if (updaterStateType === "available") {
+    return { variant: "updating", label: "Update available" };
+  }
+  return undefined;
+}

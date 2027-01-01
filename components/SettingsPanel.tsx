@@ -20,7 +20,10 @@ import {
   hasAcceptedCurrentTerms,
   TermsPrivacyModal,
 } from "@/components/legal/TermsPrivacyModal";
-import type { SettingsSection } from "@/components/settings/constants";
+import {
+  getSettingsUpdateStatus,
+  type SettingsSection,
+} from "@/components/settings/constants";
 import { HelpSupportSection } from "@/components/settings/HelpSupportSection";
 import { LlmSettingsSection } from "@/components/settings/LlmSettingsSection";
 import { PrivacySettingsSection } from "@/components/settings/PrivacySettingsSection";
@@ -48,20 +51,7 @@ interface SettingsPanelProps {
   onOpenPreflight?: () => void;
 }
 
-export function getSettingsUpdateStatus(
-  updaterStateType: UpdaterStatusPayload["type"] | null,
-): { variant: StatusIndicatorVariant; label: string } | undefined {
-  if (updaterStateType === "downloaded") {
-    return { variant: "downloaded", label: "Update ready to install" };
-  }
-  if (updaterStateType === "downloading") {
-    return { variant: "updating", label: "Downloading update" };
-  }
-  if (updaterStateType === "available") {
-    return { variant: "updating", label: "Update available" };
-  }
-  return undefined;
-}
+export { getSettingsUpdateStatus };
 
 export default function SettingsPanel({
   onBack,
