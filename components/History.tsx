@@ -54,6 +54,10 @@ interface HistoryProps {
     debrief: SessionDebrief | null,
   ) => Promise<void> | void;
   onExport: (format: "markdown" | "pdf", noteIds?: string[]) => void;
+  onExportSessions?: (
+    format: "markdown" | "pdf",
+    sessions: ArchivedSessionSnapshot[],
+  ) => void;
   isExporting: boolean;
 }
 
@@ -76,6 +80,7 @@ export default function History({
   onResumeSession,
   onUpdateSessionDebrief,
   onExport,
+  onExportSessions,
   isExporting,
 }: HistoryProps) {
   const announce = useLiveAnnouncement();
@@ -226,7 +231,31 @@ export default function History({
     });
   };
 
-  const handleExport = (format: "markdown" | "pdf") => {
+  const exportingSessions =
+    activeTag === "Sessions" ||
+    activeTag === "Practice" ||
+    (notes.length === 0 && filteredSessions.length > 0);
+  const canExportFooter = exportingSessions
+    ? filteredSessions.length > 0
+    : notes.length > 0;
+
+  const handleExport = async (format: "markdown" | "pdf") => {
+    if (exportingSessions) {
+      if (filteredSessions.length === 0 || !onExportSessions) return;
+      const loaded: ArchivedSessionSnapshot[] = [];
+      for (const meta of filteredSessions) {
+        const cached = archivedSessionDetails[meta.id];
+        if (cached) {
+          loaded.push(cached);
+        } else if (onLoadSessionDetail) {
+          const detail = await onLoadSessionDetail(meta.id);
+          if (detail) loaded.push(detail);
+        }
+      }
+      if (loaded.length === 0) return;
+      onExportSessions(format, loaded);
+      return;
+    }
     const ids = selectedNotes.size > 0 ? Array.from(selectedNotes) : undefined;
     onExport(format, ids);
   };
@@ -618,16 +647,22 @@ export default function History({
                     size="sm"
                     className="h-7 flex-1 gap-1.5 text-[11px]"
                     onClick={() => handleExport("markdown")}
-                    disabled={isExporting || notes.length === 0}
+                    disabled={isExporting || !canExportFooter}
                     title={
-                      selectedNotes.size > 0
-                        ? `Export ${selectedNotes.size} selected as Markdown (.md)`
-                        : "Export all notes as Markdown (.md)"
+                      exportingSessions
+                        ? filteredSessions.length === 0
+                          ? "No archived sessions to export"
+                          : filteredSessions.length === 1
+                            ? "Export 1 archived session as Markdown (.md)"
+                            : `Export ${filteredSessions.length} archived sessions as Markdown (.md)`
+                        : selectedNotes.size > 0
+                          ? `Export ${selectedNotes.size} selected notes as Markdown (.md)`
+                          : "Export all cloud notes as Markdown (.md)"
                     }
                   >
                     <FileDown className="h-3.5 w-3.5 shrink-0" />
                     <span>
-                      {selectedNotes.size > 0
+                      {!exportingSessions && selectedNotes.size > 0
                         ? `.md (${selectedNotes.size})`
                         : "Export .md"}
                     </span>
@@ -638,16 +673,22 @@ export default function History({
                     size="sm"
                     className="h-7 flex-1 gap-1.5 text-[11px]"
                     onClick={() => handleExport("pdf")}
-                    disabled={isExporting || notes.length === 0}
+                    disabled={isExporting || !canExportFooter}
                     title={
-                      selectedNotes.size > 0
-                        ? `Export ${selectedNotes.size} selected as PDF`
-                        : "Export all notes as PDF"
+                      exportingSessions
+                        ? filteredSessions.length === 0
+                          ? "No archived sessions to export"
+                          : filteredSessions.length === 1
+                            ? "Export 1 archived session as PDF"
+                            : `Export ${filteredSessions.length} archived sessions as PDF`
+                        : selectedNotes.size > 0
+                          ? `Export ${selectedNotes.size} selected notes as PDF`
+                          : "Export all cloud notes as PDF"
                     }
                   >
                     <Download className="h-3.5 w-3.5 shrink-0" />
                     <span>
-                      {selectedNotes.size > 0
+                      {!exportingSessions && selectedNotes.size > 0
                         ? `PDF (${selectedNotes.size})`
                         : "Export PDF"}
                     </span>
@@ -671,6 +712,12 @@ export default function History({
                   onRequestDelete={(id) =>
                     setPendingDelete({ kind: "session", id })
                   }
+                  onExportSession={
+                    onExportSessions
+                      ? (format, session) => onExportSessions(format, [session])
+                      : undefined
+                  }
+                  isExporting={isExporting}
                 />
               ) : failedSessionId === activeSession.id ? (
                 <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">

@@ -114,6 +114,7 @@ export default function MainPage() {
     error: exportError,
     clearError: clearExportError,
     exportNotes,
+    exportSessions,
   } = useExport();
   const [saveNoteError, setSaveNoteError] = useState<string | null>(null);
   const [captureError, setCaptureError] = useState<string | null>(null);
@@ -498,6 +499,7 @@ export default function MainPage() {
                     onResumeSession={handleResumeSession}
                     onUpdateSessionDebrief={updateSessionDebrief}
                     onExport={exportNotes}
+                    onExportSessions={exportSessions}
                     isExporting={isExporting}
                   />
                 </div>
