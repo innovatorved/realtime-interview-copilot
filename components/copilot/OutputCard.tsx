@@ -17,7 +17,7 @@ import {
 import { useCopilotCompletion } from "@/components/CopilotSessionProvider";
 import { TurnStepper } from "@/components/copilot/TurnStepper";
 import SafeMarkdown from "@/components/SafeMarkdown";
-import { Button } from "@/components/ui/button";
+import { ActionButton, Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/Kbd";
 import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import { useStickToBottom } from "@/hooks/useStickToBottom";
@@ -127,36 +127,46 @@ export const OutputCard = memo(function OutputCard({
         <div className="flex shrink-0 items-center gap-1">
           {completion.trim() && (
             <>
-              <Button
-                type="button"
+              <ActionButton
                 variant="ghost"
                 size="sm"
                 className="h-7 shrink-0 gap-1 px-2 text-[11px] text-text-secondary hover:text-text-primary"
                 onClick={() => void handleCopy()}
-                title="Copy output as Markdown"
-                aria-label="Copy output as Markdown"
-              >
-                {copied ? (
-                  <Check className="h-3.5 w-3.5 shrink-0 text-accent-text" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5 shrink-0" />
-                )}
-                <span className="hidden sm:inline">
-                  {copied ? "Copied" : "Copy"}
-                </span>
-              </Button>
-              <Button
-                type="button"
+                title={
+                  copied
+                    ? "Copied output as Markdown"
+                    : "Copy output as Markdown"
+                }
+                icon={
+                  copied ? (
+                    <Check
+                      className="h-3.5 w-3.5 shrink-0 text-accent-text"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  )
+                }
+                label={copied ? "Copied" : "Copy"}
+                labelContext="output as Markdown"
+                labelVisibility="sm"
+              />
+              <ActionButton
                 variant="ghost"
                 size="sm"
                 className="h-7 shrink-0 gap-1 px-2 text-[11px] text-text-secondary hover:text-text-primary"
                 onClick={handleDownload}
                 title="Export output as Markdown (.md)"
-                aria-label="Export output as Markdown"
-              >
-                <FileDown className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden sm:inline">Export .md</span>
-              </Button>
+                icon={
+                  <FileDown
+                    className="h-3.5 w-3.5 shrink-0"
+                    aria-hidden="true"
+                  />
+                }
+                label="Export .md"
+                labelContext="output as Markdown"
+                labelVisibility="sm"
+              />
             </>
           )}
           <Button

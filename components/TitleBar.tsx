@@ -23,7 +23,7 @@ import { SignalStrip } from "@/components/shell/SignalStrip";
 import { UserMenu } from "@/components/shell/UserMenu";
 import { WorkspaceTabs } from "@/components/shell/WorkspaceTabs";
 import { useTab } from "@/components/TabContext";
-import { Button } from "@/components/ui/button";
+import { ActionButton, Button } from "@/components/ui/button";
 import { useDismissOnEscape } from "@/hooks/useDismissOnEscape";
 import {
   authClient,
@@ -443,7 +443,7 @@ export default function TitleBar() {
             </div>
 
             {isApprovedUser && (
-              <Button
+              <ActionButton
                 size="sm"
                 variant="ghost"
                 className={cn(
@@ -456,20 +456,21 @@ export default function TitleBar() {
                     ? "Exit compact mode (full layout)"
                     : "Enter compact mode"
                 }
-                aria-label={
-                  compactMode ? "Exit compact mode" : "Enter compact mode"
+                icon={
+                  compactMode ? (
+                    <PanelTopOpen className="h-3 w-3" aria-hidden="true" />
+                  ) : (
+                    <PictureInPicture2 className="h-3 w-3" aria-hidden="true" />
+                  )
+                }
+                label={compactMode ? "Full" : "Enter compact mode"}
+                labelContext={compactMode ? "— exit compact mode" : undefined}
+                labelVisibility={compactMode ? "visible" : "sr-only"}
+                labelClassName={
+                  compactMode ? "text-[10px] font-medium" : undefined
                 }
                 aria-pressed={compactMode}
-              >
-                {compactMode ? (
-                  <>
-                    <PanelTopOpen className="h-3 w-3" aria-hidden="true" />
-                    <span className="text-[10px] font-medium">Full</span>
-                  </>
-                ) : (
-                  <PictureInPicture2 className="h-3 w-3" aria-hidden="true" />
-                )}
-              </Button>
+              />
             )}
 
             <div className="ml-0.5 flex items-center gap-0.5 border-l border-border-subtle pl-1">

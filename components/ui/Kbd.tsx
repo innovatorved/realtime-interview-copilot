@@ -200,6 +200,84 @@ export function formatAccessibleShortcut(
     .join(" + ");
 }
 
+function translateAriaKeyShortcut(key: string, isMac: boolean): string | null {
+  switch (key) {
+    case "…":
+    case "...":
+      return null;
+    case "Mod":
+    case "⌘":
+    case "Cmd":
+    case "Command":
+      return isMac ? "Meta" : "Control";
+    case "Alt":
+    case "⌥":
+    case "Option":
+      return "Alt";
+    case "Shift":
+    case "⇧":
+      return "Shift";
+    case "Ctrl":
+    case "Control":
+    case "⌃":
+      return "Control";
+    case "Enter":
+    case "Return":
+    case "↵":
+      return "Enter";
+    case "Esc":
+    case "Escape":
+      return "Escape";
+    case "Backspace":
+    case "⌫":
+    case "Bksp":
+      return "Backspace";
+    case "Delete":
+    case "Del":
+      return "Delete";
+    case "Space":
+    case " ":
+      return "Space";
+    case "Tab":
+      return "Tab";
+    case "↑":
+    case "Up":
+    case "ArrowUp":
+      return "ArrowUp";
+    case "↓":
+    case "Down":
+    case "ArrowDown":
+      return "ArrowDown";
+    case "←":
+    case "Left":
+    case "ArrowLeft":
+      return "ArrowLeft";
+    case "→":
+    case "Right":
+    case "ArrowRight":
+      return "ArrowRight";
+    default:
+      return key.trim() ? key.trim() : null;
+  }
+}
+
+/**
+ * Convert a key tuple into a WAI-ARIA `aria-keyshortcuts` value
+ * (e.g. `["Ctrl", "Space"]` → `"Control+Space"`, `["Mod", "Shift", "1"]` →
+ * `"Meta+Shift+1"` on Mac or `"Control+Shift+1"` on Windows/Linux).
+ */
+export function formatAriaKeyShortcuts(
+  keys: string | string[],
+  options: { isMac?: boolean } = {},
+): string {
+  const isMac = options.isMac ?? detectMac();
+  const arr = typeof keys === "string" ? [keys] : keys;
+  return arr
+    .map((k) => translateAriaKeyShortcut(k, isMac))
+    .filter((k): k is string => Boolean(k))
+    .join("+");
+}
+
 /**
  * Tiny `<kbd>` pill primitive — standardises every keyboard-shortcut hint
  * across Ask AI, Copilot, CompactCopilot and the title bar tabs.

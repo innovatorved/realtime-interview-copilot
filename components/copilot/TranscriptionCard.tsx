@@ -7,7 +7,7 @@ import {
   overlayTextShadow,
 } from "@/components/compact/compactTextStyles";
 import { TranscriptionDisplay } from "@/components/TranscriptionDisplay";
-import { Button } from "@/components/ui/button";
+import { ActionButton } from "@/components/ui/button";
 import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import { copyToClipboard } from "@/lib/browser-utils";
 import { filterInterviewerSegments } from "@/lib/transcription/speakerRoles";
@@ -183,19 +183,20 @@ export const TranscriptionCard = memo(function TranscriptionCard({
               </span>
             )}
           </button>
-          <Button
-            type="button"
+          <ActionButton
             variant="ghost"
             size="sm"
             className="h-7 shrink-0 gap-1 px-2 text-[11px] text-text-secondary hover:text-text-primary"
             onClick={() => downloadTranscriptMarkdown(segments)}
             disabled={segments.length === 0}
             title="Export transcript as Markdown (.md)"
-            aria-label="Export transcript as Markdown"
-          >
-            <FileDown className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden sm:inline">Export .md</span>
-          </Button>
+            icon={
+              <FileDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            }
+            label="Export .md"
+            labelContext="transcript as Markdown"
+            labelVisibility="sm"
+          />
           <button
             type="button"
             className="rounded px-2 py-1 text-[11px] font-medium text-text-tertiary transition-colors hover:bg-destructive-muted hover:text-destructive disabled:pointer-events-none disabled:opacity-40 cursor-pointer"
