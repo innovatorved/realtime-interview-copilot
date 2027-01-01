@@ -188,6 +188,7 @@ export interface ByokTestLlmArgs {
   apiKey: string;
   model: string;
   providerId?: string;
+  reasoningEffort?: ReasoningEffort;
 }
 
 export interface ByokTestLlmResult {

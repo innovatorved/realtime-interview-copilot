@@ -9,6 +9,8 @@ import * as shared from "./byok-shared.mjs";
 export const DEFAULT_OPENAI_BASE_URL: string = shared.DEFAULT_OPENAI_BASE_URL;
 export const DEFAULT_OPENAI_STT_MODEL: string = shared.DEFAULT_OPENAI_STT_MODEL;
 export const SSE_BUFFER_MAX: number = shared.SSE_BUFFER_MAX;
+export const CONNECTION_TEST_TIMEOUT_MS: number =
+  shared.CONNECTION_TEST_TIMEOUT_MS;
 export const TOKEN_PARAM_CACHE_MAX: number = shared.TOKEN_PARAM_CACHE_MAX;
 
 export type TokenParamMode = "max_completion_tokens" | "max_tokens" | "none";
@@ -52,6 +54,32 @@ export interface TranscribeOpenAiAudioOptions {
   fetchImpl?: typeof fetch;
 }
 
+export interface ProbeConnectionResult {
+  ok: boolean;
+  status?: number;
+  latencyMs?: number;
+  message: string;
+}
+
+export interface ProbeOpenAiChatConnectionOptions {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  reasoningEffort?: ReasoningEffort;
+  timeoutMs?: number;
+  redirect?: RequestRedirect;
+  fetchImpl?: typeof fetch;
+}
+
+export interface ProbeSttConnectionOptions {
+  provider: SttProvider;
+  baseUrl: string;
+  apiKey: string;
+  timeoutMs?: number;
+  redirect?: RequestRedirect;
+  fetchImpl?: typeof fetch;
+}
+
 export const getCachedTokenParamMode: (
   completionsUrl: string,
   model: string,
@@ -72,6 +100,12 @@ export const streamOpenAiChatCompletion = shared.streamOpenAiChatCompletion as (
 export const transcribeOpenAiAudio = shared.transcribeOpenAiAudio as (
   options: TranscribeOpenAiAudioOptions,
 ) => Promise<string>;
+export const probeOpenAiChatConnection = shared.probeOpenAiChatConnection as (
+  options: ProbeOpenAiChatConnectionOptions,
+) => Promise<ProbeConnectionResult>;
+export const probeSttConnection = shared.probeSttConnection as (
+  options: ProbeSttConnectionOptions,
+) => Promise<ProbeConnectionResult>;
 
 export const scrubSecrets: (msg: string) => string = shared.scrubSecrets;
 export const sanitizeApiKey: (raw: unknown) => string = shared.sanitizeApiKey;
