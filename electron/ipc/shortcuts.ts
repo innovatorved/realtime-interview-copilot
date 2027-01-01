@@ -18,10 +18,12 @@ import {
 } from "./shortcut-validation";
 import {
   isStealthActive,
+  nudgeWindowPosition,
   revealWindowInactive,
   setStealthMode,
   toggleStealthMode,
   toggleWindowVisibility,
+  WINDOW_NUDGE_STEP_PX,
 } from "./window";
 
 type WindowAccessor = () => BrowserWindow | null;
@@ -81,6 +83,30 @@ const SHORTCUT_RUNNERS: Record<
   },
   "scroll-up": (getWindow) => dispatchToRenderer(getWindow, "scroll-up"),
   "scroll-down": (getWindow) => dispatchToRenderer(getWindow, "scroll-down"),
+  "move-window-up": (getWindow) => {
+    const w = getWindow();
+    if (w && !w.isDestroyed()) {
+      nudgeWindowPosition(w, 0, -WINDOW_NUDGE_STEP_PX);
+    }
+  },
+  "move-window-down": (getWindow) => {
+    const w = getWindow();
+    if (w && !w.isDestroyed()) {
+      nudgeWindowPosition(w, 0, WINDOW_NUDGE_STEP_PX);
+    }
+  },
+  "move-window-left": (getWindow) => {
+    const w = getWindow();
+    if (w && !w.isDestroyed()) {
+      nudgeWindowPosition(w, -WINDOW_NUDGE_STEP_PX, 0);
+    }
+  },
+  "move-window-right": (getWindow) => {
+    const w = getWindow();
+    if (w && !w.isDestroyed()) {
+      nudgeWindowPosition(w, WINDOW_NUDGE_STEP_PX, 0);
+    }
+  },
 };
 
 /** OS-level global shortcuts intercepted before any browser or webpage sees

@@ -15,7 +15,13 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useAppBackdrop } from "@/components/AppBackdropContext";
+import {
+  getCompactWidthPresetLabel,
+  OVERLAY_TEXT_SCALE_MAX,
+  OVERLAY_TEXT_SCALE_MIN,
+  OVERLAY_TEXT_SCALE_STEP,
+  useAppBackdrop,
+} from "@/components/AppBackdropContext";
 import { LogoMark } from "@/components/brand/v-logo";
 import { useInterviewContextSelector } from "@/components/InterviewContextProvider";
 import { BottomRightOverlayPortal } from "@/components/shell/BottomRightOverlayStack";
@@ -41,8 +47,15 @@ export default function TitleBar() {
   const [updateStateType, setUpdateStateType] = useState<string | null>(null);
   const [updateToast, setUpdateToast] = useState<string | null>(null);
   const titleBarRef = useRef<HTMLElement>(null);
-  const { backdropOpacity, adjustBackdropOpacity, isElectron } =
-    useAppBackdrop();
+  const {
+    backdropOpacity,
+    adjustBackdropOpacity,
+    textScale,
+    adjustTextScale,
+    compactWidthPreset,
+    cycleCompactWidthPreset,
+    isElectron,
+  } = useAppBackdrop();
   const { data: session } = authClient.useSession();
   const {
     activeTab,
@@ -185,6 +198,20 @@ export default function TitleBar() {
       adjustBackdropOpacity(delta);
     }
   };
+
+  const handleTextScaleChange = (delta: number) => {
+    if (window.electronAPI) {
+      adjustTextScale(delta);
+    }
+  };
+
+  const widthPresetLabel = getCompactWidthPresetLabel(compactWidthPreset);
+  const widthPresetName =
+    widthPresetLabel === "S"
+      ? "Small"
+      : widthPresetLabel === "L"
+        ? "Large"
+        : "Medium";
 
   const handleLogout = () => void signOutAndTrack();
 
@@ -392,6 +419,56 @@ export default function TitleBar() {
               >
                 <Plus className="h-3 w-3" aria-hidden="true" />
               </Button>
+              <span
+                className="mx-0.5 h-3 w-px bg-border-subtle"
+                aria-hidden="true"
+              />
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                onClick={() => handleTextScaleChange(-OVERLAY_TEXT_SCALE_STEP)}
+                disabled={textScale <= OVERLAY_TEXT_SCALE_MIN}
+                title="Decrease overlay text size"
+                aria-label="Decrease overlay text size"
+                className="font-mono text-[10px] font-semibold"
+              >
+                A-
+              </Button>
+              <span
+                className="hidden min-w-[30px] text-center text-[10px] font-medium tabular-nums text-text-secondary sm:inline"
+                title={`Overlay text size: ${Math.round(textScale * 100)}%`}
+              >
+                {Math.round(textScale * 100)}%
+              </span>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                onClick={() => handleTextScaleChange(OVERLAY_TEXT_SCALE_STEP)}
+                disabled={textScale >= OVERLAY_TEXT_SCALE_MAX}
+                title="Increase overlay text size"
+                aria-label="Increase overlay text size"
+                className="font-mono text-[10px] font-semibold"
+              >
+                A+
+              </Button>
+              {compactMode && (
+                <>
+                  <span
+                    className="mx-0.5 h-3 w-px bg-border-subtle"
+                    aria-hidden="true"
+                  />
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    onClick={cycleCompactWidthPreset}
+                    title={`Compact width: ${widthPresetName} (${compactWidthPreset}px) — click to cycle S / M / L`}
+                    aria-label={`Cycle compact overlay width (currently ${widthPresetName}, ${compactWidthPreset}px)`}
+                    className="font-mono text-[10px] font-semibold text-text-primary"
+                  >
+                    {widthPresetLabel}
+                  </Button>
+                </>
+              )}
               <span
                 className="mx-0.5 h-3 w-px bg-border-subtle"
                 aria-hidden="true"

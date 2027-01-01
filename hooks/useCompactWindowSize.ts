@@ -8,8 +8,18 @@
 
 import { useEffect, useRef } from "react";
 
-const COMPACT_WINDOW_WIDTH = 980;
+export const COMPACT_WINDOW_WIDTH_PRESETS = [760, 980, 1180] as const;
+export type CompactWindowWidthPreset =
+  (typeof COMPACT_WINDOW_WIDTH_PRESETS)[number];
+export const COMPACT_WINDOW_WIDTH_DEFAULT: CompactWindowWidthPreset = 980;
 const FULL_WINDOW = { width: 1180, height: 640 } as const;
+
+export function resolveCompactWidth(width?: number): CompactWindowWidthPreset {
+  if (width === 760 || width === 980 || width === 1180) {
+    return width;
+  }
+  return COMPACT_WINDOW_WIDTH_DEFAULT;
+}
 
 /** Toolbar-only idle height (TitleBar 32px + CompactToolbar 41px). */
 export const COMPACT_HEIGHT_IDLE = 76;
@@ -110,6 +120,7 @@ export function resolveCompactHeight(state: CompactLayoutState): number {
 export function useCompactWindowSize(
   compactMode: boolean,
   compactHeight: number,
+  compactWidth: number = COMPACT_WINDOW_WIDTH_DEFAULT,
 ) {
   const wasCompactRef = useRef(false);
   const restoredBoundsRef = useRef<{ width: number; height: number }>({
@@ -136,16 +147,15 @@ export function useCompactWindowSize(
         }
         void api.windowSetResizable?.(false)?.catch(() => {});
       }
-      void api
-        .windowSetSize(COMPACT_WINDOW_WIDTH, compactHeight)
-        .catch(() => {});
+      const targetWidth = resolveCompactWidth(compactWidth);
+      void api.windowSetSize(targetWidth, compactHeight).catch(() => {});
     } else if (wasCompactRef.current) {
       wasCompactRef.current = false;
       const { width, height } = restoredBoundsRef.current;
       void api.windowSetSize(width, height).catch(() => {});
       void api.windowSetResizable?.(true)?.catch(() => {});
     }
-  }, [compactMode, compactHeight]);
+  }, [compactMode, compactHeight, compactWidth]);
 
   useEffect(() => {
     return () => {

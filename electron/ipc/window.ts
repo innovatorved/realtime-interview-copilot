@@ -6,6 +6,17 @@ import {
   resolveSkipTaskbar,
   writeStateValue,
 } from "../windowState";
+import {
+  clampNudgedWindowPosition,
+  MIN_VISIBLE_OVERLAY_PX,
+  WINDOW_NUDGE_STEP_PX,
+} from "./window-bounds";
+
+export {
+  clampNudgedWindowPosition,
+  MIN_VISIBLE_OVERLAY_PX,
+  WINDOW_NUDGE_STEP_PX,
+};
 
 const WINDOW_FOCUS_CHANNEL = "window:focus";
 const WINDOW_STEALTH_CHANNEL = "window:stealth-changed";
@@ -321,6 +332,30 @@ export function registerWindowIpc(getWindow: WindowAccessor): void {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     w.setPosition(Math.round(x), Math.round(y), false);
   });
+}
+
+/**
+ * Shift the overlay window position by `(dx, dy)` pixels without focusing it,
+ * clamping to the matching display's work area so at least 48px remains visible.
+ */
+export function nudgeWindowPosition(
+  w: BrowserWindow,
+  dx: number,
+  dy: number,
+): { x: number; y: number } | null {
+  if (w.isDestroyed() || w.isMinimized()) return null;
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) return null;
+  const bounds = w.getBounds();
+  const targetBounds = {
+    x: Math.round(bounds.x + dx),
+    y: Math.round(bounds.y + dy),
+    width: bounds.width,
+    height: bounds.height,
+  };
+  const display = screen.getDisplayMatching(targetBounds);
+  const next = clampNudgedWindowPosition(bounds, dx, dy, display.workArea);
+  w.setPosition(next.x, next.y, false);
+  return next;
 }
 
 /** Notify renderer when the OS window gains focus (alt-tab back, etc.). */

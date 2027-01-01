@@ -17,6 +17,10 @@ const MAC_KEY_TOKENS: Record<string, string> = {
   Enter: "↵",
   Return: "↵",
   Backspace: "⌫",
+  Up: "↑",
+  Down: "↓",
+  Left: "←",
+  Right: "→",
 };
 
 const WIN_KEY_TOKENS: Record<string, string> = {

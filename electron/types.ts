@@ -271,7 +271,11 @@ export type GlobalShortcutAction =
   | "toggle-visibility"
   | "toggle-stealth"
   | "scroll-up"
-  | "scroll-down";
+  | "scroll-down"
+  | "move-window-up"
+  | "move-window-down"
+  | "move-window-left"
+  | "move-window-right";
 
 export interface GlobalShortcutEntry {
   action: GlobalShortcutAction;

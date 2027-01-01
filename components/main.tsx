@@ -76,7 +76,7 @@ export default function MainPage() {
   const preflightDismissedRef = useRef(false);
   const activeTabRef = useRef(activeTab);
   activeTabRef.current = activeTab;
-  const { isElectron } = useAppBackdrop();
+  const { isElectron, compactWidthPreset } = useAppBackdrop();
   const saveContext = useInterviewContextSelector((s) => s.saveContext);
   const { errorMessage: sttError, isActive: isTranscribing } =
     useTranscriptionSession();
@@ -153,7 +153,7 @@ export default function MainPage() {
     activeTab,
     setActiveTab,
   });
-  useCompactWindowSize(compactMode, compactHeight);
+  useCompactWindowSize(compactMode, compactHeight, compactWidthPreset);
 
   useEffect(() => {
     if (!compactMode) setCompactHeight(COMPACT_HEIGHT_IDLE);
