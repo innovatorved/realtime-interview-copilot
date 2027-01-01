@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import type { ByokStatus } from "@/electron";
 import { buildDeepgramProjectsUrl, scrubSecrets } from "@/lib/byok-shared";
 import {
+  areAllPreflightChecksPassed,
   clearPreflightVerified,
   computeByokFingerprint,
   computeRmsFromTimeDomain,
@@ -127,6 +128,69 @@ describe("preflight verification persistence", () => {
     const incomplete = makeReadyStatus({ deepgram: null });
     savePreflightVerified(incomplete, "win32", storage);
     assert.equal(isPreflightVerified(incomplete, "win32", storage), false);
+  });
+
+  it("areAllPreflightChecksPassed requires passed status for AI, STT, OS audio, and self-test", () => {
+    const base = {
+      llmConfigured: true,
+      llmCheckState: "passed" as const,
+      sttConfigured: true,
+      sttCheckState: "passed" as const,
+      osAudioReady: true,
+      selfTestStatus: "passed" as const,
+    };
+
+    assert.equal(areAllPreflightChecksPassed(base), true);
+
+    // Untested, in-flight, or failed AI checks must block verification
+    assert.equal(
+      areAllPreflightChecksPassed({ ...base, llmCheckState: "idle" }),
+      false,
+    );
+    assert.equal(
+      areAllPreflightChecksPassed({ ...base, llmCheckState: "testing" }),
+      false,
+    );
+    assert.equal(
+      areAllPreflightChecksPassed({ ...base, llmCheckState: "failed" }),
+      false,
+    );
+
+    // Untested, in-flight, or failed STT checks must block verification
+    assert.equal(
+      areAllPreflightChecksPassed({ ...base, sttCheckState: "idle" }),
+      false,
+    );
+    assert.equal(
+      areAllPreflightChecksPassed({ ...base, sttCheckState: "testing" }),
+      false,
+    );
+    assert.equal(
+      areAllPreflightChecksPassed({ ...base, sttCheckState: "failed" }),
+      false,
+    );
+
+    // Missing config, OS audio permission, or loopback audio pass must block verification
+    assert.equal(
+      areAllPreflightChecksPassed({ ...base, llmConfigured: false }),
+      false,
+    );
+    assert.equal(
+      areAllPreflightChecksPassed({ ...base, sttConfigured: false }),
+      false,
+    );
+    assert.equal(
+      areAllPreflightChecksPassed({ ...base, osAudioReady: false }),
+      false,
+    );
+    assert.equal(
+      areAllPreflightChecksPassed({ ...base, selfTestStatus: "idle" }),
+      false,
+    );
+    assert.equal(
+      areAllPreflightChecksPassed({ ...base, selfTestStatus: "warning" }),
+      false,
+    );
   });
 });
 
