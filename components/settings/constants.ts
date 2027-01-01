@@ -5,6 +5,7 @@ export type SettingsSection =
   | "stt"
   | "prompts"
   | "shortcuts"
+  | "usage"
   | "privacy"
   | "updates"
   | "help";

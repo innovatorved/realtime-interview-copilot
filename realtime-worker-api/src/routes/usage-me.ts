@@ -52,7 +52,10 @@ export async function handleUsageMe(
     since: since.toISOString(),
     bucketSeconds,
     totals: summary.totals,
+    audioSeconds: summary.totals.audioSeconds,
     perAction: summary.perAction,
+    providerSplit: summary.providerSplit,
+    perModel: summary.perModel,
     timeseries: series,
   });
 }
