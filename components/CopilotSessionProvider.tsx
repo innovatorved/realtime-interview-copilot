@@ -24,6 +24,7 @@ import {
   writeAppSession,
 } from "@/lib/app-session-storage";
 import {
+  buildSessionMeta,
   clearPersistedTurns,
   createSessionSnapshot,
   createUndoRollbackManager,
@@ -107,6 +108,9 @@ type CopilotSessionValue = {
   pendingUndo: PendingUndoRecord | null;
   archiveActiveSession: (
     options?: ArchiveActiveSessionOptions,
+  ) => Promise<ArchivedSessionSnapshot | null>;
+  savePracticeSessionArchive: (
+    snapshot: ArchivedSessionSnapshot,
   ) => Promise<ArchivedSessionSnapshot | null>;
   restoreSessionSnapshot: (
     snapshot: ArchivedSessionSnapshot,
@@ -640,6 +644,30 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
     ],
   );
 
+  const savePracticeSessionArchive = useCallback(
+    async (
+      snapshot: ArchivedSessionSnapshot,
+    ): Promise<ArchivedSessionSnapshot | null> => {
+      const saveResult = await saveArchivedSession(snapshot);
+      const savedSnapshot = saveResult.snapshot ?? snapshot;
+      setArchivedSessionDetails((prev) => ({
+        ...prev,
+        [savedSnapshot.id]: savedSnapshot,
+      }));
+      if (saveResult.ok) {
+        setArchivedSessions(saveResult.sessions);
+      } else {
+        const meta = buildSessionMeta(savedSnapshot);
+        setArchivedSessions((prev) => [
+          meta,
+          ...prev.filter((item) => item.id !== meta.id),
+        ]);
+      }
+      return savedSnapshot;
+    },
+    [],
+  );
+
   const undoLastReset = useCallback(async (): Promise<boolean> => {
     const record = getUndoManager().undo();
     setPendingUndo(null);
@@ -769,6 +797,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
       loadArchivedSessionDetail,
       pendingUndo,
       archiveActiveSession,
+      savePracticeSessionArchive,
       restoreSessionSnapshot,
       undoLastReset,
       dismissUndo,
@@ -801,6 +830,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
       loadArchivedSessionDetail,
       pendingUndo,
       archiveActiveSession,
+      savePracticeSessionArchive,
       restoreSessionSnapshot,
       undoLastReset,
       dismissUndo,

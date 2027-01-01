@@ -46,6 +46,7 @@ interface OutputCardProps {
   canGoNextTurn?: boolean;
   onPrevTurn?: () => void;
   onNextTurn?: () => void;
+  onTryMockInterview?: () => void;
 }
 
 export const OutputCard = memo(function OutputCard({
@@ -62,6 +63,7 @@ export const OutputCard = memo(function OutputCard({
   canGoNextTurn = false,
   onPrevTurn,
   onNextTurn,
+  onTryMockInterview,
 }: OutputCardProps) {
   const completion = useCopilotCompletion();
   const { isSupported: readAloudSupported } = useCopilotReadAloud();
@@ -290,6 +292,18 @@ export const OutputCard = memo(function OutputCard({
               </span>{" "}
               for hands-free replies.
             </p>
+            {onTryMockInterview && (
+              <p className="mt-2.5 text-xs text-text-tertiary">
+                Want to test resume grounding without joining a call?{" "}
+                <button
+                  type="button"
+                  onClick={onTryMockInterview}
+                  className="font-medium text-accent-text underline underline-offset-4 transition-colors hover:text-accent cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
+                >
+                  Try Mock Interview
+                </button>
+              </p>
+            )}
           </div>
         ) : (
           <div

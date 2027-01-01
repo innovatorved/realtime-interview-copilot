@@ -93,16 +93,24 @@ export default function History({
   const [failedSessionId, setFailedSessionId] = useState<string | null>(null);
   const searchTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const showSessions = activeTag === "" || activeTag === "Sessions";
+  const showSessions =
+    activeTag === "" || activeTag === "Sessions" || activeTag === "Practice";
   const showNotes = activeTag !== "Sessions";
 
   const filteredSessions = useMemo(() => {
     if (!showSessions) return [];
+    const base =
+      activeTag === "Practice"
+        ? archivedSessions.filter(
+            (s) => s.sessionKind === "practice" || s.reason === "mock-complete",
+          )
+        : archivedSessions;
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return archivedSessions;
-    return archivedSessions.filter((s) => {
+    if (!q) return base;
+    return base.filter((s) => {
       if (s.title.toLowerCase().includes(q)) return true;
       if (s.searchSnippet.toLowerCase().includes(q)) return true;
+      if (s.practiceMeta?.roundType.toLowerCase().includes(q)) return true;
       const detail = archivedSessionDetails[s.id];
       if (!detail) return false;
       if (detail.segments.some((seg) => seg.text.toLowerCase().includes(q))) {
@@ -123,7 +131,13 @@ export default function History({
       if (detail.debrief?.rawMarkdown?.toLowerCase().includes(q)) return true;
       return false;
     });
-  }, [archivedSessionDetails, archivedSessions, searchQuery, showSessions]);
+  }, [
+    activeTag,
+    archivedSessionDetails,
+    archivedSessions,
+    searchQuery,
+    showSessions,
+  ]);
 
   const visibleNotes = useMemo(
     () => (showNotes ? notes : []),
@@ -245,13 +259,14 @@ export default function History({
   };
 
   const tagColors: Record<string, string> = {
-    Sessions: "bg-accent-muted text-accent-text border-accent/30",
+    Sessions: "bg-info/10 text-info border-info/25",
+    Practice: "bg-accent-muted text-accent-text border-accent/30",
     Copilot: "bg-accent-muted text-accent-text border-accent/20",
     Summarizer: "bg-info/10 text-info border-info/20",
     "Ask AI": "bg-warning/10 text-warning border-warning/20",
   };
 
-  const tags = ["Sessions", "Copilot", "Summarizer", "Ask AI"];
+  const tags = ["Sessions", "Practice", "Copilot", "Summarizer", "Ask AI"];
   const totalSavedCount = pagination.total + archivedSessions.length;
   const hasAnyItems = filteredSessions.length > 0 || visibleNotes.length > 0;
   const hasInteractedFilterRef = useRef(false);
@@ -429,12 +444,17 @@ export default function History({
                 <>
                   {filteredSessions.map((session) => {
                     const isActive = activeSession?.id === session.id;
+                    const isPractice =
+                      session.sessionKind === "practice" ||
+                      session.reason === "mock-complete";
                     const turnCount = session.turnCount;
                     const metaParts = [
-                      "Session",
+                      isPractice
+                        ? (session.practiceMeta?.roundType ?? "Mock Interview")
+                        : "Session",
                       formatDate(session.archivedAt),
                       turnCount > 0
-                        ? `${turnCount} turn${turnCount === 1 ? "" : "s"}`
+                        ? `${turnCount} ${isPractice ? "Q" : "turn"}${turnCount === 1 || isPractice ? "" : "s"}`
                         : session.segmentCount > 0
                           ? `${session.segmentCount} lines`
                           : null,
@@ -461,6 +481,23 @@ export default function History({
                           }}
                           className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded cursor-pointer"
                         >
+                          <div className="mb-1 flex items-center gap-1.5">
+                            <span
+                              className={cn(
+                                "inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-[10px] font-medium",
+                                isPractice
+                                  ? "border-accent/30 bg-accent-muted text-accent-text"
+                                  : "border-info/25 bg-info/10 text-info",
+                              )}
+                            >
+                              {isPractice ? "Practice" : "Session"}
+                            </span>
+                            {session.hasDebrief && (
+                              <span className="truncate font-mono text-[10px] text-text-tertiary">
+                                Debrief
+                              </span>
+                            )}
+                          </div>
                           <p className="truncate text-xs font-medium text-text-primary">
                             {session.title}
                           </p>

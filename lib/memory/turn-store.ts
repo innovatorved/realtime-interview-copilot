@@ -41,13 +41,24 @@ export type ArchiveReason =
   | "new-session"
   | "clear-transcript"
   | "resume-session"
-  | "manual";
+  | "manual"
+  | "mock-complete";
+
+export type ArchivedSessionKind = "live" | "practice";
+
+export interface PracticeSessionMeta {
+  roundType: string;
+  questionCount: number;
+  completedQuestions: number;
+}
 
 export interface ArchivedSessionSnapshot {
   id: string;
   title: string;
   archivedAt: number;
   reason: ArchiveReason;
+  sessionKind?: ArchivedSessionKind;
+  practiceMeta?: PracticeSessionMeta;
   segments: TranscriptionSegment[];
   turns: CopilotTurn[];
   askMessages: ArchivedAskMessage[];
@@ -62,6 +73,8 @@ interface SessionSnapshotInput {
   title?: string;
   archivedAt?: number;
   reason?: ArchiveReason;
+  sessionKind?: ArchivedSessionKind;
+  practiceMeta?: PracticeSessionMeta;
   segments: readonly TranscriptionSegment[];
   turns: readonly CopilotTurn[];
   askMessages: readonly ArchivedAskMessage[];
@@ -76,6 +89,8 @@ export interface ArchivedSessionMeta {
   title: string;
   archivedAt: number;
   reason: ArchiveReason;
+  sessionKind?: ArchivedSessionKind;
+  practiceMeta?: PracticeSessionMeta;
   segmentCount: number;
   turnCount: number;
   askMessageCount: number;
@@ -344,17 +359,42 @@ function normalizeDebrief(raw: unknown): SessionDebrief | null {
   };
 }
 
+function normalizePracticeMeta(raw: unknown): PracticeSessionMeta | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const obj = raw as Partial<PracticeSessionMeta>;
+  if (typeof obj.roundType !== "string" || !obj.roundType.trim()) {
+    return undefined;
+  }
+  const questionCount =
+    typeof obj.questionCount === "number" && Number.isFinite(obj.questionCount)
+      ? Math.max(1, Math.round(obj.questionCount))
+      : 1;
+  const completedQuestions =
+    typeof obj.completedQuestions === "number" &&
+    Number.isFinite(obj.completedQuestions)
+      ? Math.max(0, Math.round(obj.completedQuestions))
+      : 0;
+  return {
+    roundType: obj.roundType.trim(),
+    questionCount,
+    completedQuestions,
+  };
+}
+
 /** Build a normalized archived session snapshot, or return null if the session is empty. */
 export function createSessionSnapshot(
   input: SessionSnapshotInput,
 ): ArchivedSessionSnapshot | null {
   if (!hasSessionSnapshotData(input)) return null;
   const archivedAt = input.archivedAt ?? Date.now();
+  const practiceMeta = normalizePracticeMeta(input.practiceMeta);
   return {
     id: input.id ?? makeArchiveId(),
     title: deriveSessionTitle({ ...input, archivedAt }),
     archivedAt,
     reason: input.reason ?? "new-session",
+    ...(input.sessionKind ? { sessionKind: input.sessionKind } : {}),
+    ...(practiceMeta ? { practiceMeta } : {}),
     segments: normalizeSegments(input.segments),
     turns: normalizeTurns(input.turns),
     askMessages: normalizeAskMessages(input.askMessages),
@@ -395,9 +435,17 @@ export function deserializeSessionSnapshot(
   const reason: ArchiveReason =
     obj.reason === "clear-transcript" ||
     obj.reason === "resume-session" ||
-    obj.reason === "manual"
+    obj.reason === "manual" ||
+    obj.reason === "mock-complete"
       ? obj.reason
       : "new-session";
+  const sessionKind: ArchivedSessionKind | undefined =
+    obj.sessionKind === "practice" || obj.sessionKind === "live"
+      ? obj.sessionKind
+      : reason === "mock-complete"
+        ? "practice"
+        : undefined;
+  const practiceMeta = normalizePracticeMeta(obj.practiceMeta);
 
   return {
     id: obj.id,
@@ -407,6 +455,8 @@ export function deserializeSessionSnapshot(
         : "Interview Session",
     archivedAt,
     reason,
+    ...(sessionKind ? { sessionKind } : {}),
+    ...(practiceMeta ? { practiceMeta } : {}),
     segments: Array.isArray(obj.segments)
       ? normalizeSegments(obj.segments)
       : [],
@@ -493,6 +543,8 @@ export function buildSessionMeta(
     title: snapshot.title,
     archivedAt: snapshot.archivedAt,
     reason: snapshot.reason,
+    ...(snapshot.sessionKind ? { sessionKind: snapshot.sessionKind } : {}),
+    ...(snapshot.practiceMeta ? { practiceMeta: snapshot.practiceMeta } : {}),
     segmentCount: snapshot.segments.length,
     turnCount: snapshot.turns.filter((t) => t.kind !== "summarizer").length,
     askMessageCount: snapshot.askMessages.length,
@@ -511,7 +563,9 @@ function normalizeSessionMeta(raw: unknown): ArchivedSessionMeta | null {
       ? obj.archivedAt
       : Date.now();
   const reason: ArchiveReason =
-    obj.reason === "clear-transcript" || obj.reason === "manual"
+    obj.reason === "clear-transcript" ||
+    obj.reason === "manual" ||
+    obj.reason === "mock-complete"
       ? obj.reason
       : "new-session";
   const nonNegativeInt = (v: unknown): number =>
@@ -525,6 +579,14 @@ function normalizeSessionMeta(raw: unknown): ArchivedSessionMeta | null {
         : "Interview Session",
     archivedAt,
     reason,
+    ...(obj.sessionKind === "practice" || obj.sessionKind === "live"
+      ? { sessionKind: obj.sessionKind }
+      : reason === "mock-complete"
+        ? { sessionKind: "practice" as const }
+        : {}),
+    ...(normalizePracticeMeta(obj.practiceMeta)
+      ? { practiceMeta: normalizePracticeMeta(obj.practiceMeta) }
+      : {}),
     segmentCount: nonNegativeInt(obj.segmentCount),
     turnCount: nonNegativeInt(obj.turnCount),
     askMessageCount: nonNegativeInt(obj.askMessageCount),

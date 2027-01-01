@@ -252,7 +252,7 @@ describe("TitleBar updater banner and compact mode", () => {
       (btn) =>
         btn.getAttribute("aria-label") === "Exit compact mode" ||
         btn.getAttribute("title")?.includes("Exit compact mode"),
-    ) as HTMLButtonElement | null;
+    );
     assert.ok(exitCompactBtn, "expected Exit compact mode button");
 
     await act(async () => {

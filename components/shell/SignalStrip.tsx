@@ -10,6 +10,7 @@ interface SignalStripProps {
 
 const signalColors: Record<TabType, string> = {
   copilot: "bg-signal-copilot",
+  mock: "bg-accent",
   "ask-ai": "bg-signal-ask",
   notes: "bg-signal-notes",
   settings: "bg-accent",

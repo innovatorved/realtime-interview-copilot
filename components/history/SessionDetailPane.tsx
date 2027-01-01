@@ -70,6 +70,7 @@ function formatArchiveReason(
   if (reason === "clear-transcript") return "Auto-archived on Clear";
   if (reason === "resume-session") return "Auto-archived on Resume";
   if (reason === "manual") return "Saved session";
+  if (reason === "mock-complete") return "Mock Interview Practice";
   return "Auto-archived on New Session";
 }
 
@@ -255,12 +256,17 @@ export function SessionDetailPane({
     [onUpdateDebrief, session.debrief, session.id],
   );
 
+  const isPractice =
+    session.sessionKind === "practice" || session.reason === "mock-complete";
   const qaTurnCount = session.turns.filter(
     (t) => t.kind !== "summarizer",
   ).length;
   const durationLabel = formatTranscriptDuration(session);
   const metadataParts = [
     formatArchiveReason(session.reason),
+    isPractice && session.practiceMeta?.roundType
+      ? session.practiceMeta.roundType
+      : null,
     durationLabel,
     qaTurnCount > 0
       ? `${qaTurnCount} Q&A turn${qaTurnCount === 1 ? "" : "s"}`
@@ -277,8 +283,15 @@ export function SessionDetailPane({
       {/* Reading Header */}
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <span className="inline-flex items-center rounded border border-info/25 bg-info/10 px-2 py-0.5 text-[11px] font-medium text-info">
-            Session
+          <span
+            className={cn(
+              "inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-medium",
+              isPractice
+                ? "border-accent/30 bg-accent-muted text-accent-text"
+                : "border-info/25 bg-info/10 text-info",
+            )}
+          >
+            {isPractice ? "Practice" : "Session"}
           </span>
           <span className="font-mono text-xs text-text-tertiary">
             {formatRelativeTime(session.archivedAt)}
@@ -294,7 +307,7 @@ export function SessionDetailPane({
             onClick={() => onResumeSession(session)}
           >
             <Play className="h-3 w-3 fill-current" />
-            <span>Resume Session</span>
+            <span>{isPractice ? "New Mock Round" : "Resume Session"}</span>
           </Button>
           <Button
             type="button"

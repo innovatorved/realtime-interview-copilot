@@ -44,11 +44,13 @@ export {
   SESSION_UNDO_WINDOW_MS,
   updateArchivedSession,
   type ArchivedAskMessage,
+  type ArchivedSessionKind,
   type ArchivedSessionMeta,
   type ArchivedSessionSnapshot,
   type ArchiveReason,
   type CopilotTurn,
   type PendingUndoRecord,
+  type PracticeSessionMeta,
   type SessionDebrief,
   type SessionStorageAdapter,
 } from "./memory/turn-store";
