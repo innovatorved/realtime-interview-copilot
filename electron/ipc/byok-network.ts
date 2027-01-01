@@ -72,6 +72,105 @@ const {
 
 const TEST_LLM_TIMEOUT_MS = 15_000;
 const TEST_STT_TIMEOUT_MS = 15_000;
+export const CHAT_DELTA_COALESCE_INTERVAL_MS = 30;
+export const CHAT_DELTA_COALESCE_MAX_CHARS = 4096;
+
+export interface ChatDeltaCoalescer {
+  push: (delta: string) => void;
+  flush: () => void;
+  cancel: () => void;
+}
+
+export interface ChatDeltaCoalescerOptions {
+  onFlush: (delta: string) => void;
+  intervalMs?: number;
+  maxBufferedChars?: number;
+  isCancelled?: () => boolean;
+  now?: () => number;
+  setTimeoutFn?: typeof setTimeout;
+  clearTimeoutFn?: typeof clearTimeout;
+}
+
+/**
+ * Leading-edge + trailing-timer string delta coalescer for BYOK chat IPC.
+ *
+ * - First non-empty delta flushes synchronously (zero timer delay for TTFT).
+ * - Subsequent deltas within `intervalMs` accumulate in a per-stream buffer
+ *   and flush either when the interval elapses or when buffered characters
+ *   reach `maxBufferedChars`.
+ * - `flush()` synchronously drains any remaining buffered text (normal end /
+ *   non-abort error).
+ * - `cancel()` immediately clears any pending timer and discards buffered text.
+ */
+export function createChatDeltaCoalescer({
+  onFlush,
+  intervalMs = CHAT_DELTA_COALESCE_INTERVAL_MS,
+  maxBufferedChars = CHAT_DELTA_COALESCE_MAX_CHARS,
+  isCancelled = () => false,
+  now = () => Date.now(),
+  setTimeoutFn = setTimeout,
+  clearTimeoutFn = clearTimeout,
+}: ChatDeltaCoalescerOptions): ChatDeltaCoalescer {
+  let buffer = "";
+  let lastFlushedAt = Number.NEGATIVE_INFINITY;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let cancelled = false;
+
+  const clearTimer = () => {
+    if (timer !== null) {
+      clearTimeoutFn(timer);
+      timer = null;
+    }
+  };
+
+  const cancel = () => {
+    cancelled = true;
+    buffer = "";
+    clearTimer();
+  };
+
+  const flushNow = () => {
+    clearTimer();
+    if (cancelled || isCancelled()) {
+      cancel();
+      return;
+    }
+    if (!buffer) return;
+    const payload = buffer;
+    buffer = "";
+    lastFlushedAt = now();
+    onFlush(payload);
+  };
+
+  return {
+    push(delta: string) {
+      if (cancelled || isCancelled()) {
+        cancel();
+        return;
+      }
+      if (!delta) return;
+
+      buffer += delta;
+      const elapsed = now() - lastFlushedAt;
+      if (elapsed >= intervalMs || buffer.length >= maxBufferedChars) {
+        flushNow();
+        return;
+      }
+
+      if (timer === null) {
+        const delay = Math.max(0, intervalMs - elapsed);
+        timer = setTimeoutFn(() => {
+          timer = null;
+          flushNow();
+        }, delay);
+      }
+    },
+    flush() {
+      flushNow();
+    },
+    cancel,
+  };
+}
 
 type TranscribeAudioPayload = Omit<ByokTranscribeAudioArgs, "audioBytes"> & {
   audioBytes: Uint8Array | ArrayBuffer;
@@ -198,6 +297,14 @@ export function registerByokNetworkIpc(): void {
         }
       };
 
+      const coalescer = createChatDeltaCoalescer({
+        onFlush: (delta) => sendChunk({ streamId, delta }),
+        isCancelled: () =>
+          controller.signal.aborted || event.sender.isDestroyed(),
+      });
+      const onAbort = () => coalescer.cancel();
+      controller.signal.addEventListener("abort", onAbort, { once: true });
+
       try {
         await streamOpenAiChatCompletion({
           baseUrl,
@@ -208,9 +315,15 @@ export function registerByokNetworkIpc(): void {
           reasoningEffort,
           redirect: "error",
           signal: controller.signal,
-          onDelta: (delta) => sendChunk({ streamId, delta }),
+          onDelta: (delta) => coalescer.push(delta),
         });
 
+        if (controller.signal.aborted) {
+          coalescer.cancel();
+          return { ok: false as const, error: "Aborted", aborted: true };
+        }
+
+        coalescer.flush();
         sendChunk({ streamId, done: true });
         return { ok: true as const };
       } catch (err) {
@@ -218,14 +331,18 @@ export function registerByokNetworkIpc(): void {
           controller.signal.aborted ||
           (err instanceof Error && err.name === "AbortError")
         ) {
+          coalescer.cancel();
           return { ok: false as const, error: "Aborted", aborted: true };
         }
+        coalescer.flush();
         const msg = scrubSecrets(
           err instanceof Error ? err.message : String(err),
         );
         sendChunk({ streamId, done: true, error: msg });
         return { ok: false as const, error: msg, aborted: false };
       } finally {
+        controller.signal.removeEventListener("abort", onAbort);
+        coalescer.cancel();
         if (activeStreams.get(streamId) === entry) {
           activeStreams.delete(streamId);
         }
