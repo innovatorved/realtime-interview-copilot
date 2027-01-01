@@ -84,11 +84,15 @@ export function QuestionAssistant({
   const chat = useSharedAskChat();
   const { messages, isLoading, send, abort, reset, regenerate, canRegenerate } =
     chat;
-  const { resumeText, jobDescription, interviewNotes } = useInterviewContext();
+  const { resumeText, jobDescription, interviewNotes, supportingDocs } =
+    useInterviewContext();
   const hasResume = Boolean(resumeText?.trim());
   const hasJd = Boolean(jobDescription.trim());
   const hasNotes = Boolean(interviewNotes.trim());
-  const hasAnyContext = hasResume || hasJd || hasNotes;
+  const hasSupportingDocs = supportingDocs.some(
+    (doc) => doc.enabled && doc.content.trim(),
+  );
+  const hasAnyContext = hasResume || hasJd || hasNotes || hasSupportingDocs;
   const toggleContextDrawer = useCallback(() => {
     setContextOpen((open) => !open);
   }, []);

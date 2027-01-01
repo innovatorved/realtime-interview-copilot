@@ -28,11 +28,36 @@ export interface NotesResponse {
   pagination: PaginationInfo;
 }
 
+export const SUPPORTING_DOC_CATEGORIES = [
+  "STAR Stories",
+  "Company Brief",
+  "Playbook",
+  "Project Notes",
+  "Other",
+] as const;
+
+export type SupportingDocCategory = (typeof SUPPORTING_DOC_CATEGORIES)[number];
+
+export interface SupportingDocument {
+  id: string;
+  title: string;
+  fileName: string;
+  category: SupportingDocCategory;
+  content: string;
+  enabled: boolean;
+}
+
+export const MAX_SUPPORTING_DOCS = 5;
+export const MAX_SUPPORTING_DOC_CHARS = 4000;
+export const MAX_SUPPORTING_DOCS_TOTAL_CHARS = 16000;
+export const MAX_SUPPORTING_DOC_TITLE_CHARS = 120;
+
 export interface UserInterviewContext {
   interviewNotes: string | null;
   resumeText: string | null;
   resumeFileName: string | null;
   jobDescription: string | null;
+  supportingDocs?: SupportingDocument[];
   updatedAt: string | Date | null;
 }
 
@@ -41,6 +66,7 @@ export interface InterviewProfile extends UserInterviewContext {
   name: string;
   company: string | null;
   stage: string | null;
+  supportingDocs?: SupportingDocument[];
   isActive: boolean;
   createdAt: string | Date;
 }

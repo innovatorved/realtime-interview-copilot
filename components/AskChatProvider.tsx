@@ -30,7 +30,8 @@ const ASK_AI_BACKGROUND =
 const AskChatContext = createContext<UseAskChatHandle | null>(null);
 
 export function AskChatProvider({ children }: { children: ReactNode }) {
-  const { interviewNotes, resumeText, jobDescription } = useInterviewContext();
+  const { interviewNotes, resumeText, jobDescription, supportingDocs } =
+    useInterviewContext();
   const { getTranscriptionSegments } = useTranscriptionActions();
   const { turns, registerAskChatBridge } = useCopilotSession();
 
@@ -45,8 +46,9 @@ export function AskChatProvider({ children }: { children: ReactNode }) {
           .join("\n\n"),
         resumeText,
         jobDescription,
+        supportingDocs,
       }),
-    [interviewNotes, resumeText, jobDescription],
+    [interviewNotes, resumeText, jobDescription, supportingDocs],
   );
 
   const getLiveContext = useCallback(

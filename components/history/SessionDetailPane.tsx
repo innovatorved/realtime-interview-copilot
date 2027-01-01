@@ -98,7 +98,8 @@ export function SessionDetailPane({
   onUpdateDebrief,
   onRequestDelete,
 }: SessionDetailPaneProps) {
-  const { interviewNotes, resumeText, jobDescription } = useInterviewContext();
+  const { interviewNotes, resumeText, jobDescription, supportingDocs } =
+    useInterviewContext();
   const [copiedTranscript, setCopiedTranscript] = useState(false);
   const [transcriptOpen, setTranscriptOpen] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -127,8 +128,9 @@ export function SessionDetailPane({
         existingBg: interviewNotes,
         resumeText,
         jobDescription,
+        supportingDocs,
       }),
-    [interviewNotes, resumeText, jobDescription],
+    [interviewNotes, resumeText, jobDescription, supportingDocs],
   );
 
   const handleCopyTranscript = useCallback(async () => {

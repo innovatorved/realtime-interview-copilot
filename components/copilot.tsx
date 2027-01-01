@@ -44,6 +44,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     interviewNotes,
     resumeText,
     jobDescription,
+    supportingDocs,
     isLoading: contextLoading,
     error: contextError,
     fetchContext,
@@ -85,8 +86,9 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
         existingBg: interviewNotes,
         resumeText,
         jobDescription,
+        supportingDocs,
       }),
-    [interviewNotes, resumeText, jobDescription],
+    [interviewNotes, resumeText, jobDescription, supportingDocs],
   );
 
   const {

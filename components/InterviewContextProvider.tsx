@@ -39,6 +39,13 @@ import {
 import {
   type InterviewProfile,
   MAX_INTERVIEW_PROFILES,
+  MAX_SUPPORTING_DOC_CHARS,
+  MAX_SUPPORTING_DOC_TITLE_CHARS,
+  MAX_SUPPORTING_DOCS,
+  MAX_SUPPORTING_DOCS_TOTAL_CHARS,
+  SUPPORTING_DOC_CATEGORIES,
+  type SupportingDocCategory,
+  type SupportingDocument,
   type UserInterviewContext,
 } from "@/lib/types";
 
@@ -51,6 +58,7 @@ interface InterviewContextFields {
   resumeText?: string | null;
   resumeFileName?: string | null;
   jobDescription?: string | null;
+  supportingDocs?: SupportingDocument[];
 }
 
 export interface CreateInterviewProfileInput extends InterviewContextFields {
@@ -60,6 +68,84 @@ export interface CreateInterviewProfileInput extends InterviewContextFields {
 const DEFAULT_PROFILE_NAME = "Default Profile";
 const UNTITLED_PROFILE_NAME = "Untitled Profile";
 const MAX_PROFILE_NAME_CHARS = 120;
+const SUPPORTING_CATEGORY_SET = new Set<string>(SUPPORTING_DOC_CATEGORIES);
+
+function generateSupportingDocId(): string {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    return crypto.randomUUID();
+  }
+  return `doc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function normalizeSupportingDocs(input: unknown): SupportingDocument[] {
+  if (!Array.isArray(input)) return [];
+  const result: SupportingDocument[] = [];
+  const seenIds = new Set<string>();
+  let totalChars = 0;
+
+  for (const raw of input) {
+    if (result.length >= MAX_SUPPORTING_DOCS) break;
+    if (!raw || typeof raw !== "object") continue;
+    const item = raw as Record<string, unknown>;
+    const fileName =
+      typeof item.fileName === "string" ? item.fileName.trim() : "";
+    const content =
+      typeof item.content === "string"
+        ? item.content.slice(0, MAX_SUPPORTING_DOC_CHARS)
+        : "";
+    if (!fileName || !content) continue;
+
+    const remaining = MAX_SUPPORTING_DOCS_TOTAL_CHARS - totalChars;
+    if (remaining <= 0) break;
+    const boundedContent = content.slice(0, remaining);
+    if (!boundedContent) break;
+
+    const rawId = typeof item.id === "string" ? item.id.trim() : "";
+    const id = rawId && !seenIds.has(rawId) ? rawId : generateSupportingDocId();
+    seenIds.add(id);
+
+    const rawTitle = typeof item.title === "string" ? item.title.trim() : "";
+    const title = (rawTitle || fileName).slice(
+      0,
+      MAX_SUPPORTING_DOC_TITLE_CHARS,
+    );
+    const category: SupportingDocCategory =
+      typeof item.category === "string" &&
+      SUPPORTING_CATEGORY_SET.has(item.category)
+        ? (item.category as SupportingDocCategory)
+        : "Other";
+
+    result.push({
+      id,
+      title,
+      fileName: fileName.slice(0, 255),
+      category,
+      content: boundedContent,
+      enabled: item.enabled !== false,
+    });
+    totalChars += boundedContent.length;
+  }
+
+  return result;
+}
+
+function prepareSupportingDocsForSave(
+  docs: SupportingDocument[],
+): SupportingDocument[] {
+  return docs.slice(0, MAX_SUPPORTING_DOCS).map((doc) => ({
+    ...doc,
+    title: (
+      doc.title.trim() ||
+      doc.fileName.trim() ||
+      "Untitled material"
+    ).slice(0, MAX_SUPPORTING_DOC_TITLE_CHARS),
+    fileName: doc.fileName.trim().slice(0, 255) || "material.txt",
+    content: doc.content.slice(0, MAX_SUPPORTING_DOC_CHARS),
+  }));
+}
 
 interface DraftFields {
   activeProfileId: string | null;
@@ -70,6 +156,7 @@ interface DraftFields {
   resumeText: string | null;
   resumeFileName: string | null;
   jobDescription: string;
+  supportingDocs: SupportingDocument[];
 }
 
 const EMPTY_DRAFT: DraftFields = {
@@ -81,6 +168,7 @@ const EMPTY_DRAFT: DraftFields = {
   resumeText: null,
   resumeFileName: null,
   jobDescription: "",
+  supportingDocs: [],
 };
 
 function hasDraftContent(fields: DraftFields): boolean {
@@ -89,6 +177,7 @@ function hasDraftContent(fields: DraftFields): boolean {
       fields.jobDescription.trim() ||
       fields.resumeText?.trim() ||
       fields.resumeFileName ||
+      fields.supportingDocs.length > 0 ||
       fields.company.trim() ||
       fields.stage.trim() ||
       (fields.name.trim() && fields.name.trim() !== DEFAULT_PROFILE_NAME),
@@ -100,6 +189,7 @@ const EMPTY: UserInterviewContext = {
   resumeText: null,
   resumeFileName: null,
   jobDescription: null,
+  supportingDocs: [],
   updatedAt: null,
 };
 
@@ -115,6 +205,7 @@ type InterviewContextValue = {
   resumeText: string | null;
   resumeFileName: string | null;
   jobDescription: string;
+  supportingDocs: SupportingDocument[];
   setProfileName: (value: string) => void;
   setCompany: (value: string) => void;
   setStage: (value: string) => void;
@@ -122,6 +213,15 @@ type InterviewContextValue = {
   setJobDescription: (value: string) => void;
   setResumeParsed: (text: string, fileName: string) => void;
   clearResume: () => void;
+  addSupportingDoc: (
+    doc: Omit<SupportingDocument, "id"> & { id?: string },
+  ) => SupportingDocument | null;
+  updateSupportingDoc: (
+    id: string,
+    patch: Partial<Pick<SupportingDocument, "title" | "category" | "enabled">>,
+  ) => void;
+  toggleSupportingDoc: (id: string) => void;
+  removeSupportingDoc: (id: string) => void;
   isLoading: boolean;
   isSaving: boolean;
   isSwitchingProfile: boolean;
@@ -152,6 +252,7 @@ function toLegacyContext(
     resumeText: profile.resumeText,
     resumeFileName: profile.resumeFileName,
     jobDescription: profile.jobDescription,
+    supportingDocs: normalizeSupportingDocs(profile.supportingDocs),
     updatedAt: profile.updatedAt,
   };
 }
@@ -165,6 +266,7 @@ function buildSnapshot(fields: {
   resumeText: string | null;
   resumeFileName: string | null;
   jobDescription: string;
+  supportingDocs: SupportingDocument[];
 }): string {
   return JSON.stringify({
     profileId: fields.profileId,
@@ -175,6 +277,7 @@ function buildSnapshot(fields: {
     resumeText: fields.resumeText,
     resumeFileName: fields.resumeFileName,
     jobDescription: fields.jobDescription.trim(),
+    supportingDocs: prepareSupportingDocsForSave(fields.supportingDocs),
   });
 }
 
@@ -205,6 +308,9 @@ export function InterviewContextProvider({
   const [resumeText, setResumeText] = useState<string | null>(null);
   const [resumeFileName, setResumeFileName] = useState<string | null>(null);
   const [jobDescription, setJobDescriptionState] = useState("");
+  const [supportingDocs, setSupportingDocsState] = useState<
+    SupportingDocument[]
+  >([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isSwitchingProfile, setIsSwitchingProfile] = useState(false);
@@ -257,6 +363,7 @@ export function InterviewContextProvider({
     const nextResumeText = profile?.resumeText ?? null;
     const nextResumeFileName = profile?.resumeFileName ?? null;
     const nextJd = profile?.jobDescription ?? "";
+    const nextSupportingDocs = normalizeSupportingDocs(profile?.supportingDocs);
 
     draftFieldsRef.current = {
       activeProfileId: nextId,
@@ -267,6 +374,7 @@ export function InterviewContextProvider({
       resumeText: nextResumeText,
       resumeFileName: nextResumeFileName,
       jobDescription: nextJd,
+      supportingDocs: nextSupportingDocs,
     };
     hasDirtyLocalDraftRef.current = false;
 
@@ -279,6 +387,7 @@ export function InterviewContextProvider({
     setResumeText(nextResumeText);
     setResumeFileName(nextResumeFileName);
     setJobDescriptionState(nextJd);
+    setSupportingDocsState(nextSupportingDocs);
 
     lastSavedSnapshotRef.current = buildSnapshot({
       profileId: nextId,
@@ -289,6 +398,7 @@ export function InterviewContextProvider({
       resumeText: nextResumeText,
       resumeFileName: nextResumeFileName,
       jobDescription: nextJd,
+      supportingDocs: nextSupportingDocs,
     });
   }, []);
 
@@ -297,7 +407,7 @@ export function InterviewContextProvider({
     clearDebounceTimer();
     lastSavedSnapshotRef.current = null;
     hasDirtyLocalDraftRef.current = false;
-    draftFieldsRef.current = { ...EMPTY_DRAFT };
+    draftFieldsRef.current = { ...EMPTY_DRAFT, supportingDocs: [] };
     draftWriterRef.current?.cancel();
     setProfiles([]);
     setActiveProfileId(null);
@@ -309,6 +419,7 @@ export function InterviewContextProvider({
     setResumeText(null);
     setResumeFileName(null);
     setJobDescriptionState("");
+    setSupportingDocsState([]);
     setIsHydrated(false);
     setIsLocalDraftReady(false);
     setIsSwitchingProfile(false);
@@ -331,6 +442,7 @@ export function InterviewContextProvider({
         resumeText,
         resumeFileName,
         jobDescription,
+        supportingDocs,
       }),
     [
       activeProfileId,
@@ -341,6 +453,7 @@ export function InterviewContextProvider({
       resumeText,
       resumeFileName,
       jobDescription,
+      supportingDocs,
     ],
   );
 
@@ -391,6 +504,7 @@ export function InterviewContextProvider({
         resumeText: active?.resumeText ?? null,
         resumeFileName: active?.resumeFileName ?? null,
         jobDescription: active?.jobDescription ?? "",
+        supportingDocs: normalizeSupportingDocs(active?.supportingDocs),
       });
       lastSavedSnapshotRef.current = serverSnapshot;
 
@@ -414,6 +528,7 @@ export function InterviewContextProvider({
           resumeText: draftFieldsRef.current.resumeText,
           resumeFileName: draftFieldsRef.current.resumeFileName,
           jobDescription: draftFieldsRef.current.jobDescription,
+          supportingDocs: draftFieldsRef.current.supportingDocs,
         });
         if (localSnapshot === serverSnapshot) {
           hasDirtyLocalDraftRef.current = false;
@@ -444,6 +559,7 @@ export function InterviewContextProvider({
       resumeText,
       resumeFileName,
       jobDescription,
+      supportingDocs,
     });
   }, [
     activeProfileId,
@@ -454,6 +570,7 @@ export function InterviewContextProvider({
     resumeText,
     resumeFileName,
     jobDescription,
+    supportingDocs,
     isApprovedUser,
     isLocalDraftReady,
   ]);
@@ -505,6 +622,11 @@ export function InterviewContextProvider({
           if (typeof draft.jobDescription === "string") {
             restored.jobDescription = draft.jobDescription;
           }
+          if (Array.isArray(draft.supportingDocs)) {
+            restored.supportingDocs = normalizeSupportingDocs(
+              draft.supportingDocs,
+            );
+          }
         } catch {
           /* ignore corrupt draft */
         }
@@ -519,6 +641,7 @@ export function InterviewContextProvider({
       setResumeText(restored.resumeText);
       setResumeFileName(restored.resumeFileName);
       setJobDescriptionState(restored.jobDescription);
+      setSupportingDocsState(restored.supportingDocs);
       setIsLocalDraftReady(true);
       setIsHydrated(false);
       void fetchContext();
@@ -560,6 +683,9 @@ export function InterviewContextProvider({
               resumeText: data.profile.resumeText,
               resumeFileName: data.profile.resumeFileName,
               jobDescription: data.profile.jobDescription ?? "",
+              supportingDocs: normalizeSupportingDocs(
+                data.profile.supportingDocs,
+              ),
             });
             lastSavedSnapshotRef.current = savedSnapshot;
             const localSnapshot = buildSnapshot({
@@ -572,6 +698,7 @@ export function InterviewContextProvider({
               resumeText: draftFieldsRef.current.resumeText,
               resumeFileName: draftFieldsRef.current.resumeFileName,
               jobDescription: draftFieldsRef.current.jobDescription,
+              supportingDocs: draftFieldsRef.current.supportingDocs,
             });
             if (localSnapshot === savedSnapshot) {
               hasDirtyLocalDraftRef.current = false;
@@ -582,6 +709,9 @@ export function InterviewContextProvider({
               has_notes: Boolean(data.profile.interviewNotes?.trim()),
               has_company: Boolean(data.profile.company?.trim()),
               has_stage: Boolean(data.profile.stage?.trim()),
+              supporting_docs_count: normalizeSupportingDocs(
+                data.profile.supportingDocs,
+              ).length,
             });
           } else {
             await fetchContext();
@@ -601,6 +731,9 @@ export function InterviewContextProvider({
             resumeText: fields.resumeText ?? null,
             resumeFileName: fields.resumeFileName ?? null,
             jobDescription: fields.jobDescription ?? null,
+            supportingDocs: fields.supportingDocs
+              ? prepareSupportingDocsForSave(fields.supportingDocs)
+              : [],
             isActive: true,
           }),
         });
@@ -625,6 +758,9 @@ export function InterviewContextProvider({
             resumeText: data.profile.resumeText,
             resumeFileName: data.profile.resumeFileName,
             jobDescription: data.profile.jobDescription ?? "",
+            supportingDocs: normalizeSupportingDocs(
+              data.profile.supportingDocs,
+            ),
           });
           lastSavedSnapshotRef.current = savedSnapshot;
           draftFieldsRef.current = {
@@ -640,6 +776,7 @@ export function InterviewContextProvider({
             resumeText: draftFieldsRef.current.resumeText,
             resumeFileName: draftFieldsRef.current.resumeFileName,
             jobDescription: draftFieldsRef.current.jobDescription,
+            supportingDocs: draftFieldsRef.current.supportingDocs,
           });
           if (localSnapshot === savedSnapshot) {
             hasDirtyLocalDraftRef.current = false;
@@ -672,6 +809,7 @@ export function InterviewContextProvider({
       resumeText,
       resumeFileName,
       jobDescription: jobDescription.trim() || null,
+      supportingDocs: prepareSupportingDocsForSave(supportingDocs),
     });
   }, [
     isApprovedUser,
@@ -686,6 +824,7 @@ export function InterviewContextProvider({
     resumeText,
     resumeFileName,
     jobDescription,
+    supportingDocs,
   ]);
 
   // Debounced server sync — drafts already persist to sessionStorage on change.
@@ -800,6 +939,9 @@ export function InterviewContextProvider({
             resumeText: input?.resumeText ?? null,
             resumeFileName: input?.resumeFileName ?? null,
             jobDescription: input?.jobDescription ?? null,
+            supportingDocs: input?.supportingDocs
+              ? prepareSupportingDocsForSave(input.supportingDocs)
+              : [],
             isActive: input?.isActive ?? true,
           }),
         });
@@ -850,6 +992,15 @@ export function InterviewContextProvider({
           : source.name;
       const copyName = `${baseName} (Copy)`.slice(0, MAX_PROFILE_NAME_CHARS);
 
+      const sourceDocs =
+        targetId === activeProfileId || !source
+          ? supportingDocs
+          : normalizeSupportingDocs(source.supportingDocs);
+      const clonedDocs = sourceDocs.map((doc) => ({
+        ...doc,
+        id: generateSupportingDocId(),
+      }));
+
       return createProfile({
         name: copyName,
         company:
@@ -876,6 +1027,7 @@ export function InterviewContextProvider({
           targetId === activeProfileId || !source
             ? jobDescription.trim() || null
             : source.jobDescription,
+        supportingDocs: clonedDocs,
         isActive: true,
       });
     },
@@ -892,6 +1044,7 @@ export function InterviewContextProvider({
       resumeText,
       resumeFileName,
       jobDescription,
+      supportingDocs,
       createProfile,
     ],
   );
@@ -1021,6 +1174,109 @@ export function InterviewContextProvider({
     setResumeFileName(null);
   }, []);
 
+  const addSupportingDoc = useCallback(
+    (
+      input: Omit<SupportingDocument, "id"> & { id?: string },
+    ): SupportingDocument | null => {
+      const current = draftFieldsRef.current.supportingDocs;
+      if (current.length >= MAX_SUPPORTING_DOCS) return null;
+      const totalChars = current.reduce((sum, d) => sum + d.content.length, 0);
+      const remaining = MAX_SUPPORTING_DOCS_TOTAL_CHARS - totalChars;
+      if (remaining <= 0) return null;
+
+      const content = input.content.slice(
+        0,
+        Math.min(MAX_SUPPORTING_DOC_CHARS, remaining),
+      );
+      if (!content.trim()) return null;
+
+      const fileName = input.fileName.trim().slice(0, 255) || "material.txt";
+      const title = (input.title.trim() || fileName).slice(
+        0,
+        MAX_SUPPORTING_DOC_TITLE_CHARS,
+      );
+      const category: SupportingDocCategory = SUPPORTING_CATEGORY_SET.has(
+        input.category,
+      )
+        ? input.category
+        : "Other";
+      const doc: SupportingDocument = {
+        id: input.id?.trim() || generateSupportingDocId(),
+        title,
+        fileName,
+        category,
+        content,
+        enabled: input.enabled,
+      };
+      const next = [...current, doc];
+      hasDirtyLocalDraftRef.current = true;
+      draftFieldsRef.current = {
+        ...draftFieldsRef.current,
+        supportingDocs: next,
+      };
+      setSupportingDocsState(next);
+      return doc;
+    },
+    [],
+  );
+
+  const updateSupportingDoc = useCallback(
+    (
+      id: string,
+      patch: Partial<
+        Pick<SupportingDocument, "title" | "category" | "enabled">
+      >,
+    ) => {
+      const next = draftFieldsRef.current.supportingDocs.map((doc) => {
+        if (doc.id !== id) return doc;
+        return {
+          ...doc,
+          title:
+            patch.title !== undefined
+              ? patch.title.slice(0, MAX_SUPPORTING_DOC_TITLE_CHARS)
+              : doc.title,
+          category:
+            patch.category !== undefined &&
+            SUPPORTING_CATEGORY_SET.has(patch.category)
+              ? patch.category
+              : doc.category,
+          enabled: patch.enabled !== undefined ? patch.enabled : doc.enabled,
+        };
+      });
+      hasDirtyLocalDraftRef.current = true;
+      draftFieldsRef.current = {
+        ...draftFieldsRef.current,
+        supportingDocs: next,
+      };
+      setSupportingDocsState(next);
+    },
+    [],
+  );
+
+  const toggleSupportingDoc = useCallback((id: string) => {
+    const next = draftFieldsRef.current.supportingDocs.map((doc) =>
+      doc.id === id ? { ...doc, enabled: !doc.enabled } : doc,
+    );
+    hasDirtyLocalDraftRef.current = true;
+    draftFieldsRef.current = {
+      ...draftFieldsRef.current,
+      supportingDocs: next,
+    };
+    setSupportingDocsState(next);
+  }, []);
+
+  const removeSupportingDoc = useCallback((id: string) => {
+    const next = draftFieldsRef.current.supportingDocs.filter(
+      (doc) => doc.id !== id,
+    );
+    hasDirtyLocalDraftRef.current = true;
+    draftFieldsRef.current = {
+      ...draftFieldsRef.current,
+      supportingDocs: next,
+    };
+    setSupportingDocsState(next);
+  }, []);
+
   const clearError = useCallback(() => setError(null), []);
 
   const value = useMemo<InterviewContextValue>(
@@ -1036,6 +1292,7 @@ export function InterviewContextProvider({
       resumeText,
       resumeFileName,
       jobDescription,
+      supportingDocs,
       setProfileName,
       setCompany,
       setStage,
@@ -1043,6 +1300,10 @@ export function InterviewContextProvider({
       setJobDescription,
       setResumeParsed,
       clearResume,
+      addSupportingDoc,
+      updateSupportingDoc,
+      toggleSupportingDoc,
+      removeSupportingDoc,
       isLoading,
       isSaving,
       isSwitchingProfile,
@@ -1071,6 +1332,7 @@ export function InterviewContextProvider({
       resumeText,
       resumeFileName,
       jobDescription,
+      supportingDocs,
       setProfileName,
       setCompany,
       setStage,
@@ -1078,6 +1340,10 @@ export function InterviewContextProvider({
       setJobDescription,
       setResumeParsed,
       clearResume,
+      addSupportingDoc,
+      updateSupportingDoc,
+      toggleSupportingDoc,
+      removeSupportingDoc,
       isLoading,
       isSaving,
       isSwitchingProfile,

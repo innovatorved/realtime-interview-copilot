@@ -20,7 +20,11 @@ import { InlineConfirmReset } from "@/components/copilot/InlineConfirmReset";
 import { InterviewContextEditor } from "@/components/InterviewContextEditor";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
 import { hasAttachedContext } from "@/lib/prompt-context";
-import { FLAGS, INTERVIEW_STAGE_OPTIONS } from "@/lib/types";
+import {
+  FLAGS,
+  INTERVIEW_STAGE_OPTIONS,
+  type SupportingDocument,
+} from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const RecorderTranscriber = dynamic(() => import("@/components/recorder"), {
@@ -49,6 +53,7 @@ function buildProfileSubtitle(profile: {
   company: string | null;
   stage: string | null;
   resumeFileName: string | null;
+  supportingDocs?: SupportingDocument[];
 }): string {
   const parts: string[] = [];
   const companyTrim = profile.company?.trim();
@@ -61,8 +66,16 @@ function buildProfileSubtitle(profile: {
   if (profile.stage?.trim()) {
     parts.push(profile.stage.trim());
   }
+  const hasResume = Boolean(profile.resumeFileName?.trim());
   if (profile.resumeFileName?.trim()) {
     parts.push(profile.resumeFileName.trim());
+  }
+  const supportingCount = profile.supportingDocs?.length ?? 0;
+  if (supportingCount > 0) {
+    const unit = supportingCount === 1 ? "doc" : "docs";
+    parts.push(
+      hasResume ? `+${supportingCount} ${unit}` : `${supportingCount} ${unit}`,
+    );
   }
   return parts.length > 0 ? parts.join(" · ") : "No stage or resume yet";
 }
@@ -89,6 +102,7 @@ export const ContextCard = memo(function ContextCard({
     resumeText,
     resumeFileName,
     jobDescription,
+    supportingDocs,
     setProfileName,
     setCompany,
     setStage,
@@ -104,7 +118,15 @@ export const ContextCard = memo(function ContextCard({
   } = useInterviewContext();
   const [detailsOpen, setDetailsOpen] = useState(false);
 
-  const attached = hasAttachedContext({ resumeText, jobDescription });
+  const attached = hasAttachedContext({
+    resumeText,
+    jobDescription,
+    supportingDocs,
+  });
+  const enabledSupportingCount = supportingDocs.filter(
+    (doc) => doc.enabled && doc.content.trim(),
+  ).length;
+  const activeDocCount = (resumeText?.trim() ? 1 : 0) + enabledSupportingCount;
   const isSummarizing = isLoadingGenerate && activeFlag === FLAGS.SUMMARIZER;
   const isCopilotGenerating = isLoadingGenerate && !isSummarizing;
   const isBusy = isLoading || isSwitchingProfile;
@@ -137,9 +159,11 @@ export const ContextCard = memo(function ContextCard({
               type="button"
               onClick={() => setDetailsOpen((open) => !open)}
               title={
-                attached
-                  ? `Active profile: ${activeDisplayName} (resume / JD attached)`
-                  : `Active profile: ${activeDisplayName} — click to switch or edit context`
+                activeDocCount > 0
+                  ? `Active profile: ${activeDisplayName} (${activeDocCount} ${activeDocCount === 1 ? "document" : "documents"} active)`
+                  : attached
+                    ? `Active profile: ${activeDisplayName} (context attached)`
+                    : `Active profile: ${activeDisplayName} — click to switch or edit context`
               }
               className={cn(
                 "inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap",
@@ -154,6 +178,11 @@ export const ContextCard = memo(function ContextCard({
               <span className="max-w-[160px] truncate text-text-primary">
                 {activeDisplayName}
               </span>
+              {activeDocCount > 0 && (
+                <span className="font-mono text-[11px] text-accent-text">
+                  · {activeDocCount} {activeDocCount === 1 ? "doc" : "docs"}
+                </span>
+              )}
               {attached ? (
                 <span
                   aria-hidden
@@ -265,6 +294,7 @@ export const ContextCard = memo(function ContextCard({
                         company: company || null,
                         stage: stage || null,
                         resumeFileName,
+                        supportingDocs,
                       })}
                     </div>
                   </div>
@@ -280,6 +310,7 @@ export const ContextCard = memo(function ContextCard({
                           company: company || null,
                           stage: stage || null,
                           resumeFileName,
+                          supportingDocs,
                         })
                       : buildProfileSubtitle(profile);
 

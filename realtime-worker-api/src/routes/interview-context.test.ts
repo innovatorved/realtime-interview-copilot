@@ -12,6 +12,10 @@ import {
   MAX_JD_TEXT_CHARS,
   MAX_PROFILES_PER_USER,
   MAX_RESUME_TEXT_CHARS,
+  MAX_SUPPORTING_DOC_CHARS,
+  MAX_SUPPORTING_DOCS,
+  MAX_SUPPORTING_DOCS_TOTAL_CHARS,
+  supportingDocumentsSchema,
 } from "../schemas/interview-context";
 import {
   activateUserProfile,
@@ -49,6 +53,14 @@ function createTestD1() {
     "utf8",
   );
   sqlite.exec(migrationSql);
+  const supportingDocsMigrationSql = readFileSync(
+    resolve(
+      process.cwd(),
+      "drizzle/0022_add_interview_profile_supporting_docs.sql",
+    ),
+    "utf8",
+  );
+  sqlite.exec(supportingDocsMigrationSql);
 
   const nowSec = Math.floor(Date.now() / 1000);
   sqlite
@@ -152,6 +164,81 @@ describe("interview profile Zod schemas", () => {
       interviewProfilePatchSchema.safeParse({
         interviewNotes: "c".repeat(MAX_INTERVIEW_NOTES_CHARS + 1),
       }).success,
+      false,
+    );
+  });
+
+  it("validates supportingDocs limits, categories, and combined char cap", () => {
+    const validDoc = (idx: number, contentLen = 100) => ({
+      id: `doc-${idx}`,
+      title: `Material ${idx}`,
+      fileName: `material-${idx}.md`,
+      category: "STAR Stories" as const,
+      content: "x".repeat(contentLen),
+      enabled: true,
+    });
+
+    // Valid: 5 docs within combined 16,000-char cap (5 * 3,200 = 16,000)
+    assert.equal(
+      supportingDocumentsSchema.safeParse([
+        validDoc(1, 3200),
+        validDoc(2, 3200),
+        validDoc(3, 3200),
+        validDoc(4, 3200),
+        validDoc(5, 3200),
+      ]).success,
+      true,
+    );
+
+    // Rejects > 5 documents
+    assert.equal(
+      supportingDocumentsSchema.safeParse([
+        validDoc(1),
+        validDoc(2),
+        validDoc(3),
+        validDoc(4),
+        validDoc(5),
+        validDoc(6),
+      ]).success,
+      false,
+    );
+
+    // Rejects unknown category
+    assert.equal(
+      interviewProfilePatchSchema.safeParse({
+        supportingDocs: [
+          {
+            ...validDoc(1),
+            category: "Unknown Tag",
+          },
+        ],
+      }).success,
+      false,
+    );
+
+    // Rejects per-doc content > 4,000 chars
+    assert.equal(
+      supportingDocumentsSchema.safeParse([
+        validDoc(1, MAX_SUPPORTING_DOC_CHARS + 1),
+      ]).success,
+      false,
+    );
+
+    // Rejects combined content > 16,000 chars across valid individual docs
+    const overCombined = supportingDocumentsSchema.safeParse([
+      validDoc(1, MAX_SUPPORTING_DOC_CHARS),
+      validDoc(2, MAX_SUPPORTING_DOC_CHARS),
+      validDoc(3, MAX_SUPPORTING_DOC_CHARS),
+      validDoc(4, MAX_SUPPORTING_DOC_CHARS),
+      validDoc(5, 1),
+    ]);
+    assert.equal(overCombined.success, false);
+    assert.equal(MAX_SUPPORTING_DOCS, 5);
+    assert.equal(MAX_SUPPORTING_DOCS_TOTAL_CHARS, 16000);
+
+    // Rejects duplicate document IDs
+    assert.equal(
+      supportingDocumentsSchema.safeParse([validDoc(1), validDoc(1)]).success,
       false,
     );
   });
@@ -388,5 +475,76 @@ describe("interview profiles D1 service & migration", () => {
     assert.equal(del3.profiles[0].interviewNotes, null);
     assert.equal(del3.profiles[0].resumeText, null);
     assert.equal(del3.profiles[0].jobDescription, null);
+    assert.equal(del3.profiles[0].supportingDocsJson, null);
+  });
+
+  it("persists and updates supportingDocsJson while loading legacy null rows safely", async () => {
+    const { db, sqlite } = createTestD1();
+
+    // Insert a legacy profile row with supportingDocsJson = NULL
+    const nowSec = Math.floor(Date.now() / 1000);
+    sqlite
+      .prepare(
+        `INSERT INTO interview_profile (id, userId, name, isActive, createdAt, updatedAt, supportingDocsJson) VALUES (?, ?, ?, ?, ?, ?, NULL)`,
+      )
+      .run("legacy-null-prof", "user-1", "Legacy Profile", 1, nowSec, nowSec);
+
+    const initial = await ensureUserProfiles(db, "user-1");
+    assert.equal(initial.profiles.length, 1);
+    assert.equal(initial.activeProfile?.supportingDocsJson, null);
+
+    // Updating notes on a legacy null row succeeds without errors
+    const patchedNotes = await updateUserProfile(
+      db,
+      "user-1",
+      "legacy-null-prof",
+      { interviewNotes: "Focus on reliability" },
+    );
+    assert.equal(patchedNotes?.interviewNotes, "Focus on reliability");
+    assert.equal(patchedNotes?.supportingDocsJson, null);
+
+    // Attaching categorized supporting documents persists JSON cleanly
+    const docs = [
+      {
+        id: "doc-star-1",
+        title: "STAR Leadership Stories",
+        fileName: "STAR_Leadership_Stories.md",
+        category: "STAR Stories" as const,
+        content: "Led payments migration reducing p99 latency by 40%.",
+        enabled: true,
+      },
+      {
+        id: "doc-playbook-1",
+        title: "System Design Playbook",
+        fileName: "Distributed_Systems_Playbook.docx",
+        category: "Playbook" as const,
+        content: "Idempotency keys, outbox pattern, double-entry ledger.",
+        enabled: false,
+      },
+    ];
+    const withDocs = await updateUserProfile(db, "user-1", "legacy-null-prof", {
+      supportingDocs: docs,
+    });
+    assert.ok(withDocs?.supportingDocsJson);
+    assert.deepEqual(JSON.parse(withDocs.supportingDocsJson), docs);
+
+    // Legacy context endpoint also reads supportingDocs without error
+    const legacyCtx = await getActiveUserContext(db, "user-1");
+    assert.equal(legacyCtx.supportingDocs.length, 2);
+    assert.equal(legacyCtx.supportingDocs[0].category, "STAR Stories");
+    assert.equal(legacyCtx.supportingDocs[1].enabled, false);
+
+    // Creating a new profile with supportingDocs stores them directly
+    const created = await createUserProfile(db, "user-1", {
+      name: "Stripe · Staff Backend",
+      supportingDocs: [docs[0]],
+    });
+    assert.equal(created.ok, true);
+    if (created.ok) {
+      assert.ok(created.profile.supportingDocsJson);
+      assert.deepEqual(JSON.parse(created.profile.supportingDocsJson), [
+        docs[0],
+      ]);
+    }
   });
 });

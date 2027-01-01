@@ -83,8 +83,13 @@ export function CompactCopilot({
   const { compactMode, setActiveTab } = useTab();
   const { isElectron } = useAppBackdrop();
   const { isStealth, isStealthRef } = useStealthLock();
-  const { profileName, interviewNotes, resumeText, jobDescription } =
-    useInterviewContext();
+  const {
+    profileName,
+    interviewNotes,
+    resumeText,
+    jobDescription,
+    supportingDocs,
+  } = useInterviewContext();
   const { transcribedText, transcriptionSegments } = useTranscriptionData();
   const { sessionState, errorMessage: sttError } = useTranscriptionSession();
   const {
@@ -133,13 +138,15 @@ export function CompactCopilot({
         existingBg: interviewNotes,
         resumeText,
         jobDescription,
+        supportingDocs,
       }),
-    [interviewNotes, resumeText, jobDescription],
+    [interviewNotes, resumeText, jobDescription, supportingDocs],
   );
 
   const contextAttached = hasAttachedContext({
     resumeText,
     jobDescription,
+    supportingDocs,
   });
 
   // Captured prefix for mic dictation — see QuestionAssistant for rationale.

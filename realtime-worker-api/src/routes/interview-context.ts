@@ -17,6 +17,8 @@ import {
   interviewProfileCreateSchema,
   interviewProfilePatchSchema,
   MAX_PROFILES_PER_USER,
+  type SupportingDocumentInput,
+  supportingDocumentsSchema,
 } from "../schemas/interview-context";
 
 export type InterviewProfileRow = typeof interviewProfile.$inferSelect;
@@ -30,8 +32,30 @@ const EMPTY_CONTEXT = {
   resumeText: null as string | null,
   resumeFileName: null as string | null,
   jobDescription: null as string | null,
+  supportingDocs: [] as SupportingDocumentInput[],
   updatedAt: null as Date | null,
 };
+
+function parseSupportingDocsJson(
+  raw: string | null | undefined,
+): SupportingDocumentInput[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    const validated = supportingDocumentsSchema.safeParse(parsed);
+    return validated.success ? validated.data : [];
+  } catch {
+    return [];
+  }
+}
+
+function serializeSupportingDocs(
+  docs: SupportingDocumentInput[] | null | undefined,
+): string | null | undefined {
+  if (docs === undefined) return undefined;
+  if (docs === null || docs.length === 0) return null;
+  return JSON.stringify(docs);
+}
 
 function formatProfile(row: InterviewProfileRow) {
   return {
@@ -43,6 +67,7 @@ function formatProfile(row: InterviewProfileRow) {
     resumeText: row.resumeText,
     resumeFileName: row.resumeFileName,
     jobDescription: row.jobDescription,
+    supportingDocs: parseSupportingDocsJson(row.supportingDocsJson),
     isActive: Boolean(row.isActive),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -56,6 +81,7 @@ function toLegacyContext(row: InterviewProfileRow | null) {
     resumeText: row.resumeText,
     resumeFileName: row.resumeFileName,
     jobDescription: row.jobDescription,
+    supportingDocs: parseSupportingDocsJson(row.supportingDocsJson),
     updatedAt: row.updatedAt,
   };
 }
@@ -128,6 +154,7 @@ export async function ensureUserProfiles(
           resumeText: legacy.resumeText,
           resumeFileName: legacy.resumeFileName,
           jobDescription: legacy.jobDescription,
+          supportingDocsJson: null,
           isActive: true,
           createdAt: legacyTimestamp,
           updatedAt: legacyTimestamp,
@@ -182,6 +209,7 @@ export async function patchActiveUserContext(
     resumeText?: string | null;
     resumeFileName?: string | null;
     jobDescription?: string | null;
+    supportingDocs?: SupportingDocumentInput[] | null;
   },
 ) {
   const { activeProfile } = await ensureUserProfiles(db, userId);
@@ -202,6 +230,10 @@ export async function patchActiveUserContext(
     }
     if (fields.jobDescription !== undefined) {
       updateSet.jobDescription = fields.jobDescription;
+    }
+    if (fields.supportingDocs !== undefined) {
+      updateSet.supportingDocsJson =
+        serializeSupportingDocs(fields.supportingDocs) ?? null;
     }
 
     const [updated] = await db
@@ -230,6 +262,8 @@ export async function patchActiveUserContext(
       resumeText: fields.resumeText ?? null,
       resumeFileName: fields.resumeFileName ?? null,
       jobDescription: fields.jobDescription ?? null,
+      supportingDocsJson:
+        serializeSupportingDocs(fields.supportingDocs) ?? null,
       isActive: true,
       createdAt: now,
       updatedAt: now,
@@ -250,6 +284,7 @@ export async function createUserProfile(
     resumeText?: string | null;
     resumeFileName?: string | null;
     jobDescription?: string | null;
+    supportingDocs?: SupportingDocumentInput[] | null;
     isActive?: boolean;
   },
 ): Promise<
@@ -288,6 +323,7 @@ export async function createUserProfile(
       resumeText: input.resumeText ?? null,
       resumeFileName: input.resumeFileName ?? null,
       jobDescription: input.jobDescription ?? null,
+      supportingDocsJson: serializeSupportingDocs(input.supportingDocs) ?? null,
       isActive: effectiveActive,
       createdAt: now,
       updatedAt: now,
@@ -313,6 +349,7 @@ export async function updateUserProfile(
     resumeText?: string | null;
     resumeFileName?: string | null;
     jobDescription?: string | null;
+    supportingDocs?: SupportingDocumentInput[] | null;
   },
 ): Promise<InterviewProfileRow | null> {
   const now = new Date();
@@ -340,6 +377,10 @@ export async function updateUserProfile(
   }
   if (fields.jobDescription !== undefined) {
     updateSet.jobDescription = fields.jobDescription;
+  }
+  if (fields.supportingDocs !== undefined) {
+    updateSet.supportingDocsJson =
+      serializeSupportingDocs(fields.supportingDocs) ?? null;
   }
 
   const [updated] = await db
@@ -442,6 +483,7 @@ export async function deleteUserProfile(
         resumeText: null,
         resumeFileName: null,
         jobDescription: null,
+        supportingDocsJson: null,
         isActive: true,
         createdAt: now,
         updatedAt: now,
