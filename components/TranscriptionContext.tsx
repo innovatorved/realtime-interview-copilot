@@ -109,6 +109,133 @@ const SPEECH_THRESHOLD = 0.045;
 const SILENCE_HANGOVER_MS = 900;
 const UTTERANCE_DEBOUNCE_MS = 650;
 
+interface AudioLevelMonitorOptions {
+  stream: MediaStream | null;
+  onLevel: (level: number) => void;
+  bandpass?: {
+    frequency: number;
+    q: number;
+  };
+  isEnabled?: () => boolean;
+  onDisabled?: () => void;
+  onSample?: (level: number) => void;
+}
+
+function createAudioLevelMonitor({
+  stream,
+  onLevel,
+  bandpass: bandpassConfig,
+  isEnabled,
+  onDisabled,
+  onSample,
+}: AudioLevelMonitorOptions): (() => void) | null {
+  if (!stream || typeof window === "undefined") return null;
+
+  const AudioCtxCtor = window.AudioContext;
+  if (!AudioCtxCtor) return null;
+
+  let ctx: AudioContext | null = null;
+  let source: MediaStreamAudioSourceNode | null = null;
+  let bandpass: BiquadFilterNode | null = null;
+  let analyser: AnalyserNode | null = null;
+  let timer: ReturnType<typeof setInterval> | null = null;
+
+  const cleanup = () => {
+    if (timer !== null) {
+      clearInterval(timer);
+      timer = null;
+    }
+    try {
+      source?.disconnect();
+    } catch {
+      /* ignore */
+    }
+    try {
+      bandpass?.disconnect();
+    } catch {
+      /* ignore */
+    }
+    try {
+      analyser?.disconnect();
+    } catch {
+      /* ignore */
+    }
+    analyser = null;
+    if (ctx) {
+      ctx.close().catch(() => {
+        /* ignore */
+      });
+      ctx = null;
+    }
+  };
+
+  try {
+    ctx = new AudioCtxCtor();
+    if (ctx.state === "suspended") {
+      ctx.resume().catch(() => {
+        /* best-effort */
+      });
+    }
+
+    source = ctx.createMediaStreamSource(stream);
+    if (bandpassConfig) {
+      bandpass = ctx.createBiquadFilter();
+      bandpass.type = "bandpass";
+      bandpass.frequency.value = bandpassConfig.frequency;
+      bandpass.Q.value = bandpassConfig.q;
+    }
+
+    analyser = ctx.createAnalyser();
+    analyser.fftSize = 512;
+    analyser.smoothingTimeConstant = 0.25;
+
+    if (bandpass) {
+      source.connect(bandpass);
+      bandpass.connect(analyser);
+    } else {
+      source.connect(analyser);
+    }
+
+    const buffer = new Uint8Array(analyser.fftSize);
+    let lastLevel = 0;
+
+    timer = setInterval(() => {
+      if (!analyser) return;
+      if (isEnabled && !isEnabled()) {
+        if (lastLevel !== 0) {
+          lastLevel = 0;
+          onLevel(0);
+        }
+        onDisabled?.();
+        return;
+      }
+      analyser.getByteTimeDomainData(buffer);
+      let sumSq = 0;
+      for (let i = 0; i < buffer.length; i++) {
+        const v = (buffer[i] - 128) / 128;
+        sumSq += v * v;
+      }
+      const rms = Math.sqrt(sumSq / buffer.length);
+      const display = Math.min(1, rms * 4.5);
+
+      if (
+        Math.abs(display - lastLevel) >= 0.02 ||
+        (display === 0 && lastLevel !== 0)
+      ) {
+        lastLevel = display;
+        onLevel(display);
+      }
+
+      onSample?.(display);
+    }, 60);
+
+    return cleanup;
+  } catch {
+    cleanup();
+    return null;
+  }
+}
+
 export function TranscriptionProvider({ children }: { children: ReactNode }) {
   const isClientReady = useClientReady();
   const { isElectron } = useAppBackdrop();
@@ -211,73 +338,21 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
   const startAudioMonitor = useCallback(
     (stream: MediaStream | null) => {
       stopAudioMonitor();
-      if (!stream || typeof window === "undefined") return;
+      let localSpeaking = false;
+      let lastSpeechMs = 0;
 
-      const AudioCtxCtor = window.AudioContext;
-      if (!AudioCtxCtor) return;
-
-      let ctx: AudioContext | null = null;
-      let source: MediaStreamAudioSourceNode | null = null;
-      let bandpass: BiquadFilterNode | null = null;
-      let analyser: AnalyserNode | null = null;
-      let timer: ReturnType<typeof setInterval> | null = null;
-
-      try {
-        ctx = new AudioCtxCtor();
-        if (ctx.state === "suspended") {
-          ctx.resume().catch(() => {
-            /* best-effort */
-          });
-        }
-
-        source = ctx.createMediaStreamSource(stream);
-        bandpass = ctx.createBiquadFilter();
-        bandpass.type = "bandpass";
-        bandpass.frequency.value = 1100;
-        bandpass.Q.value = 0.7;
-
-        analyser = ctx.createAnalyser();
-        analyser.fftSize = 512;
-        analyser.smoothingTimeConstant = 0.25;
-
-        source.connect(bandpass);
-        bandpass.connect(analyser);
-
-        const buffer = new Uint8Array(analyser.fftSize);
-        let lastLevel = 0;
-        let localSpeaking = false;
-        let lastSpeechMs = 0;
-
-        timer = setInterval(() => {
-          if (!analyser) return;
-          if (!systemEnabledRef.current) {
-            if (lastLevel !== 0) {
-              lastLevel = 0;
-              setAudioLevel(0);
-            }
-            if (localSpeaking) {
-              localSpeaking = false;
-              setIsSpeaking(false);
-            }
-            return;
+      audioMonitorCleanupRef.current = createAudioLevelMonitor({
+        stream,
+        onLevel: setAudioLevel,
+        bandpass: { frequency: 1100, q: 0.7 },
+        isEnabled: () => systemEnabledRef.current,
+        onDisabled: () => {
+          if (localSpeaking) {
+            localSpeaking = false;
+            setIsSpeaking(false);
           }
-          analyser.getByteTimeDomainData(buffer);
-          let sumSq = 0;
-          for (let i = 0; i < buffer.length; i++) {
-            const v = (buffer[i] - 128) / 128;
-            sumSq += v * v;
-          }
-          const rms = Math.sqrt(sumSq / buffer.length);
-          const display = Math.min(1, rms * 4.5);
-
-          if (
-            Math.abs(display - lastLevel) >= 0.02 ||
-            (display === 0 && lastLevel !== 0)
-          ) {
-            lastLevel = display;
-            setAudioLevel(display);
-          }
-
+        },
+        onSample: (display) => {
           const now = Date.now();
           if (display >= SPEECH_THRESHOLD) {
             lastSpeechMs = now;
@@ -293,44 +368,8 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
             setIsSpeaking(false);
             bumpUtteranceSeqIfPending();
           }
-        }, 60);
-
-        audioMonitorCleanupRef.current = () => {
-          if (timer !== null) {
-            clearInterval(timer);
-            timer = null;
-          }
-          try {
-            source?.disconnect();
-          } catch {
-            /* ignore */
-          }
-          try {
-            bandpass?.disconnect();
-          } catch {
-            /* ignore */
-          }
-          try {
-            analyser?.disconnect();
-          } catch {
-            /* ignore */
-          }
-          analyser = null;
-          if (ctx) {
-            ctx.close().catch(() => {
-              /* ignore */
-            });
-            ctx = null;
-          }
-        };
-      } catch {
-        if (timer !== null) clearInterval(timer);
-        if (ctx) {
-          ctx.close().catch(() => {
-            /* ignore */
-          });
-        }
-      }
+        },
+      });
     },
     [bumpUtteranceSeqIfPending, stopAudioMonitor],
   );
@@ -338,84 +377,10 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
   const startMicAudioMonitor = useCallback(
     (stream: MediaStream | null) => {
       stopMicAudioMonitor();
-      if (!stream || typeof window === "undefined") return;
-
-      const AudioCtxCtor = window.AudioContext;
-      if (!AudioCtxCtor) return;
-
-      let ctx: AudioContext | null = null;
-      let source: MediaStreamAudioSourceNode | null = null;
-      let analyser: AnalyserNode | null = null;
-      let timer: ReturnType<typeof setInterval> | null = null;
-
-      try {
-        ctx = new AudioCtxCtor();
-        if (ctx.state === "suspended") {
-          ctx.resume().catch(() => {
-            /* best-effort */
-          });
-        }
-
-        source = ctx.createMediaStreamSource(stream);
-        analyser = ctx.createAnalyser();
-        analyser.fftSize = 512;
-        analyser.smoothingTimeConstant = 0.25;
-        source.connect(analyser);
-
-        const buffer = new Uint8Array(analyser.fftSize);
-        let lastLevel = 0;
-
-        timer = setInterval(() => {
-          if (!analyser) return;
-          analyser.getByteTimeDomainData(buffer);
-          let sumSq = 0;
-          for (let i = 0; i < buffer.length; i++) {
-            const v = (buffer[i] - 128) / 128;
-            sumSq += v * v;
-          }
-          const rms = Math.sqrt(sumSq / buffer.length);
-          const display = Math.min(1, rms * 4.5);
-
-          if (
-            Math.abs(display - lastLevel) >= 0.02 ||
-            (display === 0 && lastLevel !== 0)
-          ) {
-            lastLevel = display;
-            setMicAudioLevel(display);
-          }
-        }, 60);
-
-        micMonitorCleanupRef.current = () => {
-          if (timer !== null) {
-            clearInterval(timer);
-            timer = null;
-          }
-          try {
-            source?.disconnect();
-          } catch {
-            /* ignore */
-          }
-          try {
-            analyser?.disconnect();
-          } catch {
-            /* ignore */
-          }
-          analyser = null;
-          if (ctx) {
-            ctx.close().catch(() => {
-              /* ignore */
-            });
-            ctx = null;
-          }
-        };
-      } catch {
-        if (timer !== null) clearInterval(timer);
-        if (ctx) {
-          ctx.close().catch(() => {
-            /* ignore */
-          });
-        }
-      }
+      micMonitorCleanupRef.current = createAudioLevelMonitor({
+        stream,
+        onLevel: setMicAudioLevel,
+      });
     },
     [stopMicAudioMonitor],
   );
