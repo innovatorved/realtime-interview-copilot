@@ -48,7 +48,6 @@ import {
 } from "@/lib/ai-observability";
 import {
   useTranscriptionActions,
-  useTranscriptionData,
   useTranscriptionSpeaking,
 } from "@/components/TranscriptionContext";
 
@@ -149,9 +148,12 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
 
   const { isSpeaking } = useTranscriptionSpeaking();
-  const { answerCursorIndex } = useTranscriptionData();
-  const { getTranscriptionSegments, clearTranscription, restoreSegments } =
-    useTranscriptionActions();
+  const {
+    getTranscriptionSegments,
+    getAnswerCursorIndex,
+    clearTranscription,
+    restoreSegments,
+  } = useTranscriptionActions();
   const turnsRef = useRef<CopilotTurn[]>(turns);
   turnsRef.current = turns;
   const activeTurnIndexRef = useRef(activeTurnIndex);
@@ -160,8 +162,6 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
   completionRef.current = completion;
   const focusedQuestionRef = useRef(focusedQuestion);
   focusedQuestionRef.current = focusedQuestion;
-  const answerCursorIndexRef = useRef(answerCursorIndex);
-  answerCursorIndexRef.current = answerCursorIndex;
   const getCompletion = useCallback(() => completionRef.current, []);
   const clearedBeforeHydrateRef = useRef(false);
   const askChatBridgeRef = useRef<AskChatBridge | null>(null);
@@ -393,7 +393,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
       const currentAskMessages = askChatBridgeRef.current?.getMessages() ?? [];
       const currentCompletion = completionRef.current;
       const currentFocusedQuestion = focusedQuestionRef.current;
-      const currentCursor = answerCursorIndexRef.current;
+      const currentCursor = getAnswerCursorIndex();
 
       if (scope === "transcript-only") {
         const hasTranscript = currentSegments.some(
@@ -446,7 +446,13 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
       setPendingUndo(record);
       return snapshot;
     },
-    [clearTranscription, clearTurns, getTranscriptionSegments, getUndoManager],
+    [
+      clearTranscription,
+      clearTurns,
+      getAnswerCursorIndex,
+      getTranscriptionSegments,
+      getUndoManager,
+    ],
   );
 
   const undoLastReset = useCallback(async (): Promise<boolean> => {

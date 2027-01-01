@@ -9,9 +9,10 @@ import { trackAnalyticsEvent } from "@/lib/analytics";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
 import {
+  useHasTranscript,
   useTranscriptionActions,
-  useTranscriptionData,
   useTranscriptionSession,
+  useTranscriptionUtteranceSeq,
 } from "@/components/TranscriptionContext";
 import {
   humanizeError,
@@ -89,11 +90,11 @@ export function useCopilotSubmit({
     setFocusedQuestion,
     pushCompletedTurn,
   } = useCopilotSession();
-  const { transcribedText, transcriptionSegments, answerCursorIndex } =
-    useTranscriptionData();
   const { sessionState, errorMessage: transcriptionError } =
     useTranscriptionSession();
-  const { markAnsweredUpTo } = useTranscriptionActions();
+  const hasTranscript = useHasTranscript();
+  const { markAnsweredUpTo, getTranscriptionSegments, getAnswerCursorIndex } =
+    useTranscriptionActions();
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [activeFlag, setActiveFlag] = useState<FLAGS | null>(null);
@@ -114,12 +115,8 @@ export function useCopilotSubmit({
     explicitQuestion?: string;
   } | null>(null);
 
-  const segmentsRef = useRef(transcriptionSegments);
-  segmentsRef.current = transcriptionSegments;
   const sessionStateRef = useRef(sessionState);
   sessionStateRef.current = sessionState;
-  const cursorRef = useRef(answerCursorIndex);
-  cursorRef.current = answerCursorIndex;
   const turnsRef = useRef(turns);
   turnsRef.current = turns;
   const autoAnswerRef = useRef(autoAnswer);
@@ -157,13 +154,10 @@ export function useCopilotSubmit({
   // Auto-clear empty-transcript warnings once new speech arrives.
   useEffect(() => {
     if (errorKind !== "no-input") return;
-    const hasTranscript =
-      transcribedText.trim().length > 0 ||
-      transcriptionSegments.some((s) => Boolean(s.text?.trim()));
     if (hasTranscript) {
       setError(null);
     }
-  }, [errorKind, setError, transcribedText, transcriptionSegments]);
+  }, [errorKind, hasTranscript, setError]);
 
   // Clear empty-transcript warnings when a transcription/audio permission error
   // appears so the underlying STT error stays visible.
@@ -195,8 +189,8 @@ export function useCopilotSubmit({
     ) => {
       if (controller.current) return;
 
-      const segmentsSnapshot = segmentsRef.current;
-      const cursorSnapshot = cursorRef.current;
+      const segmentsSnapshot = getTranscriptionSegments();
+      const cursorSnapshot = getAnswerCursorIndex();
       const isSummarizer = runFlag === FLAGS.SUMMARIZER;
       const hasTranscriptSegments = segmentsSnapshot.some((s) =>
         s.text?.trim(),
@@ -355,6 +349,8 @@ export function useCopilotSubmit({
       }
     },
     [
+      getAnswerCursorIndex,
+      getTranscriptionSegments,
       markAnsweredUpTo,
       pushCompletedTurn,
       setAutoAnswerStatus,
@@ -443,8 +439,9 @@ export function useAutoAnswer({
   isBusy: boolean;
   onTrigger: (question: string) => void;
 }) {
-  const { transcriptionSegments, utteranceSeq, answerCursorIndex } =
-    useTranscriptionData();
+  const utteranceSeq = useTranscriptionUtteranceSeq();
+  const { getTranscriptionSegments, getAnswerCursorIndex } =
+    useTranscriptionActions();
   const { autoAnswer, turns } = useCopilotSession();
   const lastSeqRef = useRef<number>(utteranceSeq);
   const onTriggerRef = useRef(onTrigger);
@@ -460,8 +457,8 @@ export function useAutoAnswer({
 
     if (!autoAnswer || isBusy) return;
     const question = extractAutoAnswerQuestion(
-      transcriptionSegments,
-      answerCursorIndex,
+      getTranscriptionSegments(),
+      getAnswerCursorIndex(),
     );
     if (!question) return;
     let lastQaTurn = null;
@@ -480,11 +477,11 @@ export function useAutoAnswer({
     }
     onTriggerRef.current(question);
   }, [
-    answerCursorIndex,
     autoAnswer,
     enabled,
+    getAnswerCursorIndex,
+    getTranscriptionSegments,
     isBusy,
-    transcriptionSegments,
     turns,
     utteranceSeq,
   ]);

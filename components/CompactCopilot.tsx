@@ -20,8 +20,8 @@ import { AlertBanner } from "@/components/shell/AlertBanner";
 import { PageHeading } from "@/components/shell/PageHeading";
 import { useTab } from "@/components/TabContext";
 import {
+  useHasTranscript,
   useTranscriptionActions,
-  useTranscriptionData,
   useTranscriptionSession,
 } from "@/components/TranscriptionContext";
 import { useAskMic } from "@/hooks/useAskMic";
@@ -85,13 +85,12 @@ export function CompactCopilot({
   const { isStealth, isStealthRef } = useStealthLock();
   const { profileName, interviewNotes, resumeText, jobDescription } =
     useInterviewContext();
-  const { transcribedText, transcriptionSegments } = useTranscriptionData();
   const { sessionState, errorMessage: sttError } = useTranscriptionSession();
+  const hasTranscript = useHasTranscript();
   const {
     startSession,
     dismissError: dismissSttError,
     getTranscribedText,
-    clearTranscription,
   } = useTranscriptionActions();
   const {
     hasCompletion,
@@ -542,6 +541,18 @@ export function CompactCopilot({
     setOutputCollapsed((c) => !c);
   }, []);
 
+  const handleExpandTranscript = useCallback(() => {
+    setTranscriptCollapsed(false);
+  }, []);
+
+  const handleToggleTranscriptCollapsed = useCallback(() => {
+    setTranscriptCollapsed((c) => !c);
+  }, []);
+
+  const handleStartSession = useCallback(() => {
+    void startSession();
+  }, [startSession]);
+
   const handleDismissError = useCallback(() => {
     setError(null);
     chatClearError();
@@ -582,9 +593,7 @@ export function CompactCopilot({
     chatError !== null;
   const hasVisibleOutput = hasOutput && !outputCollapsed;
 
-  const showLiveTranscript = transcriptionSegments.some(
-    (segment) => segment.text.trim().length > 0,
-  );
+  const showLiveTranscript = hasTranscript;
 
   const handleRetryOutputError = useMemo(() => {
     if (outputMode === "chat") {
@@ -684,31 +693,42 @@ export function CompactCopilot({
     setActiveTab("settings");
   }, [onExitCompact, setActiveTab]);
 
-  const noInputErrorAction = isNoInputWarning ? (
-    <>
-      {sessionState !== "live" && (
-        <button
-          type="button"
-          disabled={isStartListeningDisabled}
-          onClick={() => void startSession()}
-          className="cursor-pointer rounded-md bg-accent px-2 py-0.5 text-[10px] font-medium text-accent-foreground transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {sessionState === "reconnecting"
-            ? "Reconnecting…"
-            : sessionState === "connecting" || sessionState === "fetching-key"
-              ? "Starting…"
-              : "Start Listening"}
-        </button>
-      )}
-      <button
-        type="button"
-        onClick={handleCheckAudio}
-        className="cursor-pointer text-[10px] text-text-secondary underline underline-offset-2 transition-colors hover:text-text-primary"
-      >
-        Check Audio
-      </button>
-    </>
-  ) : undefined;
+  const noInputErrorAction = useMemo(
+    () =>
+      isNoInputWarning ? (
+        <>
+          {sessionState !== "live" && (
+            <button
+              type="button"
+              disabled={isStartListeningDisabled}
+              onClick={handleStartSession}
+              className="cursor-pointer rounded-md bg-accent px-2 py-0.5 text-[10px] font-medium text-accent-foreground transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {sessionState === "reconnecting"
+                ? "Reconnecting…"
+                : sessionState === "connecting" ||
+                    sessionState === "fetching-key"
+                  ? "Starting…"
+                  : "Start Listening"}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleCheckAudio}
+            className="cursor-pointer text-[10px] text-text-secondary underline underline-offset-2 transition-colors hover:text-text-primary"
+          >
+            Check Audio
+          </button>
+        </>
+      ) : undefined,
+    [
+      handleCheckAudio,
+      handleStartSession,
+      isNoInputWarning,
+      isStartListeningDisabled,
+      sessionState,
+    ],
+  );
 
   const canSave =
     outputMode === "chat"
@@ -724,7 +744,7 @@ export function CompactCopilot({
         isLoading={isLoading}
         isAskBusy={isAnyStreaming}
         activeFlag={activeFlag}
-        transcribedText={transcribedText}
+        hasTranscript={hasTranscript}
         attachedImages={attachedImages}
         maxImages={MAX_IMAGES}
         isElectron={isElectron}
@@ -738,7 +758,7 @@ export function CompactCopilot({
         showTranscriptPreview={transcriptCollapsed || !showLiveTranscript}
         onExpandTranscript={
           showLiveTranscript && transcriptCollapsed
-            ? () => setTranscriptCollapsed(false)
+            ? handleExpandTranscript
             : undefined
         }
         outputMode={outputMode}
@@ -799,10 +819,9 @@ export function CompactCopilot({
 
       {showLiveTranscript && (
         <CompactLiveTranscript
-          segments={transcriptionSegments}
           mode={hasVisibleOutput ? "ticker" : "list"}
           collapsed={transcriptCollapsed}
-          onToggleCollapsed={() => setTranscriptCollapsed((c) => !c)}
+          onToggleCollapsed={handleToggleTranscriptCollapsed}
           focusedQuestion={focusedQuestion}
           onAnswerLine={handleAnswerLine}
           isAnswerBusy={isLoading}
