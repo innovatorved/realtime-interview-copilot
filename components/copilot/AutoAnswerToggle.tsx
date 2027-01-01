@@ -56,9 +56,9 @@ export function AutoAnswerToggle({
           !enabled
             ? "bg-text-tertiary/60"
             : isThinking
-              ? "animate-pulse bg-info"
+              ? "animate-pulse bg-info motion-reduce:animate-none motion-reduce:ring-2 motion-reduce:ring-info/40"
               : isSpeaking
-                ? "animate-pulse bg-accent"
+                ? "animate-pulse bg-accent motion-reduce:animate-none motion-reduce:ring-2 motion-reduce:ring-accent/40"
                 : "bg-accent",
         )}
       />

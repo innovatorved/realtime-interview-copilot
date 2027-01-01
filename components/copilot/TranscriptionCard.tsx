@@ -88,7 +88,7 @@ export const TranscriptionCard = memo(function TranscriptionCard({
               className={cn(
                 "h-1.5 w-1.5 rounded-full",
                 isRecording
-                  ? "animate-recording-pulse bg-signal-copilot"
+                  ? "animate-recording-pulse bg-signal-copilot motion-reduce:animate-none motion-reduce:ring-2 motion-reduce:ring-signal-copilot/40"
                   : "bg-text-tertiary/40",
               )}
             />

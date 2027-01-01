@@ -274,7 +274,7 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
         ) : isLive ? (
           <>
             <span
-              className="h-2 w-2 rounded-[2px] bg-destructive animate-pulse"
+              className="h-2 w-2 rounded-[2px] bg-destructive animate-pulse motion-reduce:animate-none motion-reduce:opacity-100"
               aria-hidden="true"
             />
             <span>Stop</span>

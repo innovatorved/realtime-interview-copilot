@@ -414,7 +414,7 @@ export default function TitleBar() {
                 >
                   <span
                     aria-hidden="true"
-                    className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse"
+                    className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse motion-reduce:animate-none motion-reduce:opacity-100"
                   />
                   {stealthShortcutLabel} unlock
                 </button>
