@@ -86,10 +86,7 @@ export async function startOpenAiAudioPcm(
   stream: MediaStream,
   onPcmBase64: (base64Chunk: string, rms: number) => void,
 ): Promise<OpenAiAudioPcmHandle> {
-  const AudioCtxCtor =
-    window.AudioContext ??
-    (window as unknown as { webkitAudioContext?: typeof AudioContext })
-      .webkitAudioContext;
+  const AudioCtxCtor = window.AudioContext;
   if (!AudioCtxCtor) {
     throw new Error("AudioContext is not supported in this environment.");
   }
