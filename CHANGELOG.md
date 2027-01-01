@@ -8,6 +8,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - _No unreleased changes yet._
 
+## [v0.32.0] - 2027-01-01
+
+### Features
+
+- **Mock Interview Workspace & Refinement Actions**: Added the Mock Interview workspace tab, inline answer refinement chips, regenerate action, screenshot intent presets, and read-aloud controls.
+- **Custom STT Vocabulary & Keyterms**: Auto-extract interview keyterms with custom STT vocabulary support in Settings.
+- **BYOK Usage & Spend Dashboard**: Added a BYOK usage and spend breakdown dashboard in Settings.
+- **Archived Session Export**: Added client-side Markdown and PDF export for archived sessions, plus split archive index and per-session storage keys.
+- **Audio & Mic Recovery**: Added independent mic reconnection, inline toolbar reconnect and mic picker, auto-recovery with stale-error clearing, and centralized audio mute shortcuts with dynamic tooltips.
+- **Accessibility**: Added global `prefers-reduced-motion` CSS baseline, shared `StatusIndicator` with non-color glyphs, `ActionButton` primitive, `usePausableTimer` with controllable undo toast and focus restoration, and roving-focus `Listbox` / `RadioGroup` primitives.
+- **Syntax Highlighting & Partial Answer Recovery**: Added syntax highlighting and per-block copy to `SafeMarkdown`, inline profile delete confirmation, error banners, and partial answer preservation on stream errors.
+
+### Performance & Architecture
+
+- **Worker & D1 Scalability**: Added active-profile index lookups (`0022`), hourly usage rollups with composite indexes and 90-day raw event pruning (`0023`), supporting documents column on interview profiles (`0024`), and streaming keyset-paginated exports.
+- **UI Rendering**: Split finalized transcript history from live interim state, isolated compact transcript subscriptions with a capped ticker DOM window, consolidated audio monitoring onto a shared `AudioContext`, and migrated interview context to a selector-based external store.
+- **Electron & CI**: Blocked HTTP redirects in `byok:test-stt`, coalesced BYOK chat deltas in main-process IPC, replaced the native restart modal with a non-modal update banner, pinned GitHub Actions to commit SHAs, added release workflow concurrency/timeouts, and added Biome pre-commit checks for `realtime-worker-api`.
+
+### Bug Fixes
+
+- **Security**: Gated localhost origins behind a non-production Worker environment flag while preserving SSO, approval, ban, and licensing gating.
+- **Preflight & Stealth**: Added automatic AI/STT credential verification with neutral idle state, verified stealth capture metadata, onboarding modal, and dynamic Windows taskbar shortcut hints.
+- **Default Audio Channels**: Preserved `initialMicEnabled = false` default when integrating the new transcription session options.
+
 ## [v0.31.2] - 2026-12-27
 
 ### Bug Fixes
