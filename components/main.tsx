@@ -48,6 +48,7 @@ import { useNotes } from "@/hooks/useNotes";
 import { authClient, signOutAndTrack } from "@/lib/auth-client";
 import { type ByokStatus, getByokStatus, isByokReady } from "@/lib/byok-local";
 import { APP_DISPLAY_NAME } from "@/lib/constant";
+import type { ArchivedSessionSnapshot } from "@/lib/interview-memory";
 import {
   detectPreflightPlatform,
   isPreflightVerified,
@@ -86,6 +87,9 @@ export default function MainPage() {
   } = useTranscriptionActions();
   const {
     archivedSessions,
+    archivedSessionDetails,
+    ensureArchiveIndexLoaded,
+    loadArchivedSessionDetail,
     restoreSessionSnapshot,
     updateSessionDebrief,
     deleteSessionArchive,
@@ -187,6 +191,12 @@ export default function MainPage() {
   }, [fetchNotes]);
 
   useEffect(() => {
+    if (activeTab === "notes" && !compactMode) {
+      void ensureArchiveIndexLoaded();
+    }
+  }, [activeTab, compactMode, ensureArchiveIndexLoaded]);
+
+  useEffect(() => {
     let cancelled = false;
     const syncByokGate = () => {
       void getByokStatus()
@@ -257,7 +267,7 @@ export default function MainPage() {
   const handleLogout = useCallback(() => signOutAndTrack(), []);
 
   const handleResumeSession = useCallback(
-    (snapshot: (typeof archivedSessions)[number]) => {
+    (snapshot: ArchivedSessionSnapshot) => {
       restoreSessionSnapshot(snapshot);
       setActiveTab("copilot");
     },
@@ -439,12 +449,15 @@ export default function MainPage() {
                   <History
                     notes={notes}
                     archivedSessions={archivedSessions}
+                    archivedSessionDetails={archivedSessionDetails}
+                    isActive={activeTab === "notes" && !compactMode}
                     pagination={pagination}
                     isLoading={notesLoading}
                     onPageChange={(page) => fetchNotes(page)}
                     onSearch={(q, tag) => fetchNotes(1, q, tag)}
                     onDelete={deleteNote}
                     onDeleteSession={deleteSessionArchive}
+                    onLoadSessionDetail={loadArchivedSessionDetail}
                     onResumeSession={handleResumeSession}
                     onUpdateSessionDebrief={updateSessionDebrief}
                     onExport={exportNotes}
