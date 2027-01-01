@@ -156,6 +156,18 @@ function toLegacyContext(
   };
 }
 
+function resolveActiveProfile(
+  profiles: InterviewProfile[],
+  preferredProfileId?: string | null,
+): InterviewProfile | null {
+  return (
+    profiles.find((p) => p.id === preferredProfileId) ??
+    profiles.find((p) => p.isActive) ??
+    profiles[0] ??
+    null
+  );
+}
+
 function buildSnapshot(fields: {
   profileId: string | null;
   name: string;
@@ -175,6 +187,35 @@ function buildSnapshot(fields: {
     resumeText: fields.resumeText,
     resumeFileName: fields.resumeFileName,
     jobDescription: fields.jobDescription.trim(),
+  });
+}
+
+function buildProfileSnapshot(profile: InterviewProfile | null): string {
+  return buildSnapshot({
+    profileId: profile?.id ?? null,
+    name: profile?.name ?? DEFAULT_PROFILE_NAME,
+    company: profile?.company ?? "",
+    stage: profile?.stage ?? "",
+    interviewNotes: profile?.interviewNotes ?? "",
+    resumeText: profile?.resumeText ?? null,
+    resumeFileName: profile?.resumeFileName ?? null,
+    jobDescription: profile?.jobDescription ?? "",
+  });
+}
+
+function buildDraftSnapshot(
+  draft: DraftFields,
+  fallbackProfileId: string | null = null,
+): string {
+  return buildSnapshot({
+    profileId: draft.activeProfileId ?? fallbackProfileId,
+    name: draft.name,
+    company: draft.company,
+    stage: draft.stage,
+    interviewNotes: draft.interviewNotes,
+    resumeText: draft.resumeText,
+    resumeFileName: draft.resumeFileName,
+    jobDescription: draft.jobDescription,
   });
 }
 
@@ -233,11 +274,7 @@ export function InterviewContextProvider({
   const isApprovedUser = isApprovedSessionUser(session?.user);
 
   const activeProfile = useMemo(
-    () =>
-      profiles.find((p) => p.id === activeProfileId) ??
-      profiles.find((p) => p.isActive) ??
-      profiles[0] ??
-      null,
+    () => resolveActiveProfile(profiles, activeProfileId),
     [profiles, activeProfileId],
   );
 
@@ -280,17 +317,23 @@ export function InterviewContextProvider({
     setResumeFileName(nextResumeFileName);
     setJobDescriptionState(nextJd);
 
-    lastSavedSnapshotRef.current = buildSnapshot({
-      profileId: nextId,
-      name: nextName,
-      company: nextCompany,
-      stage: nextStage,
-      interviewNotes: nextNotes,
-      resumeText: nextResumeText,
-      resumeFileName: nextResumeFileName,
-      jobDescription: nextJd,
-    });
+    lastSavedSnapshotRef.current = buildProfileSnapshot(profile);
   }, []);
+
+  const reconcileServerSnapshot = useCallback(
+    (profile: InterviewProfile | null) => {
+      const serverSnapshot = buildProfileSnapshot(profile);
+      lastSavedSnapshotRef.current = serverSnapshot;
+      const localSnapshot = buildDraftSnapshot(
+        draftFieldsRef.current,
+        profile?.id ?? null,
+      );
+      if (localSnapshot === serverSnapshot) {
+        hasDirtyLocalDraftRef.current = false;
+      }
+    },
+    [],
+  );
 
   const resetLocalState = useCallback(() => {
     abortRef.current?.abort();
@@ -374,25 +417,10 @@ export function InterviewContextProvider({
         activeProfileId: string | null;
       };
       const serverProfiles = Array.isArray(data.profiles) ? data.profiles : [];
-      const active =
-        serverProfiles.find((p) => p.id === data.activeProfileId) ??
-        serverProfiles.find((p) => p.isActive) ??
-        serverProfiles[0] ??
-        null;
+      const active = resolveActiveProfile(serverProfiles, data.activeProfileId);
 
       setProfiles(serverProfiles);
       setContext(toLegacyContext(active));
-      const serverSnapshot = buildSnapshot({
-        profileId: active?.id ?? null,
-        name: active?.name ?? DEFAULT_PROFILE_NAME,
-        company: active?.company ?? "",
-        stage: active?.stage ?? "",
-        interviewNotes: active?.interviewNotes ?? "",
-        resumeText: active?.resumeText ?? null,
-        resumeFileName: active?.resumeFileName ?? null,
-        jobDescription: active?.jobDescription ?? "",
-      });
-      lastSavedSnapshotRef.current = serverSnapshot;
 
       if (!hasDirtyLocalDraftRef.current) {
         applyActiveProfile(active);
@@ -405,19 +433,7 @@ export function InterviewContextProvider({
           };
           setActiveProfileId(resolvedId);
         }
-        const localSnapshot = buildSnapshot({
-          profileId: draftFieldsRef.current.activeProfileId ?? resolvedId,
-          name: draftFieldsRef.current.name,
-          company: draftFieldsRef.current.company,
-          stage: draftFieldsRef.current.stage,
-          interviewNotes: draftFieldsRef.current.interviewNotes,
-          resumeText: draftFieldsRef.current.resumeText,
-          resumeFileName: draftFieldsRef.current.resumeFileName,
-          jobDescription: draftFieldsRef.current.jobDescription,
-        });
-        if (localSnapshot === serverSnapshot) {
-          hasDirtyLocalDraftRef.current = false;
-        }
+        reconcileServerSnapshot(active);
       }
       setIsHydrated(true);
     } catch (err: unknown) {
@@ -428,7 +444,7 @@ export function InterviewContextProvider({
         setIsLoading(false);
       }
     }
-  }, [applyActiveProfile]);
+  }, [applyActiveProfile, reconcileServerSnapshot]);
 
   useEffect(() => {
     if (!isApprovedUser || !isLocalDraftReady) {
@@ -551,31 +567,7 @@ export function InterviewContextProvider({
               prev.map((p) => (p.id === data.profile.id ? data.profile : p)),
             );
             setContext(toLegacyContext(data.profile));
-            const savedSnapshot = buildSnapshot({
-              profileId: data.profile.id,
-              name: data.profile.name,
-              company: data.profile.company ?? "",
-              stage: data.profile.stage ?? "",
-              interviewNotes: data.profile.interviewNotes ?? "",
-              resumeText: data.profile.resumeText,
-              resumeFileName: data.profile.resumeFileName,
-              jobDescription: data.profile.jobDescription ?? "",
-            });
-            lastSavedSnapshotRef.current = savedSnapshot;
-            const localSnapshot = buildSnapshot({
-              profileId:
-                draftFieldsRef.current.activeProfileId ?? data.profile.id,
-              name: draftFieldsRef.current.name,
-              company: draftFieldsRef.current.company,
-              stage: draftFieldsRef.current.stage,
-              interviewNotes: draftFieldsRef.current.interviewNotes,
-              resumeText: draftFieldsRef.current.resumeText,
-              resumeFileName: draftFieldsRef.current.resumeFileName,
-              jobDescription: draftFieldsRef.current.jobDescription,
-            });
-            if (localSnapshot === savedSnapshot) {
-              hasDirtyLocalDraftRef.current = false;
-            }
+            reconcileServerSnapshot(data.profile);
             trackAnalyticsEvent("interview_context_updated", {
               has_resume: Boolean(data.profile.resumeText?.trim()),
               has_jd: Boolean(data.profile.jobDescription?.trim()),
@@ -616,34 +608,11 @@ export function InterviewContextProvider({
           ]);
           setActiveProfileId(data.profile.id);
           setContext(toLegacyContext(data.profile));
-          const savedSnapshot = buildSnapshot({
-            profileId: data.profile.id,
-            name: data.profile.name,
-            company: data.profile.company ?? "",
-            stage: data.profile.stage ?? "",
-            interviewNotes: data.profile.interviewNotes ?? "",
-            resumeText: data.profile.resumeText,
-            resumeFileName: data.profile.resumeFileName,
-            jobDescription: data.profile.jobDescription ?? "",
-          });
-          lastSavedSnapshotRef.current = savedSnapshot;
           draftFieldsRef.current = {
             ...draftFieldsRef.current,
             activeProfileId: data.profile.id,
           };
-          const localSnapshot = buildSnapshot({
-            profileId: data.profile.id,
-            name: draftFieldsRef.current.name,
-            company: draftFieldsRef.current.company,
-            stage: draftFieldsRef.current.stage,
-            interviewNotes: draftFieldsRef.current.interviewNotes,
-            resumeText: draftFieldsRef.current.resumeText,
-            resumeFileName: draftFieldsRef.current.resumeFileName,
-            jobDescription: draftFieldsRef.current.jobDescription,
-          });
-          if (localSnapshot === savedSnapshot) {
-            hasDirtyLocalDraftRef.current = false;
-          }
+          reconcileServerSnapshot(data.profile);
         }
         setIsHydrated(true);
         return true;
@@ -654,7 +623,7 @@ export function InterviewContextProvider({
         setIsSaving(false);
       }
     },
-    [activeProfileId, fetchContext],
+    [activeProfileId, fetchContext, reconcileServerSnapshot],
   );
 
   const saveContext = useCallback(async () => {
@@ -926,11 +895,10 @@ export function InterviewContextProvider({
         setProfiles(nextProfiles);
 
         if (deletingActive || !activeProfileId) {
-          const nextActive =
-            nextProfiles.find((p) => p.id === data.activeProfileId) ??
-            nextProfiles.find((p) => p.isActive) ??
-            nextProfiles[0] ??
-            null;
+          const nextActive = resolveActiveProfile(
+            nextProfiles,
+            data.activeProfileId,
+          );
           applyActiveProfile(nextActive);
         }
 
@@ -954,72 +922,68 @@ export function InterviewContextProvider({
     ],
   );
 
-  const setProfileName = useCallback((value: string) => {
+  const updateDraftFields = useCallback((patch: Partial<DraftFields>) => {
     hasDirtyLocalDraftRef.current = true;
     draftFieldsRef.current = {
       ...draftFieldsRef.current,
-      name: value,
+      ...patch,
     };
-    setProfileNameState(value);
   }, []);
 
-  const setCompany = useCallback((value: string) => {
-    hasDirtyLocalDraftRef.current = true;
-    draftFieldsRef.current = {
-      ...draftFieldsRef.current,
-      company: value,
-    };
-    setCompanyState(value);
-  }, []);
+  const setProfileName = useCallback(
+    (value: string) => {
+      updateDraftFields({ name: value });
+      setProfileNameState(value);
+    },
+    [updateDraftFields],
+  );
 
-  const setStage = useCallback((value: string) => {
-    hasDirtyLocalDraftRef.current = true;
-    draftFieldsRef.current = {
-      ...draftFieldsRef.current,
-      stage: value,
-    };
-    setStageState(value);
-  }, []);
+  const setCompany = useCallback(
+    (value: string) => {
+      updateDraftFields({ company: value });
+      setCompanyState(value);
+    },
+    [updateDraftFields],
+  );
 
-  const setInterviewNotes = useCallback((value: string) => {
-    hasDirtyLocalDraftRef.current = true;
-    draftFieldsRef.current = {
-      ...draftFieldsRef.current,
-      interviewNotes: value,
-    };
-    setInterviewNotesState(value);
-  }, []);
+  const setStage = useCallback(
+    (value: string) => {
+      updateDraftFields({ stage: value });
+      setStageState(value);
+    },
+    [updateDraftFields],
+  );
 
-  const setJobDescription = useCallback((value: string) => {
-    hasDirtyLocalDraftRef.current = true;
-    draftFieldsRef.current = {
-      ...draftFieldsRef.current,
-      jobDescription: value,
-    };
-    setJobDescriptionState(value);
-  }, []);
+  const setInterviewNotes = useCallback(
+    (value: string) => {
+      updateDraftFields({ interviewNotes: value });
+      setInterviewNotesState(value);
+    },
+    [updateDraftFields],
+  );
 
-  const setResumeParsed = useCallback((text: string, fileName: string) => {
-    hasDirtyLocalDraftRef.current = true;
-    draftFieldsRef.current = {
-      ...draftFieldsRef.current,
-      resumeText: text,
-      resumeFileName: fileName,
-    };
-    setResumeText(text);
-    setResumeFileName(fileName);
-  }, []);
+  const setJobDescription = useCallback(
+    (value: string) => {
+      updateDraftFields({ jobDescription: value });
+      setJobDescriptionState(value);
+    },
+    [updateDraftFields],
+  );
+
+  const setResumeParsed = useCallback(
+    (text: string, fileName: string) => {
+      updateDraftFields({ resumeText: text, resumeFileName: fileName });
+      setResumeText(text);
+      setResumeFileName(fileName);
+    },
+    [updateDraftFields],
+  );
 
   const clearResume = useCallback(() => {
-    hasDirtyLocalDraftRef.current = true;
-    draftFieldsRef.current = {
-      ...draftFieldsRef.current,
-      resumeText: null,
-      resumeFileName: null,
-    };
+    updateDraftFields({ resumeText: null, resumeFileName: null });
     setResumeText(null);
     setResumeFileName(null);
-  }, []);
+  }, [updateDraftFields]);
 
   const clearError = useCallback(() => setError(null), []);
 
