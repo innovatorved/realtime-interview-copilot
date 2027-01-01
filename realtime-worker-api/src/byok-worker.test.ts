@@ -1103,6 +1103,227 @@ describe("self-hosted-admin BYOK control plane", () => {
     }
   });
 
+  it("excludes banned users from /overview approvedUsers and /list-users?filter=approved while preserving approval on unban", async () => {
+    const { sqlite, d1 } = createSqliteD1();
+    const adminId = "admin-ban-test";
+    const adminToken = "tok_admin_ban_test_123456";
+    seedUserAndSession(sqlite, {
+      userId: adminId,
+      email: "admin@vedgupta.in",
+      name: "Admin",
+      role: "admin",
+      isApproved: true,
+      isBanned: false,
+      token: adminToken,
+      sessionId: "sess-admin-ban-test",
+    });
+
+    const licensedUserId = "user-licensed-1";
+    seedUserAndSession(sqlite, {
+      userId: licensedUserId,
+      email: "licensed@example.com",
+      name: "Licensed User",
+      role: "user",
+      isApproved: true,
+      isBanned: false,
+      token: "tok_licensed_user_1",
+      sessionId: "sess-licensed-1",
+    });
+
+    const nullBannedUserId = "user-licensed-null-ban";
+    seedUserAndSession(sqlite, {
+      userId: nullBannedUserId,
+      email: "licensed-null-ban@example.com",
+      name: "Licensed Null Ban User",
+      role: "user",
+      isApproved: true,
+      isBanned: false,
+    });
+    sqlite
+      .prepare("UPDATE user SET isBanned = NULL WHERE id = ?")
+      .run(nullBannedUserId);
+
+    const pendingUserId = "user-pending-ban-test";
+    seedUserAndSession(sqlite, {
+      userId: pendingUserId,
+      email: "pending-ban@example.com",
+      name: "Pending User",
+      role: "user",
+      isApproved: false,
+      isBanned: false,
+    });
+
+    const env = createTestEnv(d1);
+    const adminHeaders = {
+      Origin: "https://admin.copilot.vedgupta.in",
+      "X-Requested-With": "RIC-Admin",
+      Authorization: `Bearer ${adminToken}`,
+    };
+
+    const fetchOverview = async () => {
+      const { ctx } = createExecCtx();
+      const res = await worker.fetch(
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/auth/self-hosted-admin/overview",
+          { method: "GET", headers: adminHeaders },
+        ),
+        env,
+        ctx,
+      );
+      assert.equal(res.status, 200);
+      return (await res.json()) as {
+        stats: {
+          totalUsers: number;
+          approvedUsers: number;
+          pendingApproval: number;
+          bannedUsers: number;
+        };
+      };
+    };
+
+    const fetchListUsers = async (
+      filter: "approved" | "banned" | "pending",
+    ) => {
+      const { ctx } = createExecCtx();
+      const res = await worker.fetch(
+        new Request(
+          `https://realtime-worker-api-prod.vedgupta.in/api/auth/self-hosted-admin/list-users?filter=${filter}`,
+          { method: "GET", headers: adminHeaders },
+        ),
+        env,
+        ctx,
+      );
+      assert.equal(res.status, 200);
+      return (await res.json()) as {
+        users: Array<{ id: string; isApproved: boolean; isBanned: boolean }>;
+        total: number;
+      };
+    };
+
+    // 1. Baseline: approved users with isBanned = 0 or NULL are counted and listed as approved
+    {
+      const overview = await fetchOverview();
+      assert.equal(overview.stats.totalUsers, 4);
+      assert.equal(overview.stats.approvedUsers, 3);
+      assert.equal(overview.stats.pendingApproval, 1);
+      assert.equal(overview.stats.bannedUsers, 0);
+      assert.equal(
+        overview.stats.approvedUsers +
+          overview.stats.pendingApproval +
+          overview.stats.bannedUsers,
+        overview.stats.totalUsers,
+      );
+
+      const approved = await fetchListUsers("approved");
+      assert.equal(approved.total, 3);
+      assert.deepEqual(
+        approved.users.map((u) => u.id).sort(),
+        [adminId, licensedUserId, nullBannedUserId].sort(),
+      );
+    }
+
+    // 2. Ban an approved user: excluded from approved counts/filter, included in banned with isApproved preserved
+    {
+      const { ctx } = createExecCtx();
+      const banRes = await worker.fetch(
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/auth/self-hosted-admin/update-user",
+          {
+            method: "POST",
+            headers: {
+              ...adminHeaders,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              userId: licensedUserId,
+              isBanned: true,
+              banReason: "Policy violation",
+            }),
+          },
+        ),
+        env,
+        ctx,
+      );
+      assert.equal(banRes.status, 200);
+
+      const overview = await fetchOverview();
+      assert.equal(overview.stats.totalUsers, 4);
+      assert.equal(overview.stats.approvedUsers, 2);
+      assert.equal(overview.stats.pendingApproval, 1);
+      assert.equal(overview.stats.bannedUsers, 1);
+      assert.equal(
+        overview.stats.approvedUsers +
+          overview.stats.pendingApproval +
+          overview.stats.bannedUsers,
+        overview.stats.totalUsers,
+      );
+
+      const approved = await fetchListUsers("approved");
+      assert.equal(approved.total, 2);
+      assert.deepEqual(
+        approved.users.map((u) => u.id).sort(),
+        [adminId, nullBannedUserId].sort(),
+      );
+
+      const banned = await fetchListUsers("banned");
+      assert.equal(banned.total, 1);
+      assert.equal(banned.users[0].id, licensedUserId);
+      assert.equal(banned.users[0].isBanned, true);
+      assert.equal(banned.users[0].isApproved, true);
+
+      const pending = await fetchListUsers("pending");
+      assert.equal(pending.total, 1);
+      assert.equal(pending.users[0].id, pendingUserId);
+    }
+
+    // 3. Unban the user: automatically restored to approved counts and filter without manual re-approval
+    {
+      const { ctx } = createExecCtx();
+      const unbanRes = await worker.fetch(
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/auth/self-hosted-admin/update-user",
+          {
+            method: "POST",
+            headers: {
+              ...adminHeaders,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              userId: licensedUserId,
+              isBanned: false,
+            }),
+          },
+        ),
+        env,
+        ctx,
+      );
+      assert.equal(unbanRes.status, 200);
+
+      const overview = await fetchOverview();
+      assert.equal(overview.stats.totalUsers, 4);
+      assert.equal(overview.stats.approvedUsers, 3);
+      assert.equal(overview.stats.pendingApproval, 1);
+      assert.equal(overview.stats.bannedUsers, 0);
+      assert.equal(
+        overview.stats.approvedUsers +
+          overview.stats.pendingApproval +
+          overview.stats.bannedUsers,
+        overview.stats.totalUsers,
+      );
+
+      const approved = await fetchListUsers("approved");
+      assert.equal(approved.total, 3);
+      assert.deepEqual(
+        approved.users.map((u) => u.id).sort(),
+        [adminId, licensedUserId, nullBannedUserId].sort(),
+      );
+
+      const banned = await fetchListUsers("banned");
+      assert.equal(banned.total, 0);
+      assert.deepEqual(banned.users, []);
+    }
+  });
+
   it("exposes only major actions in constants and drops legacy UI events + 404 probes without D1 writes", async () => {
     assert.deepEqual([...CLIENT_TRACKED_ACTIONS], ["terms_accepted"]);
     assert.deepEqual(

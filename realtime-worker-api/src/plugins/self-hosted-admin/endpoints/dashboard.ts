@@ -40,7 +40,7 @@ export function dashboardEndpoints(deps: AdminDeps) {
           db
             .select({
               ...buildUserStatsSelect(dayAgo, weekAgo),
-              approvedUsers: sql<number>`COALESCE(SUM(CASE WHEN ${eq(user.isApproved, true)} THEN 1 ELSE 0 END), 0)`,
+              approvedUsers: sql<number>`COALESCE(SUM(CASE WHEN ${eq(user.isApproved, true)} AND COALESCE(${user.isBanned}, 0) = 0 THEN 1 ELSE 0 END), 0)`,
             })
             .from(user),
           db
