@@ -9,7 +9,6 @@
 import {
   AlertCircle,
   CheckCircle2,
-  ChevronDown,
   FileText,
   Loader2,
   Upload,
@@ -20,6 +19,7 @@ import { overlayInput } from "@/components/compact/compactTextStyles";
 import { useInterviewContextSelector } from "@/components/InterviewContextProvider";
 import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
+import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { parseResumeFile, RESUME_MAX_CHARS } from "@/lib/resume-parser";
 import type { InterviewProfile } from "@/lib/types";
@@ -158,31 +158,26 @@ export function InterviewContextEditor({
           >
             Profile
           </label>
-          <div className="relative min-w-0 flex-1">
+          <div className="min-w-0 flex-1">
             {profiles.length > 0 ? (
-              <>
-                <select
-                  id={profileSelectId}
-                  aria-label="Active interview profile"
-                  value={activeProfileId ?? profiles[0]?.id ?? ""}
-                  disabled={isBusy}
-                  onChange={(e) => void selectProfile(e.target.value)}
-                  className={cn(
-                    "h-7 w-full cursor-pointer appearance-none rounded-md border border-border-default bg-surface-elevated/90 pl-2 pr-6 text-xs font-medium text-text-primary focus:border-accent/60 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50",
-                    isCompact && overlayInput,
-                  )}
-                >
-                  {profiles.map((profile) => (
-                    <option key={profile.id} value={profile.id}>
-                      {formatProfileOptionLabel(profile)}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  className="pointer-events-none absolute right-1.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-secondary"
-                  aria-hidden
-                />
-              </>
+              <Select
+                id={profileSelectId}
+                aria-label="Active interview profile"
+                value={activeProfileId ?? profiles[0]?.id ?? ""}
+                disabled={isBusy}
+                onChange={(e) => void selectProfile(e.target.value)}
+                chevronClassName="right-1.5"
+                className={cn(
+                  "h-7 bg-surface-elevated/90 pl-2 pr-6 text-xs font-medium",
+                  isCompact && overlayInput,
+                )}
+              >
+                {profiles.map((profile) => (
+                  <option key={profile.id} value={profile.id}>
+                    {formatProfileOptionLabel(profile)}
+                  </option>
+                ))}
+              </Select>
             ) : (
               <div className="flex h-7 items-center truncate rounded-md border border-border-default bg-surface-elevated/80 px-2 text-xs font-medium text-text-primary">
                 {profileName.trim() || "Default Profile"}
