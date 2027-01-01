@@ -420,3 +420,32 @@ pre code {
 .hljs-strong {
   font-weight: 600;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --animate-recording-pulse: none;
+  }
+
+  .animate-recording-pulse,
+  .animate-pulse,
+  .animate-bounce {
+    animation: none;
+  }
+
+  .animate-skeleton {
+    animation: none;
+    background: var(--color-surface-elevated);
+    background-size: auto;
+  }
+
+  .animate-fade-in-scale {
+    animation: none;
+  }
+
+  .scroll-fade-y {
+    animation: none;
+    animation-timeline: auto;
+    --fade-start: 0px;
+    --fade-end: 0px;
+  }
+}

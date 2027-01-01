@@ -235,9 +235,9 @@ function TypingIndicator() {
       aria-label="Assistant typing"
       className="flex items-center gap-1 py-1"
     >
-      <span className="h-1.5 w-1.5 animate-recording-pulse rounded-full bg-accent" />
-      <span className="h-1.5 w-1.5 animate-recording-pulse rounded-full bg-accent [animation-delay:120ms]" />
-      <span className="h-1.5 w-1.5 animate-recording-pulse rounded-full bg-accent [animation-delay:240ms]" />
+      <span className="h-1.5 w-1.5 animate-recording-pulse motion-reduce:animate-none motion-reduce:opacity-100 rounded-full bg-accent" />
+      <span className="h-1.5 w-1.5 animate-recording-pulse motion-reduce:animate-none motion-reduce:opacity-100 rounded-full bg-accent [animation-delay:120ms]" />
+      <span className="h-1.5 w-1.5 animate-recording-pulse motion-reduce:animate-none motion-reduce:opacity-100 rounded-full bg-accent [animation-delay:240ms]" />
     </div>
   );
 }
@@ -246,7 +246,7 @@ function CursorBlink() {
   return (
     <span
       aria-hidden="true"
-      className="-mb-[2px] ml-0.5 inline-block h-[14px] w-[7px] animate-recording-pulse bg-accent-text align-middle"
+      className="-mb-[2px] ml-0.5 inline-block h-[14px] w-[7px] animate-recording-pulse motion-reduce:animate-none motion-reduce:opacity-100 bg-accent-text align-middle"
     />
   );
 }

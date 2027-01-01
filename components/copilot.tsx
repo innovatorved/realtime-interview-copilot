@@ -22,6 +22,7 @@ import {
   type SplitViewPane,
 } from "@/components/shell/ResponsiveSplitView";
 import { useTab } from "@/components/TabContext";
+import { StatusIndicator } from "@/components/ui/status-indicator";
 import {
   useTranscriptionActions,
   useTranscriptionData,
@@ -383,14 +384,11 @@ export function Copilot({
         primaryLabel="Live transcript"
         secondaryLabel="Answer"
         primaryTabIcon={
-          <span
-            aria-hidden
-            className={cn(
-              "h-1.5 w-1.5 shrink-0 rounded-full",
-              sessionState === "live"
-                ? "animate-recording-pulse bg-signal-copilot"
-                : "bg-accent",
-            )}
+          <StatusIndicator
+            variant={sessionState === "live" ? "recording" : "off"}
+            size="xs"
+            pulse={sessionState === "live" ? "recording" : "none"}
+            decorative
           />
         }
         secondaryTabIcon={

@@ -303,7 +303,7 @@ export const CompactToolbar = memo(function CompactToolbar({
               ? "bg-destructive-muted text-destructive ring-2 ring-destructive/40"
               : "bg-destructive-muted text-destructive ring-2 ring-destructive/25"
             : askMic.state === "fetching-key" || askMic.state === "connecting"
-              ? "animate-recording-pulse border border-accent/25 bg-accent-muted text-accent-text"
+              ? "animate-recording-pulse border border-accent/25 bg-accent-muted text-accent-text motion-reduce:animate-none motion-reduce:border-accent/50"
               : "border border-transparent text-text-secondary hover:bg-surface-overlay hover:text-text-primary",
         )}
       >
@@ -337,7 +337,7 @@ export const CompactToolbar = memo(function CompactToolbar({
           className={cn(
             "relative h-7 w-7 shrink-0 rounded-md p-0",
             isCapturing
-              ? "animate-recording-pulse text-accent-text"
+              ? "animate-recording-pulse text-accent-text motion-reduce:animate-none motion-reduce:border motion-reduce:border-accent/40 motion-reduce:bg-accent-muted"
               : attachedImages.length > 0
                 ? "border border-accent/25 bg-accent-muted text-accent-text"
                 : "text-text-secondary hover:bg-surface-overlay hover:text-text-primary",

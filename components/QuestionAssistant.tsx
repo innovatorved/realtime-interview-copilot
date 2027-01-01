@@ -794,7 +794,7 @@ export function QuestionAssistant({
                           : "bg-destructive-muted text-destructive ring-2 ring-destructive/30 hover:bg-destructive-muted hover:text-destructive"
                         : askMic.state === "fetching-key" ||
                             askMic.state === "connecting"
-                          ? "animate-pulse bg-accent-muted text-accent-text hover:bg-accent-muted hover:text-accent-text"
+                          ? "animate-pulse bg-accent-muted text-accent-text hover:bg-accent-muted hover:text-accent-text motion-reduce:animate-none motion-reduce:ring-1 motion-reduce:ring-accent/40"
                           : "text-text-tertiary hover:bg-surface-overlay hover:text-text-primary",
                     )}
                   />
@@ -829,7 +829,7 @@ export function QuestionAssistant({
                       className={cn(
                         "h-auto w-auto shrink-0 gap-1 rounded-md p-1.5 transition-colors cursor-pointer",
                         isCapturing
-                          ? "animate-pulse text-accent-text"
+                          ? "animate-pulse text-accent-text motion-reduce:animate-none motion-reduce:bg-accent-muted motion-reduce:ring-1 motion-reduce:ring-accent/40"
                           : attachedImages.length > 0
                             ? "bg-accent-muted text-accent-text hover:bg-accent-muted hover:text-accent-text"
                             : "text-text-tertiary hover:bg-surface-overlay hover:text-text-primary",

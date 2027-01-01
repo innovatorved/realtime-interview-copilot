@@ -30,6 +30,10 @@ import { UserMenu } from "@/components/shell/UserMenu";
 import { WorkspaceTabs } from "@/components/shell/WorkspaceTabs";
 import { useTab } from "@/components/TabContext";
 import { ActionButton, Button } from "@/components/ui/button";
+import {
+  StatusIndicator,
+  type StatusIndicatorVariant,
+} from "@/components/ui/status-indicator";
 import { useDismissOnEscape } from "@/hooks/useDismissOnEscape";
 import {
   authClient,
@@ -39,6 +43,39 @@ import {
 import { APP_DISPLAY_NAME } from "@/lib/constant";
 import { PREFLIGHT_OPEN_EVENT } from "@/lib/preflight";
 import { cn } from "@/lib/utils";
+
+export function getSettingsUpdateMeta(updateStateType: string | null): {
+  variant: StatusIndicatorVariant | null;
+  ariaLabel: string;
+  title: string;
+} {
+  if (updateStateType === "downloaded") {
+    return {
+      variant: "downloaded",
+      ariaLabel: "Open Settings — Update ready to install",
+      title: "Settings (⌥S / Alt+S) — Update ready to install",
+    };
+  }
+  if (updateStateType === "downloading") {
+    return {
+      variant: "updating",
+      ariaLabel: "Open Settings — Downloading update",
+      title: "Settings (⌥S / Alt+S) — Downloading update",
+    };
+  }
+  if (updateStateType === "available") {
+    return {
+      variant: "updating",
+      ariaLabel: "Open Settings — Update available",
+      title: "Settings (⌥S / Alt+S) — Update available",
+    };
+  }
+  return {
+    variant: null,
+    ariaLabel: "Open Settings",
+    title: "Settings (⌥S / Alt+S)",
+  };
+}
 
 export default function TitleBar() {
   const [isAlwaysOnTop, setIsAlwaysOnTop] = useState(true);
@@ -265,6 +302,7 @@ export default function TitleBar() {
   }
 
   const isApprovedUser = isApprovedSessionUser(session?.user);
+  const settingsUpdateMeta = getSettingsUpdateMeta(updateStateType);
 
   const noDragStyle = { WebkitAppRegion: "no-drag" } as React.CSSProperties;
   const isMac =
@@ -363,30 +401,17 @@ export default function TitleBar() {
                     toggleSettings();
                   }
                 }}
-                title={
-                  updateStateType === "downloaded"
-                    ? "Settings (⌥S / Alt+S) — Update ready to install"
-                    : "Settings (⌥S / Alt+S)"
-                }
-                aria-label={
-                  updateStateType === "downloaded"
-                    ? "Open Settings — Update ready to install"
-                    : "Open Settings"
-                }
+                title={settingsUpdateMeta.title}
+                aria-label={settingsUpdateMeta.ariaLabel}
                 aria-pressed={activeTab === "settings" && !compactMode}
               >
                 <Settings className="h-3.5 w-3.5" aria-hidden="true" />
-                {(updateStateType === "available" ||
-                  updateStateType === "downloading" ||
-                  updateStateType === "downloaded") && (
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      "absolute right-1 top-1 h-1.5 w-1.5 rounded-full",
-                      updateStateType === "downloaded"
-                        ? "bg-accent"
-                        : "bg-info",
-                    )}
+                {settingsUpdateMeta.variant && (
+                  <StatusIndicator
+                    variant={settingsUpdateMeta.variant}
+                    size="xs"
+                    decorative
+                    className="absolute right-0 top-0 rounded-full bg-surface-raised p-px"
                   />
                 )}
               </Button>
@@ -503,7 +528,7 @@ export default function TitleBar() {
                 >
                   <span
                     aria-hidden="true"
-                    className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse"
+                    className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse motion-reduce:animate-none motion-reduce:opacity-100"
                   />
                   {stealthShortcutLabel} unlock
                 </button>

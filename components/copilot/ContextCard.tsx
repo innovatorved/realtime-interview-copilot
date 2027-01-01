@@ -25,6 +25,7 @@ import {
 import { InterviewContextEditor } from "@/components/InterviewContextEditor";
 import { useInterviewContextSelector } from "@/components/InterviewContextProvider";
 import { Input } from "@/components/ui/input";
+import { Listbox, ListboxOption } from "@/components/ui/listbox";
 import { Select } from "@/components/ui/select";
 import { shouldDismissOverlayOnEscape } from "@/hooks/useDismissOnEscape";
 import { useLiveModelStyle } from "@/hooks/useLiveModelStyle";
@@ -376,12 +377,8 @@ export const ContextCard = memo(function ContextCard({
                 </button>
               </div>
 
-              <div
-                className="flex max-h-[256px] flex-col divide-y divide-border-subtle overflow-y-auto custom-scrollbar"
-                role="listbox"
-                aria-label="Interview profiles"
-              >
-                {profiles.length === 0 ? (
+              {profiles.length === 0 ? (
+                <div className="flex max-h-[256px] flex-col divide-y divide-border-subtle overflow-y-auto custom-scrollbar">
                   <div className="border-l-2 border-accent bg-surface-overlay/70 px-3 py-2">
                     <div className="truncate text-xs font-medium text-text-primary">
                       {activeDisplayName}
@@ -396,8 +393,16 @@ export const ContextCard = memo(function ContextCard({
                       })}
                     </div>
                   </div>
-                ) : (
-                  profiles.map((profile) => {
+                </div>
+              ) : (
+                <Listbox
+                  value={activeProfileId}
+                  onValueChange={(id) => void selectProfile(id)}
+                  orientation="vertical"
+                  aria-label="Interview profiles"
+                  className="flex max-h-[256px] flex-col divide-y divide-border-subtle overflow-y-auto custom-scrollbar"
+                >
+                  {profiles.map((profile) => {
                     const isSelected = profile.id === activeProfileId;
                     const displayTitle = isSelected
                       ? activeDisplayName
@@ -413,15 +418,12 @@ export const ContextCard = memo(function ContextCard({
                       : buildProfileSubtitle(profile);
 
                     return (
-                      <button
+                      <ListboxOption
                         key={profile.id}
-                        type="button"
-                        role="option"
-                        aria-selected={isSelected}
+                        value={profile.id}
                         disabled={isBusy}
-                        onClick={() => void selectProfile(profile.id)}
                         className={cn(
-                          "flex flex-col gap-0.5 border-l-2 px-3 py-2 text-left transition-colors cursor-pointer disabled:cursor-not-allowed",
+                          "flex flex-col gap-0.5 border-l-2 px-3 py-2 text-left transition-colors cursor-pointer disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                           isSelected
                             ? "border-accent bg-surface-overlay/80"
                             : "border-transparent hover:bg-surface-overlay/45",
@@ -433,11 +435,11 @@ export const ContextCard = memo(function ContextCard({
                         <span className="truncate text-[11px] text-text-secondary">
                           {subtitle}
                         </span>
-                      </button>
+                      </ListboxOption>
                     );
-                  })
-                )}
-              </div>
+                  })}
+                </Listbox>
+              )}
             </aside>
 
             {/* Right Column: Active Profile Details & Shared Context Editor */}

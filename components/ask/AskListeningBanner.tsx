@@ -73,7 +73,7 @@ export function AskListeningBanner({
         aria-hidden
         className="relative flex h-1.5 w-1.5 shrink-0 md:h-2 md:w-2"
       >
-        <span className="absolute inline-flex h-full w-full animate-recording-pulse rounded-full bg-destructive opacity-60" />
+        <span className="absolute inline-flex h-full w-full animate-recording-pulse rounded-full bg-destructive opacity-60 motion-reduce:animate-none motion-reduce:ring-2 motion-reduce:ring-destructive/40" />
         <span className="relative inline-flex h-full w-full rounded-full bg-destructive" />
       </span>
       <span
