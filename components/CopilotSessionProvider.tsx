@@ -24,17 +24,21 @@ import {
   writeAppSession,
 } from "@/lib/app-session-storage";
 import {
+  buildSessionMeta,
   clearPersistedTurns,
   createSessionSnapshot,
   createUndoRollbackManager,
   deleteArchivedSession,
-  loadArchivedSessions,
+  hasSessionSnapshotData,
+  loadArchivedSession,
+  loadArchivedSessionIndex,
   loadPersistedTurns,
   persistTurns,
   saveArchivedSession,
   SESSION_UNDO_WINDOW_MS,
   updateArchivedSession,
   type ArchivedAskMessage,
+  type ArchivedSessionMeta,
   type ArchivedSessionSnapshot,
   type ArchiveReason,
   type CopilotTurn,
@@ -48,9 +52,10 @@ import {
 } from "@/lib/ai-observability";
 import {
   useTranscriptionActions,
-  useTranscriptionData,
   useTranscriptionSpeaking,
 } from "@/components/TranscriptionContext";
+import { type ReadAloudHandle, useReadAloud } from "@/hooks/useReadAloud";
+import { DEFAULT_READ_ALOUD_SETTINGS } from "@/lib/read-aloud";
 
 export type AutoAnswerStatus = "off" | "listening" | "speaking" | "thinking";
 
@@ -68,7 +73,7 @@ export interface ArchiveActiveSessionOptions {
 const TURN_SESSION_ID = "active";
 const MAX_TURNS_IN_MEMORY = 200;
 
-type CopilotSessionValue = {
+export type CopilotSessionValue = {
   /** True when there is non-empty completion text (changes only on empty <-> non-empty transitions). */
   hasCompletion: boolean;
   /** Read-on-demand access to the latest completion text without subscribing to 30ms token flushes. */
@@ -94,14 +99,28 @@ type CopilotSessionValue = {
   goLatestTurn: () => void;
   pushCompletedTurn: (turn: CopilotTurn) => void;
   clearTurns: () => void;
-  archivedSessions: ArchivedSessionSnapshot[];
+  archivedSessions: ArchivedSessionMeta[];
+  archivedSessionDetails: Record<string, ArchivedSessionSnapshot>;
+  ensureArchiveIndexLoaded: () => Promise<ArchivedSessionMeta[]>;
+  loadArchivedSessionDetail: (
+    sessionId: string,
+  ) => Promise<ArchivedSessionSnapshot | null>;
   pendingUndo: PendingUndoRecord | null;
   archiveActiveSession: (
     options?: ArchiveActiveSessionOptions,
   ) => Promise<ArchivedSessionSnapshot | null>;
-  restoreSessionSnapshot: (snapshot: ArchivedSessionSnapshot) => void;
+  savePracticeSessionArchive: (
+    snapshot: ArchivedSessionSnapshot,
+  ) => Promise<ArchivedSessionSnapshot | null>;
+  restoreSessionSnapshot: (
+    snapshot: ArchivedSessionSnapshot,
+  ) => Promise<ArchivedSessionSnapshot | null>;
   undoLastReset: () => Promise<boolean>;
   dismissUndo: () => void;
+  pauseUndo: () => void;
+  resumeUndo: () => void;
+  extendUndo: (additionalMs?: number) => void;
+  disableUndoTimeout: () => void;
   updateSessionDebrief: (
     sessionId: string,
     debrief: SessionDebrief | null,
@@ -110,8 +129,28 @@ type CopilotSessionValue = {
   registerAskChatBridge: (bridge: AskChatBridge | null) => void;
 };
 
-const CopilotSessionContext = createContext<CopilotSessionValue | null>(null);
+const DEFAULT_READ_ALOUD_HANDLE: ReadAloudHandle = {
+  isSupported: false,
+  isSpeaking: false,
+  voices: [],
+  autoReadAloud: DEFAULT_READ_ALOUD_SETTINGS.autoReadAloud,
+  setAutoReadAloud: () => {},
+  rate: DEFAULT_READ_ALOUD_SETTINGS.rate,
+  setRate: () => {},
+  voiceURI: DEFAULT_READ_ALOUD_SETTINGS.voiceURI,
+  setVoiceURI: () => {},
+  speak: () => false,
+  stop: () => {},
+  toggleSpeak: () => {},
+};
+
+export const CopilotSessionContext = createContext<CopilotSessionValue | null>(
+  null,
+);
 const CopilotCompletionContext = createContext<string>("");
+const CopilotReadAloudContext = createContext<ReadAloudHandle>(
+  DEFAULT_READ_ALOUD_HANDLE,
+);
 
 function readFlag(): FLAGS {
   const stored = readAppSession(APP_SESSION_KEYS.flag);
@@ -141,17 +180,27 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
   const [turns, setTurns] = useState<CopilotTurn[]>([]);
   const [activeTurnIndex, setActiveTurnIndex] = useState(-1);
   const [archivedSessions, setArchivedSessions] = useState<
-    ArchivedSessionSnapshot[]
+    ArchivedSessionMeta[]
   >([]);
+  const [archivedSessionDetails, setArchivedSessionDetails] = useState<
+    Record<string, ArchivedSessionSnapshot>
+  >({});
   const [pendingUndo, setPendingUndo] = useState<PendingUndoRecord | null>(
     null,
   );
   const [ready, setReady] = useState(false);
 
+  const readAloud = useReadAloud();
+  const readAloudRef = useRef(readAloud);
+  readAloudRef.current = readAloud;
+
   const { isSpeaking } = useTranscriptionSpeaking();
-  const { answerCursorIndex } = useTranscriptionData();
-  const { getTranscriptionSegments, clearTranscription, restoreSegments } =
-    useTranscriptionActions();
+  const {
+    getTranscriptionSegments,
+    getAnswerCursorIndex,
+    clearTranscription,
+    restoreSegments,
+  } = useTranscriptionActions();
   const turnsRef = useRef<CopilotTurn[]>(turns);
   turnsRef.current = turns;
   const activeTurnIndexRef = useRef(activeTurnIndex);
@@ -160,8 +209,19 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
   completionRef.current = completion;
   const focusedQuestionRef = useRef(focusedQuestion);
   focusedQuestionRef.current = focusedQuestion;
-  const answerCursorIndexRef = useRef(answerCursorIndex);
-  answerCursorIndexRef.current = answerCursorIndex;
+  const archivedSessionsRef = useRef<ArchivedSessionMeta[]>(archivedSessions);
+  archivedSessionsRef.current = archivedSessions;
+  const archivedSessionDetailsRef = useRef<
+    Record<string, ArchivedSessionSnapshot>
+  >(archivedSessionDetails);
+  archivedSessionDetailsRef.current = archivedSessionDetails;
+  const archiveIndexLoadedRef = useRef(false);
+  const archiveIndexPromiseRef = useRef<Promise<ArchivedSessionMeta[]> | null>(
+    null,
+  );
+  const detailLoadsInFlightRef = useRef<
+    Map<string, Promise<ArchivedSessionSnapshot | null>>
+  >(new Map());
   const getCompletion = useCallback(() => completionRef.current, []);
   const clearedBeforeHydrateRef = useRef(false);
   const askChatBridgeRef = useRef<AskChatBridge | null>(null);
@@ -204,10 +264,6 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
       activeTurnIndexRef.current = loaded.length - 1;
       setTurns(loaded);
       setActiveTurnIndex(loaded.length - 1);
-    });
-
-    void loadArchivedSessions().then((loadedSessions) => {
-      setArchivedSessions(loadedSessions);
     });
   }, []);
 
@@ -257,6 +313,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const goPrevTurn = useCallback(() => {
+    readAloudRef.current.stop();
     const list = turnsRef.current;
     if (list.length === 0) {
       activeTurnIndexRef.current = -1;
@@ -275,6 +332,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const goNextTurn = useCallback(() => {
+    readAloudRef.current.stop();
     const list = turnsRef.current;
     if (list.length === 0) {
       activeTurnIndexRef.current = -1;
@@ -292,6 +350,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const goLatestTurn = useCallback(() => {
+    readAloudRef.current.stop();
     const list = turnsRef.current;
     if (list.length === 0) {
       activeTurnIndexRef.current = -1;
@@ -319,9 +378,17 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
     setTurns(next);
     setActiveTurnIndex(next.length - 1);
     void persistTurns(TURN_SESSION_ID, next);
+    if (
+      readAloudRef.current.autoReadAloud &&
+      readAloudRef.current.isSupported &&
+      normalized.answer.trim()
+    ) {
+      readAloudRef.current.speak(normalized.answer);
+    }
   }, []);
 
   const clearTurns = useCallback(() => {
+    readAloudRef.current.stop();
     clearedBeforeHydrateRef.current = true;
     turnsRef.current = [];
     setTurns([]);
@@ -334,12 +401,59 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
     void clearPersistedTurns(TURN_SESSION_ID);
   }, []);
 
+  const ensureArchiveIndexLoaded = useCallback(async (): Promise<
+    ArchivedSessionMeta[]
+  > => {
+    if (archiveIndexLoadedRef.current) {
+      return archivedSessionsRef.current;
+    }
+    if (!archiveIndexPromiseRef.current) {
+      archiveIndexPromiseRef.current = loadArchivedSessionIndex()
+        .then((loaded) => {
+          archiveIndexLoadedRef.current = true;
+          archivedSessionsRef.current = loaded;
+          setArchivedSessions(loaded);
+          return loaded;
+        })
+        .finally(() => {
+          archiveIndexPromiseRef.current = null;
+        });
+    }
+    return archiveIndexPromiseRef.current;
+  }, []);
+
+  const loadArchivedSessionDetail = useCallback(
+    async (sessionId: string): Promise<ArchivedSessionSnapshot | null> => {
+      const cached = archivedSessionDetailsRef.current[sessionId];
+      if (cached) return cached;
+      const inFlight = detailLoadsInFlightRef.current.get(sessionId);
+      if (inFlight) return inFlight;
+      const promise = loadArchivedSession(sessionId)
+        .then((loaded) => {
+          if (loaded) {
+            setArchivedSessionDetails((prev) => ({
+              ...prev,
+              [sessionId]: loaded,
+            }));
+          }
+          return loaded;
+        })
+        .finally(() => {
+          detailLoadsInFlightRef.current.delete(sessionId);
+        });
+      detailLoadsInFlightRef.current.set(sessionId, promise);
+      return promise;
+    },
+    [],
+  );
+
   const registerAskChatBridge = useCallback((bridge: AskChatBridge | null) => {
     askChatBridgeRef.current = bridge;
   }, []);
 
-  const restoreSessionSnapshot = useCallback(
+  const applySessionSnapshot = useCallback(
     (snapshot: ArchivedSessionSnapshot) => {
+      readAloudRef.current.stop();
       clearedBeforeHydrateRef.current = true;
       restoreSegments(snapshot.segments, {
         answerCursorIndex:
@@ -379,6 +493,80 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
     [restoreSegments],
   );
 
+  const restoreSessionSnapshot = useCallback(
+    async (
+      snapshot: ArchivedSessionSnapshot,
+    ): Promise<ArchivedSessionSnapshot | null> => {
+      const currentSegments = getTranscriptionSegments();
+      const currentTurns = turnsRef.current;
+      const currentAskMessages = askChatBridgeRef.current?.getMessages() ?? [];
+      const currentCompletion = completionRef.current;
+      const currentFocusedQuestion = focusedQuestionRef.current;
+      const currentCursor = getAnswerCursorIndex();
+
+      const hasActiveData = hasSessionSnapshotData({
+        segments: currentSegments,
+        turns: currentTurns,
+        askMessages: currentAskMessages,
+        completion: currentCompletion,
+      });
+
+      if (!hasActiveData) {
+        applySessionSnapshot(snapshot);
+        return null;
+      }
+
+      const previousSnapshot = createSessionSnapshot({
+        reason: "resume-session",
+        segments: currentSegments,
+        turns: currentTurns,
+        askMessages: currentAskMessages,
+        completion: currentCompletion,
+        focusedQuestion: currentFocusedQuestion,
+        answerCursorIndex: currentCursor,
+      });
+
+      // Replace active state immediately so UI switches without waiting on IDB.
+      applySessionSnapshot(snapshot);
+
+      if (!previousSnapshot) return null;
+
+      const saveResult = await saveArchivedSession(previousSnapshot);
+      if (saveResult.ok) {
+        archiveIndexLoadedRef.current = true;
+        archivedSessionsRef.current = saveResult.sessions;
+        setArchivedSessions(saveResult.sessions);
+        const storedSnapshot = saveResult.snapshot ?? previousSnapshot;
+        setArchivedSessionDetails((prev) => ({
+          ...prev,
+          [storedSnapshot.id]: storedSnapshot,
+        }));
+      } else {
+        console.warn(
+          "[CopilotSession] Failed to archive active session on resume; keeping in-memory undo snapshot:",
+          saveResult.error,
+        );
+      }
+
+      const record = getUndoManager().schedule(previousSnapshot, {
+        scope: "full",
+        persistedToArchive: saveResult.ok,
+        windowMs: SESSION_UNDO_WINDOW_MS,
+        onExpire: () => {
+          setPendingUndo(null);
+        },
+      });
+      setPendingUndo(record);
+      return previousSnapshot;
+    },
+    [
+      applySessionSnapshot,
+      getAnswerCursorIndex,
+      getTranscriptionSegments,
+      getUndoManager,
+    ],
+  );
+
   const archiveActiveSession = useCallback(
     async (
       options?: ArchiveActiveSessionOptions,
@@ -393,7 +581,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
       const currentAskMessages = askChatBridgeRef.current?.getMessages() ?? [];
       const currentCompletion = completionRef.current;
       const currentFocusedQuestion = focusedQuestionRef.current;
-      const currentCursor = answerCursorIndexRef.current;
+      const currentCursor = getAnswerCursorIndex();
 
       if (scope === "transcript-only") {
         const hasTranscript = currentSegments.some(
@@ -427,7 +615,14 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
 
       const saveResult = await saveArchivedSession(snapshot);
       if (saveResult.ok) {
+        archiveIndexLoadedRef.current = true;
+        archivedSessionsRef.current = saveResult.sessions;
         setArchivedSessions(saveResult.sessions);
+        const storedSnapshot = saveResult.snapshot ?? snapshot;
+        setArchivedSessionDetails((prev) => ({
+          ...prev,
+          [storedSnapshot.id]: storedSnapshot,
+        }));
       } else {
         console.warn(
           "[CopilotSession] Failed to archive session to IndexedDB; keeping in-memory undo snapshot:",
@@ -446,7 +641,37 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
       setPendingUndo(record);
       return snapshot;
     },
-    [clearTranscription, clearTurns, getTranscriptionSegments, getUndoManager],
+    [
+      clearTranscription,
+      clearTurns,
+      getAnswerCursorIndex,
+      getTranscriptionSegments,
+      getUndoManager,
+    ],
+  );
+
+  const savePracticeSessionArchive = useCallback(
+    async (
+      snapshot: ArchivedSessionSnapshot,
+    ): Promise<ArchivedSessionSnapshot | null> => {
+      const saveResult = await saveArchivedSession(snapshot);
+      const savedSnapshot = saveResult.snapshot ?? snapshot;
+      setArchivedSessionDetails((prev) => ({
+        ...prev,
+        [savedSnapshot.id]: savedSnapshot,
+      }));
+      if (saveResult.ok) {
+        setArchivedSessions(saveResult.sessions);
+      } else {
+        const meta = buildSessionMeta(savedSnapshot);
+        setArchivedSessions((prev) => [
+          meta,
+          ...prev.filter((item) => item.id !== meta.id),
+        ]);
+      }
+      return savedSnapshot;
+    },
+    [],
   );
 
   const undoLastReset = useCallback(async (): Promise<boolean> => {
@@ -460,12 +685,20 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
         hasRestoredTranscript: false,
       });
     } else {
-      restoreSessionSnapshot(record.snapshot);
+      applySessionSnapshot(record.snapshot);
     }
 
     if (record.persistedToArchive) {
       const res = await deleteArchivedSession(record.snapshot.id);
+      setArchivedSessionDetails((prev) => {
+        if (!(record.snapshot.id in prev)) return prev;
+        const next = { ...prev };
+        delete next[record.snapshot.id];
+        return next;
+      });
       if (res.ok) {
+        archiveIndexLoadedRef.current = true;
+        archivedSessionsRef.current = res.sessions;
         setArchivedSessions(res.sessions);
       } else {
         setArchivedSessions((prev) =>
@@ -475,21 +708,61 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
     }
 
     return true;
-  }, [getUndoManager, restoreSegments, restoreSessionSnapshot]);
+  }, [applySessionSnapshot, getUndoManager, restoreSegments]);
 
   const dismissUndo = useCallback(() => {
     getUndoManager().dismiss();
     setPendingUndo(null);
   }, [getUndoManager]);
 
+  const pauseUndo = useCallback(() => {
+    setPendingUndo(getUndoManager().pause());
+  }, [getUndoManager]);
+
+  const resumeUndo = useCallback(() => {
+    setPendingUndo(getUndoManager().resume());
+  }, [getUndoManager]);
+
+  const extendUndo = useCallback(
+    (additionalMs?: number) => {
+      setPendingUndo(getUndoManager().extend(additionalMs));
+    },
+    [getUndoManager],
+  );
+
+  const disableUndoTimeout = useCallback(() => {
+    setPendingUndo(getUndoManager().disableTimeout());
+  }, [getUndoManager]);
+
   const updateSessionDebrief = useCallback(
     async (sessionId: string, debrief: SessionDebrief | null) => {
+      const hasDebrief = Boolean(debrief);
+      setArchivedSessionDetails((prev) => {
+        const existing = prev[sessionId];
+        if (!existing) return prev;
+        return { ...prev, [sessionId]: { ...existing, debrief } };
+      });
       setArchivedSessions((prev) =>
-        prev.map((s) => (s.id === sessionId ? { ...s, debrief } : s)),
+        prev.map((s) =>
+          s.id === sessionId && s.hasDebrief !== hasDebrief
+            ? { ...s, hasDebrief }
+            : s,
+        ),
       );
       const res = await updateArchivedSession(sessionId, { debrief });
       if (res.ok) {
-        setArchivedSessions(res.sessions);
+        if (res.snapshot) {
+          const updatedSnapshot = res.snapshot;
+          setArchivedSessionDetails((prev) => ({
+            ...prev,
+            [sessionId]: updatedSnapshot,
+          }));
+        }
+        if (res.sessions) {
+          archiveIndexLoadedRef.current = true;
+          archivedSessionsRef.current = res.sessions;
+          setArchivedSessions(res.sessions);
+        }
       }
     },
     [],
@@ -497,8 +770,16 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
 
   const deleteSessionArchive = useCallback(async (sessionId: string) => {
     setArchivedSessions((prev) => prev.filter((s) => s.id !== sessionId));
+    setArchivedSessionDetails((prev) => {
+      if (!(sessionId in prev)) return prev;
+      const next = { ...prev };
+      delete next[sessionId];
+      return next;
+    });
     const res = await deleteArchivedSession(sessionId);
     if (res.ok) {
+      archiveIndexLoadedRef.current = true;
+      archivedSessionsRef.current = res.sessions;
       setArchivedSessions(res.sessions);
     }
   }, []);
@@ -536,11 +817,19 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
       pushCompletedTurn,
       clearTurns,
       archivedSessions,
+      archivedSessionDetails,
+      ensureArchiveIndexLoaded,
+      loadArchivedSessionDetail,
       pendingUndo,
       archiveActiveSession,
+      savePracticeSessionArchive,
       restoreSessionSnapshot,
       undoLastReset,
       dismissUndo,
+      pauseUndo,
+      resumeUndo,
+      extendUndo,
+      disableUndoTimeout,
       updateSessionDebrief,
       deleteSessionArchive,
       registerAskChatBridge,
@@ -565,11 +854,19 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
       pushCompletedTurn,
       clearTurns,
       archivedSessions,
+      archivedSessionDetails,
+      ensureArchiveIndexLoaded,
+      loadArchivedSessionDetail,
       pendingUndo,
       archiveActiveSession,
+      savePracticeSessionArchive,
       restoreSessionSnapshot,
       undoLastReset,
       dismissUndo,
+      pauseUndo,
+      resumeUndo,
+      extendUndo,
+      disableUndoTimeout,
       updateSessionDebrief,
       deleteSessionArchive,
       registerAskChatBridge,
@@ -578,15 +875,21 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
 
   return (
     <CopilotSessionContext.Provider value={value}>
-      <CopilotCompletionContext.Provider value={completion}>
-        {children}
-      </CopilotCompletionContext.Provider>
+      <CopilotReadAloudContext.Provider value={readAloud}>
+        <CopilotCompletionContext.Provider value={completion}>
+          {children}
+        </CopilotCompletionContext.Provider>
+      </CopilotReadAloudContext.Provider>
     </CopilotSessionContext.Provider>
   );
 }
 
 export function useCopilotCompletion(): string {
   return useContext(CopilotCompletionContext);
+}
+
+export function useCopilotReadAloud(): ReadAloudHandle {
+  return useContext(CopilotReadAloudContext);
 }
 
 export function useCopilotSession() {

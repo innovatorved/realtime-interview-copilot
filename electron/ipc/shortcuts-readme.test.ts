@@ -17,6 +17,10 @@ const MAC_KEY_TOKENS: Record<string, string> = {
   Enter: "↵",
   Return: "↵",
   Backspace: "⌫",
+  Up: "↑",
+  Down: "↓",
+  Left: "←",
+  Right: "→",
 };
 
 const WIN_KEY_TOKENS: Record<string, string> = {
@@ -133,5 +137,19 @@ describe("README.md global shortcuts sync", () => {
         !summaryLine.includes("Ctrl+Shift+Enter"),
       `One-Shot Call Summary must not cite ⌘⇧Enter or Ctrl+Shift+Enter, got: ${summaryLine}`,
     );
+  });
+
+  it("describes clear-ask-screenshots as clearing queued screenshots without mentioning chat reset", () => {
+    const spec = DEFAULT_SHORTCUT_SPECS.find(
+      (item) => item.action === "clear-ask-screenshots",
+    );
+    assert.ok(
+      spec,
+      "DEFAULT_SHORTCUT_SPECS must contain clear-ask-screenshots",
+    );
+    assert.equal(spec.label, "Clear Screenshots");
+    assert.equal(spec.accelerator, "CommandOrControl+Shift+Backspace");
+    assert.match(spec.description, /queued screenshots/i);
+    assert.doesNotMatch(spec.description, /reset/i);
   });
 });

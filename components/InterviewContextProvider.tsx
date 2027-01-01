@@ -3,18 +3,17 @@
 /**
  * Shared cloud-synced multi-profile interview context (name, company, stage,
  * notes, resume, JD) for the full Copilot and CompactCopilot surfaces.
- * Lifting this above the compact ↔ full boundary keeps draft fields and
- * active profile selection intact when toggling modes without re-fetching.
+ * Backed by a ref-held external store + `useSyncExternalStore` so editing any
+ * field only re-renders subscribers whose selected slice actually changed and
+ * never runs synchronous `JSON.stringify` over full resume text on keystrokes.
  */
 
 import {
   createContext,
-  useCallback,
   useContext,
   useEffect,
-  useMemo,
   useRef,
-  useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { trackAnalyticsEvent } from "@/lib/analytics";
@@ -39,6 +38,13 @@ import {
 import {
   type InterviewProfile,
   MAX_INTERVIEW_PROFILES,
+  MAX_SUPPORTING_DOC_CHARS,
+  MAX_SUPPORTING_DOC_TITLE_CHARS,
+  MAX_SUPPORTING_DOCS,
+  MAX_SUPPORTING_DOCS_TOTAL_CHARS,
+  SUPPORTING_DOC_CATEGORIES,
+  type SupportingDocCategory,
+  type SupportingDocument,
   type UserInterviewContext,
 } from "@/lib/types";
 
@@ -51,6 +57,7 @@ interface InterviewContextFields {
   resumeText?: string | null;
   resumeFileName?: string | null;
   jobDescription?: string | null;
+  supportingDocs?: SupportingDocument[];
 }
 
 export interface CreateInterviewProfileInput extends InterviewContextFields {
@@ -60,6 +67,107 @@ export interface CreateInterviewProfileInput extends InterviewContextFields {
 const DEFAULT_PROFILE_NAME = "Default Profile";
 const UNTITLED_PROFILE_NAME = "Untitled Profile";
 const MAX_PROFILE_NAME_CHARS = 120;
+const SUPPORTING_CATEGORY_SET = new Set<string>(SUPPORTING_DOC_CATEGORIES);
+
+function generateSupportingDocId(): string {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    return crypto.randomUUID();
+  }
+  return `doc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function normalizeSupportingDocs(input: unknown): SupportingDocument[] {
+  if (!Array.isArray(input)) return [];
+  const result: SupportingDocument[] = [];
+  const seenIds = new Set<string>();
+  let totalChars = 0;
+
+  for (const raw of input) {
+    if (result.length >= MAX_SUPPORTING_DOCS) break;
+    if (!raw || typeof raw !== "object") continue;
+    const item = raw as Record<string, unknown>;
+    const fileName =
+      typeof item.fileName === "string" ? item.fileName.trim() : "";
+    const content =
+      typeof item.content === "string"
+        ? item.content.slice(0, MAX_SUPPORTING_DOC_CHARS)
+        : "";
+    if (!fileName || !content) continue;
+
+    const remaining = MAX_SUPPORTING_DOCS_TOTAL_CHARS - totalChars;
+    if (remaining <= 0) break;
+    const boundedContent = content.slice(0, remaining);
+    if (!boundedContent) break;
+
+    const rawId = typeof item.id === "string" ? item.id.trim() : "";
+    const id = rawId && !seenIds.has(rawId) ? rawId : generateSupportingDocId();
+    seenIds.add(id);
+
+    const rawTitle = typeof item.title === "string" ? item.title.trim() : "";
+    const title = (rawTitle || fileName).slice(
+      0,
+      MAX_SUPPORTING_DOC_TITLE_CHARS,
+    );
+    const category: SupportingDocCategory =
+      typeof item.category === "string" &&
+      SUPPORTING_CATEGORY_SET.has(item.category)
+        ? (item.category as SupportingDocCategory)
+        : "Other";
+
+    result.push({
+      id,
+      title,
+      fileName: fileName.slice(0, 255),
+      category,
+      content: boundedContent,
+      enabled: item.enabled !== false,
+    });
+    totalChars += boundedContent.length;
+  }
+
+  return result;
+}
+
+function prepareSupportingDocsForSave(
+  docs: SupportingDocument[],
+): SupportingDocument[] {
+  return docs.slice(0, MAX_SUPPORTING_DOCS).map((doc) => ({
+    ...doc,
+    title: (
+      doc.title.trim() ||
+      doc.fileName.trim() ||
+      "Untitled material"
+    ).slice(0, MAX_SUPPORTING_DOC_TITLE_CHARS),
+    fileName: doc.fileName.trim().slice(0, 255) || "material.txt",
+    content: doc.content.slice(0, MAX_SUPPORTING_DOC_CHARS),
+  }));
+}
+
+function areSupportingDocsEqual(
+  current: SupportingDocument[],
+  saved: SupportingDocument[],
+): boolean {
+  const prepared = prepareSupportingDocsForSave(current);
+  if (prepared.length !== saved.length) return false;
+  for (let i = 0; i < prepared.length; i++) {
+    const a = prepared[i];
+    const b = saved[i];
+    if (
+      a.id !== b.id ||
+      a.title !== b.title ||
+      a.fileName !== b.fileName ||
+      a.category !== b.category ||
+      a.content !== b.content ||
+      a.enabled !== b.enabled
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 interface DraftFields {
   activeProfileId: string | null;
@@ -70,6 +178,19 @@ interface DraftFields {
   resumeText: string | null;
   resumeFileName: string | null;
   jobDescription: string;
+  supportingDocs: SupportingDocument[];
+}
+
+interface SavedFields {
+  profileId: string | null;
+  name: string;
+  company: string;
+  stage: string;
+  interviewNotes: string;
+  resumeText: string | null;
+  resumeFileName: string | null;
+  jobDescription: string;
+  supportingDocs: SupportingDocument[];
 }
 
 const EMPTY_DRAFT: DraftFields = {
@@ -81,6 +202,7 @@ const EMPTY_DRAFT: DraftFields = {
   resumeText: null,
   resumeFileName: null,
   jobDescription: "",
+  supportingDocs: [],
 };
 
 function hasDraftContent(fields: DraftFields): boolean {
@@ -89,6 +211,7 @@ function hasDraftContent(fields: DraftFields): boolean {
       fields.jobDescription.trim() ||
       fields.resumeText?.trim() ||
       fields.resumeFileName ||
+      fields.supportingDocs.length > 0 ||
       fields.company.trim() ||
       fields.stage.trim() ||
       (fields.name.trim() && fields.name.trim() !== DEFAULT_PROFILE_NAME),
@@ -100,10 +223,11 @@ const EMPTY: UserInterviewContext = {
   resumeText: null,
   resumeFileName: null,
   jobDescription: null,
+  supportingDocs: [],
   updatedAt: null,
 };
 
-type InterviewContextValue = {
+export type InterviewContextValue = {
   context: UserInterviewContext;
   profiles: InterviewProfile[];
   activeProfile: InterviewProfile | null;
@@ -115,6 +239,7 @@ type InterviewContextValue = {
   resumeText: string | null;
   resumeFileName: string | null;
   jobDescription: string;
+  supportingDocs: SupportingDocument[];
   setProfileName: (value: string) => void;
   setCompany: (value: string) => void;
   setStage: (value: string) => void;
@@ -122,6 +247,15 @@ type InterviewContextValue = {
   setJobDescription: (value: string) => void;
   setResumeParsed: (text: string, fileName: string) => void;
   clearResume: () => void;
+  addSupportingDoc: (
+    doc: Omit<SupportingDocument, "id"> & { id?: string },
+  ) => SupportingDocument | null;
+  updateSupportingDoc: (
+    id: string,
+    patch: Partial<Pick<SupportingDocument, "title" | "category" | "enabled">>,
+  ) => void;
+  toggleSupportingDoc: (id: string) => void;
+  removeSupportingDoc: (id: string) => void;
   isLoading: boolean;
   isSaving: boolean;
   isSwitchingProfile: boolean;
@@ -141,7 +275,12 @@ type InterviewContextValue = {
   deleteProfile: (profileId: string) => Promise<boolean>;
 };
 
-const InterviewContext = createContext<InterviewContextValue | null>(null);
+export interface InterviewContextStoreHandle {
+  subscribe: (listener: () => void) => () => void;
+  getSnapshot: () => InterviewContextValue;
+}
+
+const InterviewStoreContext = createContext<InterviewContextStore | null>(null);
 
 function toLegacyContext(
   profile: InterviewProfile | null,
@@ -152,21 +291,25 @@ function toLegacyContext(
     resumeText: profile.resumeText,
     resumeFileName: profile.resumeFileName,
     jobDescription: profile.jobDescription,
+    supportingDocs: normalizeSupportingDocs(profile.supportingDocs),
     updatedAt: profile.updatedAt,
   };
 }
 
-function buildSnapshot(fields: {
-  profileId: string | null;
-  name: string;
-  company: string;
-  stage: string;
-  interviewNotes: string;
-  resumeText: string | null;
-  resumeFileName: string | null;
-  jobDescription: string;
-}): string {
-  return JSON.stringify({
+function resolveActiveProfile(
+  profiles: InterviewProfile[],
+  activeProfileId: string | null,
+): InterviewProfile | null {
+  return (
+    profiles.find((p) => p.id === activeProfileId) ??
+    profiles.find((p) => p.isActive) ??
+    profiles[0] ??
+    null
+  );
+}
+
+function normalizeSavedFields(fields: SavedFields): SavedFields {
+  return {
     profileId: fields.profileId,
     name: fields.name.trim(),
     company: fields.company.trim(),
@@ -175,7 +318,40 @@ function buildSnapshot(fields: {
     resumeText: fields.resumeText,
     resumeFileName: fields.resumeFileName,
     jobDescription: fields.jobDescription.trim(),
+    supportingDocs: prepareSupportingDocsForSave(fields.supportingDocs),
+  };
+}
+
+function profileToSavedFields(profile: InterviewProfile | null): SavedFields {
+  return normalizeSavedFields({
+    profileId: profile?.id ?? null,
+    name: profile?.name ?? DEFAULT_PROFILE_NAME,
+    company: profile?.company ?? "",
+    stage: profile?.stage ?? "",
+    interviewNotes: profile?.interviewNotes ?? "",
+    resumeText: profile?.resumeText ?? null,
+    resumeFileName: profile?.resumeFileName ?? null,
+    jobDescription: profile?.jobDescription ?? "",
+    supportingDocs: normalizeSupportingDocs(profile?.supportingDocs),
   });
+}
+
+function areFieldsEqual(
+  current: SavedFields,
+  saved: SavedFields | null,
+): boolean {
+  if (!saved) return false;
+  return (
+    current.profileId === saved.profileId &&
+    current.name.trim() === saved.name &&
+    current.company.trim() === saved.company &&
+    current.stage.trim() === saved.stage &&
+    current.interviewNotes.trim() === saved.interviewNotes &&
+    current.resumeText === saved.resumeText &&
+    current.resumeFileName === saved.resumeFileName &&
+    current.jobDescription.trim() === saved.jobDescription &&
+    areSupportingDocsEqual(current.supportingDocs, saved.supportingDocs)
+  );
 }
 
 async function readErrorMessage(res: Response): Promise<string> {
@@ -189,66 +365,293 @@ async function readErrorMessage(res: Response): Promise<string> {
   return msg;
 }
 
-export function InterviewContextProvider({
-  children,
-}: {
-  children: ReactNode;
-}) {
-  const { data: session } = authClient.useSession();
-  const [profiles, setProfiles] = useState<InterviewProfile[]>([]);
-  const [activeProfileId, setActiveProfileId] = useState<string | null>(null);
-  const [context, setContext] = useState<UserInterviewContext>(EMPTY);
-  const [profileName, setProfileNameState] = useState(DEFAULT_PROFILE_NAME);
-  const [company, setCompanyState] = useState("");
-  const [stage, setStageState] = useState("");
-  const [interviewNotes, setInterviewNotesState] = useState("");
-  const [resumeText, setResumeText] = useState<string | null>(null);
-  const [resumeFileName, setResumeFileName] = useState<string | null>(null);
-  const [jobDescription, setJobDescriptionState] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
-  const [isSwitchingProfile, setIsSwitchingProfile] = useState(false);
-  const [isHydrated, setIsHydrated] = useState(false);
-  const [isLocalDraftReady, setIsLocalDraftReady] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+type MutableStateFields = {
+  context: UserInterviewContext;
+  profiles: InterviewProfile[];
+  activeProfileId: string | null;
+  profileName: string;
+  company: string;
+  stage: string;
+  interviewNotes: string;
+  resumeText: string | null;
+  resumeFileName: string | null;
+  jobDescription: string;
+  supportingDocs: SupportingDocument[];
+  isLoading: boolean;
+  isSaving: boolean;
+  isSwitchingProfile: boolean;
+  isHydrated: boolean;
+  error: string | null;
+};
 
-  const abortRef = useRef<AbortController | null>(null);
-  const debounceTimerRef = useRef<number | null>(null);
-  const lastSavedSnapshotRef = useRef<string | null>(null);
-  const hasDirtyLocalDraftRef = useRef(false);
-  const draftFieldsRef = useRef<DraftFields>({ ...EMPTY_DRAFT });
-  const draftWriterRef =
-    useRef<DebouncedDraftWriter<InterviewContextFields> | null>(null);
-  if (!draftWriterRef.current) {
-    draftWriterRef.current = createDebouncedDraftWriter<InterviewContextFields>(
-      {
-        delayMs: DRAFT_PERSIST_DEBOUNCE_MS,
-        write: (payload) =>
-          writeAppSession(APP_SESSION_KEYS.interviewDraft, payload),
-      },
+class InterviewContextStore implements InterviewContextStoreHandle {
+  private listeners = new Set<() => void>();
+  private state: InterviewContextValue;
+  private lastSavedFields: SavedFields | null = null;
+  private hasDirtyLocalDraft = false;
+  private isLocalDraftReady = false;
+  private isApprovedUser = false;
+  private abortController: AbortController | null = null;
+  private debounceTimer: number | null = null;
+  private draftWriter: DebouncedDraftWriter<InterviewContextFields>;
+
+  constructor() {
+    this.draftWriter = createDebouncedDraftWriter<InterviewContextFields>({
+      delayMs: DRAFT_PERSIST_DEBOUNCE_MS,
+      write: (payload) =>
+        writeAppSession(APP_SESSION_KEYS.interviewDraft, payload),
+    });
+
+    this.state = {
+      context: EMPTY,
+      profiles: [],
+      activeProfile: null,
+      activeProfileId: null,
+      profileName: DEFAULT_PROFILE_NAME,
+      company: "",
+      stage: "",
+      interviewNotes: "",
+      resumeText: null,
+      resumeFileName: null,
+      jobDescription: "",
+      supportingDocs: [],
+      isLoading: false,
+      isSaving: false,
+      isSwitchingProfile: false,
+      isHydrated: false,
+      isSynced: false,
+      maxProfiles: MAX_INTERVIEW_PROFILES,
+      error: null,
+      setProfileName: this.setProfileName,
+      setCompany: this.setCompany,
+      setStage: this.setStage,
+      setInterviewNotes: this.setInterviewNotes,
+      setJobDescription: this.setJobDescription,
+      setResumeParsed: this.setResumeParsed,
+      clearResume: this.clearResume,
+      addSupportingDoc: this.addSupportingDoc,
+      updateSupportingDoc: this.updateSupportingDoc,
+      toggleSupportingDoc: this.toggleSupportingDoc,
+      removeSupportingDoc: this.removeSupportingDoc,
+      clearError: this.clearError,
+      fetchContext: this.fetchContext,
+      saveContext: this.saveContext,
+      updateContext: this.updateContext,
+      selectProfile: this.selectProfile,
+      createProfile: this.createProfile,
+      duplicateProfile: this.duplicateProfile,
+      deleteProfile: this.deleteProfile,
+    };
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  getSnapshot = (): InterviewContextValue => {
+    return this.state;
+  };
+
+  setApprovedUser(isApproved: boolean) {
+    this.isApprovedUser = isApproved;
+  }
+
+  flushDraft = () => {
+    this.draftWriter.flush();
+  };
+
+  dispose = () => {
+    this.abortController?.abort();
+    this.clearDebounceTimer();
+  };
+
+  private notify() {
+    for (const listener of this.listeners) {
+      listener();
+    }
+  }
+
+  private getCurrentSavedFields(
+    state: Pick<
+      InterviewContextValue,
+      | "activeProfileId"
+      | "profileName"
+      | "company"
+      | "stage"
+      | "interviewNotes"
+      | "resumeText"
+      | "resumeFileName"
+      | "jobDescription"
+      | "supportingDocs"
+    > = this.state,
+  ): SavedFields {
+    return {
+      profileId: state.activeProfileId,
+      name: state.profileName,
+      company: state.company,
+      stage: state.stage,
+      interviewNotes: state.interviewNotes,
+      resumeText: state.resumeText,
+      resumeFileName: state.resumeFileName,
+      jobDescription: state.jobDescription,
+      supportingDocs: state.supportingDocs,
+    };
+  }
+
+  private computeIsSynced(
+    next: Pick<
+      InterviewContextValue,
+      | "isHydrated"
+      | "isSaving"
+      | "isSwitchingProfile"
+      | "activeProfileId"
+      | "profileName"
+      | "company"
+      | "stage"
+      | "interviewNotes"
+      | "resumeText"
+      | "resumeFileName"
+      | "jobDescription"
+      | "supportingDocs"
+    >,
+  ): boolean {
+    return (
+      next.isHydrated &&
+      !next.isSaving &&
+      !next.isSwitchingProfile &&
+      this.lastSavedFields !== null &&
+      areFieldsEqual(this.getCurrentSavedFields(next), this.lastSavedFields)
     );
   }
 
-  const extendedUser = asAppSessionUser(session?.user);
-  const isApprovedUser = isApprovedSessionUser(session?.user);
+  private commit(
+    patch: Partial<MutableStateFields>,
+    options?: {
+      persistDraft?: boolean;
+      rescheduleSync?: boolean;
+    },
+  ) {
+    const prev = this.state;
+    const profilesChanged =
+      patch.profiles !== undefined && patch.profiles !== prev.profiles;
+    const activeProfileIdChanged =
+      patch.activeProfileId !== undefined &&
+      patch.activeProfileId !== prev.activeProfileId;
 
-  const activeProfile = useMemo(
-    () =>
-      profiles.find((p) => p.id === activeProfileId) ??
-      profiles.find((p) => p.isActive) ??
-      profiles[0] ??
-      null,
-    [profiles, activeProfileId],
-  );
+    const nextProfiles = patch.profiles ?? prev.profiles;
+    const nextActiveProfileId =
+      patch.activeProfileId !== undefined
+        ? patch.activeProfileId
+        : prev.activeProfileId;
 
-  const clearDebounceTimer = useCallback(() => {
-    if (debounceTimerRef.current !== null) {
-      window.clearTimeout(debounceTimerRef.current);
-      debounceTimerRef.current = null;
+    const nextActiveProfile =
+      profilesChanged || activeProfileIdChanged
+        ? resolveActiveProfile(nextProfiles, nextActiveProfileId)
+        : prev.activeProfile;
+
+    const candidate: InterviewContextValue = {
+      ...prev,
+      ...patch,
+      profiles: nextProfiles,
+      activeProfileId: nextActiveProfileId,
+      activeProfile: nextActiveProfile,
+      isSynced: prev.isSynced,
+    };
+    candidate.isSynced = this.computeIsSynced(candidate);
+
+    const changed =
+      candidate.context !== prev.context ||
+      candidate.profiles !== prev.profiles ||
+      candidate.activeProfile !== prev.activeProfile ||
+      candidate.activeProfileId !== prev.activeProfileId ||
+      candidate.profileName !== prev.profileName ||
+      candidate.company !== prev.company ||
+      candidate.stage !== prev.stage ||
+      candidate.interviewNotes !== prev.interviewNotes ||
+      candidate.resumeText !== prev.resumeText ||
+      candidate.resumeFileName !== prev.resumeFileName ||
+      candidate.jobDescription !== prev.jobDescription ||
+      candidate.supportingDocs !== prev.supportingDocs ||
+      candidate.isLoading !== prev.isLoading ||
+      candidate.isSaving !== prev.isSaving ||
+      candidate.isSwitchingProfile !== prev.isSwitchingProfile ||
+      candidate.isHydrated !== prev.isHydrated ||
+      candidate.isSynced !== prev.isSynced ||
+      candidate.error !== prev.error;
+
+    if (changed) {
+      this.state = candidate;
     }
-  }, []);
 
-  const applyActiveProfile = useCallback((profile: InterviewProfile | null) => {
+    if (options?.persistDraft) {
+      this.scheduleDraftWrite();
+    }
+    if (options?.rescheduleSync) {
+      this.syncDebounceTimer();
+    }
+    if (changed) {
+      this.notify();
+    }
+  }
+
+  private clearDebounceTimer = () => {
+    if (this.debounceTimer !== null) {
+      if (typeof window !== "undefined") {
+        window.clearTimeout(this.debounceTimer);
+      }
+      this.debounceTimer = null;
+    }
+  };
+
+  private scheduleDraftWrite() {
+    if (!this.isApprovedUser || !this.isLocalDraftReady) {
+      this.draftWriter.cancel();
+      return;
+    }
+    const s = this.state;
+    this.draftWriter.schedule({
+      activeProfileId: s.activeProfileId,
+      name: s.profileName,
+      company: s.company,
+      stage: s.stage,
+      interviewNotes: s.interviewNotes,
+      resumeText: s.resumeText,
+      resumeFileName: s.resumeFileName,
+      jobDescription: s.jobDescription,
+      supportingDocs: s.supportingDocs,
+    });
+  }
+
+  private syncDebounceTimer() {
+    const s = this.state;
+    if (
+      !this.isApprovedUser ||
+      (!s.isHydrated && !this.hasDirtyLocalDraft) ||
+      s.isLoading ||
+      s.isSwitchingProfile
+    ) {
+      this.clearDebounceTimer();
+      return;
+    }
+    if (areFieldsEqual(this.getCurrentSavedFields(s), this.lastSavedFields)) {
+      this.clearDebounceTimer();
+      return;
+    }
+    if (typeof window === "undefined") return;
+    this.clearDebounceTimer();
+    this.debounceTimer = window.setTimeout(() => {
+      this.debounceTimer = null;
+      void this.saveContext();
+    }, 900);
+  }
+
+  private applyActiveProfile(
+    profile: InterviewProfile | null,
+    extraPatch?: Partial<MutableStateFields>,
+  ) {
     const nextId = profile?.id ?? null;
     const nextName = profile?.name ?? DEFAULT_PROFILE_NAME;
     const nextCompany = profile?.company ?? "";
@@ -257,30 +660,10 @@ export function InterviewContextProvider({
     const nextResumeText = profile?.resumeText ?? null;
     const nextResumeFileName = profile?.resumeFileName ?? null;
     const nextJd = profile?.jobDescription ?? "";
+    const nextSupportingDocs = normalizeSupportingDocs(profile?.supportingDocs);
 
-    draftFieldsRef.current = {
-      activeProfileId: nextId,
-      name: nextName,
-      company: nextCompany,
-      stage: nextStage,
-      interviewNotes: nextNotes,
-      resumeText: nextResumeText,
-      resumeFileName: nextResumeFileName,
-      jobDescription: nextJd,
-    };
-    hasDirtyLocalDraftRef.current = false;
-
-    setActiveProfileId(nextId);
-    setContext(toLegacyContext(profile));
-    setProfileNameState(nextName);
-    setCompanyState(nextCompany);
-    setStageState(nextStage);
-    setInterviewNotesState(nextNotes);
-    setResumeText(nextResumeText);
-    setResumeFileName(nextResumeFileName);
-    setJobDescriptionState(nextJd);
-
-    lastSavedSnapshotRef.current = buildSnapshot({
+    this.hasDirtyLocalDraft = false;
+    this.lastSavedFields = normalizeSavedFields({
       profileId: nextId,
       name: nextName,
       company: nextCompany,
@@ -289,192 +672,57 @@ export function InterviewContextProvider({
       resumeText: nextResumeText,
       resumeFileName: nextResumeFileName,
       jobDescription: nextJd,
+      supportingDocs: nextSupportingDocs,
     });
-  }, []);
 
-  const resetLocalState = useCallback(() => {
-    abortRef.current?.abort();
-    clearDebounceTimer();
-    lastSavedSnapshotRef.current = null;
-    hasDirtyLocalDraftRef.current = false;
-    draftFieldsRef.current = { ...EMPTY_DRAFT };
-    draftWriterRef.current?.cancel();
-    setProfiles([]);
-    setActiveProfileId(null);
-    setContext(EMPTY);
-    setProfileNameState(DEFAULT_PROFILE_NAME);
-    setCompanyState("");
-    setStageState("");
-    setInterviewNotesState("");
-    setResumeText(null);
-    setResumeFileName(null);
-    setJobDescriptionState("");
-    setIsHydrated(false);
-    setIsLocalDraftReady(false);
-    setIsSwitchingProfile(false);
-    setError(null);
+    this.commit(
+      {
+        ...extraPatch,
+        activeProfileId: nextId,
+        context: toLegacyContext(profile),
+        profileName: nextName,
+        company: nextCompany,
+        stage: nextStage,
+        interviewNotes: nextNotes,
+        resumeText: nextResumeText,
+        resumeFileName: nextResumeFileName,
+        jobDescription: nextJd,
+        supportingDocs: nextSupportingDocs,
+      },
+      { persistDraft: true, rescheduleSync: true },
+    );
+  }
+
+  resetLocalState = () => {
+    this.abortController?.abort();
+    this.clearDebounceTimer();
+    this.lastSavedFields = null;
+    this.hasDirtyLocalDraft = false;
+    this.isLocalDraftReady = false;
+    this.draftWriter.cancel();
     writeAppSession(APP_SESSION_KEYS.interviewDraft, "");
-  }, [clearDebounceTimer]);
-
-  useEffect(() => {
-    return onLogout(() => resetLocalState());
-  }, [resetLocalState]);
-
-  const currentSnapshot = useMemo(
-    () =>
-      buildSnapshot({
-        profileId: activeProfileId,
-        name: profileName,
-        company,
-        stage,
-        interviewNotes,
-        resumeText,
-        resumeFileName,
-        jobDescription,
-      }),
-    [
-      activeProfileId,
-      profileName,
-      company,
-      stage,
-      interviewNotes,
-      resumeText,
-      resumeFileName,
-      jobDescription,
-    ],
-  );
-
-  const isSynced =
-    isHydrated &&
-    !isSaving &&
-    !isSwitchingProfile &&
-    lastSavedSnapshotRef.current !== null &&
-    currentSnapshot === lastSavedSnapshotRef.current;
-
-  useEffect(() => {
-    return () => {
-      abortRef.current?.abort();
-      clearDebounceTimer();
-    };
-  }, [clearDebounceTimer]);
-
-  const fetchContext = useCallback(async () => {
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-    setIsLoading(true);
-    setError(null);
-    try {
-      const res = await ricFetch("/api/interview-profiles", {
-        signal: controller.signal,
-      });
-      if (!res.ok) throw new Error(await readErrorMessage(res));
-      const data = (await res.json()) as {
-        profiles: InterviewProfile[];
-        activeProfileId: string | null;
-      };
-      const serverProfiles = Array.isArray(data.profiles) ? data.profiles : [];
-      const active =
-        serverProfiles.find((p) => p.id === data.activeProfileId) ??
-        serverProfiles.find((p) => p.isActive) ??
-        serverProfiles[0] ??
-        null;
-
-      setProfiles(serverProfiles);
-      setContext(toLegacyContext(active));
-      const serverSnapshot = buildSnapshot({
-        profileId: active?.id ?? null,
-        name: active?.name ?? DEFAULT_PROFILE_NAME,
-        company: active?.company ?? "",
-        stage: active?.stage ?? "",
-        interviewNotes: active?.interviewNotes ?? "",
-        resumeText: active?.resumeText ?? null,
-        resumeFileName: active?.resumeFileName ?? null,
-        jobDescription: active?.jobDescription ?? "",
-      });
-      lastSavedSnapshotRef.current = serverSnapshot;
-
-      if (!hasDirtyLocalDraftRef.current) {
-        applyActiveProfile(active);
-      } else {
-        const resolvedId = active?.id ?? null;
-        if (resolvedId && !draftFieldsRef.current.activeProfileId) {
-          draftFieldsRef.current = {
-            ...draftFieldsRef.current,
-            activeProfileId: resolvedId,
-          };
-          setActiveProfileId(resolvedId);
-        }
-        const localSnapshot = buildSnapshot({
-          profileId: draftFieldsRef.current.activeProfileId ?? resolvedId,
-          name: draftFieldsRef.current.name,
-          company: draftFieldsRef.current.company,
-          stage: draftFieldsRef.current.stage,
-          interviewNotes: draftFieldsRef.current.interviewNotes,
-          resumeText: draftFieldsRef.current.resumeText,
-          resumeFileName: draftFieldsRef.current.resumeFileName,
-          jobDescription: draftFieldsRef.current.jobDescription,
-        });
-        if (localSnapshot === serverSnapshot) {
-          hasDirtyLocalDraftRef.current = false;
-        }
-      }
-      setIsHydrated(true);
-    } catch (err: unknown) {
-      if (err instanceof Error && err.name === "AbortError") return;
-      setError(humanizeError(err));
-    } finally {
-      if (abortRef.current === controller) {
-        setIsLoading(false);
-      }
-    }
-  }, [applyActiveProfile]);
-
-  useEffect(() => {
-    if (!isApprovedUser || !isLocalDraftReady) {
-      draftWriterRef.current?.cancel();
-      return;
-    }
-    draftWriterRef.current?.schedule({
-      activeProfileId,
-      name: profileName,
-      company,
-      stage,
-      interviewNotes,
-      resumeText,
-      resumeFileName,
-      jobDescription,
+    this.commit({
+      profiles: [],
+      activeProfileId: null,
+      context: EMPTY,
+      profileName: DEFAULT_PROFILE_NAME,
+      company: "",
+      stage: "",
+      interviewNotes: "",
+      resumeText: null,
+      resumeFileName: null,
+      jobDescription: "",
+      supportingDocs: [],
+      isHydrated: false,
+      isSwitchingProfile: false,
+      error: null,
     });
-  }, [
-    activeProfileId,
-    profileName,
-    company,
-    stage,
-    interviewNotes,
-    resumeText,
-    resumeFileName,
-    jobDescription,
-    isApprovedUser,
-    isLocalDraftReady,
-  ]);
+  };
 
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const flush = () => {
-      draftWriterRef.current?.flush();
-    };
-    window.addEventListener("pagehide", flush);
-    window.addEventListener("beforeunload", flush);
-    return () => {
-      window.removeEventListener("pagehide", flush);
-      window.removeEventListener("beforeunload", flush);
-      flush();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (isApprovedUser) {
-      const restored: DraftFields = { ...EMPTY_DRAFT };
+  handleAuthChange(isApproved: boolean) {
+    this.isApprovedUser = isApproved;
+    if (isApproved) {
+      const restored: DraftFields = { ...EMPTY_DRAFT, supportingDocs: [] };
       const raw = readAppSession(APP_SESSION_KEYS.interviewDraft);
       if (raw) {
         try {
@@ -505,609 +753,705 @@ export function InterviewContextProvider({
           if (typeof draft.jobDescription === "string") {
             restored.jobDescription = draft.jobDescription;
           }
+          if (Array.isArray(draft.supportingDocs)) {
+            restored.supportingDocs = normalizeSupportingDocs(
+              draft.supportingDocs,
+            );
+          }
         } catch {
           /* ignore corrupt draft */
         }
       }
-      draftFieldsRef.current = restored;
-      hasDirtyLocalDraftRef.current = hasDraftContent(restored);
-      setActiveProfileId(restored.activeProfileId);
-      setProfileNameState(restored.name);
-      setCompanyState(restored.company);
-      setStageState(restored.stage);
-      setInterviewNotesState(restored.interviewNotes);
-      setResumeText(restored.resumeText);
-      setResumeFileName(restored.resumeFileName);
-      setJobDescriptionState(restored.jobDescription);
-      setIsLocalDraftReady(true);
-      setIsHydrated(false);
-      void fetchContext();
+      this.hasDirtyLocalDraft = hasDraftContent(restored);
+      this.isLocalDraftReady = true;
+      this.commit(
+        {
+          activeProfileId: restored.activeProfileId,
+          profileName: restored.name,
+          company: restored.company,
+          stage: restored.stage,
+          interviewNotes: restored.interviewNotes,
+          resumeText: restored.resumeText,
+          resumeFileName: restored.resumeFileName,
+          jobDescription: restored.jobDescription,
+          supportingDocs: restored.supportingDocs,
+          isHydrated: false,
+        },
+        { persistDraft: true, rescheduleSync: true },
+      );
+      void this.fetchContext();
     } else {
-      resetLocalState();
+      this.resetLocalState();
     }
-  }, [extendedUser?.id, isApprovedUser, fetchContext, resetLocalState]);
+  }
 
-  const updateContext = useCallback(
-    async (fields: InterviewContextFields): Promise<boolean> => {
-      setIsSaving(true);
-      setError(null);
-      try {
-        if (activeProfileId) {
-          const payload: InterviewContextFields = { ...fields };
-          if (payload.name !== undefined && !payload.name.trim()) {
-            delete payload.name;
-          }
-          const res = await ricFetch(
-            `/api/interview-profiles/${encodeURIComponent(activeProfileId)}`,
-            {
-              method: "PATCH",
-              body: JSON.stringify(payload),
-            },
-          );
-          if (!res.ok) throw new Error(await readErrorMessage(res));
-          const data = (await res.json()) as { profile: InterviewProfile };
-          if (data.profile) {
-            setProfiles((prev) =>
-              prev.map((p) => (p.id === data.profile.id ? data.profile : p)),
-            );
-            setContext(toLegacyContext(data.profile));
-            const savedSnapshot = buildSnapshot({
-              profileId: data.profile.id,
-              name: data.profile.name,
-              company: data.profile.company ?? "",
-              stage: data.profile.stage ?? "",
-              interviewNotes: data.profile.interviewNotes ?? "",
-              resumeText: data.profile.resumeText,
-              resumeFileName: data.profile.resumeFileName,
-              jobDescription: data.profile.jobDescription ?? "",
-            });
-            lastSavedSnapshotRef.current = savedSnapshot;
-            const localSnapshot = buildSnapshot({
-              profileId:
-                draftFieldsRef.current.activeProfileId ?? data.profile.id,
-              name: draftFieldsRef.current.name,
-              company: draftFieldsRef.current.company,
-              stage: draftFieldsRef.current.stage,
-              interviewNotes: draftFieldsRef.current.interviewNotes,
-              resumeText: draftFieldsRef.current.resumeText,
-              resumeFileName: draftFieldsRef.current.resumeFileName,
-              jobDescription: draftFieldsRef.current.jobDescription,
-            });
-            if (localSnapshot === savedSnapshot) {
-              hasDirtyLocalDraftRef.current = false;
-            }
-            trackAnalyticsEvent("interview_context_updated", {
-              has_resume: Boolean(data.profile.resumeText?.trim()),
-              has_jd: Boolean(data.profile.jobDescription?.trim()),
-              has_notes: Boolean(data.profile.interviewNotes?.trim()),
-              has_company: Boolean(data.profile.company?.trim()),
-              has_stage: Boolean(data.profile.stage?.trim()),
-            });
-          } else {
-            await fetchContext();
-          }
-          setIsHydrated(true);
-          return true;
-        }
+  fetchContext = async (): Promise<void> => {
+    this.abortController?.abort();
+    const controller = new AbortController();
+    this.abortController = controller;
+    this.commit({ isLoading: true, error: null }, { rescheduleSync: true });
+    try {
+      const res = await ricFetch("/api/interview-profiles", {
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error(await readErrorMessage(res));
+      const data = (await res.json()) as {
+        profiles: InterviewProfile[];
+        activeProfileId: string | null;
+      };
+      const serverProfiles = Array.isArray(data.profiles) ? data.profiles : [];
+      const active =
+        serverProfiles.find((p) => p.id === data.activeProfileId) ??
+        serverProfiles.find((p) => p.isActive) ??
+        serverProfiles[0] ??
+        null;
 
-        // Brand-new user with no profiles yet: create the initial active profile.
-        const res = await ricFetch("/api/interview-profiles", {
-          method: "POST",
-          body: JSON.stringify({
-            name: fields.name?.trim() || DEFAULT_PROFILE_NAME,
-            company: fields.company ?? null,
-            stage: fields.stage ?? null,
-            interviewNotes: fields.interviewNotes ?? null,
-            resumeText: fields.resumeText ?? null,
-            resumeFileName: fields.resumeFileName ?? null,
-            jobDescription: fields.jobDescription ?? null,
-            isActive: true,
-          }),
+      const serverSaved = profileToSavedFields(active);
+      this.lastSavedFields = serverSaved;
+
+      if (!this.hasDirtyLocalDraft) {
+        this.applyActiveProfile(active, {
+          profiles: serverProfiles,
+          isHydrated: true,
         });
-        if (!res.ok) throw new Error(await readErrorMessage(res));
-        const data = (await res.json()) as {
-          profile: InterviewProfile;
-          activeProfileId: string;
+      } else {
+        const resolvedId = active?.id ?? null;
+        const nextActiveId = this.state.activeProfileId ?? resolvedId;
+        const localCurrent: SavedFields = {
+          ...this.getCurrentSavedFields(),
+          profileId: nextActiveId,
         };
-        if (data.profile) {
-          setProfiles((prev) => [
-            data.profile,
-            ...prev.map((p) => ({ ...p, isActive: false })),
-          ]);
-          setActiveProfileId(data.profile.id);
-          setContext(toLegacyContext(data.profile));
-          const savedSnapshot = buildSnapshot({
-            profileId: data.profile.id,
-            name: data.profile.name,
-            company: data.profile.company ?? "",
-            stage: data.profile.stage ?? "",
-            interviewNotes: data.profile.interviewNotes ?? "",
-            resumeText: data.profile.resumeText,
-            resumeFileName: data.profile.resumeFileName,
-            jobDescription: data.profile.jobDescription ?? "",
-          });
-          lastSavedSnapshotRef.current = savedSnapshot;
-          draftFieldsRef.current = {
-            ...draftFieldsRef.current,
-            activeProfileId: data.profile.id,
-          };
-          const localSnapshot = buildSnapshot({
-            profileId: data.profile.id,
-            name: draftFieldsRef.current.name,
-            company: draftFieldsRef.current.company,
-            stage: draftFieldsRef.current.stage,
-            interviewNotes: draftFieldsRef.current.interviewNotes,
-            resumeText: draftFieldsRef.current.resumeText,
-            resumeFileName: draftFieldsRef.current.resumeFileName,
-            jobDescription: draftFieldsRef.current.jobDescription,
-          });
-          if (localSnapshot === savedSnapshot) {
-            hasDirtyLocalDraftRef.current = false;
-          }
+        if (areFieldsEqual(localCurrent, serverSaved)) {
+          this.hasDirtyLocalDraft = false;
         }
-        setIsHydrated(true);
-        return true;
-      } catch (err: unknown) {
-        setError(humanizeError(err));
-        return false;
-      } finally {
-        setIsSaving(false);
+        this.commit(
+          {
+            profiles: serverProfiles,
+            context: toLegacyContext(active),
+            activeProfileId: nextActiveId,
+            isHydrated: true,
+          },
+          {
+            persistDraft: nextActiveId !== this.state.activeProfileId,
+            rescheduleSync: true,
+          },
+        );
       }
-    },
-    [activeProfileId, fetchContext],
-  );
+    } catch (err: unknown) {
+      if (err instanceof Error && err.name === "AbortError") return;
+      this.commit({ error: humanizeError(err) });
+    } finally {
+      if (this.abortController === controller) {
+        this.commit({ isLoading: false }, { rescheduleSync: true });
+      }
+    }
+  };
 
-  const saveContext = useCallback(async () => {
-    if (!isApprovedUser || (!isHydrated && !hasDirtyLocalDraftRef.current)) {
+  updateContext = async (fields: InterviewContextFields): Promise<boolean> => {
+    this.commit({ isSaving: true, error: null });
+    try {
+      const currentActiveProfileId = this.state.activeProfileId;
+      if (currentActiveProfileId) {
+        const payload: InterviewContextFields = { ...fields };
+        if (payload.name !== undefined && !payload.name.trim()) {
+          delete payload.name;
+        }
+        const res = await ricFetch(
+          `/api/interview-profiles/${encodeURIComponent(currentActiveProfileId)}`,
+          {
+            method: "PATCH",
+            body: JSON.stringify(payload),
+          },
+        );
+        if (!res.ok) throw new Error(await readErrorMessage(res));
+        const data = (await res.json()) as { profile: InterviewProfile };
+        if (data.profile) {
+          const savedFields = profileToSavedFields(data.profile);
+          this.lastSavedFields = savedFields;
+          const localCurrent: SavedFields = {
+            ...this.getCurrentSavedFields(),
+            profileId: this.state.activeProfileId ?? data.profile.id,
+          };
+          if (areFieldsEqual(localCurrent, savedFields)) {
+            this.hasDirtyLocalDraft = false;
+          }
+          this.commit(
+            {
+              profiles: this.state.profiles.map((p) =>
+                p.id === data.profile.id ? data.profile : p,
+              ),
+              context: toLegacyContext(data.profile),
+              isHydrated: true,
+            },
+            { rescheduleSync: true },
+          );
+          trackAnalyticsEvent("interview_context_updated", {
+            has_resume: Boolean(data.profile.resumeText?.trim()),
+            has_jd: Boolean(data.profile.jobDescription?.trim()),
+            has_notes: Boolean(data.profile.interviewNotes?.trim()),
+            has_company: Boolean(data.profile.company?.trim()),
+            has_stage: Boolean(data.profile.stage?.trim()),
+            supporting_docs_count: normalizeSupportingDocs(
+              data.profile.supportingDocs,
+            ).length,
+          });
+        } else {
+          await this.fetchContext();
+          this.commit({ isHydrated: true }, { rescheduleSync: true });
+        }
+        return true;
+      }
+
+      // Brand-new user with no profiles yet: create the initial active profile.
+      const res = await ricFetch("/api/interview-profiles", {
+        method: "POST",
+        body: JSON.stringify({
+          name: fields.name?.trim() || DEFAULT_PROFILE_NAME,
+          company: fields.company ?? null,
+          stage: fields.stage ?? null,
+          interviewNotes: fields.interviewNotes ?? null,
+          resumeText: fields.resumeText ?? null,
+          resumeFileName: fields.resumeFileName ?? null,
+          jobDescription: fields.jobDescription ?? null,
+          supportingDocs: fields.supportingDocs
+            ? prepareSupportingDocsForSave(fields.supportingDocs)
+            : [],
+          isActive: true,
+        }),
+      });
+      if (!res.ok) throw new Error(await readErrorMessage(res));
+      const data = (await res.json()) as {
+        profile: InterviewProfile;
+        activeProfileId: string;
+      };
+      if (data.profile) {
+        const savedFields = profileToSavedFields(data.profile);
+        this.lastSavedFields = savedFields;
+        const localCurrent: SavedFields = {
+          ...this.getCurrentSavedFields(),
+          profileId: data.profile.id,
+        };
+        if (areFieldsEqual(localCurrent, savedFields)) {
+          this.hasDirtyLocalDraft = false;
+        }
+        this.commit(
+          {
+            profiles: [
+              data.profile,
+              ...this.state.profiles.map((p) => ({ ...p, isActive: false })),
+            ],
+            activeProfileId: data.profile.id,
+            context: toLegacyContext(data.profile),
+            isHydrated: true,
+          },
+          { persistDraft: true, rescheduleSync: true },
+        );
+      } else {
+        this.commit({ isHydrated: true }, { rescheduleSync: true });
+      }
+      return true;
+    } catch (err: unknown) {
+      this.commit({ error: humanizeError(err) });
+      return false;
+    } finally {
+      this.commit({ isSaving: false });
+    }
+  };
+
+  saveContext = async (): Promise<boolean> => {
+    if (
+      !this.isApprovedUser ||
+      (!this.state.isHydrated && !this.hasDirtyLocalDraft)
+    ) {
       return false;
     }
-    clearDebounceTimer();
-    if (currentSnapshot === lastSavedSnapshotRef.current) return true;
-    const trimmedName = profileName.trim();
-    return updateContext({
-      name: trimmedName || undefined,
-      company: company.trim() || null,
-      stage: stage.trim() || null,
-      interviewNotes: interviewNotes.trim() || null,
-      resumeText,
-      resumeFileName,
-      jobDescription: jobDescription.trim() || null,
-    });
-  }, [
-    isApprovedUser,
-    isHydrated,
-    clearDebounceTimer,
-    currentSnapshot,
-    updateContext,
-    profileName,
-    company,
-    stage,
-    interviewNotes,
-    resumeText,
-    resumeFileName,
-    jobDescription,
-  ]);
-
-  // Debounced server sync — drafts already persist to sessionStorage on change.
-  useEffect(() => {
-    if (
-      !isApprovedUser ||
-      (!isHydrated && !hasDirtyLocalDraftRef.current) ||
-      isLoading ||
-      isSwitchingProfile
-    ) {
-      return;
+    this.clearDebounceTimer();
+    const s = this.state;
+    if (areFieldsEqual(this.getCurrentSavedFields(s), this.lastSavedFields)) {
+      return true;
     }
-    if (currentSnapshot === lastSavedSnapshotRef.current) return;
+    const trimmedName = s.profileName.trim();
+    return this.updateContext({
+      name: trimmedName || undefined,
+      company: s.company.trim() || null,
+      stage: s.stage.trim() || null,
+      interviewNotes: s.interviewNotes.trim() || null,
+      resumeText: s.resumeText,
+      resumeFileName: s.resumeFileName,
+      jobDescription: s.jobDescription.trim() || null,
+      supportingDocs: prepareSupportingDocsForSave(s.supportingDocs),
+    });
+  };
 
-    clearDebounceTimer();
-    debounceTimerRef.current = window.setTimeout(() => {
-      debounceTimerRef.current = null;
-      void saveContext();
-    }, 900);
+  selectProfile = async (profileId: string): Promise<boolean> => {
+    if (!this.isApprovedUser) return false;
+    if (profileId === this.state.activeProfileId) return true;
 
-    return () => clearDebounceTimer();
-  }, [
-    currentSnapshot,
-    isHydrated,
-    isLoading,
-    isSwitchingProfile,
-    saveContext,
-    isApprovedUser,
-    clearDebounceTimer,
-  ]);
+    this.commit(
+      { isSwitchingProfile: true, error: null },
+      { rescheduleSync: true },
+    );
+    try {
+      // Flush pending debounced edits on the current profile before switching.
+      await this.saveContext();
 
-  const selectProfile = useCallback(
-    async (profileId: string): Promise<boolean> => {
-      if (!isApprovedUser) return false;
-      if (profileId === activeProfileId) return true;
+      const res = await ricFetch(
+        `/api/interview-profiles/${encodeURIComponent(profileId)}/activate`,
+        { method: "POST" },
+      );
+      if (!res.ok) throw new Error(await readErrorMessage(res));
+      const data = (await res.json()) as {
+        profile: InterviewProfile;
+        activeProfileId: string;
+      };
 
-      setIsSwitchingProfile(true);
-      setError(null);
-      try {
-        // Flush pending debounced edits on the current profile before switching.
-        await saveContext();
-
-        const res = await ricFetch(
-          `/api/interview-profiles/${encodeURIComponent(profileId)}/activate`,
-          { method: "POST" },
-        );
-        if (!res.ok) throw new Error(await readErrorMessage(res));
-        const data = (await res.json()) as {
-          profile: InterviewProfile;
-          activeProfileId: string;
-        };
-
-        setProfiles((prev) =>
-          prev.map((p) =>
-            p.id === data.profile.id
-              ? { ...data.profile, isActive: true }
-              : { ...p, isActive: false },
-          ),
-        );
-        applyActiveProfile({ ...data.profile, isActive: true });
-        trackAnalyticsEvent("interview_profile_switched", {
-          profile_count: profiles.length,
-        });
-        return true;
-      } catch (err: unknown) {
-        setError(humanizeError(err));
-        return false;
-      } finally {
-        setIsSwitchingProfile(false);
-      }
-    },
-    [
-      isApprovedUser,
-      activeProfileId,
-      saveContext,
-      applyActiveProfile,
-      profiles.length,
-    ],
-  );
-
-  const createProfile = useCallback(
-    async (
-      input?: CreateInterviewProfileInput,
-    ): Promise<InterviewProfile | null> => {
-      if (!isApprovedUser) return null;
-      if (profiles.length >= MAX_INTERVIEW_PROFILES) {
-        setError(
-          `You can save up to ${MAX_INTERVIEW_PROFILES} interview profiles.`,
-        );
-        return null;
-      }
-
-      setIsSwitchingProfile(true);
-      setError(null);
-      try {
-        await saveContext();
-
-        const fallbackName =
-          profiles.length === 0
-            ? DEFAULT_PROFILE_NAME
-            : `${UNTITLED_PROFILE_NAME} ${profiles.length + 1}`;
-        const res = await ricFetch("/api/interview-profiles", {
-          method: "POST",
-          body: JSON.stringify({
-            name: (input?.name?.trim() || fallbackName).slice(
-              0,
-              MAX_PROFILE_NAME_CHARS,
-            ),
-            company: input?.company ?? null,
-            stage: input?.stage ?? null,
-            interviewNotes: input?.interviewNotes ?? null,
-            resumeText: input?.resumeText ?? null,
-            resumeFileName: input?.resumeFileName ?? null,
-            jobDescription: input?.jobDescription ?? null,
-            isActive: input?.isActive ?? true,
-          }),
-        });
-        if (!res.ok) throw new Error(await readErrorMessage(res));
-        const data = (await res.json()) as {
-          profile: InterviewProfile;
-          activeProfileId: string;
-        };
-        const created = data.profile;
-        setProfiles((prev) => [
-          created,
-          ...prev.map((p) =>
-            created.isActive ? { ...p, isActive: false } : p,
-          ),
-        ]);
-        if (created.isActive) {
-          applyActiveProfile(created);
-        }
-        trackAnalyticsEvent("interview_profile_created", {
-          profile_count: profiles.length + 1,
-        });
-        return created;
-      } catch (err: unknown) {
-        setError(humanizeError(err));
-        return null;
-      } finally {
-        setIsSwitchingProfile(false);
-      }
-    },
-    [isApprovedUser, profiles.length, saveContext, applyActiveProfile],
-  );
-
-  const duplicateProfile = useCallback(
-    async (profileId?: string): Promise<InterviewProfile | null> => {
-      if (!isApprovedUser) return null;
-      const targetId = profileId ?? activeProfileId;
-      const source =
-        profiles.find((p) => p.id === targetId) ?? activeProfile ?? null;
-
-      // Flush edits first if duplicating the active profile so the copy includes latest text.
-      if (!targetId || targetId === activeProfileId) {
-        await saveContext();
-      }
-
-      const baseName =
-        targetId === activeProfileId || !source
-          ? profileName.trim() || DEFAULT_PROFILE_NAME
-          : source.name;
-      const copyName = `${baseName} (Copy)`.slice(0, MAX_PROFILE_NAME_CHARS);
-
-      return createProfile({
-        name: copyName,
-        company:
-          targetId === activeProfileId || !source
-            ? company.trim() || null
-            : source.company,
-        stage:
-          targetId === activeProfileId || !source
-            ? stage.trim() || null
-            : source.stage,
-        interviewNotes:
-          targetId === activeProfileId || !source
-            ? interviewNotes.trim() || null
-            : source.interviewNotes,
-        resumeText:
-          targetId === activeProfileId || !source
-            ? resumeText
-            : source.resumeText,
-        resumeFileName:
-          targetId === activeProfileId || !source
-            ? resumeFileName
-            : source.resumeFileName,
-        jobDescription:
-          targetId === activeProfileId || !source
-            ? jobDescription.trim() || null
-            : source.jobDescription,
-        isActive: true,
+      const nextProfiles = this.state.profiles.map((p) =>
+        p.id === data.profile.id
+          ? { ...data.profile, isActive: true }
+          : { ...p, isActive: false },
+      );
+      this.applyActiveProfile(
+        { ...data.profile, isActive: true },
+        { profiles: nextProfiles },
+      );
+      trackAnalyticsEvent("interview_profile_switched", {
+        profile_count: nextProfiles.length,
       });
-    },
-    [
-      isApprovedUser,
-      activeProfileId,
-      profiles,
-      activeProfile,
-      saveContext,
-      profileName,
-      company,
-      stage,
-      interviewNotes,
-      resumeText,
-      resumeFileName,
-      jobDescription,
-      createProfile,
-    ],
-  );
+      return true;
+    } catch (err: unknown) {
+      this.commit({ error: humanizeError(err) });
+      return false;
+    } finally {
+      this.commit({ isSwitchingProfile: false }, { rescheduleSync: true });
+    }
+  };
 
-  const deleteProfile = useCallback(
-    async (profileId: string): Promise<boolean> => {
-      if (!isApprovedUser) return false;
-      const deletingActive = profileId === activeProfileId;
+  createProfile = async (
+    input?: CreateInterviewProfileInput,
+  ): Promise<InterviewProfile | null> => {
+    if (!this.isApprovedUser) return null;
+    if (this.state.profiles.length >= MAX_INTERVIEW_PROFILES) {
+      this.commit({
+        error: `You can save up to ${MAX_INTERVIEW_PROFILES} interview profiles.`,
+      });
+      return null;
+    }
 
-      setIsSwitchingProfile(true);
-      setError(null);
-      try {
-        if (deletingActive) {
-          clearDebounceTimer();
-        } else {
-          await saveContext();
-        }
+    this.commit(
+      { isSwitchingProfile: true, error: null },
+      { rescheduleSync: true },
+    );
+    try {
+      await this.saveContext();
 
-        const res = await ricFetch(
-          `/api/interview-profiles/${encodeURIComponent(profileId)}`,
-          { method: "DELETE" },
-        );
-        if (!res.ok) throw new Error(await readErrorMessage(res));
-        const data = (await res.json()) as {
-          ok: boolean;
-          deletedId: string;
-          activeProfileId: string;
-          profiles: InterviewProfile[];
-        };
-
-        const nextProfiles = Array.isArray(data.profiles) ? data.profiles : [];
-        setProfiles(nextProfiles);
-
-        if (deletingActive || !activeProfileId) {
-          const nextActive =
-            nextProfiles.find((p) => p.id === data.activeProfileId) ??
-            nextProfiles.find((p) => p.isActive) ??
-            nextProfiles[0] ??
-            null;
-          applyActiveProfile(nextActive);
-        }
-
-        trackAnalyticsEvent("interview_profile_deleted", {
-          profile_count: nextProfiles.length,
-        });
-        return true;
-      } catch (err: unknown) {
-        setError(humanizeError(err));
-        return false;
-      } finally {
-        setIsSwitchingProfile(false);
+      const profileCount = this.state.profiles.length;
+      const fallbackName =
+        profileCount === 0
+          ? DEFAULT_PROFILE_NAME
+          : `${UNTITLED_PROFILE_NAME} ${profileCount + 1}`;
+      const res = await ricFetch("/api/interview-profiles", {
+        method: "POST",
+        body: JSON.stringify({
+          name: (input?.name?.trim() || fallbackName).slice(
+            0,
+            MAX_PROFILE_NAME_CHARS,
+          ),
+          company: input?.company ?? null,
+          stage: input?.stage ?? null,
+          interviewNotes: input?.interviewNotes ?? null,
+          resumeText: input?.resumeText ?? null,
+          resumeFileName: input?.resumeFileName ?? null,
+          jobDescription: input?.jobDescription ?? null,
+          supportingDocs: input?.supportingDocs
+            ? prepareSupportingDocsForSave(input.supportingDocs)
+            : [],
+          isActive: input?.isActive ?? true,
+        }),
+      });
+      if (!res.ok) throw new Error(await readErrorMessage(res));
+      const data = (await res.json()) as {
+        profile: InterviewProfile;
+        activeProfileId: string;
+      };
+      const created = data.profile;
+      const nextProfiles = [
+        created,
+        ...this.state.profiles.map((p) =>
+          created.isActive ? { ...p, isActive: false } : p,
+        ),
+      ];
+      if (created.isActive) {
+        this.applyActiveProfile(created, { profiles: nextProfiles });
+      } else {
+        this.commit({ profiles: nextProfiles });
       }
-    },
-    [
-      isApprovedUser,
-      activeProfileId,
-      clearDebounceTimer,
-      saveContext,
-      applyActiveProfile,
-    ],
-  );
+      trackAnalyticsEvent("interview_profile_created", {
+        profile_count: nextProfiles.length,
+      });
+      return created;
+    } catch (err: unknown) {
+      this.commit({ error: humanizeError(err) });
+      return null;
+    } finally {
+      this.commit({ isSwitchingProfile: false }, { rescheduleSync: true });
+    }
+  };
 
-  const setProfileName = useCallback((value: string) => {
-    hasDirtyLocalDraftRef.current = true;
-    draftFieldsRef.current = {
-      ...draftFieldsRef.current,
-      name: value,
+  duplicateProfile = async (
+    profileId?: string,
+  ): Promise<InterviewProfile | null> => {
+    if (!this.isApprovedUser) return null;
+    const s = this.state;
+    const targetId = profileId ?? s.activeProfileId;
+
+    // Flush edits first if duplicating the active profile so the copy includes latest text.
+    if (!targetId || targetId === s.activeProfileId) {
+      await this.saveContext();
+    }
+
+    const latest = this.state;
+    const source =
+      latest.profiles.find((p) => p.id === targetId) ??
+      latest.activeProfile ??
+      null;
+    const isActiveSource = targetId === latest.activeProfileId || !source;
+
+    const baseName = isActiveSource
+      ? latest.profileName.trim() || DEFAULT_PROFILE_NAME
+      : source.name;
+    const copyName = `${baseName} (Copy)`.slice(0, MAX_PROFILE_NAME_CHARS);
+
+    const sourceDocs = isActiveSource
+      ? latest.supportingDocs
+      : normalizeSupportingDocs(source.supportingDocs);
+    const clonedDocs = sourceDocs.map((doc) => ({
+      ...doc,
+      id: generateSupportingDocId(),
+    }));
+
+    return this.createProfile({
+      name: copyName,
+      company: isActiveSource ? latest.company.trim() || null : source.company,
+      stage: isActiveSource ? latest.stage.trim() || null : source.stage,
+      interviewNotes: isActiveSource
+        ? latest.interviewNotes.trim() || null
+        : source.interviewNotes,
+      resumeText: isActiveSource ? latest.resumeText : source.resumeText,
+      resumeFileName: isActiveSource
+        ? latest.resumeFileName
+        : source.resumeFileName,
+      jobDescription: isActiveSource
+        ? latest.jobDescription.trim() || null
+        : source.jobDescription,
+      supportingDocs: clonedDocs,
+      isActive: true,
+    });
+  };
+
+  deleteProfile = async (profileId: string): Promise<boolean> => {
+    if (!this.isApprovedUser) return false;
+    const deletingActive = profileId === this.state.activeProfileId;
+
+    this.commit(
+      { isSwitchingProfile: true, error: null },
+      { rescheduleSync: true },
+    );
+    try {
+      if (deletingActive) {
+        this.clearDebounceTimer();
+      } else {
+        await this.saveContext();
+      }
+
+      const res = await ricFetch(
+        `/api/interview-profiles/${encodeURIComponent(profileId)}`,
+        { method: "DELETE" },
+      );
+      if (!res.ok) throw new Error(await readErrorMessage(res));
+      const data = (await res.json()) as {
+        ok: boolean;
+        deletedId: string;
+        activeProfileId: string;
+        profiles: InterviewProfile[];
+      };
+
+      const nextProfiles = Array.isArray(data.profiles) ? data.profiles : [];
+      if (deletingActive || !this.state.activeProfileId) {
+        const nextActive =
+          nextProfiles.find((p) => p.id === data.activeProfileId) ??
+          nextProfiles.find((p) => p.isActive) ??
+          nextProfiles[0] ??
+          null;
+        this.applyActiveProfile(nextActive, { profiles: nextProfiles });
+      } else {
+        this.commit({ profiles: nextProfiles });
+      }
+
+      trackAnalyticsEvent("interview_profile_deleted", {
+        profile_count: nextProfiles.length,
+      });
+      return true;
+    } catch (err: unknown) {
+      this.commit({ error: humanizeError(err) });
+      return false;
+    } finally {
+      this.commit({ isSwitchingProfile: false }, { rescheduleSync: true });
+    }
+  };
+
+  setProfileName = (value: string) => {
+    this.hasDirtyLocalDraft = true;
+    this.commit(
+      { profileName: value },
+      { persistDraft: true, rescheduleSync: true },
+    );
+  };
+
+  setCompany = (value: string) => {
+    this.hasDirtyLocalDraft = true;
+    this.commit(
+      { company: value },
+      { persistDraft: true, rescheduleSync: true },
+    );
+  };
+
+  setStage = (value: string) => {
+    this.hasDirtyLocalDraft = true;
+    this.commit({ stage: value }, { persistDraft: true, rescheduleSync: true });
+  };
+
+  setInterviewNotes = (value: string) => {
+    this.hasDirtyLocalDraft = true;
+    this.commit(
+      { interviewNotes: value },
+      { persistDraft: true, rescheduleSync: true },
+    );
+  };
+
+  setJobDescription = (value: string) => {
+    this.hasDirtyLocalDraft = true;
+    this.commit(
+      { jobDescription: value },
+      { persistDraft: true, rescheduleSync: true },
+    );
+  };
+
+  setResumeParsed = (text: string, fileName: string) => {
+    this.hasDirtyLocalDraft = true;
+    this.commit(
+      { resumeText: text, resumeFileName: fileName },
+      { persistDraft: true, rescheduleSync: true },
+    );
+  };
+
+  clearResume = () => {
+    this.hasDirtyLocalDraft = true;
+    this.commit(
+      { resumeText: null, resumeFileName: null },
+      { persistDraft: true, rescheduleSync: true },
+    );
+  };
+
+  addSupportingDoc = (
+    input: Omit<SupportingDocument, "id"> & { id?: string },
+  ): SupportingDocument | null => {
+    const current = this.state.supportingDocs;
+    if (current.length >= MAX_SUPPORTING_DOCS) return null;
+    const totalChars = current.reduce((sum, d) => sum + d.content.length, 0);
+    const remaining = MAX_SUPPORTING_DOCS_TOTAL_CHARS - totalChars;
+    if (remaining <= 0) return null;
+
+    const content = input.content.slice(
+      0,
+      Math.min(MAX_SUPPORTING_DOC_CHARS, remaining),
+    );
+    if (!content.trim()) return null;
+
+    const fileName = input.fileName.trim().slice(0, 255) || "material.txt";
+    const title = (input.title.trim() || fileName).slice(
+      0,
+      MAX_SUPPORTING_DOC_TITLE_CHARS,
+    );
+    const category: SupportingDocCategory = SUPPORTING_CATEGORY_SET.has(
+      input.category,
+    )
+      ? input.category
+      : "Other";
+    const doc: SupportingDocument = {
+      id: input.id?.trim() || generateSupportingDocId(),
+      title,
+      fileName,
+      category,
+      content,
+      enabled: input.enabled,
     };
-    setProfileNameState(value);
+    this.hasDirtyLocalDraft = true;
+    this.commit(
+      { supportingDocs: [...current, doc] },
+      { persistDraft: true, rescheduleSync: true },
+    );
+    return doc;
+  };
+
+  updateSupportingDoc = (
+    id: string,
+    patch: Partial<Pick<SupportingDocument, "title" | "category" | "enabled">>,
+  ) => {
+    const next = this.state.supportingDocs.map((doc) => {
+      if (doc.id !== id) return doc;
+      return {
+        ...doc,
+        title:
+          patch.title !== undefined
+            ? patch.title.slice(0, MAX_SUPPORTING_DOC_TITLE_CHARS)
+            : doc.title,
+        category:
+          patch.category !== undefined &&
+          SUPPORTING_CATEGORY_SET.has(patch.category)
+            ? patch.category
+            : doc.category,
+        enabled: patch.enabled !== undefined ? patch.enabled : doc.enabled,
+      };
+    });
+    this.hasDirtyLocalDraft = true;
+    this.commit(
+      { supportingDocs: next },
+      { persistDraft: true, rescheduleSync: true },
+    );
+  };
+
+  toggleSupportingDoc = (id: string) => {
+    const next = this.state.supportingDocs.map((doc) =>
+      doc.id === id ? { ...doc, enabled: !doc.enabled } : doc,
+    );
+    this.hasDirtyLocalDraft = true;
+    this.commit(
+      { supportingDocs: next },
+      { persistDraft: true, rescheduleSync: true },
+    );
+  };
+
+  removeSupportingDoc = (id: string) => {
+    const next = this.state.supportingDocs.filter((doc) => doc.id !== id);
+    this.hasDirtyLocalDraft = true;
+    this.commit(
+      { supportingDocs: next },
+      { persistDraft: true, rescheduleSync: true },
+    );
+  };
+
+  clearError = () => {
+    this.commit({ error: null });
+  };
+}
+
+export function InterviewContextProvider({
+  children,
+}: {
+  children: ReactNode;
+}) {
+  const { data: session } = authClient.useSession();
+  const storeRef = useRef<InterviewContextStore | null>(null);
+  if (!storeRef.current) {
+    storeRef.current = new InterviewContextStore();
+  }
+
+  const extendedUser = asAppSessionUser(session?.user);
+  const isApprovedUser = isApprovedSessionUser(session?.user);
+  storeRef.current.setApprovedUser(isApprovedUser);
+
+  useEffect(() => {
+    const store = storeRef.current;
+    if (!store) return;
+    return onLogout(() => store.resetLocalState());
   }, []);
 
-  const setCompany = useCallback((value: string) => {
-    hasDirtyLocalDraftRef.current = true;
-    draftFieldsRef.current = {
-      ...draftFieldsRef.current,
-      company: value,
+  useEffect(() => {
+    const store = storeRef.current;
+    return () => {
+      store?.dispose();
     };
-    setCompanyState(value);
   }, []);
 
-  const setStage = useCallback((value: string) => {
-    hasDirtyLocalDraftRef.current = true;
-    draftFieldsRef.current = {
-      ...draftFieldsRef.current,
-      stage: value,
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const store = storeRef.current;
+    if (!store) return;
+    const flush = () => {
+      store.flushDraft();
     };
-    setStageState(value);
+    window.addEventListener("pagehide", flush);
+    window.addEventListener("beforeunload", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      window.removeEventListener("beforeunload", flush);
+      flush();
+    };
   }, []);
 
-  const setInterviewNotes = useCallback((value: string) => {
-    hasDirtyLocalDraftRef.current = true;
-    draftFieldsRef.current = {
-      ...draftFieldsRef.current,
-      interviewNotes: value,
-    };
-    setInterviewNotesState(value);
-  }, []);
-
-  const setJobDescription = useCallback((value: string) => {
-    hasDirtyLocalDraftRef.current = true;
-    draftFieldsRef.current = {
-      ...draftFieldsRef.current,
-      jobDescription: value,
-    };
-    setJobDescriptionState(value);
-  }, []);
-
-  const setResumeParsed = useCallback((text: string, fileName: string) => {
-    hasDirtyLocalDraftRef.current = true;
-    draftFieldsRef.current = {
-      ...draftFieldsRef.current,
-      resumeText: text,
-      resumeFileName: fileName,
-    };
-    setResumeText(text);
-    setResumeFileName(fileName);
-  }, []);
-
-  const clearResume = useCallback(() => {
-    hasDirtyLocalDraftRef.current = true;
-    draftFieldsRef.current = {
-      ...draftFieldsRef.current,
-      resumeText: null,
-      resumeFileName: null,
-    };
-    setResumeText(null);
-    setResumeFileName(null);
-  }, []);
-
-  const clearError = useCallback(() => setError(null), []);
-
-  const value = useMemo<InterviewContextValue>(
-    () => ({
-      context,
-      profiles,
-      activeProfile,
-      activeProfileId,
-      profileName,
-      company,
-      stage,
-      interviewNotes,
-      resumeText,
-      resumeFileName,
-      jobDescription,
-      setProfileName,
-      setCompany,
-      setStage,
-      setInterviewNotes,
-      setJobDescription,
-      setResumeParsed,
-      clearResume,
-      isLoading,
-      isSaving,
-      isSwitchingProfile,
-      isHydrated,
-      isSynced,
-      maxProfiles: MAX_INTERVIEW_PROFILES,
-      error,
-      clearError,
-      fetchContext,
-      saveContext,
-      updateContext,
-      selectProfile,
-      createProfile,
-      duplicateProfile,
-      deleteProfile,
-    }),
-    [
-      context,
-      profiles,
-      activeProfile,
-      activeProfileId,
-      profileName,
-      company,
-      stage,
-      interviewNotes,
-      resumeText,
-      resumeFileName,
-      jobDescription,
-      setProfileName,
-      setCompany,
-      setStage,
-      setInterviewNotes,
-      setJobDescription,
-      setResumeParsed,
-      clearResume,
-      isLoading,
-      isSaving,
-      isSwitchingProfile,
-      isHydrated,
-      isSynced,
-      error,
-      clearError,
-      fetchContext,
-      saveContext,
-      updateContext,
-      selectProfile,
-      createProfile,
-      duplicateProfile,
-      deleteProfile,
-    ],
-  );
+  useEffect(() => {
+    storeRef.current?.handleAuthChange(isApprovedUser);
+  }, [extendedUser?.id, isApprovedUser]);
 
   return (
-    <InterviewContext.Provider value={value}>
+    <InterviewStoreContext.Provider value={storeRef.current}>
       {children}
-    </InterviewContext.Provider>
+    </InterviewStoreContext.Provider>
   );
 }
 
-export function useInterviewContext() {
-  const ctx = useContext(InterviewContext);
-  if (!ctx) {
+export function useInterviewContextStore(): InterviewContextStoreHandle {
+  const store = useContext(InterviewStoreContext);
+  if (!store) {
+    throw new Error(
+      "useInterviewContextStore must be used within InterviewContextProvider",
+    );
+  }
+  return store;
+}
+
+export function useOptionalInterviewContextStore(): InterviewContextStoreHandle | null {
+  return useContext(InterviewStoreContext);
+}
+
+export function useInterviewContextSelector<T>(
+  selector: (state: InterviewContextValue) => T,
+): T {
+  const store = useContext(InterviewStoreContext);
+  if (!store) {
+    throw new Error(
+      "useInterviewContextSelector must be used within InterviewContextProvider",
+    );
+  }
+  return useSyncExternalStore(
+    store.subscribe,
+    () => selector(store.getSnapshot()),
+    () => selector(store.getSnapshot()),
+  );
+}
+
+export function useInterviewContext(): InterviewContextValue {
+  const store = useContext(InterviewStoreContext);
+  if (!store) {
     throw new Error(
       "useInterviewContext must be used within InterviewContextProvider",
     );
   }
-  return ctx;
+  return useSyncExternalStore(
+    store.subscribe,
+    store.getSnapshot,
+    store.getSnapshot,
+  );
+}
+
+const noopSubscribe = () => () => {};
+const getNullSnapshot = () => null;
+
+export function useOptionalInterviewContext(): InterviewContextValue | null {
+  const store = useContext(InterviewStoreContext);
+  return useSyncExternalStore(
+    store ? store.subscribe : noopSubscribe,
+    store ? store.getSnapshot : getNullSnapshot,
+    store ? store.getSnapshot : getNullSnapshot,
+  );
 }

@@ -7,14 +7,17 @@
  *  Defense-in-depth: mutating /api/* (except /api/auth/*) must also send
  *  X-Requested-With: RIC-Desktop from our desktop client. */
 
-import { TRUSTED_ORIGINS } from "./cors";
+import { getTrustedOrigins, type TrustedOriginEnv } from "../auth";
 
 const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const RIC_CLIENT_HEADER = "RIC-Desktop";
 
 export type CsrfFailureReason = "forbidden_origin" | "missing_client_header";
 
-export function csrfCheck(request: Request): CsrfFailureReason | null {
+export function csrfCheck(
+  request: Request,
+  env?: TrustedOriginEnv,
+): CsrfFailureReason | null {
   if (!STATE_CHANGING_METHODS.has(request.method)) return null;
 
   const url = new URL(request.url);
@@ -26,7 +29,8 @@ export function csrfCheck(request: Request): CsrfFailureReason | null {
   if (isAdminPath && origin === "null") {
     return "forbidden_origin";
   }
-  if (origin !== null && origin !== "null" && !TRUSTED_ORIGINS.has(origin)) {
+  const trustedOrigins = getTrustedOrigins(env);
+  if (origin !== null && origin !== "null" && !trustedOrigins.has(origin)) {
     return "forbidden_origin";
   }
 

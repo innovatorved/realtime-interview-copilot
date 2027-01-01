@@ -8,6 +8,7 @@
   - ESLint on staged root JS/TS files (excluding `realtime-worker-api/**` and `electron/**/*.js`).
   - Electron typecheck (`bun run build:electron`) when `electron/**/*.ts` files are staged.
   - Worker typecheck (`bun x tsc -p tsconfig.json --noEmit` in `realtime-worker-api/`) when `realtime-worker-api/**/*.ts` files are staged.
+  - Worker Biome lint and format check (`bun x @biomejs/biome check --no-errors-on-unmatched` in `realtime-worker-api/`) on staged `realtime-worker-api/` files.
 - **Manual root checks**:
   - `bun run format:check` — Biome read-only format check (strict, exits non-zero on formatting diffs).
   - `bun run fix` — Biome format/write.

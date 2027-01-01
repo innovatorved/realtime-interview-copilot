@@ -1,50 +1,17 @@
 "use client";
 
 import { AlertTriangle, Check, Copy, ExternalLink } from "lucide-react";
-import { useState } from "react";
 import { ErrorBoundary, type FallbackProps } from "react-error-boundary";
 import { Button } from "@/components/ui/button";
+import { useCrashDiagnostics } from "@/hooks/useCrashDiagnostics";
 import { trackAnalyticsException } from "@/lib/analytics";
 import { scrubSecrets } from "@/lib/api-errors";
-import { copyToClipboard, openExternalUrl } from "@/lib/browser-utils";
-import {
-  buildGitHubIssueUrl,
-  collectDiagnostics,
-  formatDiagnosticsReport,
-} from "@/lib/diagnostics";
 
 function Fallback({ error, resetErrorBoundary }: FallbackProps) {
   const rawMsg = error instanceof Error ? error.message : String(error);
   const safeMsg = scrubSecrets(rawMsg) || "An unexpected error occurred.";
-  const [copyState, setCopyState] = useState<"idle" | "copied" | "error">(
-    "idle",
-  );
-
-  const handleCopyDiagnostics = async () => {
-    try {
-      const snapshot = await collectDiagnostics({ error });
-      const report = formatDiagnosticsReport(snapshot);
-      const ok = await copyToClipboard(report);
-      if (ok) {
-        setCopyState("copied");
-        window.setTimeout(() => setCopyState("idle"), 2000);
-      } else {
-        setCopyState("error");
-      }
-    } catch {
-      setCopyState("error");
-    }
-  };
-
-  const handleReportIssue = async () => {
-    const snapshot = await collectDiagnostics({ error }).catch(() => null);
-    const url = buildGitHubIssueUrl({
-      title: "App crash report",
-      error,
-      diagnostics: snapshot,
-    });
-    void openExternalUrl(url);
-  };
+  const { copyState, handleCopyDiagnostics, handleReportIssue } =
+    useCrashDiagnostics(error);
 
   return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-3 px-6 text-text-primary app-page-bg">

@@ -4,6 +4,11 @@ import { useState, useCallback, useEffect, useRef } from "react";
 import { trackAnalyticsEvent } from "@/lib/analytics";
 import { humanizeError } from "@/lib/api-errors";
 import { downloadTextFile } from "@/lib/browser-utils";
+import {
+  exportArchivedSessions,
+  printHtmlInSandboxedIframe,
+} from "@/lib/history/session-export";
+import type { ArchivedSessionSnapshot } from "@/lib/interview-memory";
 import { ricFetch } from "@/lib/ric-fetch";
 
 export function useExport() {
@@ -52,44 +57,11 @@ export function useExport() {
           );
         } else {
           const html = await res.text();
-          const blob = new Blob([html], { type: "text/html" });
-          const url = URL.createObjectURL(blob);
-          const iframe = document.createElement("iframe");
-          iframe.setAttribute("sandbox", "allow-same-origin allow-modals");
-          iframe.style.position = "fixed";
-          iframe.style.right = "0";
-          iframe.style.bottom = "0";
-          iframe.style.width = "0";
-          iframe.style.height = "0";
-          iframe.style.border = "0";
-          iframe.src = url;
-
-          let cleaned = false;
-          let timerId: ReturnType<typeof setTimeout> | null = null;
-          const cleanup = () => {
-            if (cleaned) return;
-            cleaned = true;
-            if (timerId !== null) clearTimeout(timerId);
-            cleanupRef.current.delete(cleanup);
-            URL.revokeObjectURL(url);
-            iframe.remove();
-          };
-          cleanupRef.current.add(cleanup);
-          // Fallback cleanup if afterprint or onload never fires.
-          timerId = setTimeout(cleanup, 60_000);
-
-          iframe.onerror = cleanup;
-          iframe.onload = () => {
-            try {
-              const win = iframe.contentWindow;
-              win?.addEventListener("afterprint", cleanup, { once: true });
-              win?.focus();
-              win?.print();
-            } catch {
-              // Print may be blocked; the user can still save the .md export.
-            }
-          };
-          document.body.appendChild(iframe);
+          printHtmlInSandboxedIframe(html, {
+            onRegisterCleanup: (cleanup) => cleanupRef.current.add(cleanup),
+            onUnregisterCleanup: (cleanup) =>
+              cleanupRef.current.delete(cleanup),
+          });
         }
         trackAnalyticsEvent("notes_exported", {
           format,
@@ -111,7 +83,44 @@ export function useExport() {
     [],
   );
 
+  const exportSessions = useCallback(
+    async (
+      format: "markdown" | "pdf",
+      sessions: readonly ArchivedSessionSnapshot[],
+    ) => {
+      if (exportingRef.current || sessions.length === 0) return;
+      exportingRef.current = true;
+      setIsExporting(true);
+      setError(null);
+
+      try {
+        const exported = exportArchivedSessions(format, sessions, {
+          onRegisterCleanup: (cleanup) => cleanupRef.current.add(cleanup),
+          onUnregisterCleanup: (cleanup) => cleanupRef.current.delete(cleanup),
+        });
+        if (!exported) return;
+
+        trackAnalyticsEvent("sessions_exported", {
+          format,
+          session_count: sessions.length,
+          status: "ok",
+        });
+      } catch (err: unknown) {
+        trackAnalyticsEvent("sessions_exported", {
+          format,
+          session_count: sessions.length,
+          status: "error",
+        });
+        setError(humanizeError(err));
+      } finally {
+        exportingRef.current = false;
+        setIsExporting(false);
+      }
+    },
+    [],
+  );
+
   const clearError = useCallback(() => setError(null), []);
 
-  return { isExporting, error, clearError, exportNotes };
+  return { isExporting, error, clearError, exportNotes, exportSessions };
 }

@@ -114,7 +114,7 @@ describe("resolveOutputPanelViewState", () => {
         activeFlag: FLAGS.COPILOT,
         completion: "Streaming chunk...",
       }),
-      { kind: "completion" },
+      { kind: "completion", inlineError: null },
     );
   });
 
@@ -144,14 +144,38 @@ describe("resolveOutputPanelViewState", () => {
     );
   });
 
-  it("prioritizes error over loading, completion, and chat fallback in transcript mode", () => {
+  it("keeps partial completion visible with inlineError when both error and completion are present in transcript mode", () => {
     assert.deepEqual(
       resolveOutputPanelViewState({
         ...baseTranscript,
         error: "Rate limit exceeded",
-        completion: "Partial",
+        completion: "Partial answer so far",
+        isLoading: false,
+        hasChatMessages: true,
+      }),
+      { kind: "completion", inlineError: "Rate limit exceeded" },
+    );
+  });
+
+  it("returns error view in transcript mode when error is present and completion is empty", () => {
+    assert.deepEqual(
+      resolveOutputPanelViewState({
+        ...baseTranscript,
+        error: "Rate limit exceeded",
+        completion: "",
         isLoading: true,
         hasChatMessages: true,
+      }),
+      { kind: "error", message: "Rate limit exceeded" },
+    );
+
+    assert.deepEqual(
+      resolveOutputPanelViewState({
+        ...baseTranscript,
+        error: "Rate limit exceeded",
+        completion: "   ",
+        isLoading: false,
+        hasChatMessages: false,
       }),
       { kind: "error", message: "Rate limit exceeded" },
     );

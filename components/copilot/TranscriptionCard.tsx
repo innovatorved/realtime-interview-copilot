@@ -7,9 +7,17 @@ import {
   overlayTextShadow,
 } from "@/components/compact/compactTextStyles";
 import { TranscriptionDisplay } from "@/components/TranscriptionDisplay";
-import { Button } from "@/components/ui/button";
+import { ActionButton } from "@/components/ui/button";
 import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
+import { StatusIndicator } from "@/components/ui/status-indicator";
+import { useActiveShortcuts } from "@/hooks/useActiveShortcuts";
 import { copyToClipboard } from "@/lib/browser-utils";
+import {
+  combineSegments,
+  EMPTY_INTERIM_SEGMENTS,
+  getActiveInterimSegments,
+  type InterimSegmentsMap,
+} from "@/lib/transcription/segmentMerger";
 import { filterInterviewerSegments } from "@/lib/transcription/speakerRoles";
 import {
   downloadTranscriptMarkdown,
@@ -23,6 +31,7 @@ type TranscriptSpeakerFilter = "all" | "interviewer";
 interface TranscriptionCardProps {
   transcriptionBoxRef: RefObject<HTMLDivElement | null>;
   segments: TranscriptionSegment[];
+  interimSegments?: InterimSegmentsMap;
   isRecording?: boolean;
   onClear: () => void;
   onScroll?: () => void;
@@ -35,11 +44,13 @@ interface TranscriptionCardProps {
   onSummarize?: () => void;
   isSummarizing?: boolean;
   summarizeDisabled?: boolean;
+  onTryMockInterview?: () => void;
 }
 
 export const TranscriptionCard = memo(function TranscriptionCard({
   transcriptionBoxRef,
   segments,
+  interimSegments = EMPTY_INTERIM_SEGMENTS,
   isRecording = false,
   onClear,
   onScroll,
@@ -51,13 +62,16 @@ export const TranscriptionCard = memo(function TranscriptionCard({
   onSummarize,
   isSummarizing = false,
   summarizeDisabled = false,
+  onTryMockInterview,
 }: TranscriptionCardProps) {
   const announce = useLiveAnnouncement();
+  const { getFormatted } = useActiveShortcuts();
+  const summaryShortcut = getFormatted("generate-summary");
   const [copied, setCopied] = useState(false);
   const [speakerFilter, setSpeakerFilter] =
     useState<TranscriptSpeakerFilter>("all");
 
-  const visibleSegments = useMemo(
+  const visibleFinalizedSegments = useMemo(
     () =>
       speakerFilter === "interviewer"
         ? filterInterviewerSegments(segments)
@@ -65,9 +79,24 @@ export const TranscriptionCard = memo(function TranscriptionCard({
     [segments, speakerFilter],
   );
 
+  const visibleInterimSegments = useMemo(() => {
+    const active = getActiveInterimSegments(interimSegments);
+    return speakerFilter === "interviewer"
+      ? filterInterviewerSegments(active)
+      : active;
+  }, [interimSegments, speakerFilter]);
+
+  const hasAnySegments =
+    segments.length > 0 ||
+    interimSegments.system !== null ||
+    interimSegments.mic !== null;
+  const hasVisibleSegments =
+    visibleFinalizedSegments.length > 0 || visibleInterimSegments.length > 0;
+
   const handleCopy = async () => {
-    if (segments.length === 0) return;
-    if (await copyToClipboard(formatTranscriptMarkdown(segments))) {
+    if (!hasAnySegments) return;
+    const allSegments = combineSegments(segments, interimSegments);
+    if (await copyToClipboard(formatTranscriptMarkdown(allSegments))) {
       setCopied(true);
       announce("Transcript copied to clipboard");
       window.setTimeout(() => setCopied(false), 1500);
@@ -83,14 +112,11 @@ export const TranscriptionCard = memo(function TranscriptionCard({
           <h2
             className={`m-0 flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-text-tertiary whitespace-nowrap ${overlayTextShadow}`}
           >
-            <span
-              aria-hidden
-              className={cn(
-                "h-1.5 w-1.5 rounded-full",
-                isRecording
-                  ? "animate-recording-pulse bg-signal-copilot"
-                  : "bg-text-tertiary/40",
-              )}
+            <StatusIndicator
+              variant={isRecording ? "recording" : "off"}
+              size="xs"
+              pulse={isRecording ? "recording" : "none"}
+              label={isRecording ? "Recording active" : "Recording idle"}
             />
             Live transcript
           </h2>
@@ -134,13 +160,13 @@ export const TranscriptionCard = memo(function TranscriptionCard({
                 type="button"
                 onClick={onSummarize}
                 disabled={
-                  (!isSummarizing && segments.length === 0) || summarizeDisabled
+                  (!isSummarizing && !hasAnySegments) || summarizeDisabled
                 }
                 title={
                   isSummarizing
-                    ? "Stop summarizing"
-                    : segments.length > 0
-                      ? "Summarize this entire transcript into structured notes (⌘⇧S)"
+                    ? `Stop summarizing (${summaryShortcut})`
+                    : hasAnySegments
+                      ? `Summarize this entire transcript into structured notes (${summaryShortcut})`
                       : "Capture live audio first to summarize"
                 }
                 aria-label={
@@ -170,7 +196,7 @@ export const TranscriptionCard = memo(function TranscriptionCard({
             type="button"
             className="rounded px-2 py-1 text-[11px] font-medium text-text-tertiary transition-colors hover:bg-surface-overlay hover:text-text-secondary disabled:pointer-events-none disabled:opacity-40 cursor-pointer"
             onClick={() => void handleCopy()}
-            disabled={segments.length === 0}
+            disabled={!hasAnySegments}
             title="Copy transcript as Markdown"
           >
             {copied ? (
@@ -183,30 +209,35 @@ export const TranscriptionCard = memo(function TranscriptionCard({
               </span>
             )}
           </button>
-          <Button
-            type="button"
+          <ActionButton
             variant="ghost"
             size="sm"
             className="h-7 shrink-0 gap-1 px-2 text-[11px] text-text-secondary hover:text-text-primary"
-            onClick={() => downloadTranscriptMarkdown(segments)}
-            disabled={segments.length === 0}
+            onClick={() =>
+              downloadTranscriptMarkdown(
+                combineSegments(segments, interimSegments),
+              )
+            }
+            disabled={!hasAnySegments}
             title="Export transcript as Markdown (.md)"
-            aria-label="Export transcript as Markdown"
-          >
-            <FileDown className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden sm:inline">Export .md</span>
-          </Button>
+            icon={
+              <FileDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            }
+            label="Export .md"
+            labelContext="transcript as Markdown"
+            labelVisibility="sm"
+          />
           <button
             type="button"
             className="rounded px-2 py-1 text-[11px] font-medium text-text-tertiary transition-colors hover:bg-destructive-muted hover:text-destructive disabled:pointer-events-none disabled:opacity-40 cursor-pointer"
             onClick={onClear}
-            disabled={segments.length === 0}
+            disabled={!hasAnySegments}
           >
             Clear
           </button>
         </div>
       </div>
-      {hasRestoredTranscript && segments.length > 0 && (
+      {hasRestoredTranscript && hasAnySegments && (
         <div className="mx-3 mt-2 flex shrink-0 items-center justify-between rounded-md border border-border-subtle/40 bg-surface-inset px-2.5 py-1">
           <span className="text-[10px] text-text-tertiary">
             Restored your previous transcript. Clear to start fresh.
@@ -230,7 +261,7 @@ export const TranscriptionCard = memo(function TranscriptionCard({
           aria-label="Live transcript"
           className="custom-scrollbar scroll-fade-y scroll-pb-[var(--scroll-offset-overlay-bottom)] -mr-1 h-full min-h-0 overflow-y-auto pb-14 pr-1"
         >
-          {segments.length === 0 ? (
+          {!hasAnySegments ? (
             <div
               className={`flex h-full min-h-[80px] flex-col items-start justify-center px-2 ${overlayTextShadow}`}
             >
@@ -243,8 +274,17 @@ export const TranscriptionCard = memo(function TranscriptionCard({
                   ? "Audio from your meeting will appear here live."
                   : "Click Start Listening above to capture live audio."}
               </p>
+              {!isRecording && onTryMockInterview && (
+                <button
+                  type="button"
+                  onClick={onTryMockInterview}
+                  className="mt-2.5 inline-flex items-center gap-1 text-xs font-medium text-accent-text underline underline-offset-4 transition-colors hover:text-accent cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
+                >
+                  Or rehearse first in Mock Interview →
+                </button>
+              )}
             </div>
-          ) : visibleSegments.length === 0 ? (
+          ) : !hasVisibleSegments ? (
             <div
               className={`flex h-full min-h-[80px] flex-col items-start justify-center px-2 ${overlayTextShadow}`}
             >
@@ -264,7 +304,8 @@ export const TranscriptionCard = memo(function TranscriptionCard({
             </div>
           ) : (
             <TranscriptionDisplay
-              segments={visibleSegments}
+              segments={visibleFinalizedSegments}
+              interimSegments={visibleInterimSegments}
               focusedQuestion={focusedQuestion}
               onAnswerLine={onAnswerLine}
               liveRegion={false}

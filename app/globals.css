@@ -26,6 +26,7 @@
   --info: oklch(0.65 0.12 240);
 
   --app-backdrop-opacity: 1;
+  --overlay-text-scale: 1;
   --scroll-offset-top: 4rem;
   --scroll-offset-bottom: 11rem;
   --scroll-offset-overlay-bottom: 4.5rem;
@@ -235,6 +236,43 @@ body {
   .custom-scrollbar::-webkit-scrollbar-thumb:hover {
     background-color: var(--text-tertiary);
   }
+
+  .compact-scaled-transcript-ticker {
+    font-size: calc(11px * var(--overlay-text-scale, 1));
+    line-height: calc(16px * var(--overlay-text-scale, 1));
+  }
+
+  .compact-scaled-transcript-list p {
+    font-size: calc(0.75rem * var(--overlay-text-scale, 1));
+    line-height: calc(1.125rem * var(--overlay-text-scale, 1));
+  }
+
+  .compact-scaled-prose {
+    font-size: calc(0.875rem * var(--overlay-text-scale, 1));
+  }
+
+  .compact-scaled-prose p,
+  .compact-scaled-prose li,
+  .compact-scaled-prose blockquote {
+    font-size: calc(0.875rem * var(--overlay-text-scale, 1));
+    line-height: 1.55;
+  }
+
+  .compact-scaled-prose code,
+  .compact-scaled-prose pre {
+    font-size: calc(0.785rem * var(--overlay-text-scale, 1));
+  }
+
+  .compact-scaled-chat p,
+  .compact-scaled-chat li {
+    font-size: calc(0.75rem * var(--overlay-text-scale, 1));
+    line-height: 1.5;
+  }
+
+  .compact-scaled-chat code,
+  .compact-scaled-chat pre {
+    font-size: calc(0.72rem * var(--overlay-text-scale, 1));
+  }
 }
 
 @property --fade-start {
@@ -294,5 +332,120 @@ body {
       scroll-fade-top linear both,
       scroll-fade-bottom linear both;
     animation-timeline: scroll(self), scroll(self);
+  }
+}
+
+/* Syntax highlighting tokens for fenced code blocks (rehype-highlight / highlight.js) */
+pre code {
+  color: var(--text-primary);
+  background-color: transparent;
+}
+
+.hljs {
+  color: var(--text-primary);
+  background: transparent;
+}
+
+.hljs-comment,
+.hljs-quote,
+.hljs-doctag {
+  color: var(--text-tertiary);
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-meta .hljs-keyword,
+.hljs-template-tag,
+.hljs-type {
+  color: oklch(0.75 0.16 305);
+}
+
+.hljs-title,
+.hljs-title.function_,
+.hljs-section,
+.hljs-selector-id {
+  color: oklch(0.82 0.11 225);
+}
+
+.hljs-title.class_,
+.hljs-title.class_.inherited__,
+.hljs-built_in,
+.hljs-attr,
+.hljs-attribute,
+.hljs-property {
+  color: oklch(0.82 0.1 195);
+}
+
+.hljs-string,
+.hljs-regexp,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-addition,
+.hljs-meta .hljs-string {
+  color: var(--accent-text);
+}
+
+.hljs-number,
+.hljs-literal,
+.hljs-variable.constant_,
+.hljs-params {
+  color: oklch(0.82 0.14 85);
+}
+
+.hljs-variable,
+.hljs-template-variable,
+.hljs-tag,
+.hljs-name,
+.hljs-selector-class,
+.hljs-deletion {
+  color: oklch(0.75 0.14 25);
+}
+
+.hljs-operator,
+.hljs-punctuation,
+.hljs-subst {
+  color: var(--text-secondary);
+}
+
+.hljs-meta,
+.hljs-link {
+  color: var(--info);
+}
+
+.hljs-emphasis {
+  font-style: italic;
+}
+
+.hljs-strong {
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --animate-recording-pulse: none;
+  }
+
+  .animate-recording-pulse,
+  .animate-pulse,
+  .animate-bounce {
+    animation: none;
+  }
+
+  .animate-skeleton {
+    animation: none;
+    background: var(--color-surface-elevated);
+    background-size: auto;
+  }
+
+  .animate-fade-in-scale {
+    animation: none;
+  }
+
+  .scroll-fade-y {
+    animation: none;
+    animation-timeline: auto;
+    --fade-start: 0px;
+    --fade-end: 0px;
   }
 }

@@ -10,21 +10,44 @@
  *    - a "generating…" indicator with the appropriate copy
  */
 
-import { AlertTriangle, CornerDownRight, FileText, X } from "lucide-react";
-import { type ReactNode, useEffect, useRef } from "react";
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  CornerDownRight,
+  FileText,
+  X,
+} from "lucide-react";
+import {
+  memo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   compactTextSurface,
   overlayErrorBlock,
   overlayTextShadow,
 } from "@/components/compact/compactTextStyles";
-import { useCopilotCompletion } from "@/components/CopilotSessionProvider";
+import {
+  useCopilotCompletion,
+  useCopilotReadAloud,
+} from "@/components/CopilotSessionProvider";
+import { ReadAloudListenButton } from "@/components/copilot/ReadAloudControls";
 import { TurnStepper } from "@/components/copilot/TurnStepper";
 import SafeMarkdown from "@/components/SafeMarkdown";
+import { AnswerRefinementBar } from "@/components/ui/AnswerRefinementBar";
 import { ChatThread } from "@/components/ui/ChatThread";
+import { useIsMac } from "@/components/ui/Kbd";
 import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import type { ChatMessage } from "@/hooks/useAskChat";
+import { useStickToBottom } from "@/hooks/useStickToBottom";
 import { isSettingsRelatedError } from "@/lib/api-errors";
+import { copyToClipboard } from "@/lib/browser-utils";
 import { resolveOutputPanelViewState } from "@/lib/output-view-state";
+import type { RefinementPreset } from "@/lib/refinement-presets";
 import type { FLAGS } from "@/lib/types";
 
 export type CompactOutputMode = "transcript" | "chat";
@@ -39,6 +62,8 @@ interface OutputPanelProps {
   errorAction?: ReactNode;
   activeFlag: FLAGS | null;
   isLoading?: boolean;
+  isRegenerating?: boolean;
+  isIncompleteTurn?: boolean;
   focusedQuestion?: string;
   isSummary?: boolean;
   turnsCount?: number;
@@ -49,6 +74,12 @@ interface OutputPanelProps {
   onNextTurn?: () => void;
   onDismissError?: () => void;
   onRetry?: () => void;
+  onRefine?: (preset: RefinementPreset) => void;
+  onRegenerate?: () => void;
+  canRegenerate?: boolean;
+  onChatRefine?: (preset: RefinementPreset) => void;
+  onChatRegenerate?: () => void;
+  chatCanRegenerate?: boolean;
   onOpenSettings?: () => void;
   chatUserLabel?: string;
 }
@@ -136,7 +167,7 @@ function InlineError({
   );
 }
 
-export function OutputPanel({
+export const OutputPanel = memo(function OutputPanel({
   outputMode,
   chatMessages,
   chatError,
@@ -146,6 +177,8 @@ export function OutputPanel({
   errorAction,
   activeFlag,
   isLoading = false,
+  isRegenerating = false,
+  isIncompleteTurn = false,
   focusedQuestion,
   isSummary = false,
   turnsCount = 0,
@@ -156,16 +189,62 @@ export function OutputPanel({
   onNextTurn,
   onDismissError,
   onRetry,
+  onRefine,
+  onRegenerate,
+  canRegenerate = false,
+  onChatRefine,
+  onChatRegenerate,
+  chatCanRegenerate = false,
   onOpenSettings,
   chatUserLabel,
 }: OutputPanelProps) {
   const completion = useCopilotCompletion();
+  const { isSupported: readAloudSupported, isSpeaking: isReadAloudSpeaking } =
+    useCopilotReadAloud();
   const announce = useLiveAnnouncement();
+  const [copied, setCopied] = useState(false);
+  const isMac = useIsMac();
   const wasLoadingRef = useRef(isLoading);
   const isStreaming = outputMode === "chat" ? chatIsStreaming : isLoading;
+  const hasCompletion = Boolean(completion.trim());
+  const lastChatMessage = chatMessages[chatMessages.length - 1];
+  const scrollTrigger =
+    outputMode === "chat"
+      ? `chat:${chatMessages.length}:${lastChatMessage?.id ?? ""}:${lastChatMessage?.text.length ?? 0}:${chatIsStreaming}`
+      : `transcript:${completion.length}:${isLoading}`;
+  const {
+    ref: scrollRef,
+    showLatest,
+    handleScroll,
+    scrollToLatest,
+  } = useStickToBottom(scrollTrigger);
+  const isElectron =
+    typeof window !== "undefined" && Boolean(window.electronAPI);
+  const moveShortcutHint = isMac ? "⌘⇧↑↓←→ Move" : "Ctrl+Shift+↑↓←→ Move";
   const showQuestionHeader = Boolean(
     isSummary || focusedQuestion?.trim() || turnsCount > 0,
   );
+  const showCompletionHeader = Boolean(showQuestionHeader || hasCompletion);
+
+  useEffect(() => {
+    setCopied(false);
+  }, [completion]);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  const handleCopyCompletion = useCallback(() => {
+    if (!completion.trim()) return;
+    void copyToClipboard(completion).then((ok) => {
+      if (ok) {
+        setCopied(true);
+        announce("Output copied to clipboard");
+      }
+    });
+  }, [announce, completion]);
   const viewState = resolveOutputPanelViewState({
     outputMode,
     completion,
@@ -184,166 +263,275 @@ export function OutputPanel({
       !isLoading &&
       completion.trim()
     ) {
-      announce(isSummary ? "Call summary ready" : "Answer ready");
+      announce(
+        error
+          ? "Answer interrupted"
+          : isSummary
+            ? "Call summary ready"
+            : "Answer ready",
+      );
     }
     wasLoadingRef.current = isLoading;
-  }, [announce, completion, isLoading, isSummary, outputMode]);
+  }, [announce, completion, error, isLoading, isSummary, outputMode]);
 
   return (
-    <div
-      data-clickable
-      data-copilot-scroll
-      aria-busy={isStreaming ? "true" : undefined}
-      className="custom-scrollbar scroll-fade-y min-h-[96px] flex-1 overflow-y-auto border-t border-border-subtle/40 px-3 py-2"
-    >
-      {viewState.kind === "chat" ? (
-        <div data-clickable className="flex flex-col gap-2">
-          {viewState.inlineError && (
+    <div className="relative flex min-h-0 flex-1 flex-col border-t border-border-subtle/40">
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        data-clickable
+        data-copilot-scroll
+        aria-busy={isStreaming ? "true" : undefined}
+        className="custom-scrollbar scroll-fade-y min-h-[96px] flex-1 overflow-y-auto px-3 py-2"
+      >
+        {viewState.kind === "chat" ? (
+          <div data-clickable className="flex flex-col gap-2">
+            {viewState.inlineError && (
+              <InlineError
+                message={viewState.inlineError}
+                variant={chatError ? "error" : errorVariant}
+                action={chatError ? undefined : errorAction}
+                onDismiss={onDismissError}
+                onRetry={onRetry}
+                onOpenSettings={onOpenSettings}
+              />
+            )}
+            {viewState.body === "chat-thread" ? (
+              <ChatThread
+                messages={chatMessages}
+                density="compact"
+                userLabel={chatUserLabel}
+                onRefine={onChatRefine}
+                onRegenerate={onChatRegenerate}
+                canRegenerate={chatCanRegenerate}
+                isBusy={isLoading || chatIsStreaming}
+                className="compact-scaled-chat"
+              />
+            ) : viewState.body === "loading" ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className={`inline-flex items-center gap-2 text-xs text-text-primary ${compactTextSurface} ${overlayTextShadow}`}
+              >
+                <span className="relative flex h-2 w-2" aria-hidden>
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-accent" />
+                </span>
+                Generating answer…
+              </div>
+            ) : null}
+          </div>
+        ) : viewState.kind === "error" ? (
+          <div data-clickable className="flex flex-col gap-2">
+            {showQuestionHeader && (
+              <div
+                className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px] text-text-secondary ${compactTextSurface} ${overlayTextShadow}`}
+              >
+                <div className="flex min-w-0 items-center gap-1.5">
+                  {isSummary ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded border border-info/30 bg-info/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] text-info">
+                      <FileText className="h-2.5 w-2.5" aria-hidden />
+                      Call summary
+                    </span>
+                  ) : (
+                    focusedQuestion?.trim() && (
+                      <>
+                        <CornerDownRight
+                          className="h-2.5 w-2.5 shrink-0 text-accent-text"
+                          aria-hidden
+                        />
+                        <span
+                          className="min-w-0 truncate font-medium text-text-primary"
+                          title={focusedQuestion}
+                        >
+                          {focusedQuestion}
+                        </span>
+                      </>
+                    )
+                  )}
+                </div>
+                {turnsCount > 0 && onPrevTurn && onNextTurn && (
+                  <TurnStepper
+                    compact
+                    turnsCount={turnsCount}
+                    activeTurnIndex={activeTurnIndex}
+                    canGoPrev={canGoPrevTurn}
+                    canGoNext={canGoNextTurn}
+                    onPrev={onPrevTurn}
+                    onNext={onNextTurn}
+                  />
+                )}
+              </div>
+            )}
             <InlineError
-              message={viewState.inlineError}
-              variant={chatError ? "error" : errorVariant}
-              action={chatError ? undefined : errorAction}
+              message={viewState.message}
+              variant={errorVariant}
+              action={errorAction}
               onDismiss={onDismissError}
               onRetry={onRetry}
               onOpenSettings={onOpenSettings}
             />
-          )}
-          {viewState.body === "chat-thread" ? (
-            <ChatThread
-              messages={chatMessages}
-              density="compact"
-              userLabel={chatUserLabel}
-            />
-          ) : viewState.body === "loading" ? (
-            <div
-              role="status"
-              aria-live="polite"
-              className={`inline-flex items-center gap-2 text-xs text-text-primary ${compactTextSurface} ${overlayTextShadow}`}
-            >
-              <span className="relative flex h-2 w-2" aria-hidden>
-                <span className="relative inline-flex h-2 w-2 rounded-full bg-accent" />
-              </span>
-              Generating answer…
-            </div>
-          ) : null}
-        </div>
-      ) : viewState.kind === "error" ? (
-        <div data-clickable className="flex flex-col gap-2">
-          {showQuestionHeader && (
-            <div
-              className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px] text-text-secondary ${compactTextSurface} ${overlayTextShadow}`}
-            >
-              <div className="flex min-w-0 items-center gap-1.5">
-                {isSummary ? (
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded border border-info/30 bg-info/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] text-info">
-                    <FileText className="h-2.5 w-2.5" aria-hidden />
-                    Call summary
-                  </span>
-                ) : (
-                  focusedQuestion?.trim() && (
-                    <>
-                      <CornerDownRight
-                        className="h-2.5 w-2.5 shrink-0 text-accent-text"
-                        aria-hidden
-                      />
-                      <span
-                        className="min-w-0 truncate font-medium text-text-primary"
-                        title={focusedQuestion}
-                      >
-                        {focusedQuestion}
-                      </span>
-                    </>
-                  )
-                )}
-              </div>
-              {turnsCount > 0 && onPrevTurn && onNextTurn && (
-                <TurnStepper
-                  compact
-                  turnsCount={turnsCount}
-                  activeTurnIndex={activeTurnIndex}
-                  canGoPrev={canGoPrevTurn}
-                  canGoNext={canGoNextTurn}
-                  onPrev={onPrevTurn}
-                  onNext={onNextTurn}
-                />
-              )}
-            </div>
-          )}
-          <InlineError
-            message={viewState.message}
-            variant={errorVariant}
-            action={errorAction}
-            onDismiss={onDismissError}
-            onRetry={onRetry}
-            onOpenSettings={onOpenSettings}
-          />
-        </div>
-      ) : viewState.kind === "completion" ? (
-        <div
-          data-clickable
-          className={`rounded-lg px-2.5 py-1.5 text-xs leading-relaxed text-text-primary ${compactTextSurface} ${overlayTextShadow}`}
-        >
-          {(isSummary || focusedQuestion?.trim() || turnsCount > 0) && (
-            <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-border-subtle/50 pb-1 text-[10px] text-text-secondary">
-              <div className="flex min-w-0 items-center gap-1.5">
-                {isSummary ? (
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded border border-info/30 bg-info/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] text-info">
-                    <FileText className="h-2.5 w-2.5" aria-hidden />
-                    Call summary
-                  </span>
-                ) : (
-                  focusedQuestion?.trim() && (
-                    <>
-                      <CornerDownRight
-                        className="h-2.5 w-2.5 shrink-0 text-accent-text"
-                        aria-hidden
-                      />
-                      <span
-                        className="min-w-0 truncate"
-                        title={focusedQuestion}
-                      >
-                        {focusedQuestion}
-                      </span>
-                    </>
-                  )
-                )}
-              </div>
-              {turnsCount > 0 && onPrevTurn && onNextTurn && (
-                <TurnStepper
-                  compact
-                  turnsCount={turnsCount}
-                  activeTurnIndex={activeTurnIndex}
-                  canGoPrev={canGoPrevTurn}
-                  canGoNext={canGoNextTurn}
-                  onPrev={onPrevTurn}
-                  onNext={onNextTurn}
-                />
-              )}
-            </div>
-          )}
-          <div className="prose prose-invert prose-sm max-w-none break-words prose-p:my-1.5 prose-ul:my-1.5 prose-ol:my-1.5 prose-pre:my-2 prose-pre:rounded-md prose-headings:my-2 prose-headings:font-semibold prose-code:text-accent-text prose-code:before:content-none prose-code:after:content-none prose-a:text-accent-text">
-            <SafeMarkdown>{completion}</SafeMarkdown>
           </div>
-        </div>
-      ) : viewState.kind === "loading" ? (
-        <div
+        ) : viewState.kind === "completion" ? (
+          <div data-clickable className="flex flex-col gap-2">
+            {viewState.inlineError && (
+              <InlineError
+                message={viewState.inlineError}
+                variant={errorVariant}
+                action={errorAction}
+                onDismiss={onDismissError}
+                onRetry={onRetry}
+                onOpenSettings={onOpenSettings}
+              />
+            )}
+            <div
+              data-clickable
+              className={`rounded-lg px-2.5 py-1.5 text-xs leading-relaxed text-text-primary ${compactTextSurface} ${overlayTextShadow}`}
+            >
+              {(showCompletionHeader ||
+                isRegenerating ||
+                (Boolean(viewState.inlineError) &&
+                  errorVariant !== "warning") ||
+                isIncompleteTurn ||
+                (readAloudSupported &&
+                  (completion.trim() || isReadAloudSpeaking))) && (
+                <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-border-subtle/50 pb-1 text-[10px] text-text-secondary">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    {isSummary ? (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded border border-info/30 bg-info/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] text-info">
+                        <FileText className="h-2.5 w-2.5" aria-hidden />
+                        Call summary
+                      </span>
+                    ) : (
+                      focusedQuestion?.trim() && (
+                        <>
+                          <CornerDownRight
+                            className="h-2.5 w-2.5 shrink-0 text-accent-text"
+                            aria-hidden
+                          />
+                          <span
+                            className="min-w-0 truncate"
+                            title={focusedQuestion}
+                          >
+                            {focusedQuestion}
+                          </span>
+                        </>
+                      )
+                    )}
+                    {isRegenerating ? (
+                      <span
+                        role="status"
+                        aria-live="polite"
+                        className="inline-flex shrink-0 items-center gap-1 rounded border border-accent/30 bg-accent/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] text-accent-text"
+                      >
+                        <span
+                          className="h-1.5 w-1.5 animate-recording-pulse rounded-full bg-accent"
+                          aria-hidden
+                        />
+                        Regenerating…
+                      </span>
+                    ) : (
+                      ((Boolean(viewState.inlineError) &&
+                        errorVariant !== "warning") ||
+                        isIncompleteTurn) && (
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded border border-warning/35 bg-warning/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] text-warning">
+                          <AlertTriangle className="h-2.5 w-2.5" aria-hidden />
+                          Interrupted
+                        </span>
+                      )
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {readAloudSupported && (
+                      <ReadAloudListenButton compact text={completion} />
+                    )}
+                    {turnsCount > 0 && onPrevTurn && onNextTurn && (
+                      <TurnStepper
+                        compact
+                        turnsCount={turnsCount}
+                        activeTurnIndex={activeTurnIndex}
+                        canGoPrev={canGoPrevTurn}
+                        canGoNext={canGoNextTurn}
+                        onPrev={onPrevTurn}
+                        onNext={onNextTurn}
+                        isIncomplete={isIncompleteTurn}
+                      />
+                    )}
+                    {hasCompletion && (
+                      <button
+                        type="button"
+                        data-clickable
+                        onClick={handleCopyCompletion}
+                        title="Copy answer"
+                        aria-label={
+                          copied ? "Copied to clipboard" : "Copy answer"
+                        }
+                        className="inline-flex min-h-6 min-w-6 cursor-pointer items-center gap-1 rounded border border-border-subtle bg-surface-raised/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-text-secondary transition-colors hover:bg-surface-overlay hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        {copied ? (
+                          <Check
+                            className="h-2.5 w-2.5 shrink-0 text-accent-text"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <Copy
+                            className="h-2.5 w-2.5 shrink-0"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span>{copied ? "Copied" : "Copy"}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+              <div className="compact-scaled-prose prose prose-invert prose-sm max-w-none break-words prose-p:my-1.5 prose-ul:my-1.5 prose-ol:my-1.5 prose-pre:my-2 prose-pre:rounded-md prose-headings:my-2 prose-headings:font-semibold prose-code:text-accent-text prose-code:before:content-none prose-code:after:content-none prose-a:text-accent-text">
+                <SafeMarkdown>{completion}</SafeMarkdown>
+              </div>
+              {!isLoading && !isSummary && completion.trim() && (
+                <AnswerRefinementBar
+                  density="compact"
+                  onRefine={onRefine}
+                  onRegenerate={onRegenerate}
+                  canRegenerate={canRegenerate}
+                  disabled={isLoading}
+                />
+              )}
+            </div>
+          </div>
+        ) : viewState.kind === "loading" ? (
+          <div
+            data-clickable
+            role="status"
+            aria-live="polite"
+            className={`inline-flex items-center gap-2 text-xs text-text-primary ${compactTextSurface} ${overlayTextShadow}`}
+          >
+            <span className="relative flex h-2 w-2" aria-hidden>
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-accent" />
+            </span>
+            {viewState.label}
+          </div>
+        ) : null}
+      </div>
+
+      {showLatest && (
+        <button
+          type="button"
           data-clickable
-          role="status"
-          aria-live="polite"
-          className={`inline-flex items-center gap-2 text-xs text-text-primary ${compactTextSurface} ${overlayTextShadow}`}
+          onClick={scrollToLatest}
+          className="absolute bottom-2 left-1/2 z-10 -translate-x-1/2 animate-fade-in-scale cursor-pointer rounded-full border border-border-subtle bg-surface-raised/95 px-3 py-1 text-[10px] font-medium text-text-secondary shadow-sm backdrop-blur-md transition-colors hover:border-accent/50 hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <span className="relative flex h-2 w-2" aria-hidden>
-            <span className="relative inline-flex h-2 w-2 rounded-full bg-accent" />
-          </span>
-          {viewState.label}
+          Latest ↓
+        </button>
+      )}
+
+      {isElectron && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-2 right-3 rounded border border-border-subtle/50 bg-surface-base/75 px-1.5 py-0.5 font-mono text-[9px] text-text-tertiary backdrop-blur-sm"
+        >
+          {moveShortcutHint}
         </div>
-      ) : viewState.kind === "chat-thread" ? (
-        <ChatThread
-          messages={chatMessages}
-          density="compact"
-          userLabel={chatUserLabel}
-        />
-      ) : null}
+      )}
     </div>
   );
-}
+});

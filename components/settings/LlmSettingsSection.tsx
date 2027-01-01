@@ -25,17 +25,13 @@ import {
   type ByokStatus,
   ELECTRON_STORED_TOKEN,
   getByok,
-  joinUrl,
   type ReasoningEffort,
   type SavedLlmProviderStatus,
   safeHost,
   setByok,
 } from "@/lib/byok-local";
-import {
-  fetchWithTokenParamFallback,
-  sanitizeApiKey,
-  type TokenParamField,
-} from "@/lib/byok-shared";
+import { sanitizeApiKey } from "@/lib/byok-shared";
+import { testLlmConnection } from "@/lib/byok-stt-test";
 import { cn } from "@/lib/utils";
 import {
   COMPATIBLE_PROVIDER_PRESETS,
@@ -430,8 +426,6 @@ export function LlmSettingsSection({
     }
 
     setTesting(true);
-    const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 15_000);
     try {
       const runtime = await getByok();
       const savedRuntimeToken = editingProvider
@@ -455,91 +449,37 @@ export function LlmSettingsSection({
         return;
       }
 
-      if (window.electronAPI?.byok?.testLlm) {
-        const res = await window.electronAPI.byok.testLlm({
-          baseUrl,
-          apiKey: token,
-          model,
-          providerId: editingProvider?.id,
-        });
-        trackAnalyticsEvent("byok_connection_tested", {
-          category: "llm",
-          provider: activePreset,
-          model,
-          ok: res.ok,
-          latency_ms:
-            typeof res.latencyMs === "number" ? res.latencyMs : undefined,
-        });
-        if (res.ok) {
-          setTestResult({
-            ok: true,
-            message: `Connected · ${typeof res.latencyMs === "number" ? `${res.latencyMs}ms` : safeHost(baseUrl) || baseUrl}`,
-          });
-        } else {
-          const formatted = formatConnectionTestError({
-            status: res.status,
-            rawMessage: res.message,
-          });
-          setTestResult({
-            ok: false,
-            message: formatted.message,
-            technicalDetails: formatted.technicalDetails,
-          });
-        }
-        return;
-      }
-
-      const url = joinUrl(baseUrl, "/chat/completions");
-      const started = performance.now();
-      const testMaxTokens = 16;
-      const doPost = (tokenField: TokenParamField) =>
-        fetch(url, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            model,
-            messages: [{ role: "user", content: "Reply with OK." }],
-            ...(tokenField ? { [tokenField]: testMaxTokens } : {}),
-            ...(oaiReasoning !== "off"
-              ? { reasoning_effort: oaiReasoning }
-              : {}),
-            stream: false,
-          }),
-          signal: controller.signal,
-        });
-
-      const { response: res, errorText } = await fetchWithTokenParamFallback({
-        url,
+      const res = await testLlmConnection({
+        baseUrl,
+        apiKey: token,
         model,
-        maxTokens: testMaxTokens,
-        send: doPost,
+        providerId: editingProvider?.id,
+        reasoningEffort: oaiReasoning,
       });
-
-      if (!res.ok) {
-        const errBody =
-          errorText !== undefined
-            ? errorText
-            : await res.text().catch(() => "");
+      trackAnalyticsEvent("byok_connection_tested", {
+        category: "llm",
+        provider: activePreset,
+        model,
+        ok: res.ok,
+        latency_ms:
+          typeof res.latencyMs === "number" ? res.latencyMs : undefined,
+      });
+      if (res.ok) {
+        setTestResult({
+          ok: true,
+          message: `Connected · ${typeof res.latencyMs === "number" ? `${res.latencyMs}ms` : safeHost(baseUrl) || baseUrl}`,
+        });
+      } else {
         const formatted = formatConnectionTestError({
           status: res.status,
-          statusText: res.statusText,
-          body: errBody,
+          rawMessage: res.message,
         });
         setTestResult({
           ok: false,
           message: formatted.message,
           technicalDetails: formatted.technicalDetails,
         });
-        return;
       }
-
-      setTestResult({
-        ok: true,
-        message: `Connected · ${Math.round(performance.now() - started)}ms`,
-      });
     } catch (err) {
       const formatted = formatConnectionTestError({
         err,
@@ -551,7 +491,6 @@ export function LlmSettingsSection({
         technicalDetails: formatted.technicalDetails,
       });
     } finally {
-      window.clearTimeout(timeout);
       setTesting(false);
     }
   };

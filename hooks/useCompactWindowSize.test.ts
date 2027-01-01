@@ -5,8 +5,13 @@ import {
   COMPACT_HEIGHT_ALERT_EXTRA,
   COMPACT_HEIGHT_CONTEXT_EXTRA,
   COMPACT_HEIGHT_IDLE,
+  COMPACT_HEIGHT_STYLE_TRAY_EXTRA,
+  COMPACT_HEIGHT_UNDO_EXTRA,
+  COMPACT_WINDOW_WIDTH_DEFAULT,
+  COMPACT_WINDOW_WIDTH_PRESETS,
   type CompactLayoutState,
   resolveCompactHeight,
+  resolveCompactWidth,
 } from "./useCompactWindowSize";
 
 const BASE_IDLE: CompactLayoutState = {
@@ -192,5 +197,93 @@ describe("resolveCompactHeight", () => {
     });
 
     assert.equal(askWithTranscript - askOnly, 72);
+  });
+
+  it("adds COMPACT_HEIGHT_UNDO_EXTRA to idle height when hasPendingUndo is true and reverts when false", () => {
+    const withUndo = resolveCompactHeight({
+      ...BASE_IDLE,
+      hasPendingUndo: true,
+    });
+    const withoutUndo = resolveCompactHeight({
+      ...BASE_IDLE,
+      hasPendingUndo: false,
+    });
+
+    assert.equal(withUndo, COMPACT_HEIGHT_IDLE + COMPACT_HEIGHT_UNDO_EXTRA);
+    assert.ok(
+      COMPACT_HEIGHT_UNDO_EXTRA >= 66,
+      "undo extra height must clear the ~46px toast card plus its 20px bottom-5 offset",
+    );
+    assert.equal(withoutUndo, COMPACT_HEIGHT_IDLE);
+  });
+
+  it("composes COMPACT_HEIGHT_UNDO_EXTRA cleanly with active panels and alerts", () => {
+    const basePanels: CompactLayoutState = {
+      showContext: true,
+      askMode: true,
+      hasVisibleOutput: true,
+      hasTranscript: true,
+      transcriptCollapsed: false,
+      hasAttachedImages: true,
+      hasAlert: true,
+      alertExpanded: false,
+    };
+
+    const withoutUndo = resolveCompactHeight(basePanels);
+    const withUndo = resolveCompactHeight({
+      ...basePanels,
+      hasPendingUndo: true,
+    });
+
+    assert.equal(withUndo, withoutUndo + COMPACT_HEIGHT_UNDO_EXTRA);
+  });
+
+  it("expands idle compact height by COMPACT_HEIGHT_STYLE_TRAY_EXTRA when showStyleTray opens", () => {
+    const closed = resolveCompactHeight(BASE_IDLE);
+    const open = resolveCompactHeight({
+      ...BASE_IDLE,
+      showStyleTray: true,
+    });
+
+    assert.equal(open, closed + COMPACT_HEIGHT_STYLE_TRAY_EXTRA);
+    assert.ok(
+      COMPACT_HEIGHT_STYLE_TRAY_EXTRA >= 112,
+      "style tray extra height must fit the two-row inline tray without clipping",
+    );
+  });
+
+  it("adds COMPACT_HEIGHT_STYLE_TRAY_EXTRA cleanly alongside live transcript, output, and alerts", () => {
+    const base = resolveCompactHeight({
+      ...BASE_IDLE,
+      hasVisibleOutput: true,
+      hasTranscript: true,
+      transcriptCollapsed: false,
+      hasAlert: true,
+    });
+    const withTray = resolveCompactHeight({
+      ...BASE_IDLE,
+      showStyleTray: true,
+      hasVisibleOutput: true,
+      hasTranscript: true,
+      transcriptCollapsed: false,
+      hasAlert: true,
+    });
+
+    assert.equal(withTray - base, COMPACT_HEIGHT_STYLE_TRAY_EXTRA);
+  });
+});
+
+describe("resolveCompactWidth", () => {
+  it("accepts all supported compact width presets", () => {
+    assert.deepEqual([...COMPACT_WINDOW_WIDTH_PRESETS], [760, 980, 1180]);
+    for (const preset of COMPACT_WINDOW_WIDTH_PRESETS) {
+      assert.equal(resolveCompactWidth(preset), preset);
+    }
+  });
+
+  it("falls back to the default 980px width for unknown or omitted values", () => {
+    assert.equal(resolveCompactWidth(undefined), COMPACT_WINDOW_WIDTH_DEFAULT);
+    assert.equal(resolveCompactWidth(640), COMPACT_WINDOW_WIDTH_DEFAULT);
+    assert.equal(resolveCompactWidth(Number.NaN), COMPACT_WINDOW_WIDTH_DEFAULT);
   });
 });

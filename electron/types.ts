@@ -5,8 +5,21 @@ export type ScreenAccessStatus =
   | "restricted"
   | "unknown";
 
+export type ScreenCaptureTarget = "preference" | "overlay";
+
+export interface ScreenCaptureOptions {
+  target?: ScreenCaptureTarget;
+}
+
 export type ScreenCaptureResult =
-  | { success: true; dataUrl: string }
+  | {
+      success: true;
+      dataUrl: string;
+      contentProtectionEnabled?: boolean;
+      capturedDisplayId?: number | null;
+      overlayDisplayId?: number | null;
+      capturedOverlayDisplay?: boolean;
+    }
   | { success: false; error: string };
 
 export type CaptureDisplayPreference =
@@ -120,6 +133,8 @@ export interface ByokRuntime {
   llmProviders?: SavedLlmProvider[];
   activeLlmProviderId?: string;
   openaiStt?: OpenAISttKeys;
+  customVocabulary?: string[];
+  autoExtractVocabulary?: boolean;
 }
 
 export interface ByokSetPayload {
@@ -130,6 +145,8 @@ export interface ByokSetPayload {
   activeLlmProviderId?: string;
   removeLlmProviderId?: string;
   openaiStt?: OpenAISttKeys | null;
+  customVocabulary?: string[];
+  autoExtractVocabulary?: boolean;
 }
 
 export interface ByokStatus {
@@ -163,6 +180,8 @@ export interface ByokStatus {
     model: string;
     language?: string;
   } | null;
+  customVocabulary?: string[];
+  autoExtractVocabulary?: boolean;
   encryptionAvailable: boolean;
 }
 
@@ -188,6 +207,7 @@ export interface ByokTestLlmArgs {
   apiKey: string;
   model: string;
   providerId?: string;
+  reasoningEffort?: ReasoningEffort;
 }
 
 export interface ByokTestLlmResult {
@@ -217,6 +237,7 @@ export interface ByokTranscribeAudioArgs {
   apiKey: string;
   model: string;
   language?: string;
+  prompt?: string;
   audioBytes: Uint8Array;
   mimeType: string;
   fileName: string;
@@ -252,10 +273,17 @@ export type GlobalShortcutAction =
   | "clear-ask-screenshots"
   | "toggle-ask-mic"
   | "toggle-transcription"
+  | "toggle-system-audio"
+  | "toggle-mic-audio"
+  | "toggle-read-aloud"
   | "toggle-visibility"
   | "toggle-stealth"
   | "scroll-up"
-  | "scroll-down";
+  | "scroll-down"
+  | "move-window-up"
+  | "move-window-down"
+  | "move-window-left"
+  | "move-window-right";
 
 export interface GlobalShortcutEntry {
   action: GlobalShortcutAction;

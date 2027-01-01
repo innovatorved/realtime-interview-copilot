@@ -13,6 +13,7 @@ export interface PersistableChatMessage {
   images?: string[];
   ts: number;
   pending?: boolean;
+  interrupted?: boolean;
 }
 
 export interface ChatPersistenceOptions {

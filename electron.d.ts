@@ -28,7 +28,9 @@ import type {
   SavedLlmProvider,
   SavedLlmProviderStatus,
   ScreenAccessStatus,
+  ScreenCaptureOptions,
   ScreenCaptureResult,
+  ScreenCaptureTarget,
   ScreenDisplaysState,
   SttProvider,
   UpdaterStatusPayload,
@@ -57,7 +59,9 @@ export type {
   SavedLlmProvider,
   SavedLlmProviderStatus,
   ScreenAccessStatus,
+  ScreenCaptureOptions,
   ScreenCaptureResult,
+  ScreenCaptureTarget,
   ScreenDisplaysState,
   SttProvider,
   UpdaterStatusPayload,
@@ -115,7 +119,7 @@ export interface ElectronAPI {
     getAccess: () => Promise<ScreenAccessStatus>;
     openSettings: () => Promise<boolean>;
     triggerPrompt: () => Promise<ScreenAccessStatus>;
-    capture: () => Promise<ScreenCaptureResult>;
+    capture: (options?: ScreenCaptureOptions) => Promise<ScreenCaptureResult>;
     onCaptureAndAsk: (callback: () => void) => () => void;
     getDisplays?: () => Promise<ScreenDisplaysState>;
     setCaptureDisplay?: (

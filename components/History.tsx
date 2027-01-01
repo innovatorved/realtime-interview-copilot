@@ -8,6 +8,7 @@ import {
   Copy,
   Download,
   FileDown,
+  Loader2,
   Search,
   Trash2,
 } from "lucide-react";
@@ -25,6 +26,7 @@ import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import { Modal } from "@/components/ui/modal";
 import { copyToClipboard } from "@/lib/browser-utils";
 import type {
+  ArchivedSessionMeta,
   ArchivedSessionSnapshot,
   SessionDebrief,
 } from "@/lib/interview-memory";
@@ -33,7 +35,9 @@ import { cn } from "@/lib/utils";
 
 interface HistoryProps {
   notes: SavedNote[];
-  archivedSessions?: ArchivedSessionSnapshot[];
+  archivedSessions?: ArchivedSessionMeta[];
+  archivedSessionDetails?: Record<string, ArchivedSessionSnapshot>;
+  isActive?: boolean;
   pagination: PaginationInfo;
   isLoading: boolean;
   onPageChange: (page: number) => void;
@@ -41,12 +45,19 @@ interface HistoryProps {
   onSearch: (query: string, tag: string) => void;
   onDelete: (noteId: string) => void;
   onDeleteSession?: (sessionId: string) => Promise<void> | void;
+  onLoadSessionDetail?: (
+    sessionId: string,
+  ) => Promise<ArchivedSessionSnapshot | null>;
   onResumeSession?: (session: ArchivedSessionSnapshot) => void;
   onUpdateSessionDebrief?: (
     sessionId: string,
     debrief: SessionDebrief | null,
   ) => Promise<void> | void;
   onExport: (format: "markdown" | "pdf", noteIds?: string[]) => void;
+  onExportSessions?: (
+    format: "markdown" | "pdf",
+    sessions: ArchivedSessionSnapshot[],
+  ) => void;
   isExporting: boolean;
 }
 
@@ -57,15 +68,19 @@ type PendingDeleteTarget =
 export default function History({
   notes,
   archivedSessions = [],
+  archivedSessionDetails = {},
+  isActive = true,
   pagination,
   isLoading,
   onPageChange,
   onSearch,
   onDelete,
   onDeleteSession,
+  onLoadSessionDetail,
   onResumeSession,
   onUpdateSessionDebrief,
   onExport,
+  onExportSessions,
   isExporting,
 }: HistoryProps) {
   const announce = useLiveAnnouncement();
@@ -80,22 +95,34 @@ export default function History({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] =
     useState<PendingDeleteTarget | null>(null);
+  const [failedSessionId, setFailedSessionId] = useState<string | null>(null);
   const searchTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const showSessions = activeTag === "" || activeTag === "Sessions";
+  const showSessions =
+    activeTag === "" || activeTag === "Sessions" || activeTag === "Practice";
   const showNotes = activeTag !== "Sessions";
 
   const filteredSessions = useMemo(() => {
     if (!showSessions) return [];
+    const base =
+      activeTag === "Practice"
+        ? archivedSessions.filter(
+            (s) => s.sessionKind === "practice" || s.reason === "mock-complete",
+          )
+        : archivedSessions;
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return archivedSessions;
-    return archivedSessions.filter((s) => {
+    if (!q) return base;
+    return base.filter((s) => {
       if (s.title.toLowerCase().includes(q)) return true;
-      if (s.segments.some((seg) => seg.text.toLowerCase().includes(q))) {
+      if (s.searchSnippet.toLowerCase().includes(q)) return true;
+      if (s.practiceMeta?.roundType.toLowerCase().includes(q)) return true;
+      const detail = archivedSessionDetails[s.id];
+      if (!detail) return false;
+      if (detail.segments.some((seg) => seg.text.toLowerCase().includes(q))) {
         return true;
       }
       if (
-        s.turns.some(
+        detail.turns.some(
           (t) =>
             t.question.toLowerCase().includes(q) ||
             t.answer.toLowerCase().includes(q),
@@ -103,13 +130,19 @@ export default function History({
       ) {
         return true;
       }
-      if (s.askMessages.some((m) => m.text.toLowerCase().includes(q))) {
+      if (detail.askMessages.some((m) => m.text.toLowerCase().includes(q))) {
         return true;
       }
-      if (s.debrief?.rawMarkdown?.toLowerCase().includes(q)) return true;
+      if (detail.debrief?.rawMarkdown?.toLowerCase().includes(q)) return true;
       return false;
     });
-  }, [archivedSessions, searchQuery, showSessions]);
+  }, [
+    activeTag,
+    archivedSessionDetails,
+    archivedSessions,
+    searchQuery,
+    showSessions,
+  ]);
 
   const visibleNotes = useMemo(
     () => (showNotes ? notes : []),
@@ -128,6 +161,36 @@ export default function History({
     }
     return null;
   }, [activeSelection, activeTag, filteredSessions, visibleNotes.length]);
+
+  const activeSessionDetail = activeSession
+    ? (archivedSessionDetails[activeSession.id] ?? null)
+    : null;
+
+  useEffect(() => {
+    if (
+      !isActive ||
+      !activeSession ||
+      activeSessionDetail ||
+      !onLoadSessionDetail
+    ) {
+      return;
+    }
+    let cancelled = false;
+    const targetId = activeSession.id;
+    setFailedSessionId((prev) => (prev === targetId ? null : prev));
+    void onLoadSessionDetail(targetId)
+      .then((loaded) => {
+        if (!cancelled && !loaded) {
+          setFailedSessionId(targetId);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setFailedSessionId(targetId);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSession, activeSessionDetail, isActive, onLoadSessionDetail]);
 
   const activeNote = useMemo(() => {
     if (activeSession) return null;
@@ -168,7 +231,31 @@ export default function History({
     });
   };
 
-  const handleExport = (format: "markdown" | "pdf") => {
+  const exportingSessions =
+    activeTag === "Sessions" ||
+    activeTag === "Practice" ||
+    (notes.length === 0 && filteredSessions.length > 0);
+  const canExportFooter = exportingSessions
+    ? filteredSessions.length > 0
+    : notes.length > 0;
+
+  const handleExport = async (format: "markdown" | "pdf") => {
+    if (exportingSessions) {
+      if (filteredSessions.length === 0 || !onExportSessions) return;
+      const loaded: ArchivedSessionSnapshot[] = [];
+      for (const meta of filteredSessions) {
+        const cached = archivedSessionDetails[meta.id];
+        if (cached) {
+          loaded.push(cached);
+        } else if (onLoadSessionDetail) {
+          const detail = await onLoadSessionDetail(meta.id);
+          if (detail) loaded.push(detail);
+        }
+      }
+      if (loaded.length === 0) return;
+      onExportSessions(format, loaded);
+      return;
+    }
     const ids = selectedNotes.size > 0 ? Array.from(selectedNotes) : undefined;
     onExport(format, ids);
   };
@@ -201,13 +288,14 @@ export default function History({
   };
 
   const tagColors: Record<string, string> = {
-    Sessions: "bg-accent-muted text-accent-text border-accent/30",
+    Sessions: "bg-info/10 text-info border-info/25",
+    Practice: "bg-accent-muted text-accent-text border-accent/30",
     Copilot: "bg-accent-muted text-accent-text border-accent/20",
     Summarizer: "bg-info/10 text-info border-info/20",
     "Ask AI": "bg-warning/10 text-warning border-warning/20",
   };
 
-  const tags = ["Sessions", "Copilot", "Summarizer", "Ask AI"];
+  const tags = ["Sessions", "Practice", "Copilot", "Summarizer", "Ask AI"];
   const totalSavedCount = pagination.total + archivedSessions.length;
   const hasAnyItems = filteredSessions.length > 0 || visibleNotes.length > 0;
   const hasInteractedFilterRef = useRef(false);
@@ -296,6 +384,7 @@ export default function History({
               <div className="flex flex-wrap items-center gap-1">
                 <button
                   type="button"
+                  aria-pressed={activeTag === ""}
                   onClick={() => {
                     setActiveTag("");
                     onSearch(searchQuery, "");
@@ -313,6 +402,7 @@ export default function History({
                   <button
                     key={tag}
                     type="button"
+                    aria-pressed={activeTag === tag}
                     onClick={() => {
                       const next = activeTag === tag ? "" : tag;
                       setActiveTag(next);
@@ -385,16 +475,19 @@ export default function History({
                 <>
                   {filteredSessions.map((session) => {
                     const isActive = activeSession?.id === session.id;
-                    const turnCount = session.turns.filter(
-                      (t) => t.kind !== "summarizer",
-                    ).length;
+                    const isPractice =
+                      session.sessionKind === "practice" ||
+                      session.reason === "mock-complete";
+                    const turnCount = session.turnCount;
                     const metaParts = [
-                      "Session",
+                      isPractice
+                        ? (session.practiceMeta?.roundType ?? "Mock Interview")
+                        : "Session",
                       formatDate(session.archivedAt),
                       turnCount > 0
-                        ? `${turnCount} turn${turnCount === 1 ? "" : "s"}`
-                        : session.segments.length > 0
-                          ? `${session.segments.length} lines`
+                        ? `${turnCount} ${isPractice ? "Q" : "turn"}${turnCount === 1 || isPractice ? "" : "s"}`
+                        : session.segmentCount > 0
+                          ? `${session.segmentCount} lines`
                           : null,
                     ].filter(Boolean);
 
@@ -410,6 +503,7 @@ export default function History({
                       >
                         <button
                           type="button"
+                          aria-current={isActive ? "true" : undefined}
                           onClick={() => {
                             setActiveSelection({
                               kind: "session",
@@ -419,6 +513,23 @@ export default function History({
                           }}
                           className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded cursor-pointer"
                         >
+                          <div className="mb-1 flex items-center gap-1.5">
+                            <span
+                              className={cn(
+                                "inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-[10px] font-medium",
+                                isPractice
+                                  ? "border-accent/30 bg-accent-muted text-accent-text"
+                                  : "border-info/25 bg-info/10 text-info",
+                              )}
+                            >
+                              {isPractice ? "Practice" : "Session"}
+                            </span>
+                            {session.hasDebrief && (
+                              <span className="truncate font-mono text-[10px] text-text-tertiary">
+                                Debrief
+                              </span>
+                            )}
+                          </div>
                           <p className="truncate text-xs font-medium text-text-primary">
                             {session.title}
                           </p>
@@ -451,6 +562,7 @@ export default function History({
                       >
                         <button
                           type="button"
+                          aria-current={isActive ? "true" : undefined}
                           onClick={() => {
                             setActiveSelection({ kind: "note", id: note.id });
                             setActivePane("secondary");
@@ -488,7 +600,7 @@ export default function History({
                             type="checkbox"
                             checked={isSelected}
                             onChange={() => toggleSelect(note.id)}
-                            aria-label="Select note for export"
+                            aria-label={`Select note for export: ${firstLine}`}
                             className="h-3.5 w-3.5 cursor-pointer accent-accent focus-visible:outline-none"
                           />
                         </label>
@@ -539,16 +651,22 @@ export default function History({
                     size="sm"
                     className="h-7 flex-1 gap-1.5 text-[11px]"
                     onClick={() => handleExport("markdown")}
-                    disabled={isExporting || notes.length === 0}
+                    disabled={isExporting || !canExportFooter}
                     title={
-                      selectedNotes.size > 0
-                        ? `Export ${selectedNotes.size} selected as Markdown (.md)`
-                        : "Export all notes as Markdown (.md)"
+                      exportingSessions
+                        ? filteredSessions.length === 0
+                          ? "No archived sessions to export"
+                          : filteredSessions.length === 1
+                            ? "Export 1 archived session as Markdown (.md)"
+                            : `Export ${filteredSessions.length} archived sessions as Markdown (.md)`
+                        : selectedNotes.size > 0
+                          ? `Export ${selectedNotes.size} selected notes as Markdown (.md)`
+                          : "Export all cloud notes as Markdown (.md)"
                     }
                   >
                     <FileDown className="h-3.5 w-3.5 shrink-0" />
                     <span>
-                      {selectedNotes.size > 0
+                      {!exportingSessions && selectedNotes.size > 0
                         ? `.md (${selectedNotes.size})`
                         : "Export .md"}
                     </span>
@@ -559,16 +677,22 @@ export default function History({
                     size="sm"
                     className="h-7 flex-1 gap-1.5 text-[11px]"
                     onClick={() => handleExport("pdf")}
-                    disabled={isExporting || notes.length === 0}
+                    disabled={isExporting || !canExportFooter}
                     title={
-                      selectedNotes.size > 0
-                        ? `Export ${selectedNotes.size} selected as PDF`
-                        : "Export all notes as PDF"
+                      exportingSessions
+                        ? filteredSessions.length === 0
+                          ? "No archived sessions to export"
+                          : filteredSessions.length === 1
+                            ? "Export 1 archived session as PDF"
+                            : `Export ${filteredSessions.length} archived sessions as PDF`
+                        : selectedNotes.size > 0
+                          ? `Export ${selectedNotes.size} selected notes as PDF`
+                          : "Export all cloud notes as PDF"
                     }
                   >
                     <Download className="h-3.5 w-3.5 shrink-0" />
                     <span>
-                      {selectedNotes.size > 0
+                      {!exportingSessions && selectedNotes.size > 0
                         ? `PDF (${selectedNotes.size})`
                         : "Export PDF"}
                     </span>
@@ -581,17 +705,59 @@ export default function History({
         secondaryPane={
           <div className="min-h-0 min-w-0 flex-1 overflow-y-auto custom-scrollbar md:h-full">
             {activeSession ? (
-              <SessionDetailPane
-                session={activeSession}
-                formatRelativeTime={formatDate}
-                onResumeSession={(s) => onResumeSession?.(s)}
-                onUpdateDebrief={(id, debrief) =>
-                  onUpdateSessionDebrief?.(id, debrief)
-                }
-                onRequestDelete={(id) =>
-                  setPendingDelete({ kind: "session", id })
-                }
-              />
+              activeSessionDetail ? (
+                <SessionDetailPane
+                  session={activeSessionDetail}
+                  formatRelativeTime={formatDate}
+                  onResumeSession={(s) => onResumeSession?.(s)}
+                  onUpdateDebrief={(id, debrief) =>
+                    onUpdateSessionDebrief?.(id, debrief)
+                  }
+                  onRequestDelete={(id) =>
+                    setPendingDelete({ kind: "session", id })
+                  }
+                  onExportSession={
+                    onExportSessions
+                      ? (format, session) => onExportSessions(format, [session])
+                      : undefined
+                  }
+                  isExporting={isExporting}
+                />
+              ) : failedSessionId === activeSession.id ? (
+                <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+                  <p className="text-sm font-medium text-text-secondary">
+                    Session details could not be loaded
+                  </p>
+                  <p className="text-xs text-text-tertiary">
+                    The stored payload for &ldquo;{activeSession.title}&rdquo;
+                    is unavailable on this device.
+                  </p>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 gap-1.5 text-xs text-destructive hover:bg-destructive-muted hover:text-destructive"
+                    onClick={() =>
+                      setPendingDelete({
+                        kind: "session",
+                        id: activeSession.id,
+                      })
+                    }
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete
+                  </Button>
+                </div>
+              ) : (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center"
+                >
+                  <Loader2 className="h-4 w-4 animate-spin text-text-tertiary" />
+                  <p className="text-xs text-text-tertiary">Loading session…</p>
+                </div>
+              )
             ) : activeNote ? (
               <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-4 sm:px-7 sm:py-6 md:px-10 md:py-7">
                 <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-4">

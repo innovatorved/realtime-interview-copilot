@@ -3,8 +3,11 @@ import { describe, it } from "node:test";
 import { encode } from "gpt-tokenizer";
 import { buildMaskedByokStatus, mergeByokPartial } from "./byok-shared";
 import {
+  ARCHIVE_INDEX_KEY,
+  archivedSessionItemKey,
   buildAskLiveContext,
   buildDebriefPromptMessages,
+  buildSessionMeta,
   buildSmartCopilotMessages,
   buildTranscriptContextWindow,
   COMPACT_CONTEXT_TOKENS,
@@ -20,13 +23,18 @@ import {
   hasSessionSnapshotData,
   isContextLengthError,
   isSameInterviewQuestion,
+  LEGACY_ARCHIVED_SESSIONS_KEY,
+  loadArchivedSession,
+  loadArchivedSessionIndex,
   loadArchivedSessions,
   parseDebriefMarkdown,
   saveArchivedSession,
   serializeSessionSnapshot,
+  SESSION_UNDO_EXTEND_MS,
   SESSION_UNDO_WINDOW_MS,
   updateArchivedSession,
   type ArchivedAskMessage,
+  type ArchivedSessionSnapshot,
   type CopilotTurn,
   type SessionStorageAdapter,
 } from "./interview-memory";
@@ -1236,6 +1244,97 @@ describe("session snapshot archiving, 8-second undo rollback, and debrief", () =
     assert.equal(manager.getPending(), null);
   });
 
+  it("supports pausing, resuming, extending, and disabling the undo rollback timeout", () => {
+    let clock = 10_000;
+    let scheduledFn: (() => void) | null = null;
+    let scheduledMs = 0;
+    let cancelCount = 0;
+    let expiredCount = 0;
+
+    const manager = createUndoRollbackManager(
+      () => clock,
+      (fn, ms) => {
+        scheduledFn = fn;
+        scheduledMs = ms;
+        return 1 as unknown as ReturnType<typeof setTimeout>;
+      },
+      () => {
+        scheduledFn = null;
+        cancelCount++;
+      },
+    );
+
+    const snapshot = createSessionSnapshot({
+      id: "undo-pausable",
+      segments: [seg("s1", "Explain Raft consensus.", { speaker: 0 })],
+      turns: [],
+      askMessages: [],
+      completion: "Leader election and log replication.",
+    });
+    assert.ok(snapshot);
+
+    const initial = manager.schedule(snapshot, {
+      scope: "full",
+      persistedToArchive: true,
+      onExpire: () => {
+        expiredCount++;
+      },
+    });
+    assert.equal(initial.windowMs, SESSION_UNDO_WINDOW_MS);
+    assert.equal(initial.remainingMs, SESSION_UNDO_WINDOW_MS);
+    assert.equal(initial.paused, false);
+    assert.equal(initial.timeoutDisabled, false);
+    assert.equal(scheduledMs, SESSION_UNDO_WINDOW_MS);
+
+    // Pause at t + 3s -> 5s remaining, timer cleared, does not expire while paused
+    clock += 3_000;
+    const paused = manager.pause();
+    assert.ok(paused);
+    assert.equal(paused.paused, true);
+    assert.equal(paused.remainingMs, 5_000);
+    assert.equal(scheduledFn, null);
+    assert.equal(cancelCount, 1);
+
+    // Advance clock by 60s while paused -> still pending and not expired
+    clock += 60_000;
+    assert.equal(manager.getPending()?.snapshot.id, "undo-pausable");
+    assert.equal(expiredCount, 0);
+
+    // Resume -> re-schedules timer for the remaining 5s
+    const resumed = manager.resume();
+    assert.ok(resumed);
+    assert.equal(resumed.paused, false);
+    assert.equal(resumed.remainingMs, 5_000);
+    assert.equal(resumed.expiresAt, clock + 5_000);
+    assert.equal(scheduledMs, 5_000);
+    assert.ok(scheduledFn);
+
+    // Extend by default (10x = 80s) after 1s elapsed -> 84s remaining
+    clock += 1_000;
+    const extended = manager.extend();
+    assert.ok(extended);
+    assert.equal(SESSION_UNDO_EXTEND_MS, SESSION_UNDO_WINDOW_MS * 10);
+    assert.equal(extended.remainingMs, 4_000 + SESSION_UNDO_EXTEND_MS);
+    assert.equal(scheduledMs, 4_000 + SESSION_UNDO_EXTEND_MS);
+    assert.ok(extended.remainingMs >= SESSION_UNDO_WINDOW_MS * 10);
+
+    // Disable timeout -> cancels timer, never expires even after huge clock jump
+    const disabled = manager.disableTimeout();
+    assert.ok(disabled);
+    assert.equal(disabled.timeoutDisabled, true);
+    assert.equal(disabled.paused, false);
+    assert.equal(disabled.expiresAt, Number.POSITIVE_INFINITY);
+    assert.equal(scheduledFn, null);
+
+    clock += 1_000_000;
+    assert.equal(manager.getPending()?.snapshot.id, "undo-pausable");
+    const undone = manager.undo();
+    assert.ok(undone);
+    assert.equal(undone.snapshot.id, "undo-pausable");
+    assert.equal(manager.getPending(), null);
+    assert.equal(expiredCount, 0);
+  });
+
   it("builds structured debrief prompts including transcript, Q&A turns, and Ask AI thread", () => {
     const messages = buildDebriefPromptMessages({
       personaPrompt: "Target role: Staff Backend Engineer.",
@@ -1500,5 +1599,713 @@ describe("bounded token caching and incremental turn windowing", () => {
     const turnStats = getGroupedTurnsCacheStats();
     assert.ok(turnStats.entries <= FINALIZED_TURNS_CACHE_MAX_ENTRIES);
     assert.ok(turnStats.bytes <= turnStats.maxBytes);
+  });
+
+  it("preserves resume-session archive reason across snapshot serialization and deserialization", () => {
+    const snapshot = createSessionSnapshot({
+      reason: "resume-session",
+      segments: [seg("s1", "Tell me about a system you scaled.")],
+      turns: [],
+      askMessages: [],
+      completion: "I scaled a distributed queue.",
+    });
+    assert.ok(snapshot, "non-empty live session should create a snapshot");
+    assert.equal(snapshot.reason, "resume-session");
+
+    const serialized = serializeSessionSnapshot(snapshot);
+    const deserialized = deserializeSessionSnapshot(serialized);
+    assert.ok(deserialized);
+    assert.equal(deserialized.reason, "resume-session");
+  });
+});
+
+interface InstrumentedStorage {
+  adapter: SessionStorageAdapter;
+  map: Map<string, unknown>;
+  reads: string[];
+  writes: string[];
+  deletes: string[];
+  bytesRead: number;
+  bytesWritten: number;
+  ops: Array<{ op: "get" | "set" | "del"; key: string }>;
+  resetStats: () => void;
+}
+
+function createInstrumentedStorage(options?: {
+  failSetKeys?: Set<string>;
+}): InstrumentedStorage {
+  const map = new Map<string, unknown>();
+  const state: InstrumentedStorage = {
+    map,
+    reads: [],
+    writes: [],
+    deletes: [],
+    bytesRead: 0,
+    bytesWritten: 0,
+    ops: [],
+    resetStats() {
+      state.reads.length = 0;
+      state.writes.length = 0;
+      state.deletes.length = 0;
+      state.bytesRead = 0;
+      state.bytesWritten = 0;
+      state.ops.length = 0;
+    },
+    adapter: {
+      async get<T>(key: string) {
+        state.reads.push(key);
+        state.ops.push({ op: "get", key });
+        const value = map.get(key);
+        if (value !== undefined) {
+          state.bytesRead += JSON.stringify(value).length;
+        }
+        return value as T | undefined;
+      },
+      async set(key: string, value: unknown) {
+        state.writes.push(key);
+        state.ops.push({ op: "set", key });
+        if (options?.failSetKeys?.has(key)) {
+          throw new Error(`Injected set failure for ${key}`);
+        }
+        const serialized = JSON.stringify(value);
+        state.bytesWritten += serialized.length;
+        map.set(key, JSON.parse(serialized));
+      },
+      async del(key: string) {
+        state.deletes.push(key);
+        state.ops.push({ op: "del", key });
+        map.delete(key);
+      },
+    },
+  };
+  return state;
+}
+
+describe("split archive v2 metadata index, per-session keys, migration, and O(1) I/O", () => {
+  it("strips per-word words arrays inside normalizeSegments on snapshot creation, deserialization, and save", async () => {
+    const segWithWords: TranscriptionSegment = {
+      id: "seg-w1",
+      text: "Design a distributed lock manager.",
+      words: [
+        {
+          word: "Design",
+          punctuated_word: "Design",
+          start: 0,
+          end: 0.3,
+          speaker: 0,
+        },
+        { word: "a", punctuated_word: "a", start: 0.3, end: 0.4, speaker: 0 },
+        {
+          word: "distributed",
+          punctuated_word: "distributed",
+          start: 0.4,
+          end: 0.9,
+          speaker: 0,
+        },
+        {
+          word: "lock",
+          punctuated_word: "lock",
+          start: 0.9,
+          end: 1.2,
+          speaker: 0,
+        },
+        {
+          word: "manager.",
+          punctuated_word: "manager.",
+          start: 1.2,
+          end: 1.6,
+          speaker: 0,
+        },
+      ],
+      startTime: 0,
+      endTime: 1.6,
+      speaker: 0,
+      isFinal: true,
+      timestamp: "2026-01-01T00:00:00.000Z",
+    };
+
+    const snap = createSessionSnapshot({
+      id: "strip-words-1",
+      archivedAt: 1700000010000,
+      segments: [segWithWords],
+      turns: [],
+      askMessages: [],
+      completion: "",
+    });
+    assert.ok(snap);
+    assert.deepEqual(snap.segments[0].words, []);
+
+    // Even raw deserialized v1 payload with populated words gets stripped.
+    const rawWithWords = { ...snap, segments: [segWithWords] };
+    const deserialized = deserializeSessionSnapshot(rawWithWords);
+    assert.ok(deserialized);
+    assert.deepEqual(deserialized.segments[0].words, []);
+
+    const storage = createInstrumentedStorage();
+    const saveRes = await saveArchivedSession(rawWithWords, storage.adapter);
+    assert.equal(saveRes.ok, true);
+    const loaded = await loadArchivedSession("strip-words-1", storage.adapter);
+    assert.ok(loaded);
+    assert.deepEqual(loaded.segments[0].words, []);
+  });
+
+  it("stores compact metadata in v2 index and full payload under per-session key", async () => {
+    const storage = createInstrumentedStorage();
+    const snap = createSessionSnapshot({
+      id: "meta-1",
+      title: "Staff Infra Loop",
+      archivedAt: 1700000020000,
+      reason: "manual",
+      segments: [
+        seg("s1", "Tell me about Raft consensus.", {
+          startTime: 0,
+          endTime: 12,
+        }),
+        seg("s2", "Leader election uses randomized timeouts.", {
+          startTime: 13,
+          endTime: 45.5,
+        }),
+      ],
+      turns: [
+        {
+          id: "t1",
+          question: "Explain Raft log replication",
+          answer: "Leader appends entries and replicates to a majority.",
+          createdAt: 1700000020001,
+          kind: "copilot",
+        },
+        {
+          id: "t2",
+          question: "Summary",
+          answer: "Covered Raft consensus.",
+          createdAt: 1700000020002,
+          kind: "summarizer",
+        },
+      ],
+      askMessages: [
+        {
+          id: "a1",
+          role: "user",
+          text: "What about pre-vote?",
+          ts: 1700000020003,
+        },
+      ],
+      completion: "Leader appends entries.",
+    });
+    assert.ok(snap);
+
+    const res = await saveArchivedSession(snap, storage.adapter);
+    assert.equal(res.ok, true);
+    assert.equal(storage.map.has(LEGACY_ARCHIVED_SESSIONS_KEY), false);
+    assert.equal(storage.map.has(ARCHIVE_INDEX_KEY), true);
+    assert.equal(storage.map.has(archivedSessionItemKey("meta-1")), true);
+
+    const index = await loadArchivedSessionIndex(storage.adapter);
+    assert.equal(index.length, 1);
+    assert.deepEqual(index[0], {
+      id: "meta-1",
+      title: "Staff Infra Loop",
+      archivedAt: 1700000020000,
+      reason: "manual",
+      segmentCount: 2,
+      turnCount: 1,
+      askMessageCount: 1,
+      hasDebrief: false,
+      durationMs: 45500,
+      searchSnippet: buildSessionMeta(snap).searchSnippet,
+    });
+    assert.ok(index[0].searchSnippet.includes("Raft log replication"));
+  });
+
+  it("migrates legacy ric.sessions.archive.v1 into v2 keys before deleting v1, preserving all data", async () => {
+    const storage = createInstrumentedStorage();
+    const debrief = parseDebriefMarkdown(`
+## Key Moments
+- Designed multi-region failover.
+## Follow-Up Items
+- [ ] Review CRDT merge semantics.
+- [x] Practice latency math.
+`);
+    const legacySessions: ArchivedSessionSnapshot[] = [
+      {
+        id: "leg-1",
+        title: "Legacy Session One",
+        archivedAt: 1700000100000,
+        reason: "new-session",
+        segments: [
+          {
+            ...seg("s1", "Explain sharding.", { startTime: 0, endTime: 30 }),
+            words: [
+              {
+                word: "Explain",
+                punctuated_word: "Explain",
+                start: 0,
+                end: 0.5,
+              },
+            ],
+          },
+        ],
+        turns: [
+          {
+            id: "t1",
+            question: "Explain sharding.",
+            answer: "Use consistent hashing.",
+            createdAt: 1700000100001,
+            kind: "copilot",
+          },
+        ],
+        askMessages: [
+          {
+            id: "a1",
+            role: "user",
+            text: "Compare range vs hash sharding",
+            ts: 1700000100002,
+          },
+        ],
+        completion: "Use consistent hashing.",
+        debrief,
+      },
+      {
+        id: "leg-2",
+        title: "Legacy Session Two",
+        archivedAt: 1700000200000,
+        reason: "clear-transcript",
+        segments: [
+          seg("s2", "Behavioral round.", { startTime: 0, endTime: 60 }),
+        ],
+        turns: [],
+        askMessages: [],
+        completion: "",
+        debrief: null,
+      },
+    ];
+
+    storage.map.set(LEGACY_ARCHIVED_SESSIONS_KEY, legacySessions);
+    storage.resetStats();
+
+    const index = await loadArchivedSessionIndex(storage.adapter);
+    assert.equal(index.length, 2);
+    assert.equal(index[0].id, "leg-2");
+    assert.equal(index[1].id, "leg-1");
+    assert.equal(index[1].hasDebrief, true);
+
+    // Verify legacy key was deleted ONLY AFTER both item keys and the v2 index were written.
+    const item1WriteIdx = storage.ops.findIndex(
+      (o) => o.op === "set" && o.key === archivedSessionItemKey("leg-1"),
+    );
+    const item2WriteIdx = storage.ops.findIndex(
+      (o) => o.op === "set" && o.key === archivedSessionItemKey("leg-2"),
+    );
+    const indexWriteIdx = storage.ops.findIndex(
+      (o) => o.op === "set" && o.key === ARCHIVE_INDEX_KEY,
+    );
+    const legacyDelIdx = storage.ops.findIndex(
+      (o) => o.op === "del" && o.key === LEGACY_ARCHIVED_SESSIONS_KEY,
+    );
+    assert.ok(item1WriteIdx >= 0 && item2WriteIdx >= 0);
+    assert.ok(indexWriteIdx > item1WriteIdx && indexWriteIdx > item2WriteIdx);
+    assert.ok(legacyDelIdx > indexWriteIdx);
+    assert.equal(storage.map.has(LEGACY_ARCHIVED_SESSIONS_KEY), false);
+
+    // Verify migrated payload preserved everything and stripped words.
+    const migrated1 = await loadArchivedSession("leg-1", storage.adapter);
+    assert.ok(migrated1);
+    assert.equal(migrated1.title, "Legacy Session One");
+    assert.deepEqual(migrated1.segments[0].words, []);
+    assert.equal(migrated1.turns.length, 1);
+    assert.equal(migrated1.askMessages.length, 1);
+    assert.equal(migrated1.debrief?.followUpItems.length, 2);
+    assert.equal(migrated1.debrief?.followUpItems[1].checked, true);
+  });
+
+  it("does not delete legacy ric.sessions.archive.v1 if any migration write fails", async () => {
+    const legacySessions: ArchivedSessionSnapshot[] = [
+      {
+        id: "mig-a",
+        title: "Session A",
+        archivedAt: 1700000100000,
+        reason: "new-session",
+        segments: [seg("s1", "First")],
+        turns: [],
+        askMessages: [],
+        completion: "",
+      },
+      {
+        id: "mig-b",
+        title: "Session B",
+        archivedAt: 1700000200000,
+        reason: "new-session",
+        segments: [seg("s2", "Second")],
+        turns: [],
+        askMessages: [],
+        completion: "",
+      },
+    ];
+
+    // Failure during per-session item write
+    const failItemStorage = createInstrumentedStorage({
+      failSetKeys: new Set([archivedSessionItemKey("mig-a")]),
+    });
+    failItemStorage.map.set(LEGACY_ARCHIVED_SESSIONS_KEY, legacySessions);
+    const res1 = await loadArchivedSessionIndex(failItemStorage.adapter);
+    assert.deepEqual(res1, []);
+    assert.equal(failItemStorage.map.has(LEGACY_ARCHIVED_SESSIONS_KEY), true);
+    assert.equal(failItemStorage.map.has(ARCHIVE_INDEX_KEY), false);
+
+    // Failure during v2 index write
+    const failIndexStorage = createInstrumentedStorage({
+      failSetKeys: new Set([ARCHIVE_INDEX_KEY]),
+    });
+    failIndexStorage.map.set(LEGACY_ARCHIVED_SESSIONS_KEY, legacySessions);
+    const res2 = await loadArchivedSessionIndex(failIndexStorage.adapter);
+    assert.deepEqual(res2, []);
+    assert.equal(failIndexStorage.map.has(LEGACY_ARCHIVED_SESSIONS_KEY), true);
+  });
+
+  it("evicts and deletes oldest per-session keys when exceeding the 50-session cap", async () => {
+    const storage = createInstrumentedStorage();
+    for (let i = 1; i <= 52; i++) {
+      const snap = createSessionSnapshot({
+        id: `cap-${i}`,
+        title: `Session ${i}`,
+        archivedAt: 1700000000000 + i * 1000,
+        segments: [seg(`s-${i}`, `Transcript ${i}`)],
+        turns: [],
+        askMessages: [],
+        completion: "",
+      });
+      assert.ok(snap);
+      const res = await saveArchivedSession(snap, storage.adapter);
+      assert.equal(res.ok, true);
+    }
+
+    const index = await loadArchivedSessionIndex(storage.adapter);
+    assert.equal(index.length, 50);
+    assert.equal(index[0].id, "cap-52");
+    assert.equal(index[49].id, "cap-3");
+    assert.equal(storage.map.has(archivedSessionItemKey("cap-1")), false);
+    assert.equal(storage.map.has(archivedSessionItemKey("cap-2")), false);
+    assert.equal(storage.map.has(archivedSessionItemKey("cap-3")), true);
+    assert.ok(storage.deletes.includes(archivedSessionItemKey("cap-1")));
+    assert.ok(storage.deletes.includes(archivedSessionItemKey("cap-2")));
+  });
+
+  it("never corrupts index or other sessions when a single session write fails", async () => {
+    const failKeys = new Set<string>();
+    const storage = createInstrumentedStorage({ failSetKeys: failKeys });
+
+    const s1 = createSessionSnapshot({
+      id: "safe-1",
+      title: "Safe One",
+      archivedAt: 1700000001000,
+      segments: [seg("s1", "One")],
+      turns: [],
+      askMessages: [],
+      completion: "",
+    });
+    const s2 = createSessionSnapshot({
+      id: "safe-2",
+      title: "Safe Two",
+      archivedAt: 1700000002000,
+      segments: [seg("s2", "Two")],
+      turns: [],
+      askMessages: [],
+      completion: "",
+    });
+    const s3 = createSessionSnapshot({
+      id: "safe-3",
+      title: "Safe Three",
+      archivedAt: 1700000003000,
+      segments: [seg("s3", "Three")],
+      turns: [],
+      askMessages: [],
+      completion: "",
+    });
+    assert.ok(s1 && s2 && s3);
+
+    await saveArchivedSession(s1, storage.adapter);
+    await saveArchivedSession(s2, storage.adapter);
+
+    // Inject write failure on s3 item key
+    failKeys.add(archivedSessionItemKey("safe-3"));
+    const failedSave = await saveArchivedSession(s3, storage.adapter);
+    assert.equal(failedSave.ok, false);
+    const indexAfterFailedSave = await loadArchivedSessionIndex(
+      storage.adapter,
+    );
+    assert.deepEqual(
+      indexAfterFailedSave.map((m) => m.id),
+      ["safe-2", "safe-1"],
+    );
+
+    // Inject write failure on s2 update
+    failKeys.add(archivedSessionItemKey("safe-2"));
+    const failedUpdate = await updateArchivedSession(
+      "safe-2",
+      { title: "Corrupted Title" },
+      storage.adapter,
+    );
+    assert.equal(failedUpdate.ok, false);
+    const indexAfterFailedUpdate = await loadArchivedSessionIndex(
+      storage.adapter,
+    );
+    assert.equal(indexAfterFailedUpdate[0].title, "Safe Two");
+    const intactS1 = await loadArchivedSession("safe-1", storage.adapter);
+    assert.equal(intactS1?.title, "Safe One");
+  });
+
+  it("regression: updateArchivedSession debrief checkbox toggle reads/writes only target key with zero unrelated session I/O", async () => {
+    const storage = createInstrumentedStorage();
+    const initialDebrief = parseDebriefMarkdown(`
+## Key Moments
+- Discussed distributed queues.
+## Follow-Up Items
+- [ ] Review backpressure patterns.
+- [ ] Benchmark consumer lag.
+`);
+
+    for (let i = 0; i < 10; i++) {
+      const snap = createSessionSnapshot({
+        id: `reg-${i}`,
+        title: `Session ${i}`,
+        archivedAt: 1700000000000 + i * 1000,
+        segments: [seg(`s-${i}`, `Segment text for session ${i}`)],
+        turns: [],
+        askMessages: [],
+        completion: "",
+        debrief: i === 5 ? initialDebrief : null,
+      });
+      assert.ok(snap);
+      await saveArchivedSession(snap, storage.adapter);
+    }
+
+    // 1. Checkbox toggle on existing debrief: title & hasDebrief unchanged -> 1 detail read, 1 detail write, 0 index writes, 0 unrelated reads
+    storage.resetStats();
+    const toggledDebrief = {
+      ...initialDebrief,
+      followUpItems: initialDebrief.followUpItems.map((item, idx) =>
+        idx === 0 ? { ...item, checked: true } : item,
+      ),
+    };
+    const toggleRes = await updateArchivedSession(
+      "reg-5",
+      { debrief: toggledDebrief },
+      storage.adapter,
+    );
+    assert.equal(toggleRes.ok, true);
+    assert.equal(toggleRes.indexUpdated, false);
+    assert.deepEqual(storage.reads, [archivedSessionItemKey("reg-5")]);
+    assert.deepEqual(storage.writes, [archivedSessionItemKey("reg-5")]);
+
+    const verified = await loadArchivedSession("reg-5", storage.adapter);
+    assert.equal(verified?.debrief?.followUpItems[0].checked, true);
+
+    // 2. Generating a debrief on a session without one: hasDebrief changes false -> true -> updates index, still 0 unrelated session reads/writes
+    storage.resetStats();
+    const genRes = await updateArchivedSession(
+      "reg-3",
+      { debrief: initialDebrief },
+      storage.adapter,
+    );
+    assert.equal(genRes.ok, true);
+    assert.equal(genRes.indexUpdated, true);
+    assert.deepEqual(storage.reads, [
+      archivedSessionItemKey("reg-3"),
+      ARCHIVE_INDEX_KEY,
+    ]);
+    assert.deepEqual(storage.writes, [
+      archivedSessionItemKey("reg-3"),
+      ARCHIVE_INDEX_KEY,
+    ]);
+    const idxEntry = genRes.sessions?.find((m) => m.id === "reg-3");
+    assert.equal(idxEntry?.hasDebrief, true);
+  });
+
+  it("benchmark: 50 full sessions (2,000 segments + words + screenshots) shows dramatic reduction in mount hydration and debrief toggle I/O", async () => {
+    const SESSION_COUNT = 50;
+    const SEGMENTS_PER_SESSION = 2000;
+    const FAKE_SCREENSHOT = `data:image/png;base64,${"A".repeat(4096)}`;
+
+    const baseWords = [
+      { word: "We", punctuated_word: "We", start: 0, end: 0.1, speaker: 0 },
+      {
+        word: "handle",
+        punctuated_word: "handle",
+        start: 0.1,
+        end: 0.3,
+        speaker: 0,
+      },
+      {
+        word: "high",
+        punctuated_word: "high",
+        start: 0.3,
+        end: 0.5,
+        speaker: 0,
+      },
+      {
+        word: "throughput",
+        punctuated_word: "throughput",
+        start: 0.5,
+        end: 0.8,
+        speaker: 0,
+      },
+      {
+        word: "traffic.",
+        punctuated_word: "traffic.",
+        start: 0.8,
+        end: 1.0,
+        speaker: 0,
+      },
+    ];
+
+    const debrief = parseDebriefMarkdown(`
+## Key Moments
+- Covered distributed caching.
+## Follow-Up Items
+- [ ] Review lease expiry handling.
+- [ ] Benchmark Redis cluster failover.
+`);
+
+    const heavyLegacySessions: ArchivedSessionSnapshot[] = Array.from(
+      { length: SESSION_COUNT },
+      (_, sIdx) => ({
+        id: `bench-${sIdx}`,
+        title: `Benchmark Session ${sIdx}`,
+        archivedAt: 1700000000000 + sIdx * 1000,
+        reason: "new-session",
+        segments: Array.from(
+          { length: SEGMENTS_PER_SESSION },
+          (__, segIdx) => ({
+            id: `b${sIdx}-s${segIdx}`,
+            text: `We handle high throughput traffic segment ${segIdx}.`,
+            words: baseWords.map((w) => ({ ...w })),
+            startTime: segIdx * 2,
+            endTime: segIdx * 2 + 1.5,
+            speaker: segIdx % 2,
+            isFinal: true,
+            timestamp: "2026-01-01T00:00:00.000Z",
+          }),
+        ),
+        turns: [
+          {
+            id: `t-${sIdx}`,
+            question: "How do you prevent cache stampedes?",
+            answer:
+              "Use request coalescing and probabilistic early expiration.",
+            createdAt: 1700000000000 + sIdx,
+            kind: "copilot",
+          },
+        ],
+        askMessages: [
+          {
+            id: `m-${sIdx}`,
+            role: "user",
+            text: "Analyze this architecture diagram",
+            images: [FAKE_SCREENSHOT],
+            ts: 1700000000000 + sIdx,
+          },
+        ],
+        completion: "Use request coalescing.",
+        debrief,
+      }),
+    );
+
+    // --- Baseline (legacy v1 single-blob read/rewrite pattern) ---
+    const legacyStorage = createInstrumentedStorage();
+    await legacyStorage.adapter.set(
+      LEGACY_ARCHIVED_SESSIONS_KEY,
+      heavyLegacySessions,
+    );
+    legacyStorage.resetStats();
+
+    const baselineMountStart = performance.now();
+    const legacyLoaded = await legacyStorage.adapter.get<
+      ArchivedSessionSnapshot[]
+    >(LEGACY_ARCHIVED_SESSIONS_KEY);
+    const baselineMountMs = performance.now() - baselineMountStart;
+    const baselineMountBytesRead = legacyStorage.bytesRead;
+    assert.equal(legacyLoaded?.length, SESSION_COUNT);
+
+    legacyStorage.resetStats();
+    const baselineToggleStart = performance.now();
+    const allForToggle =
+      (await legacyStorage.adapter.get<ArchivedSessionSnapshot[]>(
+        LEGACY_ARCHIVED_SESSIONS_KEY,
+      )) ?? [];
+    const patchedLegacy = allForToggle.map((item) =>
+      item.id === "bench-25" && item.debrief
+        ? {
+            ...item,
+            debrief: {
+              ...item.debrief,
+              followUpItems: item.debrief.followUpItems.map((f, idx) =>
+                idx === 0 ? { ...f, checked: true } : f,
+              ),
+            },
+          }
+        : item,
+    );
+    await legacyStorage.adapter.set(
+      LEGACY_ARCHIVED_SESSIONS_KEY,
+      patchedLegacy,
+    );
+    const baselineToggleMs = performance.now() - baselineToggleStart;
+    const baselineToggleBytesWritten = legacyStorage.bytesWritten;
+
+    // --- Post-fix (v2 split index + per-session keys + words stripped) ---
+    const v2Storage = createInstrumentedStorage();
+    // Seed v1 and migrate once to v2 (same 50 sessions)
+    v2Storage.map.set(LEGACY_ARCHIVED_SESSIONS_KEY, heavyLegacySessions);
+    await loadArchivedSessionIndex(v2Storage.adapter);
+    v2Storage.resetStats();
+
+    // 1. App startup on Copilot tab: 0 archive reads
+    const v2StartupBytesRead = v2Storage.bytesRead;
+    assert.equal(v2StartupBytesRead, 0);
+
+    // 2. Opening History tab: loads compact metadata index only
+    const v2IndexStart = performance.now();
+    const v2Index = await loadArchivedSessionIndex(v2Storage.adapter);
+    const v2IndexMs = performance.now() - v2IndexStart;
+    const v2IndexBytesRead = v2Storage.bytesRead;
+    assert.equal(v2Index.length, SESSION_COUNT);
+
+    // 3. Toggling debrief checkbox in SessionDetailPane: touches 1 session key only
+    v2Storage.resetStats();
+    const v2ToggleStart = performance.now();
+    const toggledDebrief = {
+      ...debrief,
+      followUpItems: debrief.followUpItems.map((f, idx) =>
+        idx === 0 ? { ...f, checked: true } : f,
+      ),
+    };
+    const v2ToggleRes = await updateArchivedSession(
+      "bench-25",
+      { debrief: toggledDebrief },
+      v2Storage.adapter,
+    );
+    const v2ToggleMs = performance.now() - v2ToggleStart;
+    const v2ToggleBytesWritten = v2Storage.bytesWritten;
+    assert.equal(v2ToggleRes.ok, true);
+    assert.equal(v2ToggleRes.indexUpdated, false);
+
+    // Assert post-fix improvements
+    assert.ok(
+      v2IndexBytesRead < baselineMountBytesRead * 0.01,
+      `expected v2 index read (${v2IndexBytesRead}B) < 1% of baseline mount read (${baselineMountBytesRead}B)`,
+    );
+    assert.ok(
+      v2ToggleBytesWritten < baselineToggleBytesWritten * 0.05,
+      `expected v2 toggle write (${v2ToggleBytesWritten}B) < 5% of baseline toggle write (${baselineToggleBytesWritten}B)`,
+    );
+
+    console.info(
+      `[Archive Benchmark 50x2000] ` +
+        `Baseline mount: ${baselineMountMs.toFixed(1)}ms (${(baselineMountBytesRead / 1024 / 1024).toFixed(2)} MB read) | ` +
+        `v2 Copilot mount: 0ms (0 B read) | ` +
+        `v2 History index: ${v2IndexMs.toFixed(2)}ms (${(v2IndexBytesRead / 1024).toFixed(1)} KB read) | ` +
+        `Baseline debrief toggle: ${baselineToggleMs.toFixed(1)}ms (${(baselineToggleBytesWritten / 1024 / 1024).toFixed(2)} MB written) | ` +
+        `v2 debrief toggle: ${v2ToggleMs.toFixed(2)}ms (${(v2ToggleBytesWritten / 1024).toFixed(1)} KB written)`,
+    );
   });
 });

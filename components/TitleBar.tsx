@@ -15,15 +15,25 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useAppBackdrop } from "@/components/AppBackdropContext";
+import {
+  getCompactWidthPresetLabel,
+  OVERLAY_TEXT_SCALE_MAX,
+  OVERLAY_TEXT_SCALE_MIN,
+  OVERLAY_TEXT_SCALE_STEP,
+  useAppBackdrop,
+} from "@/components/AppBackdropContext";
 import { LogoMark } from "@/components/brand/v-logo";
-import { useInterviewContext } from "@/components/InterviewContextProvider";
+import { useInterviewContextSelector } from "@/components/InterviewContextProvider";
 import { BottomRightOverlayPortal } from "@/components/shell/BottomRightOverlayStack";
 import { SignalStrip } from "@/components/shell/SignalStrip";
 import { UserMenu } from "@/components/shell/UserMenu";
 import { WorkspaceTabs } from "@/components/shell/WorkspaceTabs";
 import { useTab } from "@/components/TabContext";
-import { Button } from "@/components/ui/button";
+import { ActionButton, Button } from "@/components/ui/button";
+import {
+  StatusIndicator,
+  type StatusIndicatorVariant,
+} from "@/components/ui/status-indicator";
 import { useDismissOnEscape } from "@/hooks/useDismissOnEscape";
 import {
   authClient,
@@ -34,6 +44,39 @@ import { APP_DISPLAY_NAME } from "@/lib/constant";
 import { PREFLIGHT_OPEN_EVENT } from "@/lib/preflight";
 import { cn } from "@/lib/utils";
 
+export function getSettingsUpdateMeta(updateStateType: string | null): {
+  variant: StatusIndicatorVariant | null;
+  ariaLabel: string;
+  title: string;
+} {
+  if (updateStateType === "downloaded") {
+    return {
+      variant: "downloaded",
+      ariaLabel: "Open Settings — Update ready to install",
+      title: "Settings (⌥S / Alt+S) — Update ready to install",
+    };
+  }
+  if (updateStateType === "downloading") {
+    return {
+      variant: "updating",
+      ariaLabel: "Open Settings — Downloading update",
+      title: "Settings (⌥S / Alt+S) — Downloading update",
+    };
+  }
+  if (updateStateType === "available") {
+    return {
+      variant: "updating",
+      ariaLabel: "Open Settings — Update available",
+      title: "Settings (⌥S / Alt+S) — Update available",
+    };
+  }
+  return {
+    variant: null,
+    ariaLabel: "Open Settings",
+    title: "Settings (⌥S / Alt+S)",
+  };
+}
+
 export default function TitleBar() {
   const [isAlwaysOnTop, setIsAlwaysOnTop] = useState(true);
   const [isMaximized, setIsMaximized] = useState(false);
@@ -41,8 +84,15 @@ export default function TitleBar() {
   const [updateStateType, setUpdateStateType] = useState<string | null>(null);
   const [updateToast, setUpdateToast] = useState<string | null>(null);
   const titleBarRef = useRef<HTMLElement>(null);
-  const { backdropOpacity, adjustBackdropOpacity, isElectron } =
-    useAppBackdrop();
+  const {
+    backdropOpacity,
+    adjustBackdropOpacity,
+    textScale,
+    adjustTextScale,
+    compactWidthPreset,
+    cycleCompactWidthPreset,
+    isElectron,
+  } = useAppBackdrop();
   const { data: session } = authClient.useSession();
   const {
     activeTab,
@@ -51,7 +101,7 @@ export default function TitleBar() {
     compactMode,
     setCompactMode,
   } = useTab();
-  const { saveContext } = useInterviewContext();
+  const saveContext = useInterviewContextSelector((s) => s.saveContext);
 
   useEffect(() => {
     if (typeof window !== "undefined" && window.electronAPI) {
@@ -59,34 +109,38 @@ export default function TitleBar() {
       window.electronAPI.windowIsMaximized().then(setIsMaximized);
       window.electronAPI.windowIsStealth?.().then(setIsStealth);
 
+      let cancelled = false;
+      const applyUpdaterStatus = (status: {
+        type: string;
+        version?: string;
+      }) => {
+        if (cancelled) return;
+        setUpdateStateType(status.type);
+        if (status.type === "downloaded") {
+          // Non-modal toast so the user can restart when ready without
+          // interrupting active work.
+          setUpdateToast(
+            status.version
+              ? `Update v${status.version} is ready — restart to install.`
+              : "An update is ready — restart to install.",
+          );
+        }
+      };
+
       if (window.electronAPI.updaterGetStatus) {
-        void window.electronAPI
-          .updaterGetStatus()
-          .then((s) => setUpdateStateType(s.type));
+        void window.electronAPI.updaterGetStatus().then(applyUpdaterStatus);
       }
       const unsubs: Array<() => void> = [];
       if (window.electronAPI.onWindowStealthChanged) {
         unsubs.push(window.electronAPI.onWindowStealthChanged(setIsStealth));
       }
       if (window.electronAPI.onUpdaterStatus) {
-        unsubs.push(
-          window.electronAPI.onUpdaterStatus((status) => {
-            setUpdateStateType(status.type);
-            if (status.type === "downloaded") {
-              // Non-modal toast so the user can act even after dismissing
-              // the native dialog.
-              setUpdateToast(
-                `Update v${status.version} is ready — restart to install.`,
-              );
-            }
-          }),
-        );
+        unsubs.push(window.electronAPI.onUpdaterStatus(applyUpdaterStatus));
       }
-      if (unsubs.length > 0) {
-        return () => {
-          for (const unsub of unsubs) unsub();
-        };
-      }
+      return () => {
+        cancelled = true;
+        for (const unsub of unsubs) unsub();
+      };
     }
   }, []);
 
@@ -182,6 +236,20 @@ export default function TitleBar() {
     }
   };
 
+  const handleTextScaleChange = (delta: number) => {
+    if (window.electronAPI) {
+      adjustTextScale(delta);
+    }
+  };
+
+  const widthPresetLabel = getCompactWidthPresetLabel(compactWidthPreset);
+  const widthPresetName =
+    widthPresetLabel === "S"
+      ? "Small"
+      : widthPresetLabel === "L"
+        ? "Large"
+        : "Medium";
+
   const handleLogout = () => void signOutAndTrack();
 
   const toggleCompactMode = () => {
@@ -234,6 +302,7 @@ export default function TitleBar() {
   }
 
   const isApprovedUser = isApprovedSessionUser(session?.user);
+  const settingsUpdateMeta = getSettingsUpdateMeta(updateStateType);
 
   const noDragStyle = { WebkitAppRegion: "no-drag" } as React.CSSProperties;
   const isMac =
@@ -332,22 +401,17 @@ export default function TitleBar() {
                     toggleSettings();
                   }
                 }}
-                title="Settings (⌥S / Alt+S)"
-                aria-label="Open Settings"
+                title={settingsUpdateMeta.title}
+                aria-label={settingsUpdateMeta.ariaLabel}
                 aria-pressed={activeTab === "settings" && !compactMode}
               >
                 <Settings className="h-3.5 w-3.5" aria-hidden="true" />
-                {(updateStateType === "available" ||
-                  updateStateType === "downloading" ||
-                  updateStateType === "downloaded") && (
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      "absolute right-1 top-1 h-1.5 w-1.5 rounded-full",
-                      updateStateType === "downloaded"
-                        ? "bg-accent"
-                        : "bg-info",
-                    )}
+                {settingsUpdateMeta.variant && (
+                  <StatusIndicator
+                    variant={settingsUpdateMeta.variant}
+                    size="xs"
+                    decorative
+                    className="absolute right-0 top-0 rounded-full bg-surface-raised p-px"
                   />
                 )}
               </Button>
@@ -387,6 +451,56 @@ export default function TitleBar() {
               <Button
                 size="icon-sm"
                 variant="ghost"
+                onClick={() => handleTextScaleChange(-OVERLAY_TEXT_SCALE_STEP)}
+                disabled={textScale <= OVERLAY_TEXT_SCALE_MIN}
+                title="Decrease overlay text size"
+                aria-label="Decrease overlay text size"
+                className="font-mono text-[10px] font-semibold"
+              >
+                A-
+              </Button>
+              <span
+                className="hidden min-w-[30px] text-center text-[10px] font-medium tabular-nums text-text-secondary sm:inline"
+                title={`Overlay text size: ${Math.round(textScale * 100)}%`}
+              >
+                {Math.round(textScale * 100)}%
+              </span>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                onClick={() => handleTextScaleChange(OVERLAY_TEXT_SCALE_STEP)}
+                disabled={textScale >= OVERLAY_TEXT_SCALE_MAX}
+                title="Increase overlay text size"
+                aria-label="Increase overlay text size"
+                className="font-mono text-[10px] font-semibold"
+              >
+                A+
+              </Button>
+              {compactMode && (
+                <>
+                  <span
+                    className="mx-0.5 h-3 w-px bg-border-subtle"
+                    aria-hidden="true"
+                  />
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    onClick={cycleCompactWidthPreset}
+                    title={`Compact width: ${widthPresetName} (${compactWidthPreset}px) — click to cycle S / M / L`}
+                    aria-label={`Cycle compact overlay width (currently ${widthPresetName}, ${compactWidthPreset}px)`}
+                    className="font-mono text-[10px] font-semibold text-text-primary"
+                  >
+                    {widthPresetLabel}
+                  </Button>
+                </>
+              )}
+              <span
+                className="mx-0.5 h-3 w-px bg-border-subtle"
+                aria-hidden="true"
+              />
+              <Button
+                size="icon-sm"
+                variant="ghost"
                 className={cn(isStealth && "bg-accent-muted text-accent-text")}
                 onClick={() => void handleToggleStealth()}
                 title={
@@ -414,7 +528,7 @@ export default function TitleBar() {
                 >
                   <span
                     aria-hidden="true"
-                    className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse"
+                    className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse motion-reduce:animate-none motion-reduce:opacity-100"
                   />
                   {stealthShortcutLabel} unlock
                 </button>
@@ -443,7 +557,7 @@ export default function TitleBar() {
             </div>
 
             {isApprovedUser && (
-              <Button
+              <ActionButton
                 size="sm"
                 variant="ghost"
                 className={cn(
@@ -456,20 +570,21 @@ export default function TitleBar() {
                     ? "Exit compact mode (full layout)"
                     : "Enter compact mode"
                 }
-                aria-label={
-                  compactMode ? "Exit compact mode" : "Enter compact mode"
+                icon={
+                  compactMode ? (
+                    <PanelTopOpen className="h-3 w-3" aria-hidden="true" />
+                  ) : (
+                    <PictureInPicture2 className="h-3 w-3" aria-hidden="true" />
+                  )
+                }
+                label={compactMode ? "Full" : "Enter compact mode"}
+                labelContext={compactMode ? "— exit compact mode" : undefined}
+                labelVisibility={compactMode ? "visible" : "sr-only"}
+                labelClassName={
+                  compactMode ? "text-[10px] font-medium" : undefined
                 }
                 aria-pressed={compactMode}
-              >
-                {compactMode ? (
-                  <>
-                    <PanelTopOpen className="h-3 w-3" aria-hidden="true" />
-                    <span className="text-[10px] font-medium">Full</span>
-                  </>
-                ) : (
-                  <PictureInPicture2 className="h-3 w-3" aria-hidden="true" />
-                )}
-              </Button>
+              />
             )}
 
             <div className="ml-0.5 flex items-center gap-0.5 border-l border-border-subtle pl-1">

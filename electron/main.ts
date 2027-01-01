@@ -354,7 +354,7 @@ if (installSingleInstanceAndDeepLinks(getMainWindow)) {
         app.quit();
       });
 
-      initAutoUpdater(getMainWindow);
+      initAutoUpdater();
 
       initGlobalShortcuts(getMainWindow);
       initScreenDisplayListeners(getMainWindow);

@@ -4,14 +4,16 @@ import {
   Check,
   ChevronDown,
   Copy,
+  Download,
+  FileDown,
   Loader2,
   Play,
   Sparkles,
   Square,
   Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useInterviewContext } from "@/components/InterviewContextProvider";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useInterviewContextStore } from "@/components/InterviewContextProvider";
 import SafeMarkdown from "@/components/SafeMarkdown";
 import { Button } from "@/components/ui/button";
 import { createAiObservabilityId } from "@/lib/ai-observability";
@@ -27,9 +29,9 @@ import {
   type ArchivedSessionSnapshot,
   type SessionDebrief,
 } from "@/lib/interview-memory";
+import { formatArchivedSessionMarkdown } from "@/lib/history/session-export";
 import { streamChatCompletion } from "@/lib/openai-stream";
 import { buildContextBlock } from "@/lib/prompt-context";
-import { formatTranscriptMarkdown } from "@/lib/transcription/transcript-persistence";
 import { cn } from "@/lib/utils";
 
 interface SessionDetailPaneProps {
@@ -41,6 +43,11 @@ interface SessionDetailPaneProps {
     debrief: SessionDebrief | null,
   ) => Promise<void> | void;
   onRequestDelete: (sessionId: string) => void;
+  onExportSession?: (
+    format: "markdown" | "pdf",
+    session: ArchivedSessionSnapshot,
+  ) => void;
+  isExporting?: boolean;
 }
 
 function formatClock(seconds: number): string {
@@ -68,27 +75,16 @@ function formatArchiveReason(
   reason: ArchivedSessionSnapshot["reason"],
 ): string {
   if (reason === "clear-transcript") return "Auto-archived on Clear";
+  if (reason === "resume-session") return "Auto-archived on Resume";
   if (reason === "manual") return "Saved session";
+  if (reason === "mock-complete") return "Mock Interview Practice";
   return "Auto-archived on New Session";
 }
 
-function buildCopyableSessionText(session: ArchivedSessionSnapshot): string {
-  if (session.segments.length > 0) {
-    return formatTranscriptMarkdown(session.segments);
-  }
-  const blocks: string[] = [`# ${session.title}`];
-  for (const turn of session.turns) {
-    blocks.push(`### Q: ${turn.question}\n\n${turn.answer}`);
-  }
-  for (const msg of session.askMessages) {
-    blocks.push(
-      `### ${msg.role === "user" ? "Ask AI Question" : "Ask AI Answer"}\n\n${msg.text}`,
-    );
-  }
-  if (blocks.length === 1 && session.completion.trim()) {
-    blocks.push(session.completion.trim());
-  }
-  return blocks.join("\n\n---\n\n");
+export function buildCopyableSessionText(
+  session: ArchivedSessionSnapshot,
+): string {
+  return formatArchivedSessionMarkdown(session);
 }
 
 export function SessionDetailPane({
@@ -97,8 +93,10 @@ export function SessionDetailPane({
   onResumeSession,
   onUpdateDebrief,
   onRequestDelete,
+  onExportSession,
+  isExporting = false,
 }: SessionDetailPaneProps) {
-  const { interviewNotes, resumeText, jobDescription } = useInterviewContext();
+  const interviewStore = useInterviewContextStore();
   const [copiedTranscript, setCopiedTranscript] = useState(false);
   const [transcriptOpen, setTranscriptOpen] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -120,16 +118,6 @@ export function SessionDetailPane({
       controllerRef.current = null;
     };
   }, []);
-
-  const personaPrompt = useMemo(
-    () =>
-      buildContextBlock({
-        existingBg: interviewNotes,
-        resumeText,
-        jobDescription,
-      }),
-    [interviewNotes, resumeText, jobDescription],
-  );
 
   const handleCopyTranscript = useCallback(async () => {
     const content = buildCopyableSessionText(session);
@@ -172,6 +160,15 @@ export function SessionDetailPane({
           "Configure your OpenAI-compatible API key, base URL, and model in Settings to generate a debrief.",
         );
       }
+
+      const { interviewNotes, resumeText, jobDescription, supportingDocs } =
+        interviewStore.getSnapshot();
+      const personaPrompt = buildContextBlock({
+        existingBg: interviewNotes,
+        resumeText,
+        jobDescription,
+        supportingDocs,
+      });
 
       const buildMessages = (maxContextTokens?: number) =>
         buildDebriefPromptMessages({
@@ -236,9 +233,9 @@ export function SessionDetailPane({
     }
   }, [
     handleStopDebrief,
+    interviewStore,
     isGenerating,
     onUpdateDebrief,
-    personaPrompt,
     session,
   ]);
 
@@ -256,12 +253,17 @@ export function SessionDetailPane({
     [onUpdateDebrief, session.debrief, session.id],
   );
 
+  const isPractice =
+    session.sessionKind === "practice" || session.reason === "mock-complete";
   const qaTurnCount = session.turns.filter(
     (t) => t.kind !== "summarizer",
   ).length;
   const durationLabel = formatTranscriptDuration(session);
   const metadataParts = [
     formatArchiveReason(session.reason),
+    isPractice && session.practiceMeta?.roundType
+      ? session.practiceMeta.roundType
+      : null,
     durationLabel,
     qaTurnCount > 0
       ? `${qaTurnCount} Q&A turn${qaTurnCount === 1 ? "" : "s"}`
@@ -274,12 +276,19 @@ export function SessionDetailPane({
   const debrief = session.debrief ?? null;
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-4 pb-24 sm:px-7 sm:py-6 md:px-10 md:py-7">
+    <div className="mx-auto w-full max-w-4xl space-y-6 px-4 py-4 pb-24 sm:px-7 sm:py-6 md:px-10 md:py-7">
       {/* Reading Header */}
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <span className="inline-flex items-center rounded border border-info/25 bg-info/10 px-2 py-0.5 text-[11px] font-medium text-info">
-            Session
+          <span
+            className={cn(
+              "inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-medium",
+              isPractice
+                ? "border-accent/30 bg-accent-muted text-accent-text"
+                : "border-info/25 bg-info/10 text-info",
+            )}
+          >
+            {isPractice ? "Practice" : "Session"}
           </span>
           <span className="font-mono text-xs text-text-tertiary">
             {formatRelativeTime(session.archivedAt)}
@@ -295,7 +304,7 @@ export function SessionDetailPane({
             onClick={() => onResumeSession(session)}
           >
             <Play className="h-3 w-3 fill-current" />
-            <span>Resume Session</span>
+            <span>{isPractice ? "New Mock Round" : "Resume Session"}</span>
           </Button>
           <Button
             type="button"
@@ -327,7 +336,31 @@ export function SessionDetailPane({
             type="button"
             variant="secondary"
             size="sm"
-            className="h-7 gap-1.5 text-xs"
+            className="h-7 gap-1.5 px-2.5 text-xs"
+            disabled={isExporting || !onExportSession}
+            title="Export this session as Markdown (.md)"
+            onClick={() => onExportSession?.("markdown", session)}
+          >
+            <FileDown className="h-3.5 w-3.5" />
+            <span>Export .md</span>
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            className="h-7 gap-1.5 px-2.5 text-xs"
+            disabled={isExporting || !onExportSession}
+            title="Export this session as PDF"
+            onClick={() => onExportSession?.("pdf", session)}
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Export PDF</span>
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            className="h-7 gap-1.5 px-2.5 text-xs"
             onClick={() => void handleCopyTranscript()}
           >
             {copiedTranscript ? (
@@ -338,7 +371,7 @@ export function SessionDetailPane({
             ) : (
               <>
                 <Copy className="h-3.5 w-3.5" />
-                <span>Copy Transcript</span>
+                <span>Copy Session</span>
               </>
             )}
           </Button>
@@ -346,7 +379,7 @@ export function SessionDetailPane({
             type="button"
             variant="ghost"
             size="sm"
-            className="h-7 gap-1.5 text-xs text-destructive hover:bg-destructive-muted hover:text-destructive"
+            className="h-7 gap-1.5 px-2.5 text-xs text-destructive hover:bg-destructive-muted hover:text-destructive"
             onClick={() => onRequestDelete(session.id)}
           >
             <Trash2 className="h-3.5 w-3.5" />

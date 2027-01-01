@@ -1,8 +1,76 @@
 import type {
   CaptureDisplayPreference,
   DisplayInfo,
+  ScreenCaptureTarget,
   ScreenDisplaysState,
 } from "./types";
+
+export interface CaptureSourceLike {
+  display_id?: string | null;
+}
+
+export interface CaptureVerificationMetadata {
+  contentProtectionEnabled: boolean;
+  capturedDisplayId: number | null;
+  overlayDisplayId: number | null;
+  capturedOverlayDisplay: boolean;
+}
+
+export function normalizeScreenCaptureTarget(
+  options: unknown,
+): ScreenCaptureTarget {
+  if (
+    options &&
+    typeof options === "object" &&
+    "target" in options &&
+    (options as { target?: unknown }).target === "overlay"
+  ) {
+    return "overlay";
+  }
+  return "preference";
+}
+
+export function parseSourceDisplayId(
+  displayId: string | null | undefined,
+): number | null {
+  if (typeof displayId !== "string") return null;
+  const trimmed = displayId.trim();
+  if (!/^-?\d+$/.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+export function selectCaptureSource<T extends CaptureSourceLike>(
+  sources: readonly T[],
+  targetDisplayId: number,
+): T | undefined {
+  const targetId = String(targetDisplayId);
+  return (
+    sources.find((s) => String(s.display_id ?? "") === targetId) ??
+    sources.find((s) => Boolean(s.display_id)) ??
+    sources[0]
+  );
+}
+
+export function buildCaptureVerificationMetadata(args: {
+  sourceDisplayId: string | null | undefined;
+  overlayDisplayId: number | null;
+  contentProtectionEnabled: boolean;
+}): CaptureVerificationMetadata {
+  const capturedDisplayId = parseSourceDisplayId(args.sourceDisplayId);
+  const overlayDisplayId = args.overlayDisplayId;
+  const capturedOverlayDisplay =
+    capturedDisplayId !== null &&
+    overlayDisplayId !== null &&
+    capturedDisplayId === overlayDisplayId;
+
+  return {
+    contentProtectionEnabled: Boolean(args.contentProtectionEnabled),
+    capturedDisplayId,
+    overlayDisplayId,
+    capturedOverlayDisplay,
+  };
+}
 
 export interface DisplayLike {
   id: number;

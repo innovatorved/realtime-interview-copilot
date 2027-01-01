@@ -10,6 +10,8 @@ export interface CopilotTurn {
   createdAt: number;
   sessionId?: string;
   kind?: "copilot" | "summarizer";
+  /** True when the stream failed mid-response and only a partial answer was recorded. */
+  incomplete?: boolean;
 }
 
 export interface ArchivedAskMessage {
@@ -18,6 +20,7 @@ export interface ArchivedAskMessage {
   text: string;
   images?: string[];
   ts: number;
+  interrupted?: boolean;
 }
 
 interface DebriefFollowUpItem {
@@ -34,13 +37,28 @@ export interface SessionDebrief {
   generatedAt: number;
 }
 
-export type ArchiveReason = "new-session" | "clear-transcript" | "manual";
+export type ArchiveReason =
+  | "new-session"
+  | "clear-transcript"
+  | "resume-session"
+  | "manual"
+  | "mock-complete";
+
+export type ArchivedSessionKind = "live" | "practice";
+
+export interface PracticeSessionMeta {
+  roundType: string;
+  questionCount: number;
+  completedQuestions: number;
+}
 
 export interface ArchivedSessionSnapshot {
   id: string;
   title: string;
   archivedAt: number;
   reason: ArchiveReason;
+  sessionKind?: ArchivedSessionKind;
+  practiceMeta?: PracticeSessionMeta;
   segments: TranscriptionSegment[];
   turns: CopilotTurn[];
   askMessages: ArchivedAskMessage[];
@@ -55,6 +73,8 @@ interface SessionSnapshotInput {
   title?: string;
   archivedAt?: number;
   reason?: ArchiveReason;
+  sessionKind?: ArchivedSessionKind;
+  practiceMeta?: PracticeSessionMeta;
   segments: readonly TranscriptionSegment[];
   turns: readonly CopilotTurn[];
   askMessages: readonly ArchivedAskMessage[];
@@ -62,6 +82,21 @@ interface SessionSnapshotInput {
   focusedQuestion?: string;
   answerCursorIndex?: number;
   debrief?: SessionDebrief | null;
+}
+
+export interface ArchivedSessionMeta {
+  id: string;
+  title: string;
+  archivedAt: number;
+  reason: ArchiveReason;
+  sessionKind?: ArchivedSessionKind;
+  practiceMeta?: PracticeSessionMeta;
+  segmentCount: number;
+  turnCount: number;
+  askMessageCount: number;
+  hasDebrief: boolean;
+  durationMs: number;
+  searchSnippet: string;
 }
 
 export interface SessionStorageAdapter {
@@ -72,18 +107,35 @@ export interface SessionStorageAdapter {
 
 interface ArchiveSaveResult {
   ok: boolean;
-  sessions: ArchivedSessionSnapshot[];
+  sessions: ArchivedSessionMeta[];
+  snapshot?: ArchivedSessionSnapshot;
+  error?: unknown;
+}
+
+interface ArchiveUpdateResult {
+  ok: boolean;
+  sessions?: ArchivedSessionMeta[];
+  snapshot?: ArchivedSessionSnapshot;
+  indexUpdated: boolean;
   error?: unknown;
 }
 
 export const SESSION_UNDO_WINDOW_MS = 8_000;
+export const SESSION_UNDO_EXTEND_MS = SESSION_UNDO_WINDOW_MS * 10;
 
 const TURN_STORE_PREFIX = "ric.turns.v1.";
-const ARCHIVED_SESSIONS_KEY = "ric.sessions.archive.v1";
+export const LEGACY_ARCHIVED_SESSIONS_KEY = "ric.sessions.archive.v1";
+export const ARCHIVE_INDEX_KEY = "ric.sessions.archive.v2.index";
+export const ARCHIVE_ITEM_KEY_PREFIX = "ric.sessions.archive.v2.item.";
 const MAX_PERSISTED_TURNS = 200;
 const MAX_ARCHIVED_SESSIONS = 50;
 const MAX_ARCHIVED_SEGMENTS = 2000;
 const MAX_ARCHIVED_ASK_MESSAGES = 40;
+const MAX_SEARCH_SNIPPET_LENGTH = 512;
+
+export function archivedSessionItemKey(id: string): string {
+  return `${ARCHIVE_ITEM_KEY_PREFIX}${id}`;
+}
 
 const defaultStorageAdapter: SessionStorageAdapter = {
   get: <T>(key: string) => get<T>(key),
@@ -228,6 +280,7 @@ function normalizeAskMessages(
         ...(images && images.length > 0 ? { images } : {}),
         ts:
           typeof m.ts === "number" && Number.isFinite(m.ts) ? m.ts : Date.now(),
+        ...(m.interrupted ? { interrupted: true } : {}),
       };
     })
     .slice(-MAX_ARCHIVED_ASK_MESSAGES);
@@ -248,7 +301,7 @@ function normalizeSegments(
     )
     .map((s) => ({
       ...s,
-      words: Array.isArray(s.words) ? s.words.map((w) => ({ ...w })) : [],
+      words: [],
     }))
     .slice(-MAX_ARCHIVED_SEGMENTS);
 }
@@ -307,17 +360,42 @@ function normalizeDebrief(raw: unknown): SessionDebrief | null {
   };
 }
 
+function normalizePracticeMeta(raw: unknown): PracticeSessionMeta | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const obj = raw as Partial<PracticeSessionMeta>;
+  if (typeof obj.roundType !== "string" || !obj.roundType.trim()) {
+    return undefined;
+  }
+  const questionCount =
+    typeof obj.questionCount === "number" && Number.isFinite(obj.questionCount)
+      ? Math.max(1, Math.round(obj.questionCount))
+      : 1;
+  const completedQuestions =
+    typeof obj.completedQuestions === "number" &&
+    Number.isFinite(obj.completedQuestions)
+      ? Math.max(0, Math.round(obj.completedQuestions))
+      : 0;
+  return {
+    roundType: obj.roundType.trim(),
+    questionCount,
+    completedQuestions,
+  };
+}
+
 /** Build a normalized archived session snapshot, or return null if the session is empty. */
 export function createSessionSnapshot(
   input: SessionSnapshotInput,
 ): ArchivedSessionSnapshot | null {
   if (!hasSessionSnapshotData(input)) return null;
   const archivedAt = input.archivedAt ?? Date.now();
+  const practiceMeta = normalizePracticeMeta(input.practiceMeta);
   return {
     id: input.id ?? makeArchiveId(),
     title: deriveSessionTitle({ ...input, archivedAt }),
     archivedAt,
     reason: input.reason ?? "new-session",
+    ...(input.sessionKind ? { sessionKind: input.sessionKind } : {}),
+    ...(practiceMeta ? { practiceMeta } : {}),
     segments: normalizeSegments(input.segments),
     turns: normalizeTurns(input.turns),
     askMessages: normalizeAskMessages(input.askMessages),
@@ -356,9 +434,19 @@ export function deserializeSessionSnapshot(
       ? obj.archivedAt
       : Date.now();
   const reason: ArchiveReason =
-    obj.reason === "clear-transcript" || obj.reason === "manual"
+    obj.reason === "clear-transcript" ||
+    obj.reason === "resume-session" ||
+    obj.reason === "manual" ||
+    obj.reason === "mock-complete"
       ? obj.reason
       : "new-session";
+  const sessionKind: ArchivedSessionKind | undefined =
+    obj.sessionKind === "practice" || obj.sessionKind === "live"
+      ? obj.sessionKind
+      : reason === "mock-complete"
+        ? "practice"
+        : undefined;
+  const practiceMeta = normalizePracticeMeta(obj.practiceMeta);
 
   return {
     id: obj.id,
@@ -368,6 +456,8 @@ export function deserializeSessionSnapshot(
         : "Interview Session",
     archivedAt,
     reason,
+    ...(sessionKind ? { sessionKind } : {}),
+    ...(practiceMeta ? { practiceMeta } : {}),
     segments: Array.isArray(obj.segments)
       ? normalizeSegments(obj.segments)
       : [],
@@ -389,80 +479,368 @@ export function deserializeSessionSnapshot(
   };
 }
 
+function computeSessionDurationMs(
+  segments: readonly TranscriptionSegment[],
+): number {
+  if (segments.length === 0) return 0;
+  let maxEndSec = 0;
+  for (const s of segments) {
+    const candidate = Number.isFinite(s.endTime) ? s.endTime : s.startTime;
+    if (Number.isFinite(candidate) && candidate > maxEndSec) {
+      maxEndSec = candidate;
+    }
+  }
+  return Math.max(0, Math.round(maxEndSec * 1000));
+}
+
+function buildSearchSnippet(snapshot: ArchivedSessionSnapshot): string {
+  const parts: string[] = [];
+  let totalLen = 0;
+
+  const appendPart = (text: string | undefined): boolean => {
+    if (!text) return totalLen < MAX_SEARCH_SNIPPET_LENGTH;
+    const cleaned = text.replace(/\s+/g, " ").trim();
+    if (!cleaned) return totalLen < MAX_SEARCH_SNIPPET_LENGTH;
+    const remaining = MAX_SEARCH_SNIPPET_LENGTH - totalLen;
+    if (remaining <= 0) return false;
+    const sep = parts.length > 0 ? 1 : 0;
+    if (remaining <= sep) return false;
+    const slice = cleaned.slice(0, remaining - sep);
+    parts.push(slice);
+    totalLen += sep + slice.length;
+    return totalLen < MAX_SEARCH_SNIPPET_LENGTH;
+  };
+
+  for (const turn of snapshot.turns) {
+    if (!appendPart(turn.question)) break;
+    if (!appendPart(turn.answer)) break;
+  }
+  if (totalLen < MAX_SEARCH_SNIPPET_LENGTH) {
+    for (const msg of snapshot.askMessages) {
+      if (!appendPart(msg.text)) break;
+    }
+  }
+  if (totalLen < MAX_SEARCH_SNIPPET_LENGTH && snapshot.debrief) {
+    appendPart(snapshot.debrief.rawMarkdown);
+    for (const item of snapshot.debrief.keyMoments) {
+      if (!appendPart(item)) break;
+    }
+  }
+  if (totalLen < MAX_SEARCH_SNIPPET_LENGTH) {
+    for (const seg of snapshot.segments) {
+      if (!appendPart(seg.text)) break;
+    }
+  }
+
+  return parts.join(" ");
+}
+
+/** Build compact archive index metadata from a full session snapshot. */
+export function buildSessionMeta(
+  snapshot: ArchivedSessionSnapshot,
+): ArchivedSessionMeta {
+  return {
+    id: snapshot.id,
+    title: snapshot.title,
+    archivedAt: snapshot.archivedAt,
+    reason: snapshot.reason,
+    ...(snapshot.sessionKind ? { sessionKind: snapshot.sessionKind } : {}),
+    ...(snapshot.practiceMeta ? { practiceMeta: snapshot.practiceMeta } : {}),
+    segmentCount: snapshot.segments.length,
+    turnCount: snapshot.turns.filter((t) => t.kind !== "summarizer").length,
+    askMessageCount: snapshot.askMessages.length,
+    hasDebrief: Boolean(snapshot.debrief),
+    durationMs: computeSessionDurationMs(snapshot.segments),
+    searchSnippet: buildSearchSnippet(snapshot),
+  };
+}
+
+function normalizeSessionMeta(raw: unknown): ArchivedSessionMeta | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Partial<ArchivedSessionMeta>;
+  if (typeof obj.id !== "string" || !obj.id) return null;
+  const archivedAt =
+    typeof obj.archivedAt === "number" && Number.isFinite(obj.archivedAt)
+      ? obj.archivedAt
+      : Date.now();
+  const reason: ArchiveReason =
+    obj.reason === "clear-transcript" ||
+    obj.reason === "manual" ||
+    obj.reason === "mock-complete"
+      ? obj.reason
+      : "new-session";
+  const nonNegativeInt = (v: unknown): number =>
+    typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0;
+
+  return {
+    id: obj.id,
+    title:
+      typeof obj.title === "string" && obj.title.trim()
+        ? obj.title.trim()
+        : "Interview Session",
+    archivedAt,
+    reason,
+    ...(obj.sessionKind === "practice" || obj.sessionKind === "live"
+      ? { sessionKind: obj.sessionKind }
+      : reason === "mock-complete"
+        ? { sessionKind: "practice" as const }
+        : {}),
+    ...(normalizePracticeMeta(obj.practiceMeta)
+      ? { practiceMeta: normalizePracticeMeta(obj.practiceMeta) }
+      : {}),
+    segmentCount: nonNegativeInt(obj.segmentCount),
+    turnCount: nonNegativeInt(obj.turnCount),
+    askMessageCount: nonNegativeInt(obj.askMessageCount),
+    hasDebrief: Boolean(obj.hasDebrief),
+    durationMs: nonNegativeInt(obj.durationMs),
+    searchSnippet:
+      typeof obj.searchSnippet === "string"
+        ? obj.searchSnippet.slice(0, MAX_SEARCH_SNIPPET_LENGTH)
+        : "",
+  };
+}
+
+async function migrateLegacyArchive(
+  adapter: SessionStorageAdapter,
+): Promise<ArchivedSessionMeta[]> {
+  const legacyRaw = await adapter.get<unknown>(LEGACY_ARCHIVED_SESSIONS_KEY);
+  if (!Array.isArray(legacyRaw)) return [];
+
+  const deduped = new Map<string, ArchivedSessionSnapshot>();
+  for (const item of legacyRaw) {
+    const normalized = deserializeSessionSnapshot(item);
+    if (!normalized) continue;
+    const prev = deduped.get(normalized.id);
+    if (!prev || normalized.archivedAt > prev.archivedAt) {
+      deduped.set(normalized.id, normalized);
+    }
+  }
+
+  const migrated = Array.from(deduped.values())
+    .sort((a, b) => b.archivedAt - a.archivedAt)
+    .slice(0, MAX_ARCHIVED_SESSIONS);
+
+  // Write every per-session key first, then the v2 index.
+  // Only delete the legacy v1 key after every write succeeds.
+  for (const snapshot of migrated) {
+    await adapter.set(archivedSessionItemKey(snapshot.id), snapshot);
+  }
+
+  const index = migrated.map(buildSessionMeta);
+  await adapter.set(ARCHIVE_INDEX_KEY, index);
+
+  try {
+    await adapter.del(LEGACY_ARCHIVED_SESSIONS_KEY);
+  } catch {
+    /* v2 index and items are already persisted; legacy cleanup is best-effort */
+  }
+
+  return index;
+}
+
+/** Load the compact archive metadata index (auto-migrating legacy v1 blobs on first read). */
+export async function loadArchivedSessionIndex(
+  storage?: SessionStorageAdapter,
+): Promise<ArchivedSessionMeta[]> {
+  if (!canUseDefaultStorage(storage)) return [];
+  const adapter = storage ?? defaultStorageAdapter;
+  try {
+    const rawIndex = await adapter.get<unknown>(ARCHIVE_INDEX_KEY);
+    if (Array.isArray(rawIndex)) {
+      const list: ArchivedSessionMeta[] = [];
+      const seen = new Set<string>();
+      for (const item of rawIndex) {
+        const normalized = normalizeSessionMeta(item);
+        if (normalized && !seen.has(normalized.id)) {
+          seen.add(normalized.id);
+          list.push(normalized);
+        }
+      }
+      list.sort((a, b) => b.archivedAt - a.archivedAt);
+      return list.slice(0, MAX_ARCHIVED_SESSIONS);
+    }
+    if (rawIndex === undefined) {
+      return await migrateLegacyArchive(adapter);
+    }
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+/** Load a single full archived session snapshot by ID. */
+export async function loadArchivedSession(
+  id: string,
+  storage?: SessionStorageAdapter,
+): Promise<ArchivedSessionSnapshot | null> {
+  if (!id || !canUseDefaultStorage(storage)) return null;
+  const adapter = storage ?? defaultStorageAdapter;
+  try {
+    const raw = await adapter.get<unknown>(archivedSessionItemKey(id));
+    if (raw === undefined) return null;
+    return deserializeSessionSnapshot(raw);
+  } catch {
+    return null;
+  }
+}
+
+/** Load all full archived session snapshots (primarily for compatibility/tests). */
 export async function loadArchivedSessions(
   storage?: SessionStorageAdapter,
 ): Promise<ArchivedSessionSnapshot[]> {
   if (!canUseDefaultStorage(storage)) return [];
-  const adapter = storage ?? defaultStorageAdapter;
-  try {
-    const raw = await adapter.get<unknown>(ARCHIVED_SESSIONS_KEY);
-    if (!Array.isArray(raw)) return [];
-    const list: ArchivedSessionSnapshot[] = [];
-    for (const item of raw) {
-      const normalized = deserializeSessionSnapshot(item);
-      if (normalized) list.push(normalized);
-    }
-    list.sort((a, b) => b.archivedAt - a.archivedAt);
-    return list.slice(0, MAX_ARCHIVED_SESSIONS);
-  } catch {
-    return [];
+  const index = await loadArchivedSessionIndex(storage);
+  if (index.length === 0) return [];
+  const snapshots: ArchivedSessionSnapshot[] = [];
+  for (const meta of index) {
+    const snapshot = await loadArchivedSession(meta.id, storage);
+    if (snapshot) snapshots.push(snapshot);
   }
+  snapshots.sort((a, b) => b.archivedAt - a.archivedAt);
+  return snapshots.slice(0, MAX_ARCHIVED_SESSIONS);
 }
 
 export async function saveArchivedSession(
   snapshot: ArchivedSessionSnapshot,
   storage?: SessionStorageAdapter,
 ): Promise<ArchiveSaveResult> {
-  const existing = await loadArchivedSessions(storage);
-  const next = [
-    snapshot,
-    ...existing.filter((item) => item.id !== snapshot.id),
-  ].slice(0, MAX_ARCHIVED_SESSIONS);
+  const normalized = deserializeSessionSnapshot(snapshot) ?? {
+    ...snapshot,
+    segments: normalizeSegments(snapshot.segments),
+    turns: normalizeTurns(snapshot.turns),
+    askMessages: normalizeAskMessages(snapshot.askMessages),
+    debrief: snapshot.debrief ? normalizeDebrief(snapshot.debrief) : null,
+  };
+  const nextMeta = buildSessionMeta(normalized);
 
   if (!canUseDefaultStorage(storage)) {
     return {
       ok: false,
-      sessions: next,
+      sessions: [nextMeta],
       error: new Error("Storage unavailable"),
     };
   }
+
   const adapter = storage ?? defaultStorageAdapter;
+  const existingIndex = await loadArchivedSessionIndex(adapter);
+  const alreadyExisted = existingIndex.some(
+    (item) => item.id === normalized.id,
+  );
+
+  // Write the per-session record first so a failed write never corrupts the index.
   try {
-    await adapter.set(ARCHIVED_SESSIONS_KEY, next);
-    return { ok: true, sessions: next };
+    await adapter.set(archivedSessionItemKey(normalized.id), normalized);
   } catch (error) {
-    return { ok: false, sessions: existing, error };
+    return { ok: false, sessions: existingIndex, error };
   }
+
+  const combined = [
+    nextMeta,
+    ...existingIndex.filter((item) => item.id !== normalized.id),
+  ].sort((a, b) => b.archivedAt - a.archivedAt);
+  const kept = combined.slice(0, MAX_ARCHIVED_SESSIONS);
+  const evicted = combined.slice(MAX_ARCHIVED_SESSIONS);
+
+  try {
+    await adapter.set(ARCHIVE_INDEX_KEY, kept);
+  } catch (error) {
+    if (!alreadyExisted) {
+      try {
+        await adapter.del(archivedSessionItemKey(normalized.id));
+      } catch {
+        /* best-effort rollback */
+      }
+    }
+    return { ok: false, sessions: existingIndex, error };
+  }
+
+  for (const item of evicted) {
+    try {
+      await adapter.del(archivedSessionItemKey(item.id));
+    } catch {
+      /* non-fatal cleanup of evicted session payload */
+    }
+  }
+
+  return { ok: true, sessions: kept, snapshot: normalized };
 }
 
 export async function updateArchivedSession(
   id: string,
   patch: Partial<Pick<ArchivedSessionSnapshot, "title" | "debrief">>,
   storage?: SessionStorageAdapter,
-): Promise<ArchiveSaveResult> {
-  const existing = await loadArchivedSessions(storage);
-  const next = existing.map((item) =>
-    item.id === id
-      ? {
-          ...item,
-          ...(patch.title !== undefined ? { title: patch.title } : {}),
-          ...(patch.debrief !== undefined ? { debrief: patch.debrief } : {}),
-        }
-      : item,
-  );
+): Promise<ArchiveUpdateResult> {
   if (!canUseDefaultStorage(storage)) {
     return {
       ok: false,
-      sessions: next,
+      indexUpdated: false,
       error: new Error("Storage unavailable"),
     };
   }
+
   const adapter = storage ?? defaultStorageAdapter;
   try {
-    await adapter.set(ARCHIVED_SESSIONS_KEY, next);
-    return { ok: true, sessions: next };
+    let raw = await adapter.get<unknown>(archivedSessionItemKey(id));
+    if (raw === undefined) {
+      // Handle callers invoking updateArchivedSession before the first v2 index read.
+      const existingIndex = await adapter.get<unknown>(ARCHIVE_INDEX_KEY);
+      if (existingIndex === undefined) {
+        await migrateLegacyArchive(adapter);
+        raw = await adapter.get<unknown>(archivedSessionItemKey(id));
+      }
+    }
+
+    const existing = raw !== undefined ? deserializeSessionSnapshot(raw) : null;
+    if (!existing) {
+      return {
+        ok: false,
+        indexUpdated: false,
+        error: new Error(`Archived session not found: ${id}`),
+      };
+    }
+
+    const nextTitle =
+      patch.title !== undefined && patch.title.trim()
+        ? patch.title.trim()
+        : existing.title;
+    const nextDebrief =
+      patch.debrief !== undefined
+        ? patch.debrief
+          ? normalizeDebrief(patch.debrief)
+          : null
+        : existing.debrief;
+
+    const updated: ArchivedSessionSnapshot = {
+      ...existing,
+      title: nextTitle,
+      debrief: nextDebrief,
+    };
+
+    await adapter.set(archivedSessionItemKey(id), updated);
+
+    const titleChanged = updated.title !== existing.title;
+    const hasDebriefChanged =
+      Boolean(updated.debrief) !== Boolean(existing.debrief);
+
+    if (!titleChanged && !hasDebriefChanged) {
+      return { ok: true, snapshot: updated, indexUpdated: false };
+    }
+
+    const currentIndex = await loadArchivedSessionIndex(adapter);
+    const updatedMeta = buildSessionMeta(updated);
+    const nextIndex = currentIndex.map((entry) =>
+      entry.id === id ? updatedMeta : entry,
+    );
+    await adapter.set(ARCHIVE_INDEX_KEY, nextIndex);
+
+    return {
+      ok: true,
+      sessions: nextIndex,
+      snapshot: updated,
+      indexUpdated: true,
+    };
   } catch (error) {
-    return { ok: false, sessions: existing, error };
+    return { ok: false, indexUpdated: false, error };
   }
 }
 
@@ -470,22 +848,31 @@ export async function deleteArchivedSession(
   id: string,
   storage?: SessionStorageAdapter,
 ): Promise<ArchiveSaveResult> {
-  const existing = await loadArchivedSessions(storage);
-  const next = existing.filter((item) => item.id !== id);
   if (!canUseDefaultStorage(storage)) {
     return {
       ok: false,
-      sessions: next,
+      sessions: [],
       error: new Error("Storage unavailable"),
     };
   }
+
   const adapter = storage ?? defaultStorageAdapter;
+  const existingIndex = await loadArchivedSessionIndex(adapter);
+  const nextIndex = existingIndex.filter((item) => item.id !== id);
+
   try {
-    await adapter.set(ARCHIVED_SESSIONS_KEY, next);
-    return { ok: true, sessions: next };
+    await adapter.set(ARCHIVE_INDEX_KEY, nextIndex);
   } catch (error) {
-    return { ok: false, sessions: existing, error };
+    return { ok: false, sessions: existingIndex, error };
   }
+
+  try {
+    await adapter.del(archivedSessionItemKey(id));
+  } catch {
+    /* non-fatal cleanup; index no longer references deleted session */
+  }
+
+  return { ok: true, sessions: nextIndex };
 }
 
 /** Parse structured debrief markdown into Key Moments, Strengths, Gaps, and Follow-Up Items. */
@@ -599,10 +986,14 @@ export interface PendingUndoRecord {
   snapshot: ArchivedSessionSnapshot;
   scope: "full" | "transcript-only";
   expiresAt: number;
+  windowMs: number;
+  remainingMs: number;
+  paused: boolean;
+  timeoutDisabled: boolean;
   persistedToArchive: boolean;
 }
 
-interface UndoRollbackManager {
+export interface UndoRollbackManager {
   schedule: (
     snapshot: ArchivedSessionSnapshot,
     options: {
@@ -612,6 +1003,10 @@ interface UndoRollbackManager {
       onExpire?: (expired: PendingUndoRecord) => void;
     },
   ) => PendingUndoRecord;
+  pause: () => PendingUndoRecord | null;
+  resume: () => PendingUndoRecord | null;
+  extend: (additionalMs?: number) => PendingUndoRecord | null;
+  disableTimeout: () => PendingUndoRecord | null;
   undo: () => PendingUndoRecord | null;
   dismiss: () => void;
   getPending: () => PendingUndoRecord | null;
@@ -628,6 +1023,7 @@ export function createUndoRollbackManager(
 ): UndoRollbackManager {
   let pending: PendingUndoRecord | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let currentOnExpire: ((expired: PendingUndoRecord) => void) | undefined;
 
   const clearTimer = () => {
     if (timer !== null) {
@@ -635,6 +1031,23 @@ export function createUndoRollbackManager(
       timer = null;
     }
   };
+
+  const armTimer = (record: PendingUndoRecord, delayMs: number) => {
+    clearTimer();
+    timer = scheduleTimeout(() => {
+      if (pending === record) {
+        const expired = pending;
+        const onExpire = currentOnExpire;
+        pending = null;
+        timer = null;
+        currentOnExpire = undefined;
+        onExpire?.(expired);
+      }
+    }, delayMs);
+  };
+
+  const isExpired = (record: PendingUndoRecord) =>
+    !record.paused && !record.timeoutDisabled && now() > record.expiresAt;
 
   return {
     schedule(
@@ -647,28 +1060,127 @@ export function createUndoRollbackManager(
       },
     ) {
       clearTimer();
+      currentOnExpire = onExpire;
       const record: PendingUndoRecord = {
         snapshot,
         scope,
         expiresAt: now() + windowMs,
+        windowMs,
+        remainingMs: windowMs,
+        paused: false,
+        timeoutDisabled: false,
         persistedToArchive,
       };
       pending = record;
-      timer = scheduleTimeout(() => {
-        if (pending === record) {
-          pending = null;
-          timer = null;
-          onExpire?.(record);
-        }
-      }, windowMs);
+      armTimer(record, windowMs);
       return record;
+    },
+    pause() {
+      if (!pending) return null;
+      if (pending.paused || pending.timeoutDisabled) return pending;
+      if (isExpired(pending)) {
+        const expired = pending;
+        const onExpire = currentOnExpire;
+        clearTimer();
+        pending = null;
+        currentOnExpire = undefined;
+        onExpire?.(expired);
+        return null;
+      }
+      const remaining = Math.max(0, pending.expiresAt - now());
+      clearTimer();
+      const updated: PendingUndoRecord = {
+        ...pending,
+        remainingMs: remaining,
+        expiresAt: now() + remaining,
+        paused: true,
+      };
+      pending = updated;
+      return updated;
+    },
+    resume() {
+      if (!pending) return null;
+      if (pending.timeoutDisabled || !pending.paused) return pending;
+      const remaining = Math.max(0, pending.remainingMs);
+      if (remaining <= 0) {
+        const expired = pending;
+        const onExpire = currentOnExpire;
+        clearTimer();
+        pending = null;
+        currentOnExpire = undefined;
+        onExpire?.(expired);
+        return null;
+      }
+      const updated: PendingUndoRecord = {
+        ...pending,
+        expiresAt: now() + remaining,
+        remainingMs: remaining,
+        paused: false,
+      };
+      pending = updated;
+      armTimer(updated, remaining);
+      return updated;
+    },
+    extend(additionalMs = SESSION_UNDO_EXTEND_MS) {
+      if (!pending) return null;
+      if (pending.timeoutDisabled) return pending;
+      if (!Number.isFinite(additionalMs) || additionalMs <= 0) return pending;
+      if (isExpired(pending)) {
+        const expired = pending;
+        const onExpire = currentOnExpire;
+        clearTimer();
+        pending = null;
+        currentOnExpire = undefined;
+        onExpire?.(expired);
+        return null;
+      }
+      const baseRemaining = pending.paused
+        ? pending.remainingMs
+        : Math.max(0, pending.expiresAt - now());
+      const nextRemaining = baseRemaining + additionalMs;
+      const nextWindow = Math.max(pending.windowMs, nextRemaining);
+      const updated: PendingUndoRecord = {
+        ...pending,
+        windowMs: nextWindow,
+        remainingMs: nextRemaining,
+        expiresAt: now() + nextRemaining,
+      };
+      pending = updated;
+      if (!updated.paused) {
+        armTimer(updated, nextRemaining);
+      }
+      return updated;
+    },
+    disableTimeout() {
+      if (!pending) return null;
+      if (pending.timeoutDisabled) return pending;
+      if (isExpired(pending)) {
+        const expired = pending;
+        const onExpire = currentOnExpire;
+        clearTimer();
+        pending = null;
+        currentOnExpire = undefined;
+        onExpire?.(expired);
+        return null;
+      }
+      clearTimer();
+      const updated: PendingUndoRecord = {
+        ...pending,
+        expiresAt: Number.POSITIVE_INFINITY,
+        remainingMs: Number.POSITIVE_INFINITY,
+        paused: false,
+        timeoutDisabled: true,
+      };
+      pending = updated;
+      return updated;
     },
     undo() {
       if (!pending) return null;
       const current = pending;
       clearTimer();
       pending = null;
-      if (now() > current.expiresAt) {
+      currentOnExpire = undefined;
+      if (isExpired(current)) {
         return null;
       }
       return current;
@@ -676,11 +1188,13 @@ export function createUndoRollbackManager(
     dismiss() {
       clearTimer();
       pending = null;
+      currentOnExpire = undefined;
     },
     getPending() {
-      if (pending && now() > pending.expiresAt) {
+      if (pending && isExpired(pending)) {
         clearTimer();
         pending = null;
+        currentOnExpire = undefined;
       }
       return pending;
     },

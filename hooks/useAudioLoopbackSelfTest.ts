@@ -187,10 +187,7 @@ export function useAudioLoopbackSelfTest() {
         return;
       }
 
-      const AudioCtxCtor =
-        window.AudioContext ??
-        (window as unknown as { webkitAudioContext?: typeof AudioContext })
-          .webkitAudioContext;
+      const AudioCtxCtor = window.AudioContext;
       if (!AudioCtxCtor) {
         cleanup();
         cleanupRef.current = null;
