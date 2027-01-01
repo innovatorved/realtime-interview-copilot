@@ -21,3 +21,6 @@ pre-commit:
       root: "realtime-worker-api/"
       glob: "*.ts"
       run: bun x tsc -p tsconfig.json --noEmit
+    biome-worker:
+      root: "realtime-worker-api/"
+      run: bun x @biomejs/biome check --no-errors-on-unmatched {staged_files}
