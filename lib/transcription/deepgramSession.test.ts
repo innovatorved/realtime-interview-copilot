@@ -345,6 +345,7 @@ describe("openOpenAiSlicedTransport permanent error teardown", () => {
 
     const handle = await startDeepgramSession({
       isElectron: false,
+      initialMicEnabled: true,
       nextSegmentId: () => "seg-dual",
       onState: () => {},
       onError: () => {},
@@ -780,6 +781,7 @@ describe("dual-channel mic reconnection and system reconnect recovery", () => {
 
     const handle = await startDeepgramSession({
       isElectron: false,
+      initialMicEnabled: true,
       nextSegmentId: () => `seg-${++segIdx}`,
       onState: (s) => states.push(s),
       onError: () => {},
@@ -871,6 +873,7 @@ describe("dual-channel mic reconnection and system reconnect recovery", () => {
 
     const handle = await startDeepgramSession({
       isElectron: false,
+      initialMicEnabled: true,
       nextSegmentId: () => `seg-${++segIdx}`,
       onState: () => {},
       onError: () => {},
@@ -943,6 +946,7 @@ describe("dual-channel mic reconnection and system reconnect recovery", () => {
 
     const handle = await startDeepgramSession({
       isElectron: false,
+      initialMicEnabled: true,
       nextSegmentId: () => `seg-${++segIdx}`,
       onState: (s) => states.push(s),
       onError: () => {},
@@ -1012,6 +1016,7 @@ describe("dual-channel mic reconnection and system reconnect recovery", () => {
 
     const handle = await startDeepgramSession({
       isElectron: false,
+      initialMicEnabled: true,
       nextSegmentId: () => "seg-1",
       onState: () => {},
       onError: () => {},
@@ -1061,6 +1066,7 @@ describe("dual-channel mic reconnection and system reconnect recovery", () => {
 
     const handle = await startDeepgramSession({
       isElectron: false,
+      initialMicEnabled: true,
       nextSegmentId: () => "seg-1",
       onState: () => {},
       onError: () => {},
@@ -1299,6 +1305,7 @@ describe("audio device auto-recovery, system pause/reconnect, and mic switching"
 
     const handle = await startDeepgramSession({
       isElectron: false,
+      initialMicEnabled: true,
       initialText: transcript,
       deviceChangeDebounceMs: 25,
       nextSegmentId: () => "seg-1",
@@ -1387,6 +1394,7 @@ describe("audio device auto-recovery, system pause/reconnect, and mic switching"
 
     const handle = await startDeepgramSession({
       isElectron: false,
+      initialMicEnabled: true,
       initialMicDeviceId: "airpods-pro",
       deviceChangeDebounceMs: 30,
       nextSegmentId: () => "seg-1",
@@ -1463,6 +1471,7 @@ describe("audio device auto-recovery, system pause/reconnect, and mic switching"
 
     const handle = await startDeepgramSession({
       isElectron: false,
+      initialMicEnabled: true,
       deviceChangeDebounceMs: 25,
       nextSegmentId: () => "seg-1",
       onState: (s) => states.push(s),

@@ -522,7 +522,7 @@ describe("dynamic shortcut bindings, tooltips, and audio mute dispatch", () => {
       });
 
       let latestSystemEnabled = true;
-      let latestMicEnabled = true;
+      let latestMicEnabled = false;
       function Observer() {
         const { systemEnabled, micEnabled } = useTranscriptionSession();
         latestSystemEnabled = systemEnabled;
@@ -542,7 +542,7 @@ describe("dynamic shortcut bindings, tooltips, and audio mute dispatch", () => {
       });
 
       assert.equal(latestSystemEnabled, true);
-      assert.equal(latestMicEnabled, true);
+      assert.equal(latestMicEnabled, false);
 
       // Mod+Shift+S and Mod+Shift+M must NOT toggle audio channels
       await act(async () => {
@@ -560,7 +560,7 @@ describe("dynamic shortcut bindings, tooltips, and audio mute dispatch", () => {
         });
       });
       assert.equal(latestSystemEnabled, true);
-      assert.equal(latestMicEnabled, true);
+      assert.equal(latestMicEnabled, false);
 
       // Alt+Shift+S with macOS Option+Shift non-ASCII e.key ("Í") toggles System audio
       await act(async () => {
@@ -584,7 +584,7 @@ describe("dynamic shortcut bindings, tooltips, and audio mute dispatch", () => {
         });
         assert.equal(prevented, true);
       });
-      assert.equal(latestMicEnabled, false);
+      assert.equal(latestMicEnabled, true);
 
       act(() => {
         root?.unmount();
@@ -602,7 +602,7 @@ describe("dynamic shortcut bindings, tooltips, and audio mute dispatch", () => {
       });
 
       let latestSystemEnabled = true;
-      let latestMicEnabled = true;
+      let latestMicEnabled = false;
       function ElectronHarness() {
         const { systemEnabled, micEnabled } = useTranscriptionSession();
         latestSystemEnabled = systemEnabled;
@@ -645,7 +645,7 @@ describe("dynamic shortcut bindings, tooltips, and audio mute dispatch", () => {
         assert.equal(preventedM, false);
       });
       assert.equal(latestSystemEnabled, true);
-      assert.equal(latestMicEnabled, true);
+      assert.equal(latestMicEnabled, false);
 
       // Electron IPC global shortcut actions toggle System and Mic channels
       await act(async () => {
@@ -656,7 +656,7 @@ describe("dynamic shortcut bindings, tooltips, and audio mute dispatch", () => {
       await act(async () => {
         win.emitShortcutAction("toggle-mic-audio");
       });
-      assert.equal(latestMicEnabled, false);
+      assert.equal(latestMicEnabled, true);
     }
   });
 });

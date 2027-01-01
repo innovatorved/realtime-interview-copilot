@@ -140,6 +140,20 @@ describe("TitleBar updater banner and compact mode", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
+    // TabContext always launches in full mode; enter compact mode explicitly when requested.
+    if (opts?.compactMode) {
+      const enterCompactBtn = Array.from(
+        happyWin.document.querySelectorAll("button"),
+      ).find(
+        (btn) =>
+          btn.getAttribute("aria-label") === "Enter compact mode" ||
+          btn.getAttribute("title")?.includes("Enter compact mode"),
+      );
+      assert.ok(enterCompactBtn, "expected Enter compact mode button");
+      await act(async () => {
+        enterCompactBtn.click();
+      });
+    }
   }
 
   beforeEach(() => {
