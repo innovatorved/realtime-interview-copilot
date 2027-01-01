@@ -5,8 +5,21 @@ export type ScreenAccessStatus =
   | "restricted"
   | "unknown";
 
+export type ScreenCaptureTarget = "preference" | "overlay";
+
+export interface ScreenCaptureOptions {
+  target?: ScreenCaptureTarget;
+}
+
 export type ScreenCaptureResult =
-  | { success: true; dataUrl: string }
+  | {
+      success: true;
+      dataUrl: string;
+      contentProtectionEnabled?: boolean;
+      capturedDisplayId?: number | null;
+      overlayDisplayId?: number | null;
+      capturedOverlayDisplay?: boolean;
+    }
   | { success: false; error: string };
 
 export type CaptureDisplayPreference =

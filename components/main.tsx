@@ -527,8 +527,11 @@ export default function MainPage() {
         onVerified={() => setPreflightVerified(true)}
       />
 
-      {byokReady === true && activeTab !== "settings" && (
-        <ScreenRecordingOnboard suppressed={preflightOpen} />
+      {byokReady === true && (
+        <ScreenRecordingOnboard
+          suppressed={preflightOpen}
+          suppressPassive={activeTab === "settings"}
+        />
       )}
       <SessionUndoToast />
     </div>

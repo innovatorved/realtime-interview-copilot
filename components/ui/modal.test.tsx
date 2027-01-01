@@ -678,6 +678,121 @@ describe("Radix Dialog modal accessibility across all dialog surfaces", () => {
     assert.ok(region, "Windows should render non-modal role='region'");
   });
 
+  it("ScreenRecordingOnboard suppresses passive prompts on Settings but opens on SCREEN_RECORDING_OPEN_SETUP_EVENT", async () => {
+    const win = domWindow as unknown as Window & {
+      electronAPI?: Record<string, unknown>;
+    };
+    win.electronAPI = {
+      platform: "darwin",
+      screen: {
+        getAccess: async () => "denied",
+        triggerPrompt: async () => {},
+        openSettings: async () => {},
+      },
+      appRelaunch: async () => {},
+    };
+
+    await act(async () => {
+      root?.render(
+        <AppBackdropProvider>
+          <TabProvider>
+            <ScreenRecordingOnboard suppressPassive={true} />
+          </TabProvider>
+        </AppBackdropProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    // Neither unsolicited dialog nor passive reminder pill should appear
+    assert.equal(domDoc.querySelector('[role="dialog"]'), null);
+    assert.equal(
+      domDoc.body.textContent?.includes("Screen Recording not enabled"),
+      false,
+    );
+
+    // Explicit Open Setup event opens the guided modal on the first click
+    await act(async () => {
+      domWindow.dispatchEvent(
+        new domWindow.CustomEvent(SCREEN_RECORDING_OPEN_SETUP_EVENT),
+      );
+    });
+    await flushMicrotasks();
+
+    const dialog = domDoc.querySelector<HTMLElement>('[role="dialog"]');
+    assert.ok(dialog, "Open Setup should open guided dialog on Settings");
+    assert.ok(
+      dialog.textContent?.includes("Enable system audio capture"),
+      "Guided setup title should be shown when permission is denied",
+    );
+
+    // Closing the dialog keeps passive reminder pill suppressed on Settings
+    const laterBtn = Array.from(dialog.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Later",
+    );
+    assert.ok(laterBtn);
+    await act(async () => {
+      laterBtn.click();
+    });
+    await flushMicrotasks();
+
+    assert.equal(domDoc.querySelector('[role="dialog"]'), null);
+    assert.equal(
+      domDoc.body.textContent?.includes("Screen Recording not enabled"),
+      false,
+    );
+  });
+
+  it("ScreenRecordingOnboard shows already-enabled confirmation when permission is granted and Open Setup is triggered", async () => {
+    const win = domWindow as unknown as Window & {
+      electronAPI?: Record<string, unknown>;
+    };
+    win.electronAPI = {
+      platform: "darwin",
+      screen: {
+        getAccess: async () => "granted",
+        triggerPrompt: async () => {},
+        openSettings: async () => {},
+      },
+      appRelaunch: async () => {},
+    };
+
+    await act(async () => {
+      root?.render(
+        <AppBackdropProvider>
+          <TabProvider>
+            <ScreenRecordingOnboard suppressPassive={true} />
+          </TabProvider>
+        </AppBackdropProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    assert.equal(domDoc.querySelector('[role="dialog"]'), null);
+
+    await act(async () => {
+      domWindow.dispatchEvent(
+        new domWindow.CustomEvent(SCREEN_RECORDING_OPEN_SETUP_EVENT),
+      );
+    });
+    await flushMicrotasks();
+
+    const dialog = domDoc.querySelector<HTMLElement>('[role="dialog"]');
+    assert.ok(dialog, "Confirmation dialog should open when already granted");
+    assert.ok(dialog.textContent?.includes("Screen Recording is enabled"));
+    assert.ok(dialog.textContent?.includes("Allowed"));
+
+    const doneBtn = Array.from(dialog.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Done",
+    );
+    assert.ok(doneBtn);
+    await act(async () => {
+      doneBtn.click();
+    });
+    await flushMicrotasks();
+
+    assert.equal(domDoc.querySelector('[role="dialog"]'), null);
+  });
+
   it("PreflightDrawer traps focus, uses z-[70] and data-clickable, calls stopSelfTest on Escape/scrim/close, and restores focus", async () => {
     let trackStopCount = 0;
     let audioCloseCount = 0;

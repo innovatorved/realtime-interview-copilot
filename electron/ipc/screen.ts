@@ -8,18 +8,23 @@ import {
 } from "electron";
 
 import {
+  buildCaptureVerificationMetadata,
   buildScreenDisplaysState,
   normalizeCaptureDisplayPreference,
+  normalizeScreenCaptureTarget,
   resolveCaptureDisplay,
+  selectCaptureSource,
 } from "../captureDisplay";
 import type {
   CaptureDisplayPreference,
   ScreenAccessStatus,
+  ScreenCaptureOptions,
   ScreenCaptureResult,
+  ScreenCaptureTarget,
   ScreenDisplaysState,
 } from "../types";
 import { loadWindowState, writeStateValue } from "../windowState";
-import { revealWindowInactive } from "./window";
+import { isContentProtectionEnabled, revealWindowInactive } from "./window";
 
 type WindowAccessor = () => BrowserWindow | null;
 
@@ -110,14 +115,17 @@ function broadcastDisplaysChanged(getWindow: WindowAccessor): void {
 
 async function captureWindowDisplay(
   w: BrowserWindow | null,
+  target: ScreenCaptureTarget = "preference",
 ): Promise<ScreenCaptureResult> {
   try {
-    const preference = getSavedCaptureDisplayPreference();
+    const preference =
+      target === "overlay" ? "overlay" : getSavedCaptureDisplayPreference();
+    const overlayDisplay = getOverlayDisplaySafe(w);
     const targetDisplay = resolveCaptureDisplay({
       preference,
       displays: screen.getAllDisplays(),
       cursorDisplay: getCursorDisplaySafe(),
-      overlayDisplay: getOverlayDisplaySafe(w),
+      overlayDisplay,
       primaryDisplay: screen.getPrimaryDisplay(),
     });
     const { width, height } = targetDisplay.size;
@@ -133,18 +141,22 @@ async function captureWindowDisplay(
       },
     });
 
-    const targetId = String(targetDisplay.id);
-    const primary =
-      sources.find((s) => String(s.display_id) === targetId) ??
-      sources.find((s) => s.display_id) ??
-      sources[0];
+    const primary = selectCaptureSource(sources, targetDisplay.id);
     if (!primary || primary.thumbnail.isEmpty()) {
       return { success: false, error: "No screen source available" };
     }
 
     const jpegBuf = primary.thumbnail.toJPEG(82);
     const dataUrl = `data:image/jpeg;base64,${jpegBuf.toString("base64")}`;
-    return { success: true, dataUrl };
+    return {
+      success: true,
+      dataUrl,
+      ...buildCaptureVerificationMetadata({
+        sourceDisplayId: primary.display_id,
+        overlayDisplayId: overlayDisplay?.id ?? null,
+        contentProtectionEnabled: isContentProtectionEnabled(),
+      }),
+    };
   } catch (err) {
     return {
       success: false,
@@ -196,16 +208,20 @@ export function registerScreenIpc(getWindow: WindowAccessor): void {
     return state;
   });
 
-  ipcMain.handle("screen:capture", async () => {
-    if (pendingShortcutCapture) {
-      const pending = pendingShortcutCapture;
-      clearPendingShortcutCapture();
-      if (Date.now() - pending.capturedAt <= SHORTCUT_CAPTURE_TTL_MS) {
-        return pending.result;
+  ipcMain.handle(
+    "screen:capture",
+    async (_, rawOptions?: ScreenCaptureOptions) => {
+      const target = normalizeScreenCaptureTarget(rawOptions);
+      if (target === "preference" && pendingShortcutCapture) {
+        const pending = pendingShortcutCapture;
+        clearPendingShortcutCapture();
+        if (Date.now() - pending.capturedAt <= SHORTCUT_CAPTURE_TTL_MS) {
+          return pending.result;
+        }
       }
-    }
-    return captureWindowDisplay(getWindow());
-  });
+      return captureWindowDisplay(getWindow(), target);
+    },
+  );
 }
 
 let displayListenersInstalled = false;
