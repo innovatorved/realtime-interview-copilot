@@ -1508,6 +1508,23 @@ describe("bounded token caching and incremental turn windowing", () => {
     assert.ok(turnStats.entries <= FINALIZED_TURNS_CACHE_MAX_ENTRIES);
     assert.ok(turnStats.bytes <= turnStats.maxBytes);
   });
+
+  it("preserves resume-session archive reason across snapshot serialization and deserialization", () => {
+    const snapshot = createSessionSnapshot({
+      reason: "resume-session",
+      segments: [seg("s1", "Tell me about a system you scaled.")],
+      turns: [],
+      askMessages: [],
+      completion: "I scaled a distributed queue.",
+    });
+    assert.ok(snapshot, "non-empty live session should create a snapshot");
+    assert.equal(snapshot.reason, "resume-session");
+
+    const serialized = serializeSessionSnapshot(snapshot);
+    const deserialized = deserializeSessionSnapshot(serialized);
+    assert.ok(deserialized);
+    assert.equal(deserialized.reason, "resume-session");
+  });
 });
 
 interface InstrumentedStorage {

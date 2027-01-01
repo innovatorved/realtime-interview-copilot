@@ -28,6 +28,7 @@ import {
   createSessionSnapshot,
   createUndoRollbackManager,
   deleteArchivedSession,
+  hasSessionSnapshotData,
   loadArchivedSession,
   loadArchivedSessionIndex,
   loadPersistedTurns,
@@ -105,7 +106,9 @@ type CopilotSessionValue = {
   archiveActiveSession: (
     options?: ArchiveActiveSessionOptions,
   ) => Promise<ArchivedSessionSnapshot | null>;
-  restoreSessionSnapshot: (snapshot: ArchivedSessionSnapshot) => void;
+  restoreSessionSnapshot: (
+    snapshot: ArchivedSessionSnapshot,
+  ) => Promise<ArchivedSessionSnapshot | null>;
   undoLastReset: () => Promise<boolean>;
   dismissUndo: () => void;
   updateSessionDebrief: (
@@ -403,7 +406,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
     askChatBridgeRef.current = bridge;
   }, []);
 
-  const restoreSessionSnapshot = useCallback(
+  const applySessionSnapshot = useCallback(
     (snapshot: ArchivedSessionSnapshot) => {
       clearedBeforeHydrateRef.current = true;
       restoreSegments(snapshot.segments, {
@@ -442,6 +445,80 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
       askChatBridgeRef.current?.restoreMessages(snapshot.askMessages);
     },
     [restoreSegments],
+  );
+
+  const restoreSessionSnapshot = useCallback(
+    async (
+      snapshot: ArchivedSessionSnapshot,
+    ): Promise<ArchivedSessionSnapshot | null> => {
+      const currentSegments = getTranscriptionSegments();
+      const currentTurns = turnsRef.current;
+      const currentAskMessages = askChatBridgeRef.current?.getMessages() ?? [];
+      const currentCompletion = completionRef.current;
+      const currentFocusedQuestion = focusedQuestionRef.current;
+      const currentCursor = getAnswerCursorIndex();
+
+      const hasActiveData = hasSessionSnapshotData({
+        segments: currentSegments,
+        turns: currentTurns,
+        askMessages: currentAskMessages,
+        completion: currentCompletion,
+      });
+
+      if (!hasActiveData) {
+        applySessionSnapshot(snapshot);
+        return null;
+      }
+
+      const previousSnapshot = createSessionSnapshot({
+        reason: "resume-session",
+        segments: currentSegments,
+        turns: currentTurns,
+        askMessages: currentAskMessages,
+        completion: currentCompletion,
+        focusedQuestion: currentFocusedQuestion,
+        answerCursorIndex: currentCursor,
+      });
+
+      // Replace active state immediately so UI switches without waiting on IDB.
+      applySessionSnapshot(snapshot);
+
+      if (!previousSnapshot) return null;
+
+      const saveResult = await saveArchivedSession(previousSnapshot);
+      if (saveResult.ok) {
+        archiveIndexLoadedRef.current = true;
+        archivedSessionsRef.current = saveResult.sessions;
+        setArchivedSessions(saveResult.sessions);
+        const storedSnapshot = saveResult.snapshot ?? previousSnapshot;
+        setArchivedSessionDetails((prev) => ({
+          ...prev,
+          [storedSnapshot.id]: storedSnapshot,
+        }));
+      } else {
+        console.warn(
+          "[CopilotSession] Failed to archive active session on resume; keeping in-memory undo snapshot:",
+          saveResult.error,
+        );
+      }
+
+      const record = getUndoManager().schedule(previousSnapshot, {
+        scope: "full",
+        persistedToArchive: saveResult.ok,
+        windowMs: SESSION_UNDO_WINDOW_MS,
+        onExpire: () => {
+          setPendingUndo(null);
+        },
+      });
+      setPendingUndo(record);
+      return previousSnapshot;
+    },
+    [
+      applySessionSnapshot,
+      getAnswerCursorIndex,
+      getTranscriptionSegments,
+      getUndoManager,
+    ],
   );
 
   const archiveActiveSession = useCallback(
@@ -538,7 +615,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
         hasRestoredTranscript: false,
       });
     } else {
-      restoreSessionSnapshot(record.snapshot);
+      applySessionSnapshot(record.snapshot);
     }
 
     if (record.persistedToArchive) {
@@ -561,7 +638,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
     }
 
     return true;
-  }, [getUndoManager, restoreSegments, restoreSessionSnapshot]);
+  }, [applySessionSnapshot, getUndoManager, restoreSegments]);
 
   const dismissUndo = useCallback(() => {
     getUndoManager().dismiss();

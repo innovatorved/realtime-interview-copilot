@@ -68,6 +68,7 @@ function formatArchiveReason(
   reason: ArchivedSessionSnapshot["reason"],
 ): string {
   if (reason === "clear-transcript") return "Auto-archived on Clear";
+  if (reason === "resume-session") return "Auto-archived on Resume";
   if (reason === "manual") return "Saved session";
   return "Auto-archived on New Session";
 }

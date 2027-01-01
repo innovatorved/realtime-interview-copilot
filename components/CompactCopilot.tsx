@@ -12,6 +12,11 @@ import {
 } from "react";
 import { useAppBackdrop } from "@/components/AppBackdropContext";
 import { useSharedAskChat } from "@/components/AskChatProvider";
+import {
+  NO_SCREENSHOTS_QUEUED_MESSAGE,
+  ScreenshotClearNotice,
+  useScreenshotClearNotice,
+} from "@/components/ask/ScreenshotClearNotice";
 import { useAskAttachments } from "@/components/ask/useAskAttachments";
 import { useAskKeyboard } from "@/components/ask/useAskKeyboard";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
@@ -22,6 +27,7 @@ import {
 import { AlertBanner } from "@/components/shell/AlertBanner";
 import { PageHeading } from "@/components/shell/PageHeading";
 import { useTab } from "@/components/TabContext";
+import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import {
   useHasTranscript,
   useTranscriptionActions,
@@ -86,6 +92,12 @@ export function CompactCopilot({
   const { compactMode, setActiveTab } = useTab();
   const { isElectron } = useAppBackdrop();
   const { isStealth, isStealthRef } = useStealthLock();
+  const announce = useLiveAnnouncement();
+  const {
+    notice: screenshotClearNotice,
+    showNotice: showScreenshotClearNotice,
+    clearNotice: clearScreenshotClearNotice,
+  } = useScreenshotClearNotice();
   const interviewStore = useInterviewContextStore();
   const profileName = useInterviewContextSelector((s) => s.profileName);
   const contextAttached = useInterviewContextSelector((s) =>
@@ -442,11 +454,11 @@ export function CompactCopilot({
       if (action === "clear-ask-screenshots") {
         setCaptureError(null);
         if (attachedImages.length > 0) {
+          clearScreenshotClearNotice();
           clearAttachedImages();
         } else {
-          chatReset();
-          setAskInput("");
-          micPrefixRef.current = "";
+          showScreenshotClearNotice(NO_SCREENSHOTS_QUEUED_MESSAGE);
+          announce(NO_SCREENSHOTS_QUEUED_MESSAGE, "polite");
         }
         return;
       }
@@ -465,18 +477,20 @@ export function CompactCopilot({
   }, [
     abortGeneration,
     activeFlag,
+    announce,
     askInput,
     askMic,
     attachedImages.length,
     chatAbort,
     chatIsStreaming,
-    chatReset,
     clearAttachedImages,
+    clearScreenshotClearNotice,
     compactMode,
     handleGenerate,
     isAnyStreaming,
     isLoading,
     onMicArm,
+    showScreenshotClearNotice,
     submitAskInput,
   ]);
 
@@ -894,6 +908,8 @@ export function CompactCopilot({
           onOpenSettings={onOpenSettings}
         />
       )}
+
+      <ScreenshotClearNotice message={screenshotClearNotice} />
     </div>
   );
 }

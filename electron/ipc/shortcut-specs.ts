@@ -42,7 +42,7 @@ export const DEFAULT_SHORTCUT_SPECS: readonly DefaultShortcutSpec[] = [
     accelerator: "CommandOrControl+Shift+Backspace",
     label: "Clear Screenshots",
     description:
-      "Clear queued screenshots, or reset the Ask AI thread when no screenshots are queued.",
+      "Clear queued screenshots from Ask AI while keeping your conversation intact.",
   },
   {
     action: "toggle-ask-mic",
