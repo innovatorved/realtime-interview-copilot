@@ -98,6 +98,7 @@ interface MicBranch {
 export interface SharedAudioMonitorOptions {
   store: AudioLevelStore;
   isSystemEnabled: () => boolean;
+  getSilenceHangoverMs?: () => number;
   onSpeakingChange: (speaking: boolean) => void;
   onSilenceHangover: () => void;
 }
@@ -149,8 +150,13 @@ function safeDisconnect(node: AudioNode | null | undefined): void {
 export function createSharedAudioMonitor(
   options: SharedAudioMonitorOptions,
 ): SharedAudioMonitor {
-  const { store, isSystemEnabled, onSpeakingChange, onSilenceHangover } =
-    options;
+  const {
+    store,
+    isSystemEnabled,
+    getSilenceHangoverMs,
+    onSpeakingChange,
+    onSilenceHangover,
+  } = options;
 
   let ctx: AudioContext | null = null;
   let systemBranch: SystemBranch | null = null;
@@ -192,7 +198,11 @@ export function createSharedAudioMonitor(
         localSpeaking = true;
         onSpeakingChange(true);
       }
-    } else if (localSpeaking && now - lastSpeechMs >= SILENCE_HANGOVER_MS) {
+    } else if (
+      localSpeaking &&
+      now - lastSpeechMs >=
+        (getSilenceHangoverMs ? getSilenceHangoverMs() : SILENCE_HANGOVER_MS)
+    ) {
       localSpeaking = false;
       onSpeakingChange(false);
       onSilenceHangover();

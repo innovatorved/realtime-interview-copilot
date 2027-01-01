@@ -500,6 +500,7 @@ mock.module("@/lib/transcription/deepgramSession", () => ({
       setMicEnabled: async () => {},
       reconnectAudio: async () => {},
       setMicDeviceId: async () => {},
+      setPauseTimingPreset: () => {},
     };
   },
 }));

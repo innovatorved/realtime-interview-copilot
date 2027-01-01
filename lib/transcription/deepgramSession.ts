@@ -44,6 +44,11 @@ import {
   type SlicedAudioTranscriptionHandle,
 } from "@/lib/transcription/openaiRealtimeStt";
 import {
+  computeDeepgramGraceHoldMs,
+  normalizePauseTimingPreset,
+  type PauseTimingPresetId,
+} from "@/lib/transcription/pauseTimingPresets";
+import {
   extractDeepgramTranscript,
   reportSttUsageTelemetry,
   stopMediaRecorderSafe,
@@ -109,6 +114,7 @@ export interface DeepgramSessionCallbacks {
   initialSystemEnabled?: boolean;
   initialMicEnabled?: boolean;
   initialMicDeviceId?: string | null;
+  initialPauseTimingPreset?: PauseTimingPresetId;
   deviceChangeDebounceMs?: number;
   nextSegmentId: () => string;
   onState: (state: SessionState) => void;
@@ -135,6 +141,7 @@ export interface DeepgramSessionHandle {
   setMicEnabled: (enabled: boolean) => Promise<void>;
   reconnectAudio: () => Promise<void>;
   setMicDeviceId: (deviceId: string | null) => Promise<void>;
+  setPauseTimingPreset: (preset: PauseTimingPresetId) => void;
 }
 
 function createChannelRuntime(
@@ -193,6 +200,7 @@ export async function startDeepgramSession(
     initialSystemEnabled = true,
     initialMicEnabled = true,
     initialMicDeviceId = null,
+    initialPauseTimingPreset,
     deviceChangeDebounceMs = DEVICE_CHANGE_DEBOUNCE_MS,
     nextSegmentId,
     onState,
@@ -223,6 +231,37 @@ export async function startDeepgramSession(
   let telemetryReported = false;
   let micStartingPromise: Promise<void> | null = null;
   let audioReconnectPromise: Promise<void> | null = null;
+  let currentPauseTimingPreset: PauseTimingPresetId =
+    normalizePauseTimingPreset(initialPauseTimingPreset);
+  let connectedDeepgramPreset: PauseTimingPresetId | null = null;
+  let deepgramGraceTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function clearDeepgramGraceTimer() {
+    if (deepgramGraceTimer !== null) {
+      clearTimeout(deepgramGraceTimer);
+      deepgramGraceTimer = null;
+    }
+  }
+
+  function scheduleDeepgramSystemUtteranceEnd() {
+    const graceMs = computeDeepgramGraceHoldMs(
+      connectedDeepgramPreset,
+      currentPauseTimingPreset,
+    );
+    if (graceMs <= 0) {
+      clearDeepgramGraceTimer();
+      onSpeechActivity?.(false);
+      onUtteranceEnd?.();
+      return;
+    }
+    if (deepgramGraceTimer !== null) return;
+    deepgramGraceTimer = setTimeout(() => {
+      deepgramGraceTimer = null;
+      if (stale || !systemRt.enabled) return;
+      onSpeechActivity?.(false);
+      onUtteranceEnd?.();
+    }, graceMs);
+  }
 
   let selectedMicDeviceId: string | null =
     normalizeMicDeviceId(initialMicDeviceId);
@@ -343,6 +382,10 @@ export async function startDeepgramSession(
   }
 
   function teardownChannelTransport(rt: ChannelRuntime) {
+    if (rt.channel === "system") {
+      clearDeepgramGraceTimer();
+      connectedDeepgramPreset = null;
+    }
     stopMediaRecorderSafe(rt.mediaRecorder);
     rt.mediaRecorder = null;
     if (rt.openAiPcm) {
@@ -490,14 +533,16 @@ export async function startDeepgramSession(
       if (stale || rt.deepgramConn !== conn || !rt.enabled) return;
 
       if (isDeepgramSpeechStartedMessage(data)) {
-        if (isSystem) onSpeechActivity?.(true);
+        if (isSystem) {
+          clearDeepgramGraceTimer();
+          onSpeechActivity?.(true);
+        }
         return;
       }
 
       if (isDeepgramUtteranceEndMessage(data)) {
         if (isSystem) {
-          onSpeechActivity?.(false);
-          onUtteranceEnd?.();
+          scheduleDeepgramSystemUtteranceEnd();
         }
         return;
       }
@@ -510,6 +555,10 @@ export async function startDeepgramSession(
       const caption = extractDeepgramTranscript(data);
 
       if (caption === "") return;
+
+      if (isSystem) {
+        clearDeepgramGraceTimer();
+      }
 
       const isFinal = Boolean(data.is_final);
       const speechFinal = Boolean(data.speech_final);
@@ -582,8 +631,7 @@ export async function startDeepgramSession(
       onSegment(segment);
 
       if (isSystem && speechFinal && isFinal) {
-        onSpeechActivity?.(false);
-        onUtteranceEnd?.();
+        scheduleDeepgramSystemUtteranceEnd();
       }
     });
   }
@@ -695,12 +743,14 @@ export async function startDeepgramSession(
     media: MediaStream,
   ) {
     const isSystem = rt.channel === "system";
+    const connectPreset = currentPauseTimingPreset;
     const conn = await connectDeepgramLiveFromByok({
       baseUrl: stt.baseUrl,
       token: stt.token,
       model: stt.model,
       language: stt.language,
       pipeline: isSystem ? "system" : "mic",
+      pauseTimingPreset: connectPreset,
     });
     if (
       stale ||
@@ -710,6 +760,9 @@ export async function startDeepgramSession(
       return;
     }
     rt.deepgramConn = conn;
+    if (isSystem) {
+      connectedDeepgramPreset = connectPreset;
+    }
     bindDeepgramMessageHandler(rt, conn);
 
     conn.on("open", () => {
@@ -787,6 +840,7 @@ export async function startDeepgramSession(
       token: stt.token,
       model: stt.model,
       language: stt.language,
+      pauseTimingPreset: currentPauseTimingPreset,
       autoCommitOnSilence: true,
       onOpen: () => {
         if (stale || rt.openAiRt !== rtHandle) {
@@ -1406,6 +1460,7 @@ export async function startDeepgramSession(
         }
       }
       if (!enabled) {
+        clearDeepgramGraceTimer();
         systemRt.interimId = null;
         onInterimText?.("");
         onSpeechActivity?.(false);
@@ -1433,6 +1488,22 @@ export async function startDeepgramSession(
         return;
       }
       await startMicCapture({ forceReacquire: true });
+    },
+    setPauseTimingPreset(preset: PauseTimingPresetId) {
+      const normalized = normalizePauseTimingPreset(preset);
+      currentPauseTimingPreset = normalized;
+      systemRt.openAiRt?.updatePauseTimingPreset(normalized);
+      micRt.openAiRt?.updatePauseTimingPreset(normalized);
+      if (
+        deepgramGraceTimer !== null &&
+        computeDeepgramGraceHoldMs(connectedDeepgramPreset, normalized) <= 0
+      ) {
+        clearDeepgramGraceTimer();
+        if (!stale && systemRt.enabled) {
+          onSpeechActivity?.(false);
+          onUtteranceEnd?.();
+        }
+      }
     },
   };
 
