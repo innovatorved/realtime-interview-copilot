@@ -51,6 +51,8 @@ type CopilotErrorKind = "no-input" | "generic" | null;
 export interface CopilotSubmitHandle {
   setCompletion: React.Dispatch<React.SetStateAction<string>>;
   isLoading: boolean;
+  /** True while retrying a failed completion before the first replacement token arrives. */
+  isRegenerating: boolean;
   activeFlag: FLAGS | null;
   error: Error | null;
   errorKind: CopilotErrorKind;
@@ -81,6 +83,7 @@ export function useCopilotSubmit({
   onStart,
 }: UseCopilotSubmitArgs): CopilotSubmitHandle {
   const {
+    getCompletion,
     setCompletion,
     aiSessionId,
     turns,
@@ -96,6 +99,7 @@ export function useCopilotSubmit({
   const { markAnsweredUpTo } = useTranscriptionActions();
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [isRegenerating, setIsRegenerating] = useState<boolean>(false);
   const [activeFlag, setActiveFlag] = useState<FLAGS | null>(null);
   const [error, setErrorState] = useState<Error | null>(null);
   const [errorKind, setErrorKind] = useState<CopilotErrorKind>(null);
@@ -138,6 +142,7 @@ export function useCopilotSubmit({
         controller.current.abort();
         controller.current = null;
         setIsLoading(false);
+        setIsRegenerating(false);
         setActiveFlag(null);
         setAutoAnswerStatus(autoAnswerRef.current ? "listening" : "off");
       }
@@ -192,6 +197,7 @@ export function useCopilotSubmit({
       runBg: string,
       fallbackPrompt: string,
       explicitQuestion?: string,
+      options?: { preserveExistingUntilFirstToken?: boolean },
     ) => {
       if (controller.current) return;
 
@@ -238,8 +244,18 @@ export function useCopilotSubmit({
         return;
       }
 
+      const deferClear = Boolean(
+        options?.preserveExistingUntilFirstToken &&
+          getCompletion().trim().length > 0,
+      );
+
       setError(null);
-      setCompletion("");
+      if (deferClear) {
+        setIsRegenerating(true);
+      } else {
+        setIsRegenerating(false);
+        setCompletion("");
+      }
       setFocusedQuestion(isSummarizer ? "" : focusQuestion);
       setIsLoading(true);
       setActiveFlag(runFlag);
@@ -261,6 +277,9 @@ export function useCopilotSubmit({
         transcription_length: promptChars,
         surface,
       });
+
+      let partialAcc = "";
+      let receivedFirstToken = false;
 
       try {
         const custom = isSummarizer
@@ -285,7 +304,15 @@ export function useCopilotSubmit({
               flag: isSummarizer ? "summarizer" : "copilot",
               responsePreferences,
             }),
-          onUpdate: setCompletion,
+          onUpdate: (full) => {
+            partialAcc = full;
+            if (deferClear && !receivedFirstToken) {
+              if (!full.trim()) return;
+              receivedFirstToken = true;
+              setIsRegenerating(false);
+            }
+            setCompletion(full);
+          },
           aiSessionId,
           aiTraceId: createAiObservabilityId("copilot-trace"),
           aiSpanName: isSummarizer
@@ -331,6 +358,16 @@ export function useCopilotSubmit({
         if (err instanceof Error && err.name === "AbortError") {
           return;
         }
+        if (partialAcc.trim()) {
+          pushCompletedTurn({
+            id: makeTurnId(),
+            question: isSummarizer ? "Discussion Summary" : focusQuestion,
+            answer: partialAcc,
+            createdAt: Date.now(),
+            kind: isSummarizer ? "summarizer" : "copilot",
+            incomplete: true,
+          });
+        }
         const message = scrubSecrets(humanizeError(err, { scope: "byok" }));
         console.error(
           "Stream error:",
@@ -348,6 +385,7 @@ export function useCopilotSubmit({
       } finally {
         if (controller.current === reqController) {
           setIsLoading(false);
+          setIsRegenerating(false);
           setActiveFlag(null);
           controller.current = null;
           setAutoAnswerStatus(autoAnswerRef.current ? "listening" : "off");
@@ -355,6 +393,7 @@ export function useCopilotSubmit({
       }
     },
     [
+      getCompletion,
       markAnsweredUpTo,
       pushCompletedTurn,
       setAutoAnswerStatus,
@@ -394,13 +433,20 @@ export function useCopilotSubmit({
   const regenerate = useCallback(async () => {
     const last = lastFailedRef.current;
     if (!last) return;
-    await runCompletion(last.flag, last.bg, last.prompt, last.explicitQuestion);
+    await runCompletion(
+      last.flag,
+      last.bg,
+      last.prompt,
+      last.explicitQuestion,
+      { preserveExistingUntilFirstToken: true },
+    );
   }, [runCompletion]);
 
   return useMemo(
     () => ({
       setCompletion,
       isLoading,
+      isRegenerating,
       activeFlag,
       error,
       errorKind,
@@ -415,6 +461,7 @@ export function useCopilotSubmit({
     [
       setCompletion,
       isLoading,
+      isRegenerating,
       activeFlag,
       error,
       errorKind,

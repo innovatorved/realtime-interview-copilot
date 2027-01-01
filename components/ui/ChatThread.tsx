@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Copy } from "lucide-react";
+import { AlertTriangle, Check, Copy } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   overlayBubbleAssistant,
@@ -40,7 +40,9 @@ export const ChatThread = memo(function ChatThread({
         (msg) => msg.role === "assistant" && msg.text.trim().length > 0,
       );
       if (latestAssistant) {
-        announce("Answer ready");
+        announce(
+          latestAssistant.interrupted ? "Answer interrupted" : "Answer ready",
+        );
       }
     }
     hadPendingRef.current = hasPending;
@@ -159,9 +161,21 @@ const ChatBubble = memo(function ChatBubble({
           )}
         </div>
       )}
-      {!isUser && !message.pending && message.text.length > 0 && (
-        <CopyButton text={message.text} />
-      )}
+      {!isUser &&
+        ((!message.pending && message.text.length > 0) ||
+          message.interrupted) && (
+          <div className="flex items-center gap-2">
+            {message.interrupted && (
+              <span className="inline-flex items-center gap-1 rounded border border-warning/35 bg-warning/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] text-warning">
+                <AlertTriangle className="h-2.5 w-2.5" aria-hidden />
+                {message.pending ? "Retrying…" : "Interrupted"}
+              </span>
+            )}
+            {!message.pending && message.text.length > 0 && (
+              <CopyButton text={message.text} />
+            )}
+          </div>
+        )}
     </div>
   );
 });

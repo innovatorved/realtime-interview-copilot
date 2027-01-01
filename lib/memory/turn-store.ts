@@ -10,6 +10,8 @@ export interface CopilotTurn {
   createdAt: number;
   sessionId?: string;
   kind?: "copilot" | "summarizer";
+  /** True when the stream failed mid-response and only a partial answer was recorded. */
+  incomplete?: boolean;
 }
 
 export interface ArchivedAskMessage {
@@ -18,6 +20,7 @@ export interface ArchivedAskMessage {
   text: string;
   images?: string[];
   ts: number;
+  interrupted?: boolean;
 }
 
 interface DebriefFollowUpItem {
@@ -228,6 +231,7 @@ function normalizeAskMessages(
         ...(images && images.length > 0 ? { images } : {}),
         ts:
           typeof m.ts === "number" && Number.isFinite(m.ts) ? m.ts : Date.now(),
+        ...(m.interrupted ? { interrupted: true } : {}),
       };
     })
     .slice(-MAX_ARCHIVED_ASK_MESSAGES);

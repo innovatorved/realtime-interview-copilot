@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  AlertTriangle,
   BookmarkPlus,
   Check,
   Copy,
@@ -29,6 +30,9 @@ interface OutputCardProps {
   focusedQuestion?: string;
   isSummary?: boolean;
   isLoading?: boolean;
+  isRegenerating?: boolean;
+  isInterrupted?: boolean;
+  isIncompleteTurn?: boolean;
   turnsCount?: number;
   activeTurnIndex?: number;
   canGoPrevTurn?: boolean;
@@ -42,6 +46,9 @@ export const OutputCard = memo(function OutputCard({
   focusedQuestion,
   isSummary = false,
   isLoading = false,
+  isRegenerating = false,
+  isInterrupted = false,
+  isIncompleteTurn = false,
   turnsCount = 0,
   activeTurnIndex = 0,
   canGoPrevTurn = false,
@@ -120,7 +127,29 @@ export const OutputCard = memo(function OutputCard({
               canGoNext={canGoNextTurn}
               onPrev={onPrevTurn}
               onNext={onNextTurn}
+              isIncomplete={isIncompleteTurn}
             />
+          )}
+
+          {isRegenerating ? (
+            <span
+              role="status"
+              aria-live="polite"
+              className="inline-flex shrink-0 items-center gap-1 rounded border border-accent/30 bg-accent/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] text-accent-text"
+            >
+              <span
+                className="h-1.5 w-1.5 animate-recording-pulse rounded-full bg-accent"
+                aria-hidden
+              />
+              Regenerating…
+            </span>
+          ) : (
+            (isInterrupted || isIncompleteTurn) && (
+              <span className="inline-flex shrink-0 items-center gap-1 rounded border border-warning/35 bg-warning/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] text-warning">
+                <AlertTriangle className="h-2.5 w-2.5" aria-hidden />
+                Interrupted
+              </span>
+            )
           )}
         </div>
 

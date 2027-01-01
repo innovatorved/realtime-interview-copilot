@@ -92,6 +92,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
   const {
     setCompletion,
     isLoading,
+    isRegenerating,
     activeFlag,
     error,
     errorKind,
@@ -366,6 +367,11 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
             focusedQuestion={focusedQuestion}
             isSummary={isSummaryOutput}
             isLoading={isLoading}
+            isRegenerating={isRegenerating}
+            isInterrupted={
+              Boolean(error && errorKind !== "no-input") && hasCompletion
+            }
+            isIncompleteTurn={!isLoading && Boolean(activeTurn?.incomplete)}
             turnsCount={turns.length}
             activeTurnIndex={activeTurnIndex}
             canGoPrevTurn={canGoPrevTurn}
