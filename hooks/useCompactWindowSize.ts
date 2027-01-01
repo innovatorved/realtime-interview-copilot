@@ -23,6 +23,7 @@ const COMPACT_HEIGHT_OUTPUT_COMPOSER = 460;
 const COMPACT_HEIGHT_COMPOSER_EXTRA = 72;
 const COMPACT_HEIGHT_COMPOSER_IMAGES_EXTRA = 120;
 export const COMPACT_HEIGHT_CONTEXT_EXTRA = 244;
+export const COMPACT_HEIGHT_STYLE_TRAY_EXTRA = 128;
 export const COMPACT_HEIGHT_ALERT_EXTRA = 56;
 export const COMPACT_HEIGHT_ALERT_EXPANDED_EXTRA = 104;
 /** Extra height for the floating SessionUndoToast (~46px card + 20px bottom-5 offset + 10px gap). */
@@ -30,6 +31,7 @@ export const COMPACT_HEIGHT_UNDO_EXTRA = 76;
 
 export type CompactLayoutState = {
   showContext: boolean;
+  showStyleTray?: boolean;
   askMode: boolean;
   hasVisibleOutput: boolean;
   hasTranscript: boolean;
@@ -44,6 +46,7 @@ export type CompactLayoutState = {
 export function resolveCompactHeight(state: CompactLayoutState): number {
   const {
     showContext,
+    showStyleTray = false,
     askMode,
     hasVisibleOutput,
     hasTranscript,
@@ -85,6 +88,10 @@ export function resolveCompactHeight(state: CompactLayoutState): number {
 
   if (showContext) {
     height += COMPACT_HEIGHT_CONTEXT_EXTRA;
+  }
+
+  if (showStyleTray) {
+    height += COMPACT_HEIGHT_STYLE_TRAY_EXTRA;
   }
 
   if (hasAlert) {

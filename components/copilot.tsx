@@ -37,9 +37,14 @@ import { cn } from "@/lib/utils";
 interface CopilotProps {
   addInSavedData: (data: HistoryData) => Promise<boolean> | boolean | void;
   isActive?: boolean;
+  onOpenLlmSettings?: () => void;
 }
 
-export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
+export function Copilot({
+  addInSavedData,
+  isActive = false,
+  onOpenLlmSettings,
+}: CopilotProps) {
   const isClientReady = useClientReady();
   const [narrowPane, setNarrowPane] = useState<SplitViewPane>("secondary");
   const { compactMode, setActiveTab } = useTab();
@@ -330,6 +335,9 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
         onSubmit={handleSubmit}
         onStop={stop}
         onNewSession={handleNewSession}
+        onOpenLlmSettings={
+          onOpenLlmSettings ?? (() => setActiveTab("settings"))
+        }
         hasSessionData={hasSessionData}
         hasTranscript={hasTranscript}
       />

@@ -20,6 +20,7 @@ import {
 import { useAskAttachments } from "@/components/ask/useAskAttachments";
 import { useAskKeyboard } from "@/components/ask/useAskKeyboard";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
+import { ModelStyleTray } from "@/components/copilot/ModelStyleTray";
 import {
   useInterviewContextSelector,
   useInterviewContextStore,
@@ -42,6 +43,7 @@ import {
   type CompactLayoutState,
   resolveCompactHeight,
 } from "@/hooks/useCompactWindowSize";
+import { useLiveModelStyle } from "@/hooks/useLiveModelStyle";
 import { useMicPushToTalk } from "@/hooks/useMicPushToTalk";
 import { isSettingsRelatedError } from "@/lib/api-errors";
 import {
@@ -140,7 +142,18 @@ export function CompactCopilot({
   const [askInput, setAskInput] = useState<string>("");
   const [captureError, setCaptureError] = useState<string | null>(null);
   const [showContext, setShowContext] = useState<boolean>(false);
+  const [showStyleTray, setShowStyleTray] = useState<boolean>(false);
   const [outputCollapsed, setOutputCollapsed] = useState<boolean>(false);
+  const {
+    savedProviders,
+    activeProviderId,
+    activeModelLabel,
+    preferences,
+    switchingProviderId,
+    providerError,
+    selectProvider,
+    updatePreferences,
+  } = useLiveModelStyle();
   const [transcriptCollapsed, setTranscriptCollapsed] =
     useState<boolean>(false);
   const [expandedAlertMessage, setExpandedAlertMessage] = useState<
@@ -368,6 +381,10 @@ export function CompactCopilot({
         abortGeneration();
         return true;
       }
+      if (showStyleTray && !isEditableTarget(document.activeElement)) {
+        setShowStyleTray(false);
+        return true;
+      }
       if (askMode && !isEditableTarget(document.activeElement)) {
         setAskMode(false);
         return true;
@@ -555,7 +572,19 @@ export function CompactCopilot({
   }, [handleCaptureScreen]);
 
   const handleToggleContext = useCallback(() => {
-    setShowContext((s) => !s);
+    setShowContext((s) => {
+      const next = !s;
+      if (next) setShowStyleTray(false);
+      return next;
+    });
+  }, []);
+
+  const handleToggleStyleTray = useCallback(() => {
+    setShowStyleTray((s) => {
+      const next = !s;
+      if (next) setShowContext(false);
+      return next;
+    });
   }, []);
 
   const handleToggleOutputCollapsed = useCallback(() => {
@@ -691,6 +720,7 @@ export function CompactCopilot({
 
   const compactLayout: CompactLayoutState = {
     showContext,
+    showStyleTray,
     askMode,
     hasVisibleOutput,
     hasTranscript: showLiveTranscript,
@@ -781,6 +811,10 @@ export function CompactCopilot({
         isCapturing={isCapturing}
         askMode={askMode}
         showContext={showContext}
+        showStyleTray={showStyleTray}
+        styleTrayId="compact-model-style-tray"
+        activeModelLabel={activeModelLabel}
+        activeAnswerLength={preferences.answerLength}
         hasContextAttached={contextAttached}
         activeProfileName={profileName}
         hasOutput={hasOutput}
@@ -801,12 +835,28 @@ export function CompactCopilot({
         onCaptureScreen={handleCaptureScreenClick}
         onToggleAskMode={toggleAskComposer}
         onToggleContext={handleToggleContext}
+        onToggleStyleTray={handleToggleStyleTray}
         onToggleOutputCollapsed={handleToggleOutputCollapsed}
         onSave={handleSave}
         onClearTranscription={handleClearTranscription}
         onClearAll={clearAll}
         onExitCompact={onExitCompact}
       />
+
+      {showStyleTray && (
+        <ModelStyleTray
+          id="compact-model-style-tray"
+          variant="compact"
+          savedProviders={savedProviders}
+          activeProviderId={activeProviderId}
+          switchingProviderId={switchingProviderId}
+          providerError={providerError}
+          preferences={preferences}
+          onSelectProvider={(id) => void selectProvider(id)}
+          onUpdatePreferences={updatePreferences}
+          onOpenSettings={onOpenSettings}
+        />
+      )}
 
       {activeTopError && (
         <AlertBanner

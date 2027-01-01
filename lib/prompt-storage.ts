@@ -4,6 +4,8 @@ export const COPILOT_SYSTEM_PROMPT_KEY = "rcl-copilot-system-prompt";
 export const SUMMARIZER_SYSTEM_PROMPT_KEY = "rcl-summarizer-system-prompt";
 export const ASK_SYSTEM_PROMPT_KEY = "rcl-ask-system-prompt";
 const RESPONSE_PREFERENCES_KEY = "rcl-response-preferences";
+export const RESPONSE_PREFERENCES_UPDATED_EVENT =
+  "response-preferences:updated";
 
 export type AnswerLength = "concise" | "default" | "detailed";
 export type ResponseTone = "direct" | "conversational" | "executive";
@@ -148,8 +150,8 @@ export function readResponsePreferences(): ResponsePreferences {
 
 export function writeResponsePreferences(prefs: ResponsePreferences): void {
   if (typeof window === "undefined") return;
+  const normalized = normalizeResponsePreferences(prefs);
   try {
-    const normalized = normalizeResponsePreferences(prefs);
     if (isDefaultResponsePreferences(normalized)) {
       window.localStorage.removeItem(RESPONSE_PREFERENCES_KEY);
     } else {
@@ -161,6 +163,12 @@ export function writeResponsePreferences(prefs: ResponsePreferences): void {
   } catch {
     /* ignore storage failures */
   }
+  const EventCtor = window.CustomEvent ?? CustomEvent;
+  window.dispatchEvent(
+    new EventCtor<ResponsePreferences>(RESPONSE_PREFERENCES_UPDATED_EVENT, {
+      detail: normalized,
+    }),
+  );
 }
 
 export function formatResponseStyleDirectives(

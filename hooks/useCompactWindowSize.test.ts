@@ -5,6 +5,7 @@ import {
   COMPACT_HEIGHT_ALERT_EXTRA,
   COMPACT_HEIGHT_CONTEXT_EXTRA,
   COMPACT_HEIGHT_IDLE,
+  COMPACT_HEIGHT_STYLE_TRAY_EXTRA,
   COMPACT_HEIGHT_UNDO_EXTRA,
   type CompactLayoutState,
   resolveCompactHeight,
@@ -232,5 +233,39 @@ describe("resolveCompactHeight", () => {
     });
 
     assert.equal(withUndo, withoutUndo + COMPACT_HEIGHT_UNDO_EXTRA);
+  });
+
+  it("expands idle compact height by COMPACT_HEIGHT_STYLE_TRAY_EXTRA when showStyleTray opens", () => {
+    const closed = resolveCompactHeight(BASE_IDLE);
+    const open = resolveCompactHeight({
+      ...BASE_IDLE,
+      showStyleTray: true,
+    });
+
+    assert.equal(open, closed + COMPACT_HEIGHT_STYLE_TRAY_EXTRA);
+    assert.ok(
+      COMPACT_HEIGHT_STYLE_TRAY_EXTRA >= 112,
+      "style tray extra height must fit the two-row inline tray without clipping",
+    );
+  });
+
+  it("adds COMPACT_HEIGHT_STYLE_TRAY_EXTRA cleanly alongside live transcript, output, and alerts", () => {
+    const base = resolveCompactHeight({
+      ...BASE_IDLE,
+      hasVisibleOutput: true,
+      hasTranscript: true,
+      transcriptCollapsed: false,
+      hasAlert: true,
+    });
+    const withTray = resolveCompactHeight({
+      ...BASE_IDLE,
+      showStyleTray: true,
+      hasVisibleOutput: true,
+      hasTranscript: true,
+      transcriptCollapsed: false,
+      hasAlert: true,
+    });
+
+    assert.equal(withTray - base, COMPACT_HEIGHT_STYLE_TRAY_EXTRA);
   });
 });

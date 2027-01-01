@@ -14,14 +14,21 @@ import {
   Square,
 } from "lucide-react";
 import dynamic from "next/dynamic";
-import { memo, type RefObject, useState } from "react";
+import { memo, type RefObject, useCallback, useEffect, useState } from "react";
 import { AutoAnswerToggle } from "@/components/copilot/AutoAnswerToggle";
 import { InlineConfirmDeleteProfile } from "@/components/copilot/InlineConfirmDeleteProfile";
 import { InlineConfirmReset } from "@/components/copilot/InlineConfirmReset";
+import {
+  ModelStyleTray,
+  ModelStyleTrigger,
+} from "@/components/copilot/ModelStyleTray";
 import { InterviewContextEditor } from "@/components/InterviewContextEditor";
 import { useInterviewContextSelector } from "@/components/InterviewContextProvider";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { shouldDismissOverlayOnEscape } from "@/hooks/useDismissOnEscape";
+import { useLiveModelStyle } from "@/hooks/useLiveModelStyle";
+import { isEditableTarget } from "@/lib/browser-utils";
 import { hasAttachedContext } from "@/lib/prompt-context";
 import { FLAGS, INTERVIEW_STAGE_OPTIONS } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -43,6 +50,7 @@ interface ContextCardProps {
   onSubmit: (e: React.SubmitEvent<HTMLFormElement>) => void;
   onStop: (e?: React.MouseEvent<HTMLButtonElement>) => void;
   onNewSession?: () => void;
+  onOpenLlmSettings?: () => void;
   hasSessionData?: boolean;
   hasTranscript?: boolean;
 }
@@ -80,6 +88,7 @@ export const ContextCard = memo(function ContextCard({
   onSubmit,
   onStop,
   onNewSession,
+  onOpenLlmSettings,
   hasSessionData = false,
   hasTranscript = false,
 }: ContextCardProps) {
@@ -113,6 +122,44 @@ export const ContextCard = memo(function ContextCard({
   const maxProfiles = useInterviewContextSelector((s) => s.maxProfiles);
   const error = useInterviewContextSelector((s) => s.error);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [styleTrayOpen, setStyleTrayOpen] = useState(false);
+  const {
+    savedProviders,
+    activeProviderId,
+    activeModelLabel,
+    preferences,
+    switchingProviderId,
+    providerError,
+    selectProvider,
+    updatePreferences,
+  } = useLiveModelStyle();
+
+  const handleToggleDetails = useCallback(() => {
+    setDetailsOpen((open) => {
+      const next = !open;
+      if (next) setStyleTrayOpen(false);
+      return next;
+    });
+  }, []);
+
+  const handleToggleStyleTray = useCallback(() => {
+    setStyleTrayOpen((open) => {
+      const next = !open;
+      if (next) setDetailsOpen(false);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!styleTrayOpen || typeof window === "undefined") return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!shouldDismissOverlayOnEscape(event, document)) return;
+      if (isEditableTarget(document.activeElement)) return;
+      setStyleTrayOpen(false);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [styleTrayOpen]);
 
   const isSummarizing = isLoadingGenerate && activeFlag === FLAGS.SUMMARIZER;
   const isCopilotGenerating = isLoadingGenerate && !isSummarizing;
@@ -139,12 +186,20 @@ export const ContextCard = memo(function ContextCard({
             />
           </div>
 
-          {/* Secondary context & profile switcher toggle */}
+          {/* Secondary context & model/style switcher toggles */}
           <div className="ml-auto flex shrink-0 items-center gap-2">
             <span className="h-4 w-px shrink-0 bg-border-subtle" aria-hidden />
+            <ModelStyleTrigger
+              variant="default"
+              activeModelLabel={activeModelLabel}
+              answerLength={preferences.answerLength}
+              open={styleTrayOpen}
+              onToggle={handleToggleStyleTray}
+              controlsId="copilot-model-style-tray"
+            />
             <button
               type="button"
-              onClick={() => setDetailsOpen((open) => !open)}
+              onClick={handleToggleDetails}
               title={
                 error
                   ? `Active profile: ${activeDisplayName} — sync error: ${error}`
@@ -252,6 +307,21 @@ export const ContextCard = memo(function ContextCard({
             </div>
           </div>
         </div>
+
+        {styleTrayOpen && (
+          <ModelStyleTray
+            id="copilot-model-style-tray"
+            variant="default"
+            savedProviders={savedProviders}
+            activeProviderId={activeProviderId}
+            switchingProviderId={switchingProviderId}
+            providerError={providerError}
+            preferences={preferences}
+            onSelectProvider={(id) => void selectProvider(id)}
+            onUpdatePreferences={updatePreferences}
+            onOpenSettings={onOpenLlmSettings}
+          />
+        )}
 
         {detailsOpen && (
           <div className="flex flex-col border-t border-border-default bg-surface-raised/60 md:flex-row">

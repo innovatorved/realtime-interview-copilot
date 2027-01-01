@@ -23,12 +23,14 @@ import { LogoMark } from "@/components/brand/v-logo";
 import { CompactToolbarTranscriptPreview } from "@/components/compact/CompactToolbarTranscriptPreview";
 import { AutoAnswerToggle } from "@/components/copilot/AutoAnswerToggle";
 import { InlineConfirmReset } from "@/components/copilot/InlineConfirmReset";
+import { ModelStyleTrigger } from "@/components/copilot/ModelStyleTray";
 import { Button } from "@/components/ui/button";
 import { formatShortcut, useIsMac } from "@/components/ui/Kbd";
 import { LevelMeter } from "@/components/ui/LevelMeter";
 import { useActiveShortcuts } from "@/hooks/useActiveShortcuts";
 import type { useAskMic } from "@/hooks/useAskMic";
 import type { useMicPushToTalk } from "@/hooks/useMicPushToTalk";
+import type { AnswerLength } from "@/lib/prompt-storage";
 import { FLAGS } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { LoadingDots } from "./LoadingDots";
@@ -57,6 +59,10 @@ interface CompactToolbarProps {
   isCapturing: boolean;
   askMode: boolean;
   showContext: boolean;
+  showStyleTray?: boolean;
+  styleTrayId?: string;
+  activeModelLabel?: string;
+  activeAnswerLength?: AnswerLength;
   hasContextAttached?: boolean;
   activeProfileName?: string;
   hasOutput: boolean;
@@ -73,6 +79,7 @@ interface CompactToolbarProps {
   onCaptureScreen: () => void;
   onToggleAskMode: () => void;
   onToggleContext: () => void;
+  onToggleStyleTray?: () => void;
   onToggleOutputCollapsed: () => void;
   onSave: () => Promise<boolean> | boolean | void;
   onClearTranscription: () => void;
@@ -94,6 +101,10 @@ export const CompactToolbar = memo(function CompactToolbar({
   isCapturing,
   askMode,
   showContext,
+  showStyleTray = false,
+  styleTrayId,
+  activeModelLabel = "Model",
+  activeAnswerLength = "default",
   hasContextAttached = false,
   activeProfileName,
   hasOutput,
@@ -110,6 +121,7 @@ export const CompactToolbar = memo(function CompactToolbar({
   onCaptureScreen,
   onToggleAskMode,
   onToggleContext,
+  onToggleStyleTray,
   onToggleOutputCollapsed,
   onSave,
   onClearTranscription,
@@ -338,6 +350,17 @@ export const CompactToolbar = memo(function CompactToolbar({
       )}
 
       <span className="h-4 w-px shrink-0 bg-border-subtle" aria-hidden="true" />
+
+      {onToggleStyleTray && (
+        <ModelStyleTrigger
+          variant="compact"
+          activeModelLabel={activeModelLabel}
+          answerLength={activeAnswerLength}
+          open={showStyleTray}
+          onToggle={onToggleStyleTray}
+          controlsId={styleTrayId}
+        />
+      )}
 
       <Button
         type="button"

@@ -171,8 +171,14 @@ export default function MainPage() {
 
   const handleOpenSettingsFromCompact = useCallback(() => {
     setCompactModePersisted(false);
+    setSettingsSection("llm");
     setActiveTab("settings");
   }, [setActiveTab, setCompactModePersisted]);
+
+  const handleOpenLlmSettings = useCallback(() => {
+    setSettingsSection("llm");
+    setActiveTab("settings");
+  }, [setActiveTab]);
 
   useEffect(() => {
     const onExitCompactHotkey = (e: KeyboardEvent) => {
@@ -414,6 +420,7 @@ export default function MainPage() {
                 <Copilot
                   addInSavedData={addInSavedData}
                   isActive={activeTab === "copilot" && !compactMode}
+                  onOpenLlmSettings={handleOpenLlmSettings}
                 />
               </div>
 
