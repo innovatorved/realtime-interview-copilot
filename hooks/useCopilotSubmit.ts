@@ -496,11 +496,17 @@ export function useCopilotSubmit({
         preset,
         baseQuestion,
       );
-      await runCompletion(FLAGS.COPILOT, bg, promptQuestion, promptQuestion, {
-        displayQuestionOverride: displayQuestion,
-      });
+      await runCompletion(
+        FLAGS.COPILOT,
+        resolveBg(),
+        promptQuestion,
+        promptQuestion,
+        {
+          displayQuestionOverride: displayQuestion,
+        },
+      );
     },
-    [bg, runCompletion],
+    [resolveBg, runCompletion],
   );
 
   const regenerate = useCallback(async () => {
@@ -526,7 +532,7 @@ export function useCopilotSubmit({
     if (fallbackTurn.kind === "summarizer") {
       await runCompletion(
         FLAGS.SUMMARIZER,
-        bg,
+        resolveBg(),
         getTranscribedText(),
         undefined,
         {
@@ -536,13 +542,13 @@ export function useCopilotSubmit({
     } else {
       await runCompletion(
         FLAGS.COPILOT,
-        bg,
+        resolveBg(),
         fallbackTurn.question,
         fallbackTurn.question,
         { preserveExistingUntilFirstToken: true },
       );
     }
-  }, [bg, getTranscribedText, runCompletion]);
+  }, [getTranscribedText, resolveBg, runCompletion]);
 
   const activeTurn =
     activeTurnIndex >= 0 ? turns[activeTurnIndex] : turns[turns.length - 1];
