@@ -65,7 +65,11 @@ export function InterviewContextEditor({
     (s) => s.isSwitchingProfile,
   );
   const isHydrated = useInterviewContextSelector((s) => s.isHydrated);
+  const isSynced = useInterviewContextSelector((s) => s.isSynced);
   const error = useInterviewContextSelector((s) => s.error);
+  const clearError = useInterviewContextSelector((s) => s.clearError);
+  const saveContext = useInterviewContextSelector((s) => s.saveContext);
+  const fetchContext = useInterviewContextSelector((s) => s.fetchContext);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [parseError, setParseError] = useState<string | null>(null);
@@ -132,13 +136,9 @@ export function InterviewContextEditor({
                 <span>{isSwitchingProfile ? "Switching…" : "Saving…"}</span>
               </span>
             ) : error ? (
-              <span
-                role="alert"
-                className="inline-flex max-w-[200px] items-center gap-1 truncate text-destructive"
-                title={error}
-              >
+              <span className="inline-flex items-center gap-1 text-destructive">
                 <AlertCircle className="h-3 w-3 shrink-0" aria-hidden />
-                <span className="truncate">{error}</span>
+                <span>Sync error</span>
               </span>
             ) : isHydrated ? (
               <span className="inline-flex items-center gap-1 text-accent-text">
@@ -146,6 +146,50 @@ export function InterviewContextEditor({
                 <span>Saved</span>
               </span>
             ) : null}
+          </div>
+        </div>
+      )}
+
+      {error && (
+        <div
+          role="alert"
+          className={cn(
+            "flex flex-wrap items-start justify-between gap-2 rounded-md border border-destructive/35 bg-destructive-muted/60 text-destructive",
+            isCompact ? "px-2 py-1.5 text-[11px]" : "px-2.5 py-2 text-xs",
+          )}
+        >
+          <div className="flex min-w-0 flex-1 items-start gap-1.5">
+            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+            <p className="min-w-0 flex-1 break-words whitespace-normal leading-snug">
+              {error}
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isBusy || isSaving}
+              onClick={() => {
+                if (!isHydrated || isSynced) {
+                  void fetchContext();
+                } else {
+                  void saveContext();
+                }
+              }}
+              className="h-6 border-destructive/35 bg-destructive/10 px-2 text-[11px] font-medium text-destructive hover:bg-destructive/20 hover:text-destructive cursor-pointer"
+            >
+              Retry
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={clearError}
+              className="h-6 px-1.5 text-[11px] text-destructive/80 hover:bg-destructive/15 hover:text-destructive cursor-pointer"
+            >
+              Dismiss
+            </Button>
           </div>
         </div>
       )}
