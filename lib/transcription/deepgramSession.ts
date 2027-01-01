@@ -186,6 +186,8 @@ export async function startDeepgramSession(
   let currentState: SessionState = "idle";
   let reconnectAttempt = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let micReconnectAttempt = 0;
+  let micReconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let recordingStarted = false;
   let recordingStartedAtMs: number | null = null;
   let telemetryReported = false;
@@ -204,6 +206,17 @@ export async function startDeepgramSession(
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
     }
+  }
+
+  function clearMicReconnectTimer() {
+    if (micReconnectTimer !== null) {
+      clearTimeout(micReconnectTimer);
+      micReconnectTimer = null;
+    }
+  }
+
+  function isChannelTransportConnected(rt: ChannelRuntime): boolean {
+    return Boolean(rt.deepgramConn || rt.openAiRt || rt.slicedStt);
   }
 
   function reportSessionTelemetry(
@@ -247,6 +260,8 @@ export async function startDeepgramSession(
   }
 
   function teardownMicChannel(nextStatus: MicChannelStatus, message?: string) {
+    clearMicReconnectTimer();
+    micReconnectAttempt = 0;
     teardownChannelTransport(micRt);
     onMicMediaStream?.(null);
     stopMediaStreamSafe(micRt.stream);
@@ -269,6 +284,7 @@ export async function startDeepgramSession(
     errorCode: string | null = null,
   ) {
     clearReconnectTimer();
+    clearMicReconnectTimer();
     reportSessionTelemetry(telemetryStatus, errorCode);
     teardownChannelTransport(systemRt);
     teardownSystemMediaStream();
@@ -498,7 +514,7 @@ export async function startDeepgramSession(
     if (stale || !systemRt.stream) return;
     if (reconnectAttempt >= DEEPGRAM_RECONNECT_MAX_ATTEMPTS) {
       onError(
-        "Transcription connection lost. Please stop and start recording again.",
+        "Transcription connection lost and recording stopped. Click Start to record again.",
       );
       const code = err ? classifyErrorCode(err) : "websocket_error";
       teardown(code === "rate_limited" ? "rate_limited" : "error", code);
@@ -514,6 +530,41 @@ export async function startDeepgramSession(
       reconnectTimer = null;
       void reconnectLive(reason);
     }, delay);
+  }
+
+  function scheduleMicReconnect(reason: string, exhaustedMessage: string) {
+    if (stale || !micRt.enabled || !micRt.stream || !systemRt.stream) return;
+    if (micReconnectAttempt >= DEEPGRAM_RECONNECT_MAX_ATTEMPTS) {
+      teardownMicChannel("unavailable", exhaustedMessage);
+      return;
+    }
+
+    clearMicReconnectTimer();
+    teardownChannelTransport(micRt);
+    const delay = deepgramReconnectDelayMs(micReconnectAttempt);
+    micReconnectAttempt++;
+
+    micReconnectTimer = setTimeout(() => {
+      micReconnectTimer = null;
+      void reconnectMic(reason, exhaustedMessage);
+    }, delay);
+  }
+
+  async function reconnectMic(reason: string, exhaustedMessage: string) {
+    if (stale || !micRt.enabled || !micRt.stream || !systemRt.stream) return;
+    const media = micRt.stream;
+    const stt = activeStt;
+    if (!stt) return;
+    try {
+      await openChannelTransport(micRt, stt, media);
+    } catch (err) {
+      console.error(
+        "Mic STT reconnect failed:",
+        scrubSecrets(err instanceof Error ? err.message : String(err)),
+      );
+      if (stale || !micRt.enabled || micRt.stream !== media) return;
+      scheduleMicReconnect(reason, exhaustedMessage);
+    }
   }
 
   async function openDeepgramTransport(
@@ -549,8 +600,8 @@ export async function startDeepgramSession(
         if (startDeepgramRecorder(rt, media, conn)) {
           setState("live");
         }
-      } else {
-        startDeepgramRecorder(rt, media, conn);
+      } else if (startDeepgramRecorder(rt, media, conn)) {
+        micReconnectAttempt = 0;
       }
     });
 
@@ -558,8 +609,8 @@ export async function startDeepgramSession(
       if (rt.deepgramConn !== conn || stale) return;
       if (!isSystem) {
         if (micRt.enabled) {
-          teardownMicChannel(
-            "unavailable",
+          scheduleMicReconnect(
+            "mic_websocket_closed",
             "Microphone transcription disconnected — click Mic · Me to reconnect.",
           );
         }
@@ -582,10 +633,12 @@ export async function startDeepgramSession(
       );
       if (rt.deepgramConn !== conn || stale) return;
       if (!isSystem) {
-        teardownMicChannel(
-          "unavailable",
-          "Microphone transcription error — system audio continues.",
-        );
+        if (micRt.enabled) {
+          scheduleMicReconnect(
+            "mic_websocket_error",
+            "Microphone transcription error — system audio continues.",
+          );
+        }
         return;
       }
       if (currentState === "live" || currentState === "reconnecting") {
@@ -622,6 +675,8 @@ export async function startDeepgramSession(
           reconnectAttempt = 0;
           setState("live");
           markRecordingStarted("openai");
+        } else {
+          micReconnectAttempt = 0;
         }
         void startOpenAiAudioPcm(media, (base64Chunk, rms) => {
           if (stale || rt.openAiRt !== rtHandle || !rt.enabled) return;
@@ -675,10 +730,12 @@ export async function startDeepgramSession(
         const msg = scrubSecrets(err.message);
         console.error(`OpenAI Realtime STT (${rt.channel}) error:`, msg);
         if (!isSystem) {
-          teardownMicChannel(
-            "unavailable",
-            "Microphone transcription failed — system audio continues.",
-          );
+          if (micRt.enabled) {
+            scheduleMicReconnect(
+              "mic_openai_realtime_error",
+              "Microphone transcription failed — system audio continues.",
+            );
+          }
           return;
         }
         if (currentState === "live" || currentState === "reconnecting") {
@@ -693,8 +750,8 @@ export async function startDeepgramSession(
         if (rt.openAiRt !== rtHandle || stale) return;
         if (!isSystem) {
           if (micRt.enabled) {
-            teardownMicChannel(
-              "unavailable",
+            scheduleMicReconnect(
+              "mic_openai_realtime_closed",
               "Microphone transcription closed — click Mic · Me to reconnect.",
             );
           }
@@ -899,6 +956,31 @@ export async function startDeepgramSession(
       if (stale) return;
       activeStt = stt;
       await openChannelTransport(systemRt, stt, media);
+      if (
+        !stale &&
+        micRt.enabled &&
+        micRt.stream &&
+        !isChannelTransportConnected(micRt)
+      ) {
+        clearMicReconnectTimer();
+        const micMedia = micRt.stream;
+        try {
+          await openChannelTransport(micRt, stt, micMedia);
+        } catch (micErr) {
+          console.error(
+            "Mic STT reconnect failed:",
+            scrubSecrets(
+              micErr instanceof Error ? micErr.message : String(micErr),
+            ),
+          );
+          if (!stale && micRt.enabled && micRt.stream === micMedia) {
+            scheduleMicReconnect(
+              "mic_reconnect_failed",
+              "Could not reconnect microphone transcription — system audio continues.",
+            );
+          }
+        }
+      }
     } catch (e) {
       console.error(
         "STT reconnect failed:",
@@ -931,6 +1013,7 @@ export async function startDeepgramSession(
     async setMicEnabled(enabled: boolean) {
       micRt.enabled = enabled;
       if (!enabled) {
+        clearMicReconnectTimer();
         teardownMicChannel("muted");
         return;
       }
