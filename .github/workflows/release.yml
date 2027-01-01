@@ -49,7 +49,7 @@ jobs:
           node-version: "22"
 
       - name: Cache Bun packages
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.bun/install/cache
           key: bun-packages-${{ runner.os }}-1.3.10-root-${{ hashFiles('bun.lock') }}
@@ -58,7 +58,7 @@ jobs:
 
       - name: Cache Electron & electron-builder (macOS)
         if: startsWith(matrix.os, 'macos')
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/Library/Caches/electron
@@ -69,7 +69,7 @@ jobs:
 
       - name: Cache Electron & electron-builder (Windows)
         if: startsWith(matrix.os, 'windows')
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/AppData/Local/electron/Cache
@@ -96,7 +96,7 @@ jobs:
         run: bun run build:electron
 
       - name: Cache Next.js build
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .next/cache
           key: nextjs-release-${{ runner.os }}-${{ hashFiles('bun.lock') }}-${{ hashFiles('app/**', 'components/**', 'hooks/**', 'lib/**', 'instrumentation-client.ts', 'electron.d.ts', 'next.config.mjs', 'postcss.config.mjs', 'tsconfig.json') }}
@@ -299,7 +299,7 @@ jobs:
           cat SHA256SUMS.txt
 
       - name: Generate build provenance attestations
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: |
             release-assets/*.dmg
