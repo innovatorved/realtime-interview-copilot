@@ -247,6 +247,8 @@ class MiniDocument extends MiniNode {
   head: MiniElement;
   activeElement: MiniElement | null = null;
   defaultView: unknown = null;
+  hidden = false;
+  visibilityState: "visible" | "hidden" = "visible";
   private listeners = new Map<string, Set<(e: unknown) => void>>();
 
   constructor() {
@@ -287,6 +289,14 @@ class MiniDocument extends MiniNode {
 
   removeEventListener(type: string, fn: (e: unknown) => void): void {
     this.listeners.get(type)?.delete(fn);
+  }
+
+  dispatchEvent(event: { type: string }): boolean {
+    const set = this.listeners.get(event.type);
+    if (set) {
+      for (const fn of set) fn(event);
+    }
+    return true;
   }
 
   querySelectorAll() {
@@ -592,6 +602,8 @@ mock.module("@/components/AppBackdropContext", () => ({
 const { createRoot } = await import("react-dom/client");
 const {
   TranscriptionProvider,
+  useAudioLevel,
+  useMicAudioLevel,
   useTranscription,
   useTranscriptionActions,
   useTranscriptionData,
@@ -1007,6 +1019,270 @@ describe("TranscriptionContext split & callback memoization", () => {
         "AlertBanner should be unmounted after dismissError",
       );
     } finally {
+      try {
+        await act(async () => {
+          root.unmount();
+        });
+      } finally {
+        activeDeepgramCallbacks = null;
+        suiteMocksActive = false;
+        restoreMiniDomGlobals();
+      }
+    }
+  });
+
+  it("renders TranscriptionProvider 0 times across 100 audio level changes while RecorderTranscriber receives every update, shares 1 AudioContext, and runs hidden VAD", async () => {
+    installMiniDomGlobals();
+    suiteMocksActive = true;
+    memoryStorage.clear();
+    miniDocument.hidden = false;
+    miniDocument.visibilityState = "visible";
+
+    class FakeAnalyser {
+      fftSize = 512;
+      smoothingTimeConstant = 0;
+      amplitude = 0;
+      disconnected = false;
+      connect() {}
+      disconnect() {
+        this.disconnected = true;
+      }
+      getByteTimeDomainData(buf: Uint8Array) {
+        const delta = Math.round(this.amplitude * 128);
+        buf.fill(Math.max(0, Math.min(255, 128 + delta)));
+      }
+    }
+
+    class FakeAudioContext {
+      static instances: FakeAudioContext[] = [];
+      state: AudioContextState = "running";
+      closed = false;
+      analysers: FakeAnalyser[] = [];
+
+      constructor() {
+        FakeAudioContext.instances.push(this);
+      }
+      async resume() {
+        this.state = "running";
+      }
+      async close() {
+        this.closed = true;
+        this.state = "closed";
+      }
+      createMediaStreamSource() {
+        return { connect() {}, disconnect() {} };
+      }
+      createBiquadFilter() {
+        return {
+          type: "bandpass",
+          frequency: { value: 0 },
+          Q: { value: 0 },
+          connect() {},
+          disconnect() {},
+        };
+      }
+      createAnalyser() {
+        const a = new FakeAnalyser();
+        this.analysers.push(a);
+        return a;
+      }
+    }
+
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    const origWinAudioCtx = (miniWindow as Record<string, unknown>)
+      .AudioContext;
+
+    const rafQueue = new Map<number, FrameRequestCallback>();
+    let nextRafId = 1;
+    const fakeRaf = (cb: FrameRequestCallback) => {
+      const id = nextRafId++;
+      rafQueue.set(id, cb);
+      return id;
+    };
+    const fakeCancelRaf = (id: number) => {
+      rafQueue.delete(id);
+    };
+    const flushRaf = (ts: number) => {
+      const entries = Array.from(rafQueue.entries());
+      rafQueue.clear();
+      for (const [, cb] of entries) cb(ts);
+    };
+
+    (miniWindow as Record<string, unknown>).AudioContext = FakeAudioContext;
+    (globalThis as Record<string, unknown>).requestAnimationFrame = fakeRaf;
+    (globalThis as Record<string, unknown>).cancelAnimationFrame =
+      fakeCancelRaf;
+
+    const container = miniDocument.createElement("div");
+    miniDocument.body.appendChild(container);
+    const root: Root = createRoot(container as unknown as Element);
+
+    let providerRenders = 0;
+    let recorderRenders = 0;
+    let latestSystemLevel = 0;
+    let latestMicLevel = 0;
+    let latestUtteranceSeq = 0;
+    let actionsRef: ReturnType<typeof useTranscriptionActions> | null = null;
+
+    const InstrumentedRecorder = instrumentMemoComponent<{ compact?: boolean }>(
+      RecorderTranscriber,
+      () => {
+        recorderRenders += 1;
+      },
+      "RecorderTranscriber",
+    );
+
+    function Harness() {
+      actionsRef = useTranscriptionActions();
+      const { utteranceSeq } = useTranscriptionData();
+      latestUtteranceSeq = utteranceSeq;
+      return React.createElement(InstrumentedRecorder);
+    }
+
+    function LevelSpy() {
+      latestSystemLevel = useAudioLevel();
+      latestMicLevel = useMicAudioLevel();
+      return null;
+    }
+
+    function SpiedTranscriptionProvider({
+      children,
+    }: {
+      children: React.ReactNode;
+    }) {
+      providerRenders += 1;
+      return TranscriptionProvider({ children });
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          React.createElement(
+            SpiedTranscriptionProvider,
+            null,
+            React.createElement(Harness),
+            React.createElement(LevelSpy),
+          ),
+        );
+      });
+
+      const actions = actionsRef!;
+      await act(async () => {
+        await actions.startSession();
+      });
+
+      const dgCallbacks = activeDeepgramCallbacks!;
+      await act(async () => {
+        dgCallbacks.onMediaStream?.({ id: "sys" } as unknown as MediaStream);
+        dgCallbacks.onMicMediaStream?.({ id: "mic" } as unknown as MediaStream);
+      });
+
+      // Only 1 shared monitor AudioContext for system + mic combined.
+      assert.equal(FakeAudioContext.instances.length, 1);
+      const sharedCtx = FakeAudioContext.instances[0];
+      assert.equal(sharedCtx.analysers.length, 2);
+
+      // Prime speech state once so isSpeaking becomes true before the 100 level changes.
+      sharedCtx.analysers[0].amplitude = 0.05;
+      sharedCtx.analysers[1].amplitude = 0.05;
+      await act(async () => {
+        flushRaf(66);
+      });
+
+      const providerBefore = providerRenders;
+      const recorderBefore = recorderRenders;
+
+      // Drive 100 threshold-crossing audio level changes over 6+ seconds (66ms cadence).
+      for (let i = 1; i <= 100; i++) {
+        // Alternate well above SPEECH_THRESHOLD and AUDIO_LEVEL_CHANGE_THRESHOLD (0.02).
+        const amp = i % 2 === 0 ? 0.06 : 0.16;
+        sharedCtx.analysers[0].amplitude = amp;
+        sharedCtx.analysers[1].amplitude = amp;
+        await act(async () => {
+          flushRaf(66 * (i + 1));
+        });
+      }
+
+      assert.equal(
+        providerRenders - providerBefore,
+        0,
+        "TranscriptionProvider must render 0 times across 100 audio level updates",
+      );
+      assert.equal(
+        recorderRenders - recorderBefore,
+        100,
+        "RecorderTranscriber must receive every threshold-crossing update",
+      );
+      assert.ok(latestSystemLevel > 0);
+      assert.ok(latestMicLevel > 0);
+
+      // Add a pending interviewer segment so hidden silence hangover bumps utteranceSeq.
+      await act(async () => {
+        dgCallbacks.onSegment({
+          id: "seg-1",
+          text: "Can you explain how consistent hashing works?",
+          words: [],
+          startTime: 0,
+          endTime: 1,
+          isFinal: true,
+          speaker: 0,
+          audioChannel: "system",
+          speakerRole: "interviewer",
+          timestamp: "2026-01-01T00:00:00.000Z",
+        });
+      });
+
+      const utteranceBeforeHide = latestUtteranceSeq;
+      const recorderBeforeHide = recorderRenders;
+
+      // Hide document: rAF must pause, and hidden VAD fallback must trigger utteranceSeq bump after 900ms silence.
+      miniDocument.hidden = true;
+      miniDocument.visibilityState = "hidden";
+      miniDocument.dispatchEvent({ type: "visibilitychange" });
+      assert.equal(rafQueue.size, 0, "rAF loop must stop when document.hidden");
+
+      sharedCtx.analysers[0].amplitude = 0;
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 1_200));
+      });
+
+      assert.equal(
+        latestUtteranceSeq,
+        utteranceBeforeHide + 1,
+        "hidden system VAD must trigger bumpUtteranceSeqIfPending after silence hangover",
+      );
+
+      // Resume visibility: rAF resumes and delivers level updates without re-rendering TranscriptionProvider.
+      const providerBeforeResume = providerRenders;
+      miniDocument.hidden = false;
+      miniDocument.visibilityState = "visible";
+      miniDocument.dispatchEvent({ type: "visibilitychange" });
+      assert.equal(rafQueue.size, 1, "rAF loop must resume when visible");
+
+      sharedCtx.analysers[1].amplitude = 0.2;
+      await act(async () => {
+        flushRaf(10_000);
+      });
+      assert.ok(recorderRenders > recorderBeforeHide);
+      assert.equal(
+        providerRenders - providerBeforeResume,
+        0,
+        "resumed level updates must not re-render TranscriptionProvider",
+      );
+
+      // Stopping session closes the shared AudioContext.
+      await act(async () => {
+        actions.stopSession();
+      });
+      assert.equal(sharedCtx.closed, true);
+    } finally {
+      (miniWindow as Record<string, unknown>).AudioContext = origWinAudioCtx;
+      (globalThis as Record<string, unknown>).requestAnimationFrame = origRaf;
+      (globalThis as Record<string, unknown>).cancelAnimationFrame =
+        origCancelRaf;
+      miniDocument.hidden = false;
+      miniDocument.visibilityState = "visible";
       try {
         await act(async () => {
           root.unmount();

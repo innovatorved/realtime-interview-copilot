@@ -296,4 +296,81 @@ describe("openOpenAiSlicedTransport permanent error teardown", () => {
     assert.equal(states[states.length - 1], "idle");
     handle.stop();
   });
+
+  it("wires getChannelRms to sliced STT for both channels with 0 extra AudioContexts", async () => {
+    let transcriptionFetchCalls = 0;
+    installBrowserMocks(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/audio/transcriptions")) {
+        transcriptionFetchCalls += 1;
+        return new Response(JSON.stringify({ text: "spoken words" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("{}", { status: 200 });
+    });
+
+    const micFakeStream = createFakeMediaStream();
+    (
+      globalThis.navigator as unknown as {
+        mediaDevices: {
+          getDisplayMedia: () => Promise<MediaStream>;
+          getUserMedia: () => Promise<MediaStream>;
+        };
+      }
+    ).mediaDevices.getUserMedia = async () => micFakeStream.stream;
+
+    let audioCtxConstructions = 0;
+    class CountingAudioContext {
+      constructor() {
+        audioCtxConstructions += 1;
+      }
+    }
+    (globalThis.window as unknown as Record<string, unknown>).AudioContext =
+      CountingAudioContext;
+
+    const rmsReads: string[] = [];
+    const rmsByChannel: Record<"system" | "mic", number> = {
+      system: 0.001, // silent -> gated
+      mic: 0.06, // speech -> uploaded
+    };
+
+    const handle = await startDeepgramSession({
+      isElectron: false,
+      nextSegmentId: () => "seg-dual",
+      onState: () => {},
+      onError: () => {},
+      onTranscribedText: () => {},
+      onSegment: () => {},
+      getChannelRms: (channel) => {
+        rmsReads.push(channel);
+        return rmsByChannel[channel];
+      },
+    });
+
+    await flushMicrotasks();
+
+    // Both system and mic sliced STT recorders started with 0 AudioContexts created.
+    assert.equal(FakeMediaRecorder.instances.length, 2);
+    assert.equal(
+      audioCtxConstructions,
+      0,
+      "sliced STT must create 0 AudioContexts when getChannelRms is provided",
+    );
+
+    // Stop system recorder (silent RMS -> skipped) and mic recorder (speech RMS -> uploaded).
+    FakeMediaRecorder.instances[0].stop();
+    FakeMediaRecorder.instances[1].stop();
+    await flushMicrotasks();
+
+    assert.deepEqual(rmsReads, ["system", "mic"]);
+    assert.equal(
+      transcriptionFetchCalls,
+      1,
+      "only non-silent mic slice should upload while silent system slice is gated",
+    );
+
+    handle.stop();
+  });
 });

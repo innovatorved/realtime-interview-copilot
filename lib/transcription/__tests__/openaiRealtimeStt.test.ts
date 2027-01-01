@@ -407,4 +407,90 @@ describe("startSlicedAudioTranscription", () => {
     assert.equal(errors[0].meta?.fatal, true);
     assert.equal(errors[0].meta?.exhausted, false);
   });
+
+  it("creates 0 AudioContexts and 0 100ms setInterval loops when getChannelRms is provided", async () => {
+    installFakeMediaRecorder();
+    const origWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+    const origSetInterval = globalThis.setInterval;
+    let audioCtxConstructions = 0;
+    let intervalCalls = 0;
+
+    class CountingAudioContext {
+      constructor() {
+        audioCtxConstructions += 1;
+      }
+    }
+
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      writable: true,
+      value: { AudioContext: CountingAudioContext },
+    });
+    globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => {
+      intervalCalls += 1;
+      return origSetInterval(...args);
+    }) as typeof setInterval;
+
+    let uploadedBlobs = 0;
+    globalThis.fetch = (async () => {
+      uploadedBlobs += 1;
+      return new Response(JSON.stringify({ text: "hello world" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    try {
+      // 1. Silent RMS (< 0.012) skips upload without constructing AudioContext or setInterval.
+      let rmsValue: number | null = 0.002;
+      const transcripts: string[] = [];
+      const handle = startSlicedAudioTranscription({
+        stream: makeFakeStream(),
+        baseUrl: "https://stt.example.com/v1",
+        apiKey: "test-key",
+        model: "whisper-1",
+        sliceMs: 60_000,
+        getChannelRms: () => rmsValue,
+        onTranscript: (t) => transcripts.push(t),
+        onError: () => {},
+      });
+
+      assert.equal(
+        audioCtxConstructions,
+        0,
+        "must not construct AudioContext when getChannelRms is provided",
+      );
+      assert.equal(
+        intervalCalls,
+        0,
+        "must not schedule 100ms setInterval when getChannelRms is provided",
+      );
+
+      FakeMediaRecorder.instances[0].stop();
+      await sleep(30);
+      assert.equal(uploadedBlobs, 0, "silent slice should be gated");
+
+      // 2. Non-silent RMS (>= 0.012) uploads slice.
+      rmsValue = 0.05;
+      FakeMediaRecorder.instances[1].stop();
+      await waitFor(() => transcripts.length === 1);
+      assert.equal(uploadedBlobs, 1);
+      assert.equal(transcripts[0], "hello world");
+
+      // 3. null RMS fails open and uploads slice.
+      rmsValue = null;
+      FakeMediaRecorder.instances[2].stop();
+      await waitFor(() => transcripts.length === 2);
+      assert.equal(uploadedBlobs, 2);
+
+      handle.stop();
+    } finally {
+      globalThis.setInterval = origSetInterval;
+      if (origWindow) {
+        Object.defineProperty(globalThis, "window", origWindow);
+      } else {
+        delete (globalThis as Record<string, unknown>).window;
+      }
+    }
+  });
 });

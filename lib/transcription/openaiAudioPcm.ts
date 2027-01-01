@@ -82,6 +82,58 @@ export interface OpenAiAudioPcmHandle {
   stop: () => void;
 }
 
+interface SharedPcmAudioGraph {
+  ctx: AudioContext;
+  moduleReady: Promise<void>;
+  activeCount: number;
+}
+
+let sharedPcmGraph: SharedPcmAudioGraph | null = null;
+
+async function loadPcmWorkletModule(ctx: AudioContext): Promise<void> {
+  if (ctx.state === "suspended") {
+    await ctx.resume();
+  }
+  const blob = new Blob([WORKLET_SOURCE], {
+    type: "application/javascript",
+  });
+  const blobUrl = URL.createObjectURL(blob);
+  try {
+    await ctx.audioWorklet.addModule(blobUrl);
+  } finally {
+    URL.revokeObjectURL(blobUrl);
+  }
+}
+
+function acquireSharedPcmGraph(
+  AudioCtxCtor: typeof AudioContext,
+): SharedPcmAudioGraph {
+  if (sharedPcmGraph && sharedPcmGraph.ctx.state !== "closed") {
+    sharedPcmGraph.activeCount += 1;
+    return sharedPcmGraph;
+  }
+  const ctx = new AudioCtxCtor({ sampleRate: TARGET_SAMPLE_RATE });
+  const graph: SharedPcmAudioGraph = {
+    ctx,
+    moduleReady: loadPcmWorkletModule(ctx),
+    activeCount: 1,
+  };
+  sharedPcmGraph = graph;
+  return graph;
+}
+
+function releaseSharedPcmGraph(graph: SharedPcmAudioGraph): void {
+  graph.activeCount = Math.max(0, graph.activeCount - 1);
+  if (graph.activeCount === 0) {
+    if (sharedPcmGraph === graph) {
+      sharedPcmGraph = null;
+    }
+    graph.ctx.close().catch(() => {
+      /* already closed */
+    });
+  }
+}
+
 export async function startOpenAiAudioPcm(
   stream: MediaStream,
   onPcmBase64: (base64Chunk: string, rms: number) => void,
@@ -94,8 +146,8 @@ export async function startOpenAiAudioPcm(
     throw new Error("AudioContext is not supported in this environment.");
   }
 
-  const ctx = new AudioCtxCtor({ sampleRate: TARGET_SAMPLE_RATE });
-  let blobUrl: string | null = null;
+  const graph = acquireSharedPcmGraph(AudioCtxCtor);
+  const { ctx } = graph;
   let sourceNode: MediaStreamAudioSourceNode | null = null;
   let workletNode: AudioWorkletNode | null = null;
   let silentGain: GainNode | null = null;
@@ -124,29 +176,13 @@ export async function startOpenAiAudioPcm(
     } catch {
       /* ignore */
     }
-    ctx.close().catch(() => {
-      /* already closed */
-    });
-    if (blobUrl) {
-      URL.revokeObjectURL(blobUrl);
-      blobUrl = null;
-    }
+    releaseSharedPcmGraph(graph);
   };
 
   try {
+    await graph.moduleReady;
     if (ctx.state === "suspended") {
       await ctx.resume();
-    }
-
-    const blob = new Blob([WORKLET_SOURCE], {
-      type: "application/javascript",
-    });
-    blobUrl = URL.createObjectURL(blob);
-    try {
-      await ctx.audioWorklet.addModule(blobUrl);
-    } finally {
-      URL.revokeObjectURL(blobUrl);
-      blobUrl = null;
     }
 
     sourceNode = ctx.createMediaStreamSource(stream);

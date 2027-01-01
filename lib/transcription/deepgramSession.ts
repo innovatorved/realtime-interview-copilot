@@ -102,6 +102,8 @@ export interface DeepgramSessionCallbacks {
   onUtteranceEnd?: () => void;
   onMediaStream?: (stream: MediaStream | null) => void;
   onMicMediaStream?: (stream: MediaStream | null) => void;
+  /** Optional shared-analyser RMS reader for sliced STT silence gating. */
+  getChannelRms?: (channel: AudioChannel) => number | null;
   onMicStatus?: (status: MicChannelStatus, message?: string) => void;
 }
 
@@ -176,6 +178,7 @@ export async function startDeepgramSession(
     onUtteranceEnd,
     onMediaStream,
     onMicMediaStream,
+    getChannelRms,
     onMicStatus,
   } = callbacks;
 
@@ -727,6 +730,9 @@ export async function startDeepgramSession(
       model: stt.model,
       language: stt.language,
       sliceMs: 4_000,
+      getChannelRms: getChannelRms
+        ? () => getChannelRms(rt.channel)
+        : undefined,
       onTranscript: (text) => {
         if (stale || tornDown || !rt.enabled) return;
         emitFinalText(rt, text);
