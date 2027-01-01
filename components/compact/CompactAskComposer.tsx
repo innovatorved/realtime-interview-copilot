@@ -7,6 +7,7 @@ import { ImageIcon, Plus, Send, X } from "lucide-react";
 import { trackAnalyticsEvent } from "@/lib/analytics";
 import type { RefObject } from "react";
 import { AskListeningBanner } from "@/components/ask/AskListeningBanner";
+import { ScreenshotIntentChips } from "@/components/ask/ScreenshotIntentChips";
 import { overlayInput } from "@/components/compact/compactTextStyles";
 import type { useAskChat } from "@/hooks/useAskChat";
 import type { useAskMic } from "@/hooks/useAskMic";
@@ -15,6 +16,10 @@ import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
 import { formatShortcut, Kbd } from "@/components/ui/Kbd";
 import { cn } from "@/lib/utils";
+import {
+  DEFAULT_SCREENSHOT_INTENT_ID,
+  type ScreenshotIntentId,
+} from "@/lib/vision-screenshot";
 import type { CompactOutputMode } from "./OutputPanel";
 
 interface CompactAskComposerProps {
@@ -25,6 +30,8 @@ interface CompactAskComposerProps {
   removeImageAt: (index: number) => void;
   clearAttachedImages: () => void;
   maxImages: number;
+  screenshotIntent?: ScreenshotIntentId;
+  onSelectScreenshotIntent?: (intent: ScreenshotIntentId) => void;
   chat: ReturnType<typeof useAskChat>;
   askMic: ReturnType<typeof useAskMic>;
   ptt: ReturnType<typeof useMicPushToTalk>;
@@ -43,6 +50,8 @@ export function CompactAskComposer({
   removeImageAt,
   clearAttachedImages,
   maxImages,
+  screenshotIntent = DEFAULT_SCREENSHOT_INTENT_ID,
+  onSelectScreenshotIntent,
   chat,
   askMic,
   ptt,
@@ -92,28 +101,44 @@ export function CompactAskComposer({
 
       {attachedImages.length > 0 && (
         <div className="flex items-center gap-2">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5 overflow-x-auto pt-2.5 pr-2.5 custom-scrollbar">
-            {attachedImages.map((src, idx) => (
-              <div
-                key={`${src.length}-${src.slice(-32)}`}
-                className="relative shrink-0"
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={src}
-                  alt={`Attached screenshot ${idx + 1}`}
-                  className="h-8 w-12 rounded border border-border-subtle object-cover"
-                />
-                <button
-                  type="button"
-                  onClick={() => removeImageAt(idx)}
-                  aria-label={`Remove screenshot ${idx + 1}`}
-                  className="absolute -right-2 -top-2 inline-flex h-6 w-6 items-center justify-center rounded-full border border-border-subtle bg-surface-raised text-text-tertiary hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+          <div className="custom-scrollbar flex min-w-0 flex-1 items-center gap-2 overflow-x-auto pt-2 pr-1">
+            <div className="flex shrink-0 items-center gap-2.5">
+              {attachedImages.map((src, idx) => (
+                <div
+                  key={`${src.length}-${src.slice(-32)}`}
+                  className="relative shrink-0"
                 >
-                  <X className="h-3 w-3" aria-hidden="true" />
-                </button>
-              </div>
-            ))}
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={src}
+                    alt={`Attached screenshot ${idx + 1}`}
+                    className="h-8 w-12 rounded border border-border-subtle object-cover"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => removeImageAt(idx)}
+                    aria-label={`Remove screenshot ${idx + 1}`}
+                    className="absolute -right-2 -top-2 inline-flex h-6 w-6 items-center justify-center rounded-full border border-border-subtle bg-surface-raised text-text-tertiary hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
+            </div>
+            {onSelectScreenshotIntent && (
+              <>
+                <div
+                  className="h-4 w-px shrink-0 bg-border-subtle"
+                  aria-hidden="true"
+                />
+                <ScreenshotIntentChips
+                  selectedIntent={screenshotIntent}
+                  onSelectIntent={onSelectScreenshotIntent}
+                  disabled={isLoading || chat.isStreaming}
+                  density="compact"
+                />
+              </>
+            )}
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             <span className="inline-flex items-center gap-1 text-[10px] tabular-nums text-accent-text">

@@ -8,9 +8,11 @@ import {
   overlayBubbleUser,
 } from "@/components/compact/compactTextStyles";
 import SafeMarkdown from "@/components/SafeMarkdown";
+import { AnswerRefinementBar } from "@/components/ui/AnswerRefinementBar";
 import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import type { ChatMessage } from "@/hooks/useAskChat";
 import { copyToClipboard } from "@/lib/browser-utils";
+import type { RefinementPreset } from "@/lib/refinement-presets";
 import { cn } from "@/lib/utils";
 
 interface ChatThreadProps {
@@ -18,6 +20,10 @@ interface ChatThreadProps {
   userLabel?: string;
   density?: "default" | "compact";
   className?: string;
+  onRefine?: (preset: RefinementPreset) => void;
+  onRegenerate?: () => void;
+  canRegenerate?: boolean;
+  isBusy?: boolean;
 }
 
 export const ChatThread = memo(function ChatThread({
@@ -25,6 +31,10 @@ export const ChatThread = memo(function ChatThread({
   userLabel,
   density = "default",
   className,
+  onRefine,
+  onRegenerate,
+  canRegenerate = false,
+  isBusy = false,
 }: ChatThreadProps) {
   const announce = useLiveAnnouncement();
   // Newest-first display; memoized so streaming updates to the tail
@@ -33,6 +43,15 @@ export const ChatThread = memo(function ChatThread({
   const newestFirst = useMemo(() => [...messages].reverse(), [messages]);
   const hasPending = messages.some((msg) => Boolean(msg.pending));
   const hadPendingRef = useRef(hasPending);
+  const tailMessage = messages[messages.length - 1];
+  const latestCompletedAssistantId =
+    !hasPending &&
+    !isBusy &&
+    tailMessage?.role === "assistant" &&
+    !tailMessage.pending &&
+    tailMessage.text.trim().length > 0
+      ? tailMessage.id
+      : null;
 
   useEffect(() => {
     if (hadPendingRef.current && !hasPending) {
@@ -59,14 +78,21 @@ export const ChatThread = memo(function ChatThread({
         className,
       )}
     >
-      {newestFirst.map((msg) => (
-        <ChatBubble
-          key={msg.id}
-          message={msg}
-          userLabel={userLabel}
-          density={density}
-        />
-      ))}
+      {newestFirst.map((msg) => {
+        const isLatestAssistant = msg.id === latestCompletedAssistantId;
+        return (
+          <ChatBubble
+            key={msg.id}
+            message={msg}
+            userLabel={userLabel}
+            density={density}
+            onRefine={isLatestAssistant ? onRefine : undefined}
+            onRegenerate={isLatestAssistant ? onRegenerate : undefined}
+            canRegenerate={isLatestAssistant && canRegenerate}
+            isBusy={hasPending || isBusy}
+          />
+        );
+      })}
     </div>
   );
 });
@@ -75,10 +101,18 @@ const ChatBubble = memo(function ChatBubble({
   message,
   userLabel,
   density,
+  onRefine,
+  onRegenerate,
+  canRegenerate = false,
+  isBusy = false,
 }: {
   message: ChatMessage;
   userLabel?: string;
   density: "default" | "compact";
+  onRefine?: (preset: RefinementPreset) => void;
+  onRegenerate?: () => void;
+  canRegenerate?: boolean;
+  isBusy?: boolean;
 }) {
   const isUser = message.role === "user";
   const showImages = message.images && message.images.length > 0;
@@ -160,7 +194,21 @@ const ChatBubble = memo(function ChatBubble({
         </div>
       )}
       {!isUser && !message.pending && message.text.length > 0 && (
-        <CopyButton text={message.text} />
+        <div className="flex w-full flex-col gap-1">
+          <div className="flex items-center gap-1.5">
+            <CopyButton text={message.text} />
+          </div>
+          {(onRefine || (onRegenerate && canRegenerate)) && (
+            <AnswerRefinementBar
+              density="compact"
+              onRefine={onRefine}
+              onRegenerate={onRegenerate}
+              canRegenerate={canRegenerate}
+              disabled={isBusy}
+              className="mt-0.5 max-w-[88%] border-t-0 pt-0"
+            />
+          )}
+        </div>
       )}
     </div>
   );

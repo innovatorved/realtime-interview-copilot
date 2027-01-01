@@ -99,6 +99,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     generate,
     submit,
     submitQuestion,
+    refine,
     stop,
     regenerate,
     canRegenerate,
@@ -372,6 +373,15 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
             canGoNextTurn={canGoNextTurn}
             onPrevTurn={goPrevTurn}
             onNextTurn={goNextTurn}
+            onRefine={(preset) => {
+              setNarrowPane("secondary");
+              void refine(preset);
+            }}
+            onRegenerate={() => {
+              setNarrowPane("secondary");
+              void regenerate();
+            }}
+            canRegenerate={canRegenerate}
           />
         }
       />

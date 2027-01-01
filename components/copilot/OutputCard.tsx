@@ -17,12 +17,14 @@ import {
 import { useCopilotCompletion } from "@/components/CopilotSessionProvider";
 import { TurnStepper } from "@/components/copilot/TurnStepper";
 import SafeMarkdown from "@/components/SafeMarkdown";
+import { AnswerRefinementBar } from "@/components/ui/AnswerRefinementBar";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/Kbd";
 import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import { useStickToBottom } from "@/hooks/useStickToBottom";
 import { copyToClipboard, downloadTextFile } from "@/lib/browser-utils";
 import { resolveOutputCardViewState } from "@/lib/output-view-state";
+import type { RefinementPreset } from "@/lib/refinement-presets";
 
 interface OutputCardProps {
   onSave: () => Promise<boolean> | boolean | void;
@@ -35,6 +37,9 @@ interface OutputCardProps {
   canGoNextTurn?: boolean;
   onPrevTurn?: () => void;
   onNextTurn?: () => void;
+  onRefine?: (preset: RefinementPreset) => void;
+  onRegenerate?: () => void;
+  canRegenerate?: boolean;
 }
 
 export const OutputCard = memo(function OutputCard({
@@ -48,6 +53,9 @@ export const OutputCard = memo(function OutputCard({
   canGoNextTurn = false,
   onPrevTurn,
   onNextTurn,
+  onRefine,
+  onRegenerate,
+  canRegenerate = false,
 }: OutputCardProps) {
   const completion = useCopilotCompletion();
   const announce = useLiveAnnouncement();
@@ -242,6 +250,15 @@ export const OutputCard = memo(function OutputCard({
           </div>
         )}
       </div>
+
+      {viewState.kind === "content" && !isLoading && !isSummary && (
+        <AnswerRefinementBar
+          onRefine={onRefine}
+          onRegenerate={onRegenerate}
+          canRegenerate={canRegenerate}
+          disabled={isLoading}
+        />
+      )}
     </div>
   );
 });

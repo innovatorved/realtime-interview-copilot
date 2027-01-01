@@ -43,9 +43,14 @@ import { authClient } from "@/lib/auth-client";
 import { isEditableTarget } from "@/lib/browser-utils";
 import { MAX_IMAGES } from "@/lib/constant";
 import { buildContextBlock, hasAttachedContext } from "@/lib/prompt-context";
+import type { RefinementPreset } from "@/lib/refinement-presets";
 import { sessionDisplayName } from "@/lib/session-display";
 import { FLAGS, type HistoryData } from "@/lib/types";
-import { VISION_FALLBACK_PROMPT } from "@/lib/vision-screenshot";
+import {
+  DEFAULT_SCREENSHOT_INTENT_ID,
+  getScreenshotIntentPreset,
+  type ScreenshotIntentId,
+} from "@/lib/vision-screenshot";
 import { overlayErrorBlock } from "./compact/compactTextStyles";
 import { CompactAskComposer } from "./compact/CompactAskComposer";
 import { CompactContextDrawer } from "./compact/CompactContextDrawer";
@@ -116,6 +121,9 @@ export function CompactCopilot({
   } = useCopilotSession();
   const [askMode, setAskMode] = useState<boolean>(false);
   const [askInput, setAskInput] = useState<string>("");
+  const [screenshotIntent, setScreenshotIntent] = useState<ScreenshotIntentId>(
+    DEFAULT_SCREENSHOT_INTENT_ID,
+  );
   const [captureError, setCaptureError] = useState<string | null>(null);
   const [showContext, setShowContext] = useState<boolean>(false);
   const [outputCollapsed, setOutputCollapsed] = useState<boolean>(false);
@@ -187,6 +195,7 @@ export function CompactCopilot({
     setError: setGenerateError,
     generate,
     submitQuestion,
+    refine: generateRefine,
     stop: abortGeneration,
     regenerate: generateRegenerate,
     canRegenerate: generateCanRegenerate,
@@ -249,7 +258,8 @@ export function CompactCopilot({
       const raw = textOverride ?? askInput;
       if (!raw.trim() && attachedImages.length === 0) return;
 
-      const text = raw.trim() || VISION_FALLBACK_PROMPT;
+      const text =
+        raw.trim() || getScreenshotIntentPreset(screenshotIntent).prompt;
       const imagesSnapshot =
         attachedImages.length > 0 ? [...attachedImages] : undefined;
 
@@ -275,10 +285,28 @@ export function CompactCopilot({
       chatMessages.length,
       clearAttachedImages,
       isLoading,
+      screenshotIntent,
       send,
       setOutputMode,
     ],
   );
+
+  const handleRefineChat = useCallback(
+    (preset: RefinementPreset) => {
+      if (isLoading || chatIsStreaming) return;
+      setOutputMode("chat");
+      setOutputCollapsed(false);
+      void send({ text: preset.askPrompt });
+    },
+    [chatIsStreaming, isLoading, send, setOutputMode],
+  );
+
+  const handleRegenerateChat = useCallback(() => {
+    if (isLoading || chatIsStreaming) return;
+    setOutputMode("chat");
+    setOutputCollapsed(false);
+    void chatRegenerate();
+  }, [chatIsStreaming, chatRegenerate, isLoading, setOutputMode]);
 
   // Mic dictation for the compact Ask AI drawer. Mirrors QuestionAssistant:
   // interim transcripts live-fill the input, stop auto-submits, cancel
@@ -820,6 +848,8 @@ export function CompactCopilot({
           removeImageAt={removeImageAt}
           clearAttachedImages={clearAttachedImages}
           maxImages={MAX_IMAGES}
+          screenshotIntent={screenshotIntent}
+          onSelectScreenshotIntent={setScreenshotIntent}
           chat={chat}
           askMic={askMic}
           ptt={ptt}
@@ -859,6 +889,20 @@ export function CompactCopilot({
           }
           onDismissError={handleDismissError}
           onRetry={handleRetryOutputError}
+          onRefine={(preset) => {
+            setAskMode(false);
+            setOutputCollapsed(false);
+            void generateRefine(preset);
+          }}
+          onRegenerate={() => {
+            setAskMode(false);
+            setOutputCollapsed(false);
+            void generateRegenerate();
+          }}
+          canRegenerate={generateCanRegenerate}
+          onChatRefine={handleRefineChat}
+          onChatRegenerate={handleRegenerateChat}
+          chatCanRegenerate={chatCanRegenerate}
           onOpenSettings={onOpenSettings}
         />
       )}

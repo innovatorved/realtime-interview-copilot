@@ -33,6 +33,11 @@ import {
   readResponsePreferences,
   SUMMARIZER_SYSTEM_PROMPT_KEY,
 } from "@/lib/prompt-storage";
+import {
+  buildCopilotRefinementPrompt,
+  formatRefinementDisplayQuestion,
+  type RefinementPreset,
+} from "@/lib/refinement-presets";
 import { FLAGS } from "@/lib/types";
 
 interface UseCopilotSubmitArgs {
@@ -58,6 +63,7 @@ export interface CopilotSubmitHandle {
   generate: (runFlag: FLAGS, explicitQuestion?: string) => Promise<void>;
   submit: (e: React.SubmitEvent<HTMLFormElement>) => Promise<void>;
   submitQuestion: (questionText: string, runFlag?: FLAGS) => Promise<void>;
+  refine: (preset: RefinementPreset) => Promise<void>;
   stop: (e?: React.MouseEvent<HTMLButtonElement>) => void;
   regenerate: () => Promise<void>;
   canRegenerate: boolean;
@@ -81,11 +87,14 @@ export function useCopilotSubmit({
   onStart,
 }: UseCopilotSubmitArgs): CopilotSubmitHandle {
   const {
+    hasCompletion,
     setCompletion,
     aiSessionId,
     turns,
+    activeTurnIndex,
     autoAnswer,
     setAutoAnswerStatus,
+    focusedQuestion,
     setFocusedQuestion,
     pushCompletedTurn,
   } = useCopilotSession();
@@ -107,11 +116,12 @@ export function useCopilotSubmit({
   }, []);
 
   const controller = useRef<AbortController | null>(null);
-  const lastFailedRef = useRef<{
+  const lastRequestRef = useRef<{
     flag: FLAGS;
     bg: string;
     prompt: string;
     explicitQuestion?: string;
+    displayQuestion?: string;
   } | null>(null);
 
   const segmentsRef = useRef(transcriptionSegments);
@@ -122,6 +132,10 @@ export function useCopilotSubmit({
   cursorRef.current = answerCursorIndex;
   const turnsRef = useRef(turns);
   turnsRef.current = turns;
+  const activeTurnIndexRef = useRef(activeTurnIndex);
+  activeTurnIndexRef.current = activeTurnIndex;
+  const focusedQuestionRef = useRef(focusedQuestion);
+  focusedQuestionRef.current = focusedQuestion;
   const autoAnswerRef = useRef(autoAnswer);
   autoAnswerRef.current = autoAnswer;
   const onStartRef = useRef(onStart);
@@ -186,12 +200,20 @@ export function useCopilotSubmit({
     );
   }, [errorKind, sessionState]);
 
+  useEffect(() => {
+    if (turns.length === 0 && !hasCompletion && !error && !isLoading) {
+      lastRequestRef.current = null;
+      setCanRegenerate(false);
+    }
+  }, [error, hasCompletion, isLoading, turns.length]);
+
   const runCompletion = useCallback(
     async (
       runFlag: FLAGS,
       runBg: string,
       fallbackPrompt: string,
       explicitQuestion?: string,
+      displayQuestionOverride?: string,
     ) => {
       if (controller.current) return;
 
@@ -209,6 +231,9 @@ export function useCopilotSubmit({
         : explicitQuestion?.trim() ||
           latestFocusFromTranscript ||
           fallbackPrompt.trim();
+      const displayFocus = isSummarizer
+        ? ""
+        : displayQuestionOverride?.trim() || focusQuestion;
 
       if (isSummarizer) {
         if (!hasTranscriptSegments && !fallbackPrompt.trim()) {
@@ -240,7 +265,7 @@ export function useCopilotSubmit({
 
       setError(null);
       setCompletion("");
-      setFocusedQuestion(isSummarizer ? "" : focusQuestion);
+      setFocusedQuestion(displayFocus);
       setIsLoading(true);
       setActiveFlag(runFlag);
       onStartRef.current?.(runFlag);
@@ -317,7 +342,7 @@ export function useCopilotSubmit({
             }
             pushCompletedTurn({
               id: makeTurnId(),
-              question: focusQuestion,
+              question: displayFocus,
               answer: acc,
               createdAt: Date.now(),
               kind: "copilot",
@@ -325,8 +350,14 @@ export function useCopilotSubmit({
           }
         }
 
-        lastFailedRef.current = null;
-        setCanRegenerate(false);
+        lastRequestRef.current = {
+          flag: runFlag,
+          bg: runBg,
+          prompt: fallbackPrompt,
+          explicitQuestion: isSummarizer ? undefined : focusQuestion,
+          displayQuestion: isSummarizer ? undefined : displayFocus,
+        };
+        setCanRegenerate(true);
       } catch (err: unknown) {
         if (err instanceof Error && err.name === "AbortError") {
           return;
@@ -338,11 +369,12 @@ export function useCopilotSubmit({
         );
         setError(new Error(message), "generic");
 
-        lastFailedRef.current = {
+        lastRequestRef.current = {
           flag: runFlag,
           bg: runBg,
           prompt: fallbackPrompt,
-          explicitQuestion: focusQuestion,
+          explicitQuestion: isSummarizer ? undefined : focusQuestion,
+          displayQuestion: isSummarizer ? undefined : displayFocus,
         };
         setCanRegenerate(true);
       } finally {
@@ -391,11 +423,72 @@ export function useCopilotSubmit({
     [bg, runCompletion],
   );
 
+  const refine = useCallback(
+    async (preset: RefinementPreset) => {
+      if (controller.current) return;
+      const list = turnsRef.current;
+      const idx = activeTurnIndexRef.current;
+      const activeTurn =
+        idx >= 0 && idx < list.length ? list[idx] : list[list.length - 1];
+      if (activeTurn?.kind === "summarizer") return;
+      const baseQuestion =
+        activeTurn?.question?.trim() ||
+        focusedQuestionRef.current.trim() ||
+        lastRequestRef.current?.displayQuestion?.trim() ||
+        lastRequestRef.current?.explicitQuestion?.trim() ||
+        "";
+      const promptQuestion = buildCopilotRefinementPrompt(preset, baseQuestion);
+      const displayQuestion = formatRefinementDisplayQuestion(
+        preset,
+        baseQuestion,
+      );
+      await runCompletion(
+        FLAGS.COPILOT,
+        bg,
+        promptQuestion,
+        promptQuestion,
+        displayQuestion,
+      );
+    },
+    [bg, runCompletion],
+  );
+
   const regenerate = useCallback(async () => {
-    const last = lastFailedRef.current;
-    if (!last) return;
-    await runCompletion(last.flag, last.bg, last.prompt, last.explicitQuestion);
-  }, [runCompletion]);
+    const last = lastRequestRef.current;
+    if (last) {
+      await runCompletion(
+        last.flag,
+        last.bg,
+        last.prompt,
+        last.explicitQuestion,
+        last.displayQuestion,
+      );
+      return;
+    }
+    const list = turnsRef.current;
+    const idx = activeTurnIndexRef.current;
+    const fallbackTurn =
+      idx >= 0 && idx < list.length ? list[idx] : list[list.length - 1];
+    if (!fallbackTurn) return;
+    if (fallbackTurn.kind === "summarizer") {
+      await runCompletion(FLAGS.SUMMARIZER, bg, getTranscribedText());
+    } else {
+      await runCompletion(
+        FLAGS.COPILOT,
+        bg,
+        fallbackTurn.question,
+        fallbackTurn.question,
+      );
+    }
+  }, [bg, getTranscribedText, runCompletion]);
+
+  const activeTurn =
+    activeTurnIndex >= 0 ? turns[activeTurnIndex] : turns[turns.length - 1];
+  const effectiveCanRegenerate =
+    canRegenerate ||
+    (!isLoading &&
+      !error &&
+      Boolean(activeTurn && activeTurn.kind !== "summarizer"));
 
   return useMemo(
     () => ({
@@ -408,9 +501,10 @@ export function useCopilotSubmit({
       generate,
       submit,
       submitQuestion,
+      refine,
       stop,
       regenerate,
-      canRegenerate,
+      canRegenerate: effectiveCanRegenerate,
     }),
     [
       setCompletion,
@@ -422,9 +516,10 @@ export function useCopilotSubmit({
       generate,
       submit,
       submitQuestion,
+      refine,
       stop,
       regenerate,
-      canRegenerate,
+      effectiveCanRegenerate,
     ],
   );
 }

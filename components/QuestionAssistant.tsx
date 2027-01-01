@@ -20,6 +20,7 @@ import { trackAnalyticsEvent } from "@/lib/analytics";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useAppBackdrop } from "@/components/AppBackdropContext";
 import { AskListeningBanner } from "@/components/ask/AskListeningBanner";
+import { ScreenshotIntentChips } from "@/components/ask/ScreenshotIntentChips";
 import { useAskAttachments } from "@/components/ask/useAskAttachments";
 import { useAskKeyboard } from "@/components/ask/useAskKeyboard";
 import { InterviewContextEditor } from "@/components/InterviewContextEditor";
@@ -55,7 +56,12 @@ import {
   overlayInput,
   overlayTextShadow,
 } from "@/components/compact/compactTextStyles";
-import { VISION_FALLBACK_PROMPT } from "@/lib/vision-screenshot";
+import type { RefinementPreset } from "@/lib/refinement-presets";
+import {
+  DEFAULT_SCREENSHOT_INTENT_ID,
+  getScreenshotIntentPreset,
+  type ScreenshotIntentId,
+} from "@/lib/vision-screenshot";
 
 interface QuestionAssistantProps {
   addInSavedData?: (data: HistoryData) => Promise<boolean> | boolean | void;
@@ -72,6 +78,9 @@ export function QuestionAssistant({
   const announce = useLiveAnnouncement();
   const { compactMode } = useTab();
   const [question, setQuestion] = useState("");
+  const [screenshotIntent, setScreenshotIntent] = useState<ScreenshotIntentId>(
+    DEFAULT_SCREENSHOT_INTENT_ID,
+  );
   const [contextOpen, setContextOpen] = useState(false);
   const contextDrawerId = useId();
   const [copiedThread, setCopiedThread] = useState(false);
@@ -164,7 +173,8 @@ export function QuestionAssistant({
         is_follow_up: messages.length > 0,
       });
 
-      const effectivePrompt = raw.trim() || VISION_FALLBACK_PROMPT;
+      const effectivePrompt =
+        raw.trim() || getScreenshotIntentPreset(screenshotIntent).prompt;
       const imagesSnapshot =
         attachedImages.length > 0 ? [...attachedImages] : undefined;
 
@@ -180,9 +190,27 @@ export function QuestionAssistant({
       isLoading,
       messages.length,
       question,
+      screenshotIntent,
       send,
     ],
   );
+
+  const handleRefine = useCallback(
+    (preset: RefinementPreset) => {
+      if (isLoading) return;
+      stickToTopRef.current = true;
+      setShowScrollTop(false);
+      void send({ text: preset.askPrompt });
+    },
+    [isLoading, send],
+  );
+
+  const handleRegenerate = useCallback(() => {
+    if (isLoading) return;
+    stickToTopRef.current = true;
+    setShowScrollTop(false);
+    void regenerate();
+  }, [isLoading, regenerate]);
 
   // Mic-driven dictation. Interim transcripts live-update the question
   // input; on `stop()` (commit) we finalize and auto-submit. `cancel()`
@@ -570,28 +598,40 @@ export function QuestionAssistant({
               hints at the remaining slots so the cap isn't surprising. */}
           {attachedImages.length > 0 && (
             <div className="mb-1.5 flex items-center gap-2 rounded-lg border border-accent/20 bg-accent-muted/40 p-1.5 animate-fade-in-scale">
-              <div className="flex-1 min-w-0 flex items-center gap-2.5 overflow-x-auto pt-2.5 pr-2.5 custom-scrollbar">
-                {attachedImages.map((src, idx) => (
-                  <div
-                    key={`${src.length}-${src.slice(-32)}`}
-                    className="relative shrink-0 group"
-                  >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={src}
-                      alt={`Attached screenshot ${idx + 1}`}
-                      className="w-12 h-8 object-cover rounded-md border border-border-default"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => removeImageAt(idx)}
-                      aria-label={`Remove screenshot ${idx + 1}`}
-                      className="absolute -top-2 -right-2 inline-flex h-6 w-6 items-center justify-center rounded-full border border-border-default bg-surface-raised text-text-secondary opacity-85 transition-opacity hover:bg-surface-elevated hover:text-text-primary hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+              <div className="custom-scrollbar flex min-w-0 flex-1 items-center gap-2.5 overflow-x-auto pt-2 pr-1">
+                <div className="flex shrink-0 items-center gap-2.5">
+                  {attachedImages.map((src, idx) => (
+                    <div
+                      key={`${src.length}-${src.slice(-32)}`}
+                      className="relative shrink-0 group"
                     >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </div>
-                ))}
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={src}
+                        alt={`Attached screenshot ${idx + 1}`}
+                        className="w-12 h-8 object-cover rounded-md border border-border-default"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => removeImageAt(idx)}
+                        aria-label={`Remove screenshot ${idx + 1}`}
+                        className="absolute -top-2 -right-2 inline-flex h-6 w-6 items-center justify-center rounded-full border border-border-default bg-surface-raised text-text-secondary opacity-85 transition-opacity hover:bg-surface-elevated hover:text-text-primary hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <div
+                  className="h-5 w-px shrink-0 bg-border-default"
+                  aria-hidden="true"
+                />
+                <ScreenshotIntentChips
+                  selectedIntent={screenshotIntent}
+                  onSelectIntent={setScreenshotIntent}
+                  disabled={isLoading}
+                  density="compact"
+                />
               </div>
               <div className="flex shrink-0 items-center gap-1.5 pr-0.5">
                 <p className="flex items-center gap-1 text-[10px] font-medium tabular-nums text-accent-text">
@@ -822,6 +862,10 @@ export function QuestionAssistant({
                 userLabel={
                   session?.user ? sessionDisplayName(session.user) : undefined
                 }
+                onRefine={handleRefine}
+                onRegenerate={handleRegenerate}
+                canRegenerate={canRegenerate}
+                isBusy={isLoading}
               />
             )}
 
