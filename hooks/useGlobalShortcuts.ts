@@ -108,6 +108,10 @@ export function useGlobalShortcuts({
         scrollVisibleOutput("down");
         return;
       }
+      if (action === "toggle-read-aloud") {
+        dispatchDomAction(action, false);
+        return;
+      }
 
       if (!state.byokReady) return;
 

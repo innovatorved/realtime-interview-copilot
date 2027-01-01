@@ -14,7 +14,10 @@ import { useAppBackdrop } from "@/components/AppBackdropContext";
 import { useSharedAskChat } from "@/components/AskChatProvider";
 import { useAskAttachments } from "@/components/ask/useAskAttachments";
 import { useAskKeyboard } from "@/components/ask/useAskKeyboard";
-import { useCopilotSession } from "@/components/CopilotSessionProvider";
+import {
+  useCopilotReadAloud,
+  useCopilotSession,
+} from "@/components/CopilotSessionProvider";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
 import { AlertBanner } from "@/components/shell/AlertBanner";
 import { PageHeading } from "@/components/shell/PageHeading";
@@ -93,6 +96,11 @@ export function CompactCopilot({
     getTranscribedText,
     clearTranscription,
   } = useTranscriptionActions();
+  const {
+    isSpeaking: isReadAloudSpeaking,
+    speak: speakReadAloud,
+    stop: stopReadAloud,
+  } = useCopilotReadAloud();
   const {
     hasCompletion,
     getCompletion,
@@ -453,6 +461,24 @@ export function CompactCopilot({
           onMicArm();
           void askMic.start();
         }
+        return;
+      }
+      if (action === "toggle-read-aloud") {
+        if (isReadAloudSpeaking) {
+          stopReadAloud();
+        } else if (outputMode === "chat") {
+          const latestAssistant = [...chatMessages]
+            .reverse()
+            .find((m) => m.role === "assistant" && m.text.trim());
+          if (latestAssistant) {
+            speakReadAloud(latestAssistant.text);
+          }
+        } else {
+          const text = getCompletion();
+          if (text.trim()) {
+            speakReadAloud(text);
+          }
+        }
       }
     };
     window.addEventListener(GLOBAL_SHORTCUT_DOM_EVENT, onGlobalAction);
@@ -466,13 +492,19 @@ export function CompactCopilot({
     attachedImages.length,
     chatAbort,
     chatIsStreaming,
+    chatMessages,
     chatReset,
     clearAttachedImages,
     compactMode,
+    getCompletion,
     handleGenerate,
     isAnyStreaming,
     isLoading,
+    isReadAloudSpeaking,
     onMicArm,
+    outputMode,
+    speakReadAloud,
+    stopReadAloud,
     submitAskInput,
   ]);
 

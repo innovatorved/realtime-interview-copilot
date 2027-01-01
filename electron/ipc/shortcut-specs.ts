@@ -59,6 +59,13 @@ export const DEFAULT_SHORTCUT_SPECS: readonly DefaultShortcutSpec[] = [
       "Start or stop live interview audio transcription from anywhere.",
   },
   {
+    action: "toggle-read-aloud",
+    accelerator: "CommandOrControl+Shift+K",
+    label: "Read Aloud (Speak / Mute)",
+    description:
+      "Read the current answer aloud or stop active speech playback immediately.",
+  },
+  {
     action: "toggle-visibility",
     accelerator: "CommandOrControl+Shift+H",
     label: "Show / Hide Overlay",

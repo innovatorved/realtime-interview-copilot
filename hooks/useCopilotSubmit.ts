@@ -7,7 +7,10 @@
 import { createAiObservabilityId } from "@/lib/ai-observability";
 import { trackAnalyticsEvent } from "@/lib/analytics";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useCopilotSession } from "@/components/CopilotSessionProvider";
+import {
+  useCopilotReadAloud,
+  useCopilotSession,
+} from "@/components/CopilotSessionProvider";
 import {
   useTranscriptionActions,
   useTranscriptionData,
@@ -80,6 +83,7 @@ export function useCopilotSubmit({
   surface = "full",
   onStart,
 }: UseCopilotSubmitArgs): CopilotSubmitHandle {
+  const { stop: stopReadAloud } = useCopilotReadAloud();
   const {
     setCompletion,
     aiSessionId,
@@ -238,6 +242,7 @@ export function useCopilotSubmit({
         return;
       }
 
+      stopReadAloud();
       setError(null);
       setCompletion("");
       setFocusedQuestion(isSummarizer ? "" : focusQuestion);
@@ -361,6 +366,7 @@ export function useCopilotSubmit({
       setCompletion,
       setError,
       setFocusedQuestion,
+      stopReadAloud,
       surface,
       aiSessionId,
     ],

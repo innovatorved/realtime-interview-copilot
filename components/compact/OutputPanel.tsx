@@ -17,7 +17,11 @@ import {
   overlayErrorBlock,
   overlayTextShadow,
 } from "@/components/compact/compactTextStyles";
-import { useCopilotCompletion } from "@/components/CopilotSessionProvider";
+import {
+  useCopilotCompletion,
+  useCopilotReadAloud,
+} from "@/components/CopilotSessionProvider";
+import { ReadAloudListenButton } from "@/components/copilot/ReadAloudControls";
 import { TurnStepper } from "@/components/copilot/TurnStepper";
 import SafeMarkdown from "@/components/SafeMarkdown";
 import { ChatThread } from "@/components/ui/ChatThread";
@@ -160,6 +164,8 @@ export function OutputPanel({
   chatUserLabel,
 }: OutputPanelProps) {
   const completion = useCopilotCompletion();
+  const { isSupported: readAloudSupported, isSpeaking: isReadAloudSpeaking } =
+    useCopilotReadAloud();
   const announce = useLiveAnnouncement();
   const wasLoadingRef = useRef(isLoading);
   const isStreaming = outputMode === "chat" ? chatIsStreaming : isLoading;
@@ -283,7 +289,11 @@ export function OutputPanel({
           data-clickable
           className={`rounded-lg px-2.5 py-1.5 text-xs leading-relaxed text-text-primary ${compactTextSurface} ${overlayTextShadow}`}
         >
-          {(isSummary || focusedQuestion?.trim() || turnsCount > 0) && (
+          {(isSummary ||
+            focusedQuestion?.trim() ||
+            turnsCount > 0 ||
+            (readAloudSupported &&
+              (completion.trim() || isReadAloudSpeaking))) && (
             <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-border-subtle/50 pb-1 text-[10px] text-text-secondary">
               <div className="flex min-w-0 items-center gap-1.5">
                 {isSummary ? (
@@ -308,17 +318,22 @@ export function OutputPanel({
                   )
                 )}
               </div>
-              {turnsCount > 0 && onPrevTurn && onNextTurn && (
-                <TurnStepper
-                  compact
-                  turnsCount={turnsCount}
-                  activeTurnIndex={activeTurnIndex}
-                  canGoPrev={canGoPrevTurn}
-                  canGoNext={canGoNextTurn}
-                  onPrev={onPrevTurn}
-                  onNext={onNextTurn}
-                />
-              )}
+              <div className="flex shrink-0 items-center gap-1.5">
+                {readAloudSupported && (
+                  <ReadAloudListenButton compact text={completion} />
+                )}
+                {turnsCount > 0 && onPrevTurn && onNextTurn && (
+                  <TurnStepper
+                    compact
+                    turnsCount={turnsCount}
+                    activeTurnIndex={activeTurnIndex}
+                    canGoPrev={canGoPrevTurn}
+                    canGoNext={canGoNextTurn}
+                    onPrev={onPrevTurn}
+                    onNext={onNextTurn}
+                  />
+                )}
+              </div>
             </div>
           )}
           <div className="prose prose-invert prose-sm max-w-none break-words prose-p:my-1.5 prose-ul:my-1.5 prose-ol:my-1.5 prose-pre:my-2 prose-pre:rounded-md prose-headings:my-2 prose-headings:font-semibold prose-code:text-accent-text prose-code:before:content-none prose-code:after:content-none prose-a:text-accent-text">

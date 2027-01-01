@@ -114,6 +114,7 @@ These shortcuts are registered with macOS/Windows directly, so they fire even wh
 | Clear Screenshots                              | ⌘⇧⌫       | Ctrl+Shift+Backspace        |
 | Voice Ask (start / stop & send)                | ⌘⇧M       | Ctrl+Shift+M                |
 | Live Listen (start / stop transcription)       | ⌘⇧L       | Ctrl+Shift+L                |
+| Read aloud (speak / mute answer)               | ⌘⇧K       | Ctrl+Shift+K                |
 | Show / hide overlay (without stealing focus)   | ⌘⇧H       | Ctrl+Shift+H                |
 | Toggle Stealth Lock (click-through & no focus) | ⌘⇧E       | Ctrl+Shift+E                |
 | Scroll answer up / down                        | ⌘⇧U · ⌘⇧D | Ctrl+Shift+U · Ctrl+Shift+D |

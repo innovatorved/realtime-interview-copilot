@@ -4,7 +4,10 @@ import { trackAnalyticsEvent } from "@/lib/analytics";
 import { Sparkles } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSharedAskChat } from "@/components/AskChatProvider";
-import { useCopilotSession } from "@/components/CopilotSessionProvider";
+import {
+  useCopilotReadAloud,
+  useCopilotSession,
+} from "@/components/CopilotSessionProvider";
 import { ContextCard } from "@/components/copilot/ContextCard";
 import { OutputCard } from "@/components/copilot/OutputCard";
 import { TranscriptionCard } from "@/components/copilot/TranscriptionCard";
@@ -55,6 +58,11 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
   const { sessionState } = useTranscriptionSession();
   const { startSession, clearTranscription, getTranscribedText } =
     useTranscriptionActions();
+  const {
+    isSpeaking: isReadAloudSpeaking,
+    speak: speakReadAloud,
+    stop: stopReadAloud,
+  } = useCopilotReadAloud();
   const {
     hasCompletion,
     getCompletion,
@@ -177,12 +185,35 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
       }
       if (action === "generate-summary") {
         handleSummarize();
+        return;
+      }
+      if (action === "toggle-read-aloud") {
+        if (isReadAloudSpeaking) {
+          stopReadAloud();
+        } else if (isActive) {
+          const text = getCompletion();
+          if (text.trim()) {
+            speakReadAloud(text);
+          }
+        }
       }
     };
     window.addEventListener(GLOBAL_SHORTCUT_DOM_EVENT, onGlobalAction);
     return () =>
       window.removeEventListener(GLOBAL_SHORTCUT_DOM_EVENT, onGlobalAction);
-  }, [activeFlag, compactMode, generate, handleSummarize, isLoading, stop]);
+  }, [
+    activeFlag,
+    compactMode,
+    generate,
+    getCompletion,
+    handleSummarize,
+    isActive,
+    isLoading,
+    isReadAloudSpeaking,
+    speakReadAloud,
+    stop,
+    stopReadAloud,
+  ]);
 
   const handleSave = useCallback(async (): Promise<boolean> => {
     const currentCompletion = getCompletion();

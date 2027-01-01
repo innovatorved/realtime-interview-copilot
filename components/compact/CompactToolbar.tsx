@@ -22,6 +22,7 @@ import { memo, useCallback, useMemo, useState } from "react";
 import { LogoMark } from "@/components/brand/v-logo";
 import { AutoAnswerToggle } from "@/components/copilot/AutoAnswerToggle";
 import { InlineConfirmReset } from "@/components/copilot/InlineConfirmReset";
+import { ReadAloudSettingsPopover } from "@/components/copilot/ReadAloudControls";
 import { overlayTextShadow } from "@/components/compact/compactTextStyles";
 import { Button } from "@/components/ui/button";
 import { formatShortcut } from "@/components/ui/Kbd";
@@ -136,7 +137,7 @@ export const CompactToolbar = memo(function CompactToolbar({
     <div
       data-clickable
       data-window-chrome
-      className="app-toolbar flex items-center gap-1.5 px-2.5 py-1.5"
+      className="app-toolbar relative z-20 flex items-center gap-1.5 px-2.5 py-1.5"
     >
       {!isElectron && <LogoMark size="xs" className="mr-0.5" />}
       <RecorderTranscriber compact />
@@ -147,6 +148,8 @@ export const CompactToolbar = memo(function CompactToolbar({
         status={autoAnswerStatus}
         onToggle={onToggleAutoAnswer}
       />
+
+      <ReadAloudSettingsPopover compact align="left" />
 
       <span className="h-4 w-px shrink-0 bg-border-subtle" aria-hidden />
 

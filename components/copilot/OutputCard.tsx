@@ -14,7 +14,14 @@ import {
   overlayPanel,
   overlayTextShadow,
 } from "@/components/compact/compactTextStyles";
-import { useCopilotCompletion } from "@/components/CopilotSessionProvider";
+import {
+  useCopilotCompletion,
+  useCopilotReadAloud,
+} from "@/components/CopilotSessionProvider";
+import {
+  ReadAloudListenButton,
+  ReadAloudSettingsPopover,
+} from "@/components/copilot/ReadAloudControls";
 import { TurnStepper } from "@/components/copilot/TurnStepper";
 import SafeMarkdown from "@/components/SafeMarkdown";
 import { Button } from "@/components/ui/button";
@@ -50,6 +57,7 @@ export const OutputCard = memo(function OutputCard({
   onNextTurn,
 }: OutputCardProps) {
   const completion = useCopilotCompletion();
+  const { isSupported: readAloudSupported } = useCopilotReadAloud();
   const announce = useLiveAnnouncement();
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -125,6 +133,16 @@ export const OutputCard = memo(function OutputCard({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          {readAloudSupported && (
+            <>
+              <ReadAloudListenButton text={completion} />
+              <ReadAloudSettingsPopover align="right" />
+              <span
+                className="mx-0.5 h-4 w-px shrink-0 bg-border-subtle"
+                aria-hidden
+              />
+            </>
+          )}
           {completion.trim() && (
             <>
               <Button
