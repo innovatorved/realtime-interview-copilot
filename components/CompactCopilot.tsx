@@ -98,6 +98,7 @@ export function CompactCopilot({
   const hasTranscript = useHasTranscript();
   const {
     startSession,
+    reconnectAudio,
     dismissError: dismissSttError,
     getTranscribedText,
   } = useTranscriptionActions();
@@ -690,7 +691,8 @@ export function CompactCopilot({
 
   const isNoInputWarning =
     !captureError && !chatError && generateErrorKind === "no-input";
-  const isStartListeningDisabled = sessionState !== "idle";
+  const isStartListeningDisabled =
+    sessionState !== "idle" && sessionState !== "paused";
 
   const handleCheckAudio = useCallback(() => {
     onExitCompact?.();
@@ -705,15 +707,21 @@ export function CompactCopilot({
             <button
               type="button"
               disabled={isStartListeningDisabled}
-              onClick={handleStartSession}
+              onClick={() =>
+                void (sessionState === "paused"
+                  ? reconnectAudio()
+                  : handleStartSession())
+              }
               className="cursor-pointer rounded-md bg-accent px-2 py-0.5 text-[10px] font-medium text-accent-foreground transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {sessionState === "reconnecting"
-                ? "Reconnecting…"
-                : sessionState === "connecting" ||
-                    sessionState === "fetching-key"
-                  ? "Starting…"
-                  : "Start Listening"}
+              {sessionState === "paused"
+                ? "Reconnect Audio"
+                : sessionState === "reconnecting"
+                  ? "Reconnecting…"
+                  : sessionState === "connecting" ||
+                      sessionState === "fetching-key"
+                    ? "Starting…"
+                    : "Start Listening"}
             </button>
           )}
           <button
@@ -730,6 +738,7 @@ export function CompactCopilot({
       handleStartSession,
       isNoInputWarning,
       isStartListeningDisabled,
+      reconnectAudio,
       sessionState,
     ],
   );

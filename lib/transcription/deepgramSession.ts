@@ -17,6 +17,11 @@ import {
   type ResolvedSttConfig,
 } from "@/lib/byok-local";
 import {
+  acquireMicStreamWithFallback,
+  listAudioInputDevices,
+  normalizeMicDeviceId,
+} from "@/lib/transcription/audioDevices";
+import {
   closeDeepgramLive,
   connectDeepgramLiveFromByok,
   deepgramReconnectDelayMs,
@@ -51,12 +56,15 @@ import type {
   TranscriptionWord,
 } from "@/lib/types";
 
+export const DEVICE_CHANGE_DEBOUNCE_MS = 350;
+
 export type SessionState =
   | "idle"
   | "fetching-key"
   | "connecting"
   | "live"
-  | "reconnecting";
+  | "reconnecting"
+  | "paused";
 
 export type MicChannelStatus =
   | "off"
@@ -64,6 +72,13 @@ export type MicChannelStatus =
   | "muted"
   | "denied"
   | "unavailable";
+
+export interface AudioRecoveryInfo {
+  notice: string | null;
+  disconnectedDeviceLabel?: string | null;
+  activeMicDeviceId?: string | null;
+  activeMicLabel?: string | null;
+}
 
 interface DeepgramWord {
   word: string;
@@ -93,6 +108,8 @@ export interface DeepgramSessionCallbacks {
   initialText?: string;
   initialSystemEnabled?: boolean;
   initialMicEnabled?: boolean;
+  initialMicDeviceId?: string | null;
+  deviceChangeDebounceMs?: number;
   nextSegmentId: () => string;
   onState: (state: SessionState) => void;
   onError: (message: string) => void;
@@ -108,6 +125,7 @@ export interface DeepgramSessionCallbacks {
   /** Optional shared-analyser RMS reader for sliced STT silence gating. */
   getChannelRms?: (channel: AudioChannel) => number | null;
   onMicStatus?: (status: MicChannelStatus, message?: string) => void;
+  onAudioRecovery?: (info: AudioRecoveryInfo) => void;
 }
 
 export interface DeepgramSessionHandle {
@@ -115,6 +133,8 @@ export interface DeepgramSessionHandle {
   resetText: () => void;
   setSystemEnabled: (enabled: boolean) => void;
   setMicEnabled: (enabled: boolean) => Promise<void>;
+  reconnectAudio: () => Promise<void>;
+  setMicDeviceId: (deviceId: string | null) => Promise<void>;
 }
 
 function createChannelRuntime(
@@ -172,6 +192,8 @@ export async function startDeepgramSession(
     initialText = "",
     initialSystemEnabled = true,
     initialMicEnabled = true,
+    initialMicDeviceId = null,
+    deviceChangeDebounceMs = DEVICE_CHANGE_DEBOUNCE_MS,
     nextSegmentId,
     onState,
     onError,
@@ -184,6 +206,7 @@ export async function startDeepgramSession(
     onMicMediaStream,
     getChannelRms,
     onMicStatus,
+    onAudioRecovery,
   } = callbacks;
 
   const systemRt = createChannelRuntime("system", initialSystemEnabled);
@@ -199,6 +222,18 @@ export async function startDeepgramSession(
   let recordingStartedAtMs: number | null = null;
   let telemetryReported = false;
   let micStartingPromise: Promise<void> | null = null;
+  let audioReconnectPromise: Promise<void> | null = null;
+
+  let selectedMicDeviceId: string | null =
+    normalizeMicDeviceId(initialMicDeviceId);
+  let activeMicDeviceId: string | null = null;
+  let activeMicLabel: string | null = null;
+  let lastKnownSelectedMicLabel: string | null = null;
+  let micUsingFallback = false;
+  let micGeneration = 0;
+  let micRecoveryTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingDisconnectedLabel: string | null = null;
+  let deviceChangeListenerAttached = false;
 
   let activeStt: ResolvedSttConfig | null = null;
   let finalizedText = initialText.trim();
@@ -206,6 +241,22 @@ export async function startDeepgramSession(
   function setState(s: SessionState) {
     currentState = s;
     onState(s);
+  }
+
+  function isSessionIdle(): boolean {
+    return currentState === "idle";
+  }
+
+  function emitAudioRecovery(
+    notice: string | null,
+    disconnectedDeviceLabel: string | null = null,
+  ) {
+    onAudioRecovery?.({
+      notice,
+      disconnectedDeviceLabel,
+      activeMicDeviceId,
+      activeMicLabel,
+    });
   }
 
   function clearReconnectTimer() {
@@ -224,6 +275,53 @@ export async function startDeepgramSession(
 
   function isChannelTransportConnected(rt: ChannelRuntime): boolean {
     return Boolean(rt.deepgramConn || rt.openAiRt || rt.slicedStt);
+  }
+
+  function clearMicRecoveryTimer() {
+    if (micRecoveryTimer !== null) {
+      clearTimeout(micRecoveryTimer);
+      micRecoveryTimer = null;
+    }
+    pendingDisconnectedLabel = null;
+  }
+
+  function hasLiveAudioTrack(stream: MediaStream | null): boolean {
+    if (!stream) return false;
+    const tracks = stream.getAudioTracks();
+    return (
+      tracks.length > 0 &&
+      tracks.some((t) => (t.readyState ?? "live") !== "ended")
+    );
+  }
+
+  function handleDeviceChange() {
+    scheduleMicRecovery("devicechange");
+  }
+
+  function attachDeviceChangeListener() {
+    if (
+      deviceChangeListenerAttached ||
+      typeof navigator === "undefined" ||
+      typeof navigator.mediaDevices?.addEventListener !== "function"
+    ) {
+      return;
+    }
+    navigator.mediaDevices.addEventListener("devicechange", handleDeviceChange);
+    deviceChangeListenerAttached = true;
+  }
+
+  function detachDeviceChangeListener() {
+    if (!deviceChangeListenerAttached) return;
+    if (
+      typeof navigator !== "undefined" &&
+      typeof navigator.mediaDevices?.removeEventListener === "function"
+    ) {
+      navigator.mediaDevices.removeEventListener(
+        "devicechange",
+        handleDeviceChange,
+      );
+    }
+    deviceChangeListenerAttached = false;
   }
 
   function reportSessionTelemetry(
@@ -290,12 +388,19 @@ export async function startDeepgramSession(
     telemetryStatus: "ok" | "error" | "rate_limited" = "ok",
     errorCode: string | null = null,
   ) {
+    micGeneration++;
     clearReconnectTimer();
     clearMicReconnectTimer();
+    clearMicRecoveryTimer();
+    detachDeviceChangeListener();
     reportSessionTelemetry(telemetryStatus, errorCode);
     teardownChannelTransport(systemRt);
     teardownSystemMediaStream();
     teardownMicChannel("off");
+    activeMicDeviceId = null;
+    activeMicLabel = null;
+    micUsingFallback = false;
+    emitAudioRecovery(null, null);
     setState("idle");
   }
 
@@ -872,16 +977,99 @@ export async function startDeepgramSession(
     openOpenAiSlicedTransport(rt, stt, media);
   }
 
-  async function startMicCapture(): Promise<void> {
-    if (stale || !micRt.enabled || !activeStt || !systemRt.stream) return;
-    if (micRt.stream) {
-      for (const track of micRt.stream.getAudioTracks()) {
+  function scheduleMicRecovery(
+    reason: "ended" | "devicechange",
+    disconnectedLabel: string | null = null,
+  ) {
+    if (stale || currentState === "idle" || !micRt.enabled) return;
+    if (disconnectedLabel) {
+      pendingDisconnectedLabel = disconnectedLabel;
+    }
+    if (micRecoveryTimer !== null) {
+      clearTimeout(micRecoveryTimer);
+    }
+    micRecoveryTimer = setTimeout(() => {
+      micRecoveryTimer = null;
+      const droppedLabel = pendingDisconnectedLabel;
+      pendingDisconnectedLabel = null;
+      void evaluateAndRecoverMic(reason, droppedLabel);
+    }, deviceChangeDebounceMs);
+  }
+
+  async function evaluateAndRecoverMic(
+    reason: "ended" | "devicechange",
+    droppedLabel: string | null,
+  ) {
+    if (stale || currentState === "idle" || !micRt.enabled || !activeStt) {
+      return;
+    }
+    const streamAlive = hasLiveAudioTrack(micRt.stream);
+    if (reason === "ended" || !streamAlive) {
+      await startMicCapture({
+        forceReacquire: true,
+        disconnectedLabel: droppedLabel,
+      });
+      return;
+    }
+
+    // Stream is currently alive; check whether devices changed in a way that
+    // requires switching (e.g. saved device reconnected, active device vanished,
+    // or OS default microphone changed while tracking default).
+    const devices = await listAudioInputDevices();
+    if (stale || isSessionIdle() || !micRt.enabled) return;
+    if (devices.length === 0) return;
+
+    if (
+      micUsingFallback &&
+      selectedMicDeviceId &&
+      devices.some((d) => d.deviceId === selectedMicDeviceId)
+    ) {
+      await startMicCapture({ forceReacquire: true });
+      return;
+    }
+
+    if (
+      activeMicDeviceId &&
+      !devices.some((d) => d.deviceId === activeMicDeviceId)
+    ) {
+      const label = activeMicLabel ?? lastKnownSelectedMicLabel;
+      await startMicCapture({
+        forceReacquire: true,
+        disconnectedLabel: label,
+      });
+      return;
+    }
+
+    if (!selectedMicDeviceId && activeMicLabel) {
+      const defaultDev = devices.find((d) => d.isDefault);
+      if (
+        defaultDev &&
+        defaultDev.label &&
+        defaultDev.label !== activeMicLabel
+      ) {
+        await startMicCapture({ forceReacquire: true });
+      }
+    }
+  }
+
+  async function startMicCapture(options?: {
+    forceReacquire?: boolean;
+    disconnectedLabel?: string | null;
+  }): Promise<void> {
+    if (stale || !micRt.enabled || !activeStt || currentState === "idle") {
+      return;
+    }
+    const forceReacquire = Boolean(options?.forceReacquire);
+    if (!forceReacquire && hasLiveAudioTrack(micRt.stream)) {
+      for (const track of micRt.stream!.getAudioTracks()) {
         track.enabled = true;
       }
       onMicStatus?.("active");
       return;
     }
-    if (micStartingPromise) return micStartingPromise;
+    if (!forceReacquire && micStartingPromise) return micStartingPromise;
+
+    const gen = ++micGeneration;
 
     const run = (async () => {
       if (
@@ -895,29 +1083,54 @@ export async function startDeepgramSession(
         return;
       }
 
+      if (
+        forceReacquire &&
+        (micRt.stream ||
+          micRt.deepgramConn ||
+          micRt.openAiRt ||
+          micRt.slicedStt)
+      ) {
+        teardownChannelTransport(micRt);
+        onMicMediaStream?.(null);
+        stopMediaStreamSafe(micRt.stream);
+        micRt.stream = null;
+        micRt.startedAtMs = null;
+      }
+
       let micStream: MediaStream;
+      let usedFallback = false;
       try {
-        micStream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-          video: false,
-        });
+        const acquired =
+          await acquireMicStreamWithFallback(selectedMicDeviceId);
+        micStream = acquired.stream;
+        usedFallback = acquired.usedFallback;
       } catch (err) {
-        if (stale) return;
+        if (stale || gen !== micGeneration) return;
         const classified = classifyMicError(err);
         teardownMicChannel(classified.status, classified.message);
         return;
       }
 
-      if (stale || !micRt.enabled || !activeStt) {
+      if (stale || gen !== micGeneration || !micRt.enabled || !activeStt) {
         stopMediaStreamSafe(micStream);
         if (!stale && !micRt.enabled) {
           onMicStatus?.("muted");
         }
         return;
+      }
+
+      const primaryTrack = micStream.getAudioTracks()[0];
+      const trackSettingsId = normalizeMicDeviceId(
+        primaryTrack?.getSettings?.()?.deviceId ?? null,
+      );
+      const trackLabel = primaryTrack?.label?.trim() || null;
+
+      activeMicDeviceId =
+        trackSettingsId ?? (usedFallback ? null : selectedMicDeviceId);
+      activeMicLabel = trackLabel;
+      micUsingFallback = usedFallback;
+      if (!usedFallback && selectedMicDeviceId && trackLabel) {
+        lastKnownSelectedMicLabel = trackLabel;
       }
 
       micRt.stream = micStream;
@@ -928,10 +1141,24 @@ export async function startDeepgramSession(
           "ended",
           () => {
             if (stale || micRt.stream !== micStream) return;
-            teardownMicChannel(
-              "unavailable",
-              "Microphone disconnected — system audio transcription continues.",
-            );
+            const droppedLabel =
+              track.label?.trim() ||
+              activeMicLabel ||
+              lastKnownSelectedMicLabel;
+            teardownChannelTransport(micRt);
+            onMicMediaStream?.(null);
+            stopMediaStreamSafe(micRt.stream);
+            micRt.stream = null;
+            micRt.startedAtMs = null;
+            if (micRt.enabled && !isSessionIdle()) {
+              emitAudioRecovery(
+                droppedLabel
+                  ? `Reconnecting microphone after ${droppedLabel} disconnected…`
+                  : "Reconnecting microphone…",
+                droppedLabel,
+              );
+              scheduleMicRecovery("ended", droppedLabel);
+            }
           },
           { once: true },
         );
@@ -940,10 +1167,29 @@ export async function startDeepgramSession(
       onMicMediaStream?.(micStream);
       onMicStatus?.("active");
 
+      const droppedLabel =
+        options?.disconnectedLabel ??
+        (usedFallback ? lastKnownSelectedMicLabel : null);
+      if (usedFallback) {
+        emitAudioRecovery(
+          droppedLabel
+            ? `Switched automatically after ${droppedLabel} disconnected`
+            : "Switched to default microphone after saved device disconnected",
+          droppedLabel,
+        );
+      } else if (droppedLabel) {
+        emitAudioRecovery(
+          `Switched automatically after ${droppedLabel} disconnected`,
+          droppedLabel,
+        );
+      } else if (currentState !== "paused") {
+        emitAudioRecovery(null, null);
+      }
+
       try {
         await openChannelTransport(micRt, activeStt, micStream);
       } catch (err) {
-        if (stale) return;
+        if (stale || gen !== micGeneration) return;
         const msg = scrubSecrets(
           err instanceof Error ? err.message : String(err),
         );
@@ -961,6 +1207,139 @@ export async function startDeepgramSession(
     } finally {
       if (micStartingPromise === run) {
         micStartingPromise = null;
+      }
+    }
+  }
+
+  async function captureSystemMediaStream(): Promise<MediaStream> {
+    const media = await navigator.mediaDevices.getDisplayMedia({
+      video: true,
+      audio: true,
+    });
+    media.getVideoTracks().forEach((track) => track.stop());
+    if (media.getAudioTracks().length === 0) {
+      media.getTracks().forEach((t) => t.stop());
+      throw new Error("No system audio track available");
+    }
+    return media;
+  }
+
+  function bindSystemMediaStream(media: MediaStream) {
+    systemRt.stream = media;
+    systemRt.startedAtMs = Date.now();
+    for (const track of media.getAudioTracks()) {
+      track.enabled = systemRt.enabled;
+      track.addEventListener(
+        "ended",
+        () => {
+          if (stale || systemRt.stream !== media) return;
+          clearReconnectTimer();
+          teardownChannelTransport(systemRt);
+          teardownSystemMediaStream();
+          setState("paused");
+          emitAudioRecovery(
+            "System audio paused — click Reconnect to resume.",
+            null,
+          );
+        },
+        { once: true },
+      );
+    }
+    onMediaStream?.(media);
+  }
+
+  async function reconnectAudio(): Promise<void> {
+    if (stale) return;
+    if (audioReconnectPromise) return audioReconnectPromise;
+
+    const run = (async () => {
+      clearReconnectTimer();
+      clearMicRecoveryTimer();
+      reconnectAttempt = 0;
+      setState("reconnecting");
+
+      // Refresh BYOK STT config in case keys/settings were updated.
+      let stt = activeStt;
+      try {
+        clearByokCache();
+        const cfg = await getByok();
+        stt = resolveSttConfig(cfg);
+        activeStt = stt;
+      } catch (err) {
+        if (stale) return;
+        const msg = scrubSecrets(
+          err instanceof Error ? err.message : String(err),
+        );
+        onError(msg || "Configure your transcription API key in Settings.");
+        setState(hasLiveAudioTrack(systemRt.stream) ? "live" : "paused");
+        return;
+      }
+
+      if (stale || !stt) return;
+
+      // Re-acquire system audio if its stream/track ended.
+      if (!hasLiveAudioTrack(systemRt.stream)) {
+        teardownChannelTransport(systemRt);
+        teardownSystemMediaStream();
+        try {
+          const media = await captureSystemMediaStream();
+          if (stale) {
+            media.getTracks().forEach((t) => t.stop());
+            return;
+          }
+          bindSystemMediaStream(media);
+        } catch (error) {
+          if (stale) return;
+          const msg = scrubSecrets(
+            error instanceof Error ? error.message : String(error),
+          );
+          const isWin =
+            typeof window !== "undefined" &&
+            window.electronAPI?.platform === "win32";
+          const hint = isElectron
+            ? isWin
+              ? "Ensure audio playback is active and Sound permissions are enabled in Windows Settings, then try again."
+              : "Grant Screen Recording permission in System Settings, then try again."
+            : 'Pick the tab or window playing audio and enable "Share audio".';
+          onError(`Could not reconnect system audio. ${hint} (${msg})`);
+          setState("paused");
+          emitAudioRecovery(
+            "System audio paused — click Reconnect to resume.",
+            null,
+          );
+          return;
+        }
+      }
+
+      // Re-open system STT transport on the active system stream.
+      teardownChannelTransport(systemRt);
+      try {
+        await openChannelTransport(systemRt, stt, systemRt.stream!);
+      } catch (e) {
+        if (stale) return;
+        const msg = scrubSecrets(e instanceof Error ? e.message : String(e));
+        onError(
+          msg ||
+            "Failed to reconnect to transcription service. Please try again.",
+        );
+        setState("paused");
+        return;
+      }
+
+      // Re-acquire microphone stream and transport if enabled.
+      if (micRt.enabled) {
+        await startMicCapture({ forceReacquire: true });
+      } else {
+        emitAudioRecovery(null, null);
+      }
+    })();
+
+    audioReconnectPromise = run;
+    try {
+      await run;
+    } finally {
+      if (audioReconnectPromise === run) {
+        audioReconnectPromise = null;
       }
     }
   }
@@ -1036,11 +1415,24 @@ export async function startDeepgramSession(
       micRt.enabled = enabled;
       if (!enabled) {
         clearMicReconnectTimer();
+        clearMicRecoveryTimer();
+        micGeneration++;
         teardownMicChannel("muted");
         return;
       }
-      if (stale || !activeStt || !systemRt.stream) return;
+      if (stale || !activeStt || currentState === "idle") return;
       await startMicCapture();
+    },
+    reconnectAudio,
+    async setMicDeviceId(deviceId: string | null) {
+      selectedMicDeviceId = normalizeMicDeviceId(deviceId);
+      lastKnownSelectedMicLabel = null;
+      micUsingFallback = false;
+      clearMicRecoveryTimer();
+      if (stale || !micRt.enabled || !activeStt || currentState === "idle") {
+        return;
+      }
+      await startMicCapture({ forceReacquire: true });
     },
   };
 
@@ -1068,15 +1460,7 @@ export async function startDeepgramSession(
   // 2. Capture system audio loopback (Interviewer channel).
   let media: MediaStream;
   try {
-    media = await navigator.mediaDevices.getDisplayMedia({
-      video: true,
-      audio: true,
-    });
-    media.getVideoTracks().forEach((track) => track.stop());
-    if (media.getAudioTracks().length === 0) {
-      media.getTracks().forEach((t) => t.stop());
-      throw new Error("No system audio track available");
-    }
+    media = await captureSystemMediaStream();
   } catch (error) {
     const msg = scrubSecrets(
       error instanceof Error ? error.message : String(error),
@@ -1098,20 +1482,8 @@ export async function startDeepgramSession(
     setState("idle");
     return handle;
   }
-  systemRt.stream = media;
-  systemRt.startedAtMs = Date.now();
-  for (const track of media.getAudioTracks()) {
-    track.enabled = systemRt.enabled;
-    track.addEventListener(
-      "ended",
-      () => {
-        if (stale) return;
-        teardown("ok", null);
-      },
-      { once: true },
-    );
-  }
-  onMediaStream?.(media);
+  bindSystemMediaStream(media);
+  attachDeviceChangeListener();
 
   // 3. Open primary system STT transport.
   setState("connecting");
