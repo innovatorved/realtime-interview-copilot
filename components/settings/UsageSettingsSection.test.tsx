@@ -3,10 +3,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { Window } from "happy-dom";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import {
-  USAGE_RATES_STORAGE_KEY,
-  type UsageMeResponse,
-} from "@/lib/usage-cost";
+import type { UsageMeResponse } from "@/lib/usage-cost";
 
 const GLOBAL_KEYS = [
   "window",
@@ -206,7 +203,7 @@ describe("UsageSettingsSection", () => {
     });
   }
 
-  it("loads 30d usage summary, switches windows without reload, and renders estimate disclaimer", async () => {
+  it("loads 30d usage summary, switches windows without reload, and omits estimated spend", async () => {
     const requestedUrls: string[] = [];
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -249,11 +246,12 @@ describe("UsageSettingsSection", () => {
     );
     assert.ok(container!.textContent?.includes("gpt-6-luna"));
     assert.ok(container!.textContent?.includes("Ollama Local"));
-    assert.ok(
-      container!.textContent?.includes(
-        "Actual provider invoices are authoritative",
-      ),
+    assert.equal(
+      container!.querySelector("[data-testid='metric-spend']"),
+      null,
     );
+    assert.equal(container!.textContent?.includes("Estimated spend"), false);
+    assert.equal(container!.textContent?.includes("Est. cost"), false);
 
     // Switch to 7d window
     const tab7d = Array.from(
@@ -375,65 +373,5 @@ describe("UsageSettingsSection", () => {
         ?.textContent,
       "142",
     );
-  });
-
-  it("updates spend immediately when editing rates and persists to localStorage", async () => {
-    globalThis.fetch = (async () =>
-      new Response(JSON.stringify(makeSampleResponse("30d")), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      })) as typeof fetch;
-
-    const { UsageSettingsSection } = await import("./UsageSettingsSection");
-
-    await act(async () => {
-      root = createRoot(container!);
-      root.render(React.createElement(UsageSettingsSection, { status: null }));
-    });
-    await flushMicrotasks();
-
-    const initialSpend = container!.querySelector(
-      "[data-testid='metric-spend']",
-    )?.textContent;
-    assert.ok(initialSpend);
-
-    const editRatesBtn = Array.from(container!.querySelectorAll("button")).find(
-      (b) => b.textContent?.includes("Edit rates"),
-    ) as HTMLButtonElement | undefined;
-    assert.ok(editRatesBtn);
-
-    await act(async () => {
-      editRatesBtn.click();
-    });
-    await flushMicrotasks();
-
-    // Find the Ollama input rate field (initially 0) and set it to 10.0
-    const ollamaInput = document.querySelector(
-      "input[id*='qwen2.5-coder'][id*='rate-in']",
-    ) as HTMLInputElement | null;
-    assert.ok(ollamaInput);
-    assert.equal(ollamaInput.value, "0");
-
-    await act(async () => {
-      const reactPropsKey = Object.keys(ollamaInput).find((k) =>
-        k.startsWith("__reactProps$"),
-      );
-      assert.ok(reactPropsKey, "Expected React props on rate input");
-      const props = (
-        ollamaInput as unknown as Record<
-          string,
-          { onChange?: (e: { target: { value: string } }) => void }
-        >
-      )[reactPropsKey];
-      assert.equal(typeof props?.onChange, "function");
-      props.onChange?.({ target: { value: "10" } });
-    });
-    await flushMicrotasks();
-
-    const updatedSpend = container!.querySelector(
-      "[data-testid='metric-spend']",
-    )?.textContent;
-    assert.notEqual(updatedSpend, initialSpend);
-    assert.ok(localStorage.getItem(USAGE_RATES_STORAGE_KEY)?.includes("10"));
   });
 });

@@ -785,7 +785,7 @@ describe("TranscriptionContext split & callback memoization", () => {
         const { errorMessage } = useTranscriptionSession();
         const { dismissError } = useTranscriptionActions();
         const [activeTab, setActiveTab] = useState<
-          "copilot" | "mock" | "ask-ai" | "notes" | "settings"
+          "copilot" | "ask-ai" | "notes" | "settings"
         >("copilot");
 
         useGlobalShortcuts({

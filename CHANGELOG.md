@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - _No unreleased changes yet._
 
+## [v0.33.0] - 2027-01-01
+
+### Changes
+
+- **Removed Mock Interview Section**: Removed the Mock Interview workspace tab, `Alt+M` shortcut, and related links from Copilot empty states and Preflight Drawer. Legacy archived practice sessions remain readable in History.
+- **Cleaner Top Navbar**: Removed the Preflight Check button from both the Electron titlebar and web header.
+- **System Prompts Settings UI**: Restyled the System Prompts tab to match the Shortcuts tab layout with compact grouped rows, section headers, and status pill.
+- **Usage Settings Simplification**: Removed estimated dollar spend, cost column, rate editor modal, and estimate disclaimer so Usage focuses purely on completions, audio minutes, and errors.
+- **Compact Copilot Context Control**: Removed the `"Context:"` prefix and inline doc count badge from the Copilot toolbar profile button and tightened its max width (full details remain in the tooltip).
+
 ## [v0.32.1] - 2027-01-01
 
 ### Bug Fixes & Safeguards

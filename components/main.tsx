@@ -1,6 +1,6 @@
 "use client";
 
-import { ListChecks, PictureInPicture2, Settings } from "lucide-react";
+import { PictureInPicture2, Settings } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppAnnouncements } from "@/components/announcements/AppAnnouncements";
 import { AppBackdrop, useAppBackdrop } from "@/components/AppBackdropContext";
@@ -20,7 +20,6 @@ import {
   markCurrentTermsTracked,
 } from "@/components/legal/TermsPrivacyModal";
 import { PreflightDrawer } from "@/components/PreflightDrawer";
-import { MockInterviewWorkspace } from "@/components/MockInterviewWorkspace";
 import { QuestionAssistant } from "@/components/QuestionAssistant";
 import { ScreenRecordingOnboard } from "@/components/ScreenRecordingOnboard";
 import { SessionUndoToast } from "@/components/SessionUndoToast";
@@ -51,9 +50,7 @@ import { type ByokStatus, getByokStatus, isByokReady } from "@/lib/byok-local";
 import { APP_DISPLAY_NAME } from "@/lib/constant";
 import type { ArchivedSessionSnapshot } from "@/lib/interview-memory";
 import {
-  detectPreflightPlatform,
   isPreflightDismissed,
-  isPreflightVerified,
   PREFLIGHT_OPEN_EVENT,
   savePreflightDismissed,
 } from "@/lib/preflight";
@@ -73,7 +70,6 @@ export default function MainPage() {
   const [byokReady, setByokReady] = useState<boolean | null>(null);
   const [byokStatus, setByokStatus] = useState<ByokStatus | null>(null);
   const [preflightOpen, setPreflightOpen] = useState(false);
-  const [preflightVerified, setPreflightVerified] = useState(true);
   const [settingsSection, setSettingsSection] =
     useState<SettingsSection>("llm");
   const preflightDismissedRef = useRef(false);
@@ -214,10 +210,7 @@ export default function MainPage() {
           if (cancelled) return;
           setByokStatus(status);
           const ready = isByokReady(status);
-          const platform = detectPreflightPlatform();
-          const verified = isPreflightVerified(status, platform);
           setByokReady(ready);
-          setPreflightVerified(verified);
           if (!ready) {
             setCompactMode(false);
           }
@@ -283,7 +276,6 @@ export default function MainPage() {
         snapshot.sessionKind === "practice" ||
         snapshot.reason === "mock-complete"
       ) {
-        setActiveTab("mock");
         return;
       }
       void restoreSessionSnapshot(snapshot);
@@ -332,25 +324,6 @@ export default function MainPage() {
                   variant="header"
                 />
               )}
-              <Button
-                type="button"
-                variant={preflightOpen ? "secondary" : "ghost"}
-                size="sm"
-                onClick={() => setPreflightOpen(true)}
-                title="Preflight Check — verify keys and system audio"
-                aria-label="Open Preflight Check"
-                className="relative h-7 w-7 gap-1.5 px-0 sm:h-8 sm:w-auto sm:px-2.5"
-              >
-                <ListChecks className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                <span className="hidden md:inline">Preflight</span>
-                {(byokReady === false || !preflightVerified) &&
-                  !preflightOpen && (
-                    <span
-                      aria-hidden
-                      className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-warning sm:static"
-                    />
-                  )}
-              </Button>
               <Button
                 type="button"
                 variant={activeTab === "settings" ? "secondary" : "ghost"}
@@ -433,28 +406,6 @@ export default function MainPage() {
                   addInSavedData={addInSavedData}
                   isActive={activeTab === "copilot" && !compactMode}
                   onOpenLlmSettings={handleOpenLlmSettings}
-                />
-              </div>
-
-              <div
-                id="panel-mock"
-                role="tabpanel"
-                aria-labelledby="tab-mock"
-                className={cn(
-                  "min-h-0 flex-1 transition-opacity duration-150 md:h-full md:overflow-hidden",
-                  activeTab === "mock"
-                    ? "flex flex-col opacity-100"
-                    : "hidden opacity-0",
-                )}
-              >
-                <MockInterviewWorkspace
-                  addInSavedData={addInSavedData}
-                  isActive={activeTab === "mock" && !compactMode}
-                  onOpenNotes={() => setActiveTab("notes")}
-                  onOpenSettings={() => {
-                    setSettingsSection("llm");
-                    setActiveTab("settings");
-                  }}
                 />
               </div>
 
@@ -567,12 +518,6 @@ export default function MainPage() {
           await startSession();
         }}
         onStopLiveCopilot={stopSession}
-        onTryMockInterview={() => {
-          preflightDismissedRef.current = true;
-          setPreflightOpen(false);
-          setActiveTab("mock");
-        }}
-        onVerified={() => setPreflightVerified(true)}
       />
 
       {byokReady === true && (

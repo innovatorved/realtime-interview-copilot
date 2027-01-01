@@ -1,10 +1,4 @@
-import {
-  BookOpen,
-  GraduationCap,
-  type LucideIcon,
-  MessageSquare,
-  Mic,
-} from "lucide-react";
+import { BookOpen, type LucideIcon, MessageSquare, Mic } from "lucide-react";
 import type { TabType } from "@/components/TabContext";
 
 export interface WorkspaceTab {
@@ -22,13 +16,6 @@ export const WORKSPACE_TABS: WorkspaceTab[] = [
     icon: Mic,
     shortcutKey: "C",
     description: "Live transcript and model answers",
-  },
-  {
-    id: "mock",
-    label: "Mock",
-    icon: GraduationCap,
-    shortcutKey: "M",
-    description: "Practice with AI interviewer and debrief",
   },
   {
     id: "ask-ai",

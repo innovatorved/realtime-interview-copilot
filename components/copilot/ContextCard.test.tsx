@@ -466,7 +466,9 @@ describe("InlineConfirmDeleteProfile, ContextCard, and InterviewContextEditor", 
         Array.from(
           container.querySelectorAll("button[aria-expanded]"),
         ) as HTMLButtonElement[]
-      ).find((btn) => btn.textContent?.includes("Context:")) ?? null;
+      ).find((btn) =>
+        btn.getAttribute("title")?.startsWith("Active profile:"),
+      ) ?? null;
     assert.ok(toggleBtn, "Context toggle button should exist");
 
     await act(async () => {

@@ -49,7 +49,6 @@ interface PreflightDrawerProps {
   onEditSettings: (section: SettingsSection) => void;
   onStartLiveCopilot: () => Promise<void> | void;
   onStopLiveCopilot?: () => void;
-  onTryMockInterview?: () => void;
   onVerified?: () => void;
 }
 
@@ -70,7 +69,6 @@ export function PreflightDrawer({
   onEditSettings,
   onStartLiveCopilot,
   onStopLiveCopilot,
-  onTryMockInterview,
   onVerified,
 }: PreflightDrawerProps) {
   const [platform, setPlatform] = useState<PreflightPlatform>("web");
@@ -398,12 +396,6 @@ export function PreflightDrawer({
     stopSelfTest();
     onClose();
     onEditSettings(section);
-  };
-
-  const handleTryMock = () => {
-    stopSelfTest();
-    onClose();
-    onTryMockInterview?.();
   };
 
   const activeSegments = levelToSegmentCount(
@@ -877,16 +869,6 @@ export function PreflightDrawer({
                 Skip for now
               </Button>
               <div className="flex items-center gap-2">
-                {onTryMockInterview && (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    onClick={handleTryMock}
-                  >
-                    Try Mock Interview
-                  </Button>
-                )}
                 <Button
                   type="button"
                   variant="default"

@@ -243,7 +243,9 @@ describe("ContextCard and RecorderTranscriber focus & contrast tokens", () => {
       container.querySelectorAll<HTMLButtonElement>(
         'button[aria-expanded="false"]',
       ),
-    ).find((button) => button.textContent?.includes("Context:"));
+    ).find((button) =>
+      button.getAttribute("title")?.startsWith("Active profile:"),
+    );
     assert.ok(toggleButton, "Context toggle button should render");
 
     await act(async () => {

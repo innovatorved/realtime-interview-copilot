@@ -158,244 +158,287 @@ export function PromptsSettingsSection({
   };
 
   return (
-    <section className="w-full space-y-5">
-      <header className="border-b border-border-subtle pb-4">
-        <h2 className="text-[15px] font-semibold text-text-primary">
-          System Prompts
-        </h2>
-        <p className="mt-0.5 text-xs text-text-secondary">
-          Configure answer style, languages, and local prompt templates.
-        </p>
+    <section className="w-full space-y-6">
+      <header className="flex flex-wrap items-start justify-between gap-2 border-b border-border-subtle pb-4">
+        <div>
+          <h2 className="text-[15px] font-semibold text-text-primary">
+            System Prompts
+          </h2>
+          <p className="mt-0.5 text-xs text-text-secondary">
+            Configure answer style, languages, and local prompt templates.
+          </p>
+        </div>
+        <span className="eco-pill">
+          <span
+            aria-hidden
+            className={cn(
+              "h-1.5 w-1.5 rounded-full",
+              currentPromptValue.trim() ? "bg-accent" : "bg-text-tertiary",
+            )}
+          />
+          {currentPromptValue.trim() ? "Custom override" : "Built-in default"}
+        </span>
       </header>
 
-      {/* Response Style & Languages Card */}
-      <div className="space-y-4 rounded-xl border border-border-default bg-surface-raised p-5">
-        <div className="border-b border-border-subtle pb-3">
-          <h3 className="text-[13px] font-semibold text-text-primary">
+      {/* Response Style & Languages */}
+      <div className="space-y-3">
+        <div>
+          <h3 className="text-xs font-semibold uppercase tracking-[0.06em] text-text-secondary">
             Response Style &amp; Languages
           </h3>
+          <p className="mt-0.5 text-[11px] text-text-tertiary">
+            Tune answer pacing, tone, and language defaults across live replies.
+          </p>
         </div>
 
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-          <div className="space-y-2">
-            <Label>Answer Length</Label>
-            <div
-              role="group"
-              aria-label="Answer Length"
-              className="grid grid-cols-3 gap-1 rounded-lg border border-border-default bg-surface-inset p-1"
-            >
-              {ANSWER_LENGTH_OPTIONS.map((option) => {
-                const selected = preferences.answerLength === option.value;
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() =>
-                      setPreferences((prev) => ({
-                        ...prev,
-                        answerLength: option.value,
-                      }))
-                    }
-                    className={cn(
-                      "rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
-                      selected
-                        ? "bg-accent text-accent-foreground"
-                        : "text-text-secondary hover:text-text-primary",
-                    )}
-                  >
-                    {option.label}
-                  </button>
-                );
-              })}
+        <div className="overflow-hidden rounded-md border border-border-default bg-surface-elevated">
+          <div className="divide-y divide-border-subtle">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-medium text-text-primary">
+                  Answer Length
+                </p>
+                <p className="mt-0.5 text-[11px] text-text-tertiary">
+                  {activeLengthOption.hint}
+                </p>
+              </div>
+              <div
+                role="group"
+                aria-label="Answer Length"
+                className="grid shrink-0 grid-cols-3 gap-1 rounded-md border border-border-default bg-surface-inset p-0.5"
+              >
+                {ANSWER_LENGTH_OPTIONS.map((option) => {
+                  const selected = preferences.answerLength === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() =>
+                        setPreferences((prev) => ({
+                          ...prev,
+                          answerLength: option.value,
+                        }))
+                      }
+                      className={cn(
+                        "rounded px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap",
+                        selected
+                          ? "bg-accent text-accent-foreground"
+                          : "text-text-secondary hover:text-text-primary",
+                      )}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <p className="text-[11px] text-text-tertiary">
-              {activeLengthOption.hint}
-            </p>
-          </div>
 
-          <div className="space-y-2">
-            <Label>Tone</Label>
-            <div
-              role="group"
-              aria-label="Tone"
-              className="grid grid-cols-3 gap-1 rounded-lg border border-border-default bg-surface-inset p-1"
-            >
-              {RESPONSE_TONE_OPTIONS.map((option) => {
-                const selected = preferences.tone === option.value;
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() =>
-                      setPreferences((prev) => ({
-                        ...prev,
-                        tone: option.value,
-                      }))
-                    }
-                    className={cn(
-                      "rounded-md px-2 py-1.5 text-xs font-medium transition-colors cursor-pointer",
-                      selected
-                        ? "bg-accent text-accent-foreground"
-                        : "text-text-secondary hover:text-text-primary",
-                    )}
-                  >
-                    {option.label}
-                  </button>
-                );
-              })}
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-medium text-text-primary">Tone</p>
+                <p className="mt-0.5 text-[11px] text-text-tertiary">
+                  Adjust the phrasing and delivery style of generated answers.
+                </p>
+              </div>
+              <div
+                role="group"
+                aria-label="Tone"
+                className="grid shrink-0 grid-cols-3 gap-1 rounded-md border border-border-default bg-surface-inset p-0.5"
+              >
+                {RESPONSE_TONE_OPTIONS.map((option) => {
+                  const selected = preferences.tone === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() =>
+                        setPreferences((prev) => ({
+                          ...prev,
+                          tone: option.value,
+                        }))
+                      }
+                      className={cn(
+                        "rounded px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap",
+                        selected
+                          ? "bg-accent text-accent-foreground"
+                          : "text-text-secondary hover:text-text-primary",
+                      )}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="answer-language">Answer Language</Label>
-            <select
-              id="answer-language"
-              name="answerLanguage"
-              value={preferences.answerLanguage}
-              onChange={(e) =>
-                setPreferences((prev) => ({
-                  ...prev,
-                  answerLanguage: e.target.value,
-                }))
-              }
-              className="flex h-9 w-full rounded-md border border-border-default bg-surface-inset px-3 text-[13px] text-text-primary focus-visible:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {ANSWER_LANGUAGE_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-            <p className="text-[11px] text-text-tertiary">
-              Auto matches interview transcript
-            </p>
-          </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+              <div className="min-w-0 flex-1">
+                <Label
+                  htmlFor="answer-language"
+                  className="text-xs font-medium text-text-primary"
+                >
+                  Answer Language
+                </Label>
+                <p className="mt-0.5 text-[11px] text-text-tertiary">
+                  Auto matches interview transcript
+                </p>
+              </div>
+              <select
+                id="answer-language"
+                name="answerLanguage"
+                value={preferences.answerLanguage}
+                onChange={(e) =>
+                  setPreferences((prev) => ({
+                    ...prev,
+                    answerLanguage: e.target.value,
+                  }))
+                }
+                className="flex h-8 w-full min-w-[180px] shrink-0 rounded-md border border-border-default bg-surface-inset px-2.5 text-xs text-text-primary focus-visible:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-52"
+              >
+                {ANSWER_LANGUAGE_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="coding-language">Coding Language</Label>
-            <select
-              id="coding-language"
-              name="codingLanguage"
-              value={preferences.codingLanguage}
-              onChange={(e) =>
-                setPreferences((prev) => ({
-                  ...prev,
-                  codingLanguage: e.target.value,
-                }))
-              }
-              className="flex h-9 w-full rounded-md border border-border-default bg-surface-inset px-3 text-[13px] text-text-primary focus-visible:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {CODING_LANGUAGE_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-            <p className="text-[11px] text-text-tertiary">
-              For code solutions and complexity walkthroughs
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+              <div className="min-w-0 flex-1">
+                <Label
+                  htmlFor="coding-language"
+                  className="text-xs font-medium text-text-primary"
+                >
+                  Coding Language
+                </Label>
+                <p className="mt-0.5 text-[11px] text-text-tertiary">
+                  For code solutions and complexity walkthroughs
+                </p>
+              </div>
+              <select
+                id="coding-language"
+                name="codingLanguage"
+                value={preferences.codingLanguage}
+                onChange={(e) =>
+                  setPreferences((prev) => ({
+                    ...prev,
+                    codingLanguage: e.target.value,
+                  }))
+                }
+                className="flex h-8 w-full min-w-[180px] shrink-0 rounded-md border border-border-default bg-surface-inset px-2.5 text-xs text-text-primary focus-visible:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-52"
+              >
+                {CODING_LANGUAGE_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Advanced Prompt Templates Card */}
-      <div className="space-y-4 rounded-xl border border-border-default bg-surface-raised p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-[13px] font-semibold text-text-primary">
+      {/* Advanced Prompt Templates */}
+      <div className="space-y-3">
+        <div>
+          <h3 className="text-xs font-semibold uppercase tracking-[0.06em] text-text-secondary">
             Advanced Prompt Templates
           </h3>
-          <span className="eco-pill">
-            {currentPromptValue.trim() ? "Custom override" : "Built-in default"}
-          </span>
+          <p className="mt-0.5 text-[11px] text-text-tertiary">
+            Leave empty to use the built-in prompt for each mode.
+          </p>
         </div>
 
-        <Tabs
-          value={activeTab}
-          onValueChange={(next) => setActiveTab(next as PromptMode)}
-          idPrefix="prompt-template"
-          panelId="prompt-template-panel"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <TabsList
-              aria-label="Prompt Template Type"
-              className="inline-flex gap-1 rounded-lg border border-border-default bg-surface-inset p-1"
-            >
-              {TEMPLATE_TABS.map((tab) => {
-                const selected = activeTab === tab.id;
-                return (
-                  <TabsTrigger
-                    key={tab.id}
-                    value={tab.id}
-                    className={cn(
-                      "rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
-                      selected
-                        ? "bg-accent text-accent-foreground"
-                        : "text-text-secondary hover:text-text-primary",
-                    )}
-                  >
-                    {tab.label}
-                  </TabsTrigger>
-                );
-              })}
-            </TabsList>
+        <div className="overflow-hidden rounded-md border border-border-default bg-surface-elevated">
+          <Tabs
+            value={activeTab}
+            onValueChange={(next) => setActiveTab(next as PromptMode)}
+            idPrefix="prompt-template"
+            panelId="prompt-template-panel"
+            className="divide-y divide-border-subtle"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-3">
+              <TabsList
+                aria-label="Prompt Template Type"
+                className="inline-flex gap-1 rounded-md border border-border-default bg-surface-inset p-0.5"
+              >
+                {TEMPLATE_TABS.map((tab) => {
+                  const selected = activeTab === tab.id;
+                  return (
+                    <TabsTrigger
+                      key={tab.id}
+                      value={tab.id}
+                      className={cn(
+                        "rounded px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
+                        selected
+                          ? "bg-accent text-accent-foreground"
+                          : "text-text-secondary hover:text-text-primary",
+                      )}
+                    >
+                      {tab.label}
+                    </TabsTrigger>
+                  );
+                })}
+              </TabsList>
 
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                onClick={handleLoadDefault}
-              >
-                <Copy className="mr-1.5 h-3 w-3" />
-                Load Default
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={handleResetDefault}
-              >
-                <RotateCcw className="mr-1.5 h-3 w-3" />
-                Reset to Default
-              </Button>
+              <div className="flex shrink-0 items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={handleLoadDefault}
+                >
+                  <Copy className="mr-1.5 h-3 w-3" />
+                  Load Default
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={handleResetDefault}
+                >
+                  <RotateCcw className="mr-1.5 h-3 w-3" />
+                  Reset to Default
+                </Button>
+              </div>
             </div>
-          </div>
 
-          <TabsContent value={activeTab} className="space-y-1.5">
-            <Label htmlFor="prompt-editor" className="sr-only">
-              {currentTab.label} System Prompt
-            </Label>
-            <Textarea
-              id="prompt-editor"
-              name={`${activeTab}Prompt`}
-              value={currentPromptValue}
-              onChange={(e) =>
-                setPrompts((prev) => ({
-                  ...prev,
-                  [activeTab]: e.target.value,
-                }))
-              }
-              placeholder={currentTab.placeholder}
-              rows={7}
-              spellCheck={false}
-              className="min-h-[160px] bg-surface-inset font-mono text-xs leading-relaxed"
-            />
-          </TabsContent>
-        </Tabs>
+            <TabsContent value={activeTab} className="px-4 py-3">
+              <Label htmlFor="prompt-editor" className="sr-only">
+                {currentTab.label} System Prompt
+              </Label>
+              <Textarea
+                id="prompt-editor"
+                name={`${activeTab}Prompt`}
+                value={currentPromptValue}
+                onChange={(e) =>
+                  setPrompts((prev) => ({
+                    ...prev,
+                    [activeTab]: e.target.value,
+                  }))
+                }
+                placeholder={currentTab.placeholder}
+                rows={7}
+                spellCheck={false}
+                className="min-h-[160px] bg-surface-inset font-mono text-xs leading-relaxed"
+              />
+            </TabsContent>
+          </Tabs>
 
-        <details className="group rounded-lg border border-border-subtle bg-surface-inset/70">
-          <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2 text-xs font-medium text-text-secondary transition-colors hover:text-text-primary">
-            <span>Preview built-in {currentTab.label} template</span>
-            <ChevronDown className="h-3.5 w-3.5 text-text-tertiary transition-transform group-open:rotate-180" />
-          </summary>
-          <div className="border-t border-border-subtle px-3 py-2.5">
-            <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-text-secondary custom-scrollbar">
-              {currentTab.defaultTemplate}
-            </pre>
-          </div>
-        </details>
+          <details className="group border-t border-border-subtle bg-surface-inset/40">
+            <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-2.5 text-xs font-medium text-text-secondary transition-colors hover:text-text-primary">
+              <span>Preview built-in {currentTab.label} template</span>
+              <ChevronDown className="h-3.5 w-3.5 text-text-tertiary transition-transform group-open:rotate-180" />
+            </summary>
+            <div className="border-t border-border-subtle px-4 py-3">
+              <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-text-secondary custom-scrollbar">
+                {currentTab.defaultTemplate}
+              </pre>
+            </div>
+          </details>
+        </div>
       </div>
 
       <footer className="flex flex-wrap items-center gap-3 pt-1">

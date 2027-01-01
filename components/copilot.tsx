@@ -413,7 +413,6 @@ export function Copilot({
             onSummarize={handleSummarize}
             isSummarizing={isSummarizing}
             summarizeDisabled={isCopilotGenerating}
-            onTryMockInterview={() => setActiveTab("mock")}
           />
         }
         secondaryPane={
@@ -433,7 +432,6 @@ export function Copilot({
             canGoNextTurn={canGoNextTurn}
             onPrevTurn={goPrevTurn}
             onNextTurn={goNextTurn}
-            onTryMockInterview={() => setActiveTab("mock")}
             onRefine={(preset) => {
               setNarrowPane("secondary");
               void refine(preset);

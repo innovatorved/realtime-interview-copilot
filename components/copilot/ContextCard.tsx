@@ -232,7 +232,7 @@ export const ContextCard = memo(function ContextCard({
                       : `Active profile: ${activeDisplayName} — click to switch or edit context`
               }
               className={cn(
-                "inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap",
+                "inline-flex h-8 items-center gap-1 rounded-md border px-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap",
                 detailsOpen
                   ? "border-accent/40 bg-accent-muted text-accent-text"
                   : error
@@ -242,10 +242,9 @@ export const ContextCard = memo(function ContextCard({
               aria-expanded={detailsOpen}
             >
               <FolderOpen className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              <span>Context:</span>
               <span
                 className={cn(
-                  "max-w-[160px] truncate",
+                  "max-w-[96px] truncate",
                   error && !detailsOpen
                     ? "text-destructive"
                     : "text-text-primary",
@@ -253,11 +252,6 @@ export const ContextCard = memo(function ContextCard({
               >
                 {activeDisplayName}
               </span>
-              {!error && activeDocCount > 0 && (
-                <span className="font-mono text-[11px] text-accent-text">
-                  · {activeDocCount} {activeDocCount === 1 ? "doc" : "docs"}
-                </span>
-              )}
               {error ? (
                 <span
                   data-testid="context-toggle-error-indicator"

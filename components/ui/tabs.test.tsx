@@ -602,32 +602,28 @@ describe("WorkspaceTabs accessibility and roving focus", () => {
       await render(<Harness />);
 
       const copilot = container.findById("tab-copilot");
-      const mock = container.findById("tab-mock");
       const askAi = container.findById("tab-ask-ai");
       const notes = container.findById("tab-notes");
-      assert.ok(copilot && mock && askAi && notes);
+      assert.ok(copilot && askAi && notes);
 
       // No mismatched aria-label overrides
       assert.equal(copilot.getAttribute("aria-label"), null);
-      assert.equal(mock.getAttribute("aria-label"), null);
       assert.equal(askAi.getAttribute("aria-label"), null);
       assert.equal(notes.getAttribute("aria-label"), null);
 
       // Accessible text (ignoring aria-hidden icons and Kbd) equals visible label
       assert.equal(getAccessibleText(copilot).trim(), "Copilot");
-      assert.equal(getAccessibleText(mock).trim(), "Mock");
       assert.equal(getAccessibleText(askAi).trim(), "Ask AI");
       assert.equal(getAccessibleText(notes).trim(), "Notes");
 
       // Shortcut hints exposed via aria-keyshortcuts and title
       assert.equal(copilot.getAttribute("aria-keyshortcuts"), "Alt+C");
-      assert.equal(mock.getAttribute("aria-keyshortcuts"), "Alt+M");
       assert.equal(askAi.getAttribute("aria-keyshortcuts"), "Alt+A");
       assert.equal(notes.getAttribute("aria-keyshortcuts"), "Alt+N");
       assert.ok(copilot.getAttribute("title")?.includes("Copilot"));
 
       // Responsive label spans use sr-only instead of hidden
-      const labelSpans = [copilot, mock, askAi, notes].map(
+      const labelSpans = [copilot, askAi, notes].map(
         (btn) =>
           btn.findAll(
             (el) => el.tagName === "SPAN" && el.className.includes("sr-only"),
@@ -641,21 +637,14 @@ describe("WorkspaceTabs accessibility and roving focus", () => {
 
       // Roving focus navigation
       assert.equal(copilot.tabIndex, 0);
-      assert.equal(mock.tabIndex, -1);
       assert.equal(askAi.tabIndex, -1);
       assert.equal(notes.tabIndex, -1);
 
       await pressKey(copilot, "ArrowRight");
-      assert.equal(doc.activeElement?.id, "tab-mock");
-      assert.equal(mock.getAttribute("aria-selected"), "true");
-      assert.equal(mock.tabIndex, 0);
-      assert.equal(copilot.tabIndex, -1);
-
-      await pressKey(mock, "ArrowRight");
       assert.equal(doc.activeElement?.id, "tab-ask-ai");
       assert.equal(askAi.getAttribute("aria-selected"), "true");
       assert.equal(askAi.tabIndex, 0);
-      assert.equal(mock.tabIndex, -1);
+      assert.equal(copilot.tabIndex, -1);
 
       await pressKey(askAi, "End");
       assert.equal(doc.activeElement?.id, "tab-notes");
@@ -701,10 +690,10 @@ describe("WorkspaceTabs accessibility and roving focus", () => {
       )[0];
       assert.ok(labelSpan?.className.includes("md:not-sr-only"));
 
-      // Pressing ArrowRight from #tab-copilot activates #tab-mock
+      // Pressing ArrowRight from #tab-copilot activates #tab-ask-ai
       await pressKey(copilot, "ArrowRight");
-      assert.equal(latestTab, "mock");
-      assert.equal(doc.activeElement?.id, "tab-mock");
+      assert.equal(latestTab, "ask-ai");
+      assert.equal(doc.activeElement?.id, "tab-ask-ai");
     });
   });
 });
