@@ -52,6 +52,12 @@ interface UseAskChatOptions {
    */
   background?: string;
   /**
+   * Read-at-send accessor for interview context (notes, resume, JD).
+   * Evaluated only when sending a message so keystroke edits never trigger
+   * AskChatProvider re-renders. Takes precedence over `background` when provided.
+   */
+  getBackground?: () => string;
+  /**
    * Read-at-send accessor for live interview transcript + recent Q&A turns.
    * Evaluated only when sending a message so interim STT updates never
    * trigger chat re-renders.
@@ -155,6 +161,7 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
   const {
     storageKey,
     background = "",
+    getBackground,
     getLiveContext,
     sendCap = DEFAULT_SEND_CAP,
   } = options;
@@ -178,8 +185,20 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
   );
   const messagesRef = useRef<ChatMessage[]>(messages);
   messagesRef.current = messages;
-  const optsRef = useRef({ background, getLiveContext, sendCap, storageKey });
-  optsRef.current = { background, getLiveContext, sendCap, storageKey };
+  const optsRef = useRef({
+    background,
+    getBackground,
+    getLiveContext,
+    sendCap,
+    storageKey,
+  });
+  optsRef.current = {
+    background,
+    getBackground,
+    getLiveContext,
+    sendCap,
+    storageKey,
+  };
 
   const persistControllerRef = useRef<ChatPersistenceController | null>(null);
   if (!persistControllerRef.current) {
@@ -311,10 +330,12 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
       if (!trimmed && !hasImages) return;
 
       const {
-        background: bg,
+        background: staticBg,
+        getBackground: readBackground,
         getLiveContext: readLiveContext,
         sendCap: cap,
       } = optsRef.current;
+      const bg = readBackground ? readBackground() : staticBg;
 
       const now = Date.now();
       const userMsg: ChatMessage = {

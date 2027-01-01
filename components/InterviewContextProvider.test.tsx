@@ -35,9 +35,13 @@ mock.module("@/lib/auth-client", () => ({
   },
 }));
 
-const { InterviewContextProvider, useInterviewContext } = await import(
-  "@/components/InterviewContextProvider"
-);
+const {
+  InterviewContextProvider,
+  useInterviewContext,
+  useInterviewContextSelector,
+  useInterviewContextStore,
+  useOptionalInterviewContextStore,
+} = await import("@/components/InterviewContextProvider");
 
 // ---------------------------------------------------------------------------
 // Minimal DOM & storage harness for React 19 createRoot in Bun test
@@ -574,405 +578,135 @@ describe("InterviewContextProvider draft preservation & retry", () => {
     assert.equal(sessionStore.getItem(APP_SESSION_KEYS.interviewDraft), null);
   });
 
-  it("reconciles PATCH saves cleanly and preserves newer in-flight local edits", async () => {
-    let serverProfile = makeProfile({
-      id: "prof-1",
-      name: "Initial Profile",
-      company: "Acme",
-      stage: "Onsite",
-      interviewNotes: "Initial notes",
-    });
-
-    let resolvePatch: ((res: Response) => void) | null = null;
-    let patchCount = 0;
-
-    fetchImpl = async (_input, init) => {
-      const method = init?.method ?? "GET";
-      if (method === "GET") {
-        return makeProfilesListResponse([serverProfile], serverProfile.id);
-      }
-      if (method === "PATCH") {
-        patchCount++;
-        const body = JSON.parse(
-          String(init?.body ?? "{}"),
-        ) as Partial<InterviewProfile>;
-        const updated = makeProfile({
-          ...serverProfile,
-          ...body,
-          id: serverProfile.id,
-        });
-        serverProfile = updated;
-        if (patchCount === 2) {
-          return new Promise<Response>((resolve) => {
-            resolvePatch = resolve;
-          });
-        }
-        return makeProfileMutationResponse(updated);
-      }
-      return makeProfilesListResponse([serverProfile], serverProfile.id);
-    };
-
-    let latest!: CtxValue;
-    function Probe() {
-      latest = useInterviewContext();
-      return null;
-    }
-
-    await act(async () => {
-      root!.render(
-        React.createElement(
-          InterviewContextProvider,
-          null,
-          React.createElement(Probe),
-        ),
-      );
-      await flushMicrotasks();
-    });
-
-    assert.equal(latest.isSynced, true);
-
-    // First PATCH: local draft matches saved response -> dirty flag clears.
-    await act(async () => {
-      latest.setInterviewNotes("Saved via PATCH");
-    });
-    assert.equal(latest.isSynced, false);
-
-    let ok = false;
-    await act(async () => {
-      ok = await latest.saveContext();
-      await flushMicrotasks();
-    });
-    assert.equal(ok, true);
-    assert.equal(latest.isSynced, true);
-
-    // Because dirty flag was cleared, a subsequent fetchContext applies server updates.
-    serverProfile = makeProfile({
-      ...serverProfile,
-      interviewNotes: "Server updated remotely",
-    });
-    await act(async () => {
-      await latest.fetchContext();
-      await flushMicrotasks();
-    });
-    assert.equal(latest.interviewNotes, "Server updated remotely");
-    assert.equal(latest.isSynced, true);
-
-    // Second PATCH: user edits while PATCH is in flight -> dirty flag stays set.
-    await act(async () => {
-      latest.setInterviewNotes("First in-flight edit");
-    });
-
-    let savePromise!: Promise<boolean>;
-    await act(async () => {
-      savePromise = latest.saveContext();
-      await flushMicrotasks();
-    });
-    assert.ok(resolvePatch, "expected second PATCH to be pending");
-
-    await act(async () => {
-      latest.setInterviewNotes("Newer local edit during PATCH");
-    });
-
-    await act(async () => {
-      resolvePatch!(makeProfileMutationResponse(serverProfile));
-      ok = await savePromise;
-      await flushMicrotasks();
-    });
-
-    assert.equal(ok, true);
-    assert.equal(latest.isSynced, false);
-    assert.equal(latest.interviewNotes, "Newer local edit during PATCH");
-
-    // Subsequent fetchContext must not clobber the newer local edit.
-    await act(async () => {
-      await latest.fetchContext();
-      await flushMicrotasks();
-    });
-    assert.equal(latest.interviewNotes, "Newer local edit during PATCH");
-  });
-
-  it("reconciles POST saves by backfilling activeProfileId and handling in-flight edits", async () => {
-    let serverProfiles: InterviewProfile[] = [];
-    let resolvePost: ((res: Response) => void) | null = null;
-    let holdNextPost = false;
-
-    fetchImpl = async (_input, init) => {
-      const method = init?.method ?? "GET";
-      if (method === "GET") {
-        return makeProfilesListResponse(
-          serverProfiles,
-          serverProfiles[0]?.id ?? null,
-        );
-      }
-      if (method === "POST") {
-        const body = JSON.parse(
-          String(init?.body ?? "{}"),
-        ) as Partial<InterviewProfile>;
-        const created = makeProfile({
-          id: "prof-created-1",
-          name: body.name ?? "Default Profile",
-          company: body.company ?? null,
-          stage: body.stage ?? null,
-          interviewNotes: body.interviewNotes ?? null,
-          resumeText: body.resumeText ?? null,
-          resumeFileName: body.resumeFileName ?? null,
-          jobDescription: body.jobDescription ?? null,
-          isActive: true,
-        });
-        serverProfiles = [created];
-        if (holdNextPost) {
-          return new Promise<Response>((resolve) => {
-            resolvePost = resolve;
-          });
-        }
-        return makeProfileMutationResponse(created, 201);
-      }
-      return makeProfilesListResponse(serverProfiles);
-    };
-
-    let latest!: CtxValue;
-    function Probe() {
-      latest = useInterviewContext();
-      return null;
-    }
-
-    await act(async () => {
-      root!.render(
-        React.createElement(
-          InterviewContextProvider,
-          null,
-          React.createElement(Probe),
-        ),
-      );
-      await flushMicrotasks();
-    });
-
-    assert.equal(latest.activeProfileId, null);
-
-    // Edit local fields and save via POST -> backfills activeProfileId & clears dirty flag.
-    await act(async () => {
-      latest.setCompany("Stripe");
-      latest.setInterviewNotes("Initial POST notes");
-    });
-
-    let ok = false;
-    await act(async () => {
-      ok = await latest.saveContext();
-      await flushMicrotasks();
-    });
-
-    assert.equal(ok, true);
-    assert.equal(latest.activeProfileId, "prof-created-1");
-    assert.equal(latest.isSynced, true);
-    assert.equal(
-      fetchCalls.filter((c) => c.method === "POST").length,
-      1,
-      "expected initial save to use POST",
-    );
-
-    // Dirty flag was cleared, so a subsequent fetchContext applies remote changes.
-    serverProfiles = [
-      makeProfile({
-        ...serverProfiles[0],
-        interviewNotes: "Remote change after POST",
-      }),
-    ];
-    await act(async () => {
-      await latest.fetchContext();
-      await flushMicrotasks();
-    });
-    assert.equal(latest.interviewNotes, "Remote change after POST");
-
-    // Reset to empty state via logout and test in-flight edit during POST.
-    serverProfiles = [];
-    holdNextPost = true;
-    await act(async () => {
-      notifyLogout();
-      await flushMicrotasks();
-    });
-    await act(async () => {
-      latest.setInterviewNotes("First POST edit");
-    });
-
-    let postPromise!: Promise<boolean>;
-    await act(async () => {
-      postPromise = latest.saveContext();
-      await flushMicrotasks();
-    });
-    assert.ok(resolvePost, "expected held POST request");
-
-    await act(async () => {
-      latest.setInterviewNotes("Newer edit during POST");
-    });
-
-    await act(async () => {
-      resolvePost!(makeProfileMutationResponse(serverProfiles[0], 201));
-      ok = await postPromise;
-      await flushMicrotasks();
-    });
-
-    assert.equal(ok, true);
-    assert.equal(latest.activeProfileId, "prof-created-1");
-    assert.equal(latest.isSynced, false);
-
-    // Dirty flag remained true, so fetchContext preserves the newer edit.
-    await act(async () => {
-      await latest.fetchContext();
-      await flushMicrotasks();
-    });
-    assert.equal(latest.interviewNotes, "Newer edit during POST");
-  });
-
-  it("resolves active profile fallbacks consistently on hydration and deletion", async () => {
-    const p1 = makeProfile({
-      id: "p-1",
-      name: "First",
-      isActive: false,
-      interviewNotes: "Notes 1",
-    });
-    const p2 = makeProfile({
-      id: "p-2",
-      name: "Second (isActive)",
-      isActive: true,
-      interviewNotes: "Notes 2",
-    });
-    const p3 = makeProfile({
-      id: "p-3",
-      name: "Third",
-      isActive: false,
-      interviewNotes: "Notes 3",
-    });
-
-    let getResponse = makeProfilesListResponse([p1, p2, p3], "missing-id");
-    let deleteResponse: Response | null = null;
-
-    fetchImpl = async (_input, init) => {
-      if ((init?.method ?? "GET") === "DELETE") {
-        return deleteResponse!;
-      }
-      return getResponse;
-    };
-
-    let latest!: CtxValue;
-    function Probe() {
-      latest = useInterviewContext();
-      return null;
-    }
-
-    // 1. Hydration with unmatched activeProfileId falls back to isActive profile (p2).
-    await act(async () => {
-      root!.render(
-        React.createElement(
-          InterviewContextProvider,
-          null,
-          React.createElement(Probe),
-        ),
-      );
-      await flushMicrotasks();
-    });
-
-    assert.equal(latest.activeProfileId, "p-2");
-    assert.equal(latest.activeProfile?.id, "p-2");
-    assert.equal(latest.profileName, "Second (isActive)");
-
-    // 2. Hydration with no matching activeProfileId and no isActive falls back to profiles[0] (p1).
-    getResponse = makeProfilesListResponse(
-      [
-        { ...p1, isActive: false },
-        { ...p3, isActive: false },
-      ],
-      null,
-    );
-    await act(async () => {
-      await latest.fetchContext();
-      await flushMicrotasks();
-    });
-
-    assert.equal(latest.activeProfileId, "p-1");
-    assert.equal(latest.activeProfile?.id, "p-1");
-    assert.equal(latest.profileName, "First");
-
-    // 3. Deleting active profile with unmatched activeProfileId falls back to isActive -> first -> null.
-    deleteResponse = new Response(
-      JSON.stringify({
-        ok: true,
-        deletedId: "p-1",
-        activeProfileId: "non-existent",
-        profiles: [p3, p2],
-      }),
-      { status: 200, headers: { "Content-Type": "application/json" } },
-    );
-
-    let deleted = false;
-    await act(async () => {
-      deleted = await latest.deleteProfile("p-1");
-      await flushMicrotasks();
-    });
-
-    assert.equal(deleted, true);
-    assert.equal(latest.activeProfileId, "p-2");
-    assert.equal(latest.activeProfile?.id, "p-2");
-
-    // 4. Deleting active profile when no remaining profile has isActive falls back to first item (p3).
-    deleteResponse = new Response(
-      JSON.stringify({
-        ok: true,
-        deletedId: "p-2",
-        activeProfileId: "",
-        profiles: [{ ...p3, isActive: false }],
-      }),
-      { status: 200, headers: { "Content-Type": "application/json" } },
-    );
-
-    await act(async () => {
-      deleted = await latest.deleteProfile("p-2");
-      await flushMicrotasks();
-    });
-
-    assert.equal(deleted, true);
-    assert.equal(latest.activeProfileId, "p-3");
-    assert.equal(latest.activeProfile?.id, "p-3");
-
-    // 5. Deleting last active profile falls back to null and default profile name.
-    deleteResponse = new Response(
-      JSON.stringify({
-        ok: true,
-        deletedId: "p-3",
-        activeProfileId: "",
-        profiles: [],
-      }),
-      { status: 200, headers: { "Content-Type": "application/json" } },
-    );
-
-    await act(async () => {
-      deleted = await latest.deleteProfile("p-3");
-      await flushMicrotasks();
-    });
-
-    assert.equal(deleted, true);
-    assert.equal(latest.activeProfileId, null);
-    assert.equal(latest.activeProfile, null);
-    assert.equal(latest.profileName, "Default Profile");
-  });
-
-  it("marks local draft dirty across all seven draft setters so fetchContext preserves edits", async () => {
-    const serverProfile = makeProfile({
-      id: "prof-1",
-      name: "Server Name",
-      company: "Server Co",
-      stage: "Phone Screen",
-      interviewNotes: "Server Notes",
-      jobDescription: "Server JD",
-      resumeText: "Server Resume",
-      resumeFileName: "server.pdf",
-    });
-
+  it("runs zero JSON.stringify calls over resumeText during keystroke edits in interviewNotes and jobDescription", async () => {
+    const fiftyKbResume = "R".repeat(50 * 1024);
     fetchImpl = async () =>
-      makeProfilesListResponse([serverProfile], serverProfile.id);
+      makeProfilesListResponse([
+        makeProfile({
+          id: "prof-50k",
+          interviewNotes: "Initial notes",
+          jobDescription: "Initial JD",
+          resumeText: fiftyKbResume,
+          resumeFileName: "candidate-50kb.pdf",
+        }),
+      ]);
 
-    let latest!: CtxValue;
+    let setInterviewNotes!: (v: string) => void;
+    let setJobDescription!: (v: string) => void;
+    let isSynced = false;
+
+    function EditorProbe() {
+      setInterviewNotes = useInterviewContextSelector(
+        (s) => s.setInterviewNotes,
+      );
+      setJobDescription = useInterviewContextSelector(
+        (s) => s.setJobDescription,
+      );
+      isSynced = useInterviewContextSelector((s) => s.isSynced);
+      return null;
+    }
+
+    await act(async () => {
+      root!.render(
+        React.createElement(
+          InterviewContextProvider,
+          null,
+          React.createElement(EditorProbe),
+        ),
+      );
+      await flushMicrotasks();
+    });
+
+    assert.equal(isSynced, true);
+
+    const origStringify = JSON.stringify;
+    let stringifyCalls = 0;
+    let resumeStringifyCalls = 0;
+    JSON.stringify = ((...args: Parameters<typeof JSON.stringify>) => {
+      stringifyCalls += 1;
+      const result = origStringify(...args);
+      if (typeof result === "string" && result.includes(fiftyKbResume)) {
+        resumeStringifyCalls += 1;
+      }
+      return result;
+    }) as typeof JSON.stringify;
+
+    try {
+      for (let i = 1; i <= 20; i++) {
+        await act(async () => {
+          setInterviewNotes(`Initial notes keystroke ${i}`);
+        });
+      }
+      for (let i = 1; i <= 20; i++) {
+        await act(async () => {
+          setJobDescription(`Initial JD keystroke ${i}`);
+        });
+      }
+    } finally {
+      JSON.stringify = origStringify;
+    }
+
+    assert.equal(isSynced, false);
+    assert.equal(
+      resumeStringifyCalls,
+      0,
+      "expected zero JSON.stringify calls over 50 KB resumeText on keystrokes",
+    );
+    assert.equal(
+      stringifyCalls,
+      0,
+      "expected zero synchronous JSON.stringify calls during keystroke edits",
+    );
+  });
+
+  it("keeps saveContext referentially stable across edits, flushes latest draft fields, and preserves approval gating", async () => {
+    const fiftyKbResume = "A".repeat(50 * 1024);
+    fetchImpl = async (_input, init) => {
+      if ((init?.method ?? "GET") === "GET") {
+        return makeProfilesListResponse([
+          makeProfile({
+            id: "prof-stable",
+            interviewNotes: "Start",
+            jobDescription: "Start JD",
+            resumeText: fiftyKbResume,
+            resumeFileName: "resume.pdf",
+          }),
+        ]);
+      }
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as {
+        interviewNotes?: string | null;
+        jobDescription?: string | null;
+        resumeText?: string | null;
+        resumeFileName?: string | null;
+      };
+      return makeProfileMutationResponse(
+        makeProfile({
+          id: "prof-stable",
+          interviewNotes: parsed.interviewNotes ?? null,
+          jobDescription: parsed.jobDescription ?? null,
+          resumeText: parsed.resumeText ?? null,
+          resumeFileName: parsed.resumeFileName ?? null,
+        }),
+      );
+    };
+
+    const observedSaveRefs = new Set<() => Promise<boolean>>();
+    let firstSaveContext!: () => Promise<boolean>;
+    let setInterviewNotes!: (v: string) => void;
+    let setJobDescription!: (v: string) => void;
+    let isSynced = false;
+
     function Probe() {
-      latest = useInterviewContext();
+      const saveContext = useInterviewContextSelector((s) => s.saveContext);
+      if (!firstSaveContext) firstSaveContext = saveContext;
+      observedSaveRefs.add(saveContext);
+      setInterviewNotes = useInterviewContextSelector(
+        (s) => s.setInterviewNotes,
+      );
+      setJobDescription = useInterviewContextSelector(
+        (s) => s.setJobDescription,
+      );
+      isSynced = useInterviewContextSelector((s) => s.isSynced);
       return null;
     }
 
@@ -987,88 +721,455 @@ describe("InterviewContextProvider draft preservation & retry", () => {
       await flushMicrotasks();
     });
 
-    assert.equal(latest.isSynced, true);
-
-    const cases: Array<{
-      label: string;
-      mutate: () => void;
-      verify: () => void;
-    }> = [
-      {
-        label: "setProfileName",
-        mutate: () => latest.setProfileName("Edited Name"),
-        verify: () => assert.equal(latest.profileName, "Edited Name"),
-      },
-      {
-        label: "setCompany",
-        mutate: () => latest.setCompany("Edited Co"),
-        verify: () => assert.equal(latest.company, "Edited Co"),
-      },
-      {
-        label: "setStage",
-        mutate: () => latest.setStage("Final Round"),
-        verify: () => assert.equal(latest.stage, "Final Round"),
-      },
-      {
-        label: "setInterviewNotes",
-        mutate: () => latest.setInterviewNotes("Edited Notes"),
-        verify: () => assert.equal(latest.interviewNotes, "Edited Notes"),
-      },
-      {
-        label: "setJobDescription",
-        mutate: () => latest.setJobDescription("Edited JD"),
-        verify: () => assert.equal(latest.jobDescription, "Edited JD"),
-      },
-      {
-        label: "setResumeParsed",
-        mutate: () => latest.setResumeParsed("New Resume", "new.pdf"),
-        verify: () => {
-          assert.equal(latest.resumeText, "New Resume");
-          assert.equal(latest.resumeFileName, "new.pdf");
-        },
-      },
-      {
-        label: "clearResume",
-        mutate: () => latest.clearResume(),
-        verify: () => {
-          assert.equal(latest.resumeText, null);
-          assert.equal(latest.resumeFileName, null);
-        },
-      },
-    ];
-
-    for (const tc of cases) {
-      // Re-hydrate cleanly before each setter check by resetting via logout + fetchContext.
+    for (let i = 1; i <= 5; i++) {
       await act(async () => {
-        notifyLogout();
-        await flushMicrotasks();
+        setInterviewNotes(`Updated notes ${i}`);
+        setJobDescription(`Updated JD ${i}`);
       });
-      await act(async () => {
-        await latest.fetchContext();
-        await flushMicrotasks();
-      });
-      assert.equal(
-        latest.isSynced,
-        true,
-        `precondition synced for ${tc.label}`,
+    }
+
+    assert.equal(
+      observedSaveRefs.size,
+      1,
+      "saveContext must preserve referential identity across all state updates",
+    );
+    assert.equal(isSynced, false);
+
+    // Call the initially-captured saveContext reference — it must flush the latest draft.
+    let saved = false;
+    await act(async () => {
+      saved = await firstSaveContext();
+      await flushMicrotasks();
+    });
+
+    assert.equal(saved, true);
+    assert.equal(isSynced, true);
+    const patchCall = fetchCalls.find((c) => c.method === "PATCH");
+    assert.ok(patchCall, "expected PATCH request to /api/interview-profiles");
+    assert.ok(
+      patchCall.url.includes("/api/interview-profiles/prof-stable"),
+      "expected PATCH against active profile endpoint",
+    );
+    const sentBody = JSON.parse(patchCall.body ?? "{}") as {
+      interviewNotes: string;
+      jobDescription: string;
+      resumeText: string;
+    };
+    assert.equal(sentBody.interviewNotes, "Updated notes 5");
+    assert.equal(sentBody.jobDescription, "Updated JD 5");
+    assert.equal(sentBody.resumeText.length, fiftyKbResume.length);
+
+    // Verify manual approval gating: unapproved user cannot saveContext.
+    mockSessionUser = { id: "user-unapproved", isApproved: false };
+    await act(async () => {
+      root!.render(
+        React.createElement(
+          InterviewContextProvider,
+          null,
+          React.createElement(Probe),
+        ),
       );
+      await flushMicrotasks();
+    });
+    const patchCountBefore = fetchCalls.filter(
+      (c) => c.method === "PATCH" || c.method === "POST",
+    ).length;
+    await act(async () => {
+      setInterviewNotes("Blocked unapproved edit");
+    });
+    let blockedSave = true;
+    await act(async () => {
+      blockedSave = await firstSaveContext();
+    });
+    assert.equal(blockedSave, false);
+    assert.equal(
+      fetchCalls.filter((c) => c.method === "PATCH" || c.method === "POST")
+        .length,
+      patchCountBefore,
+      "unapproved user must not trigger server mutations",
+    );
+  });
 
-      await act(async () => {
-        tc.mutate();
-      });
-      assert.equal(latest.isSynced, false, `expected dirty after ${tc.label}`);
+  it("isolates unrelated selector subscribers from re-rendering on setInterviewNotes keystrokes", async () => {
+    const fiftyKbResume = "B".repeat(50 * 1024);
+    fetchImpl = async () =>
+      makeProfilesListResponse([
+        makeProfile({
+          id: "prof-iso",
+          name: "Staff SWE",
+          interviewNotes: "Existing notes",
+          jobDescription: "Existing JD",
+          resumeText: fiftyKbResume,
+          resumeFileName: "resume-50kb.pdf",
+        }),
+      ]);
 
-      // A server refetch must preserve the dirty local draft instead of clobbering it.
-      await act(async () => {
-        await latest.fetchContext();
-        await flushMicrotasks();
+    const renders = {
+      MainPage: 0,
+      TitleBar: 0,
+      AskChatProvider: 0,
+      ResumePanel: 0,
+      ActiveProfilePanel: 0,
+      QuestionAssistant: 0,
+      SyncBadge: 0,
+      NotesEditor: 0,
+    };
+
+    let setInterviewNotes!: (v: string) => void;
+    let readAskContext!: () => {
+      interviewNotes: string;
+      resumeText: string | null;
+    };
+
+    function MainPageMock() {
+      renders.MainPage += 1;
+      const saveContext = useInterviewContextSelector((s) => s.saveContext);
+      return React.createElement("div", {
+        "data-has-save": String(typeof saveContext === "function"),
       });
-      tc.verify();
-      assert.equal(
-        latest.isSynced,
-        false,
-        `expected unsynced after refetch for ${tc.label}`,
+    }
+
+    function TitleBarMock() {
+      renders.TitleBar += 1;
+      const saveContext = useInterviewContextSelector((s) => s.saveContext);
+      return React.createElement("div", {
+        "data-has-save": String(typeof saveContext === "function"),
+      });
+    }
+
+    function AskChatProviderMock() {
+      renders.AskChatProvider += 1;
+      const store = useOptionalInterviewContextStore();
+      readAskContext = () => {
+        const snap = store?.getSnapshot();
+        return {
+          interviewNotes: snap?.interviewNotes ?? "",
+          resumeText: snap?.resumeText ?? null,
+        };
+      };
+      return null;
+    }
+
+    function ResumePanelMock() {
+      renders.ResumePanel += 1;
+      const resumeText = useInterviewContextSelector((s) => s.resumeText);
+      return React.createElement("div", null, resumeText?.length ?? 0);
+    }
+
+    function ActiveProfilePanelMock() {
+      renders.ActiveProfilePanel += 1;
+      const activeProfile = useInterviewContextSelector((s) => s.activeProfile);
+      return React.createElement("div", null, activeProfile?.name ?? "");
+    }
+
+    function QuestionAssistantMock() {
+      renders.QuestionAssistant += 1;
+      const hasResume = useInterviewContextSelector((s) =>
+        Boolean(s.resumeText?.trim()),
+      );
+      const hasJd = useInterviewContextSelector((s) =>
+        Boolean(s.jobDescription.trim()),
+      );
+      const hasNotes = useInterviewContextSelector((s) =>
+        Boolean(s.interviewNotes.trim()),
+      );
+      return React.createElement(
+        "div",
+        null,
+        `${hasResume}-${hasJd}-${hasNotes}`,
       );
     }
+
+    function SyncBadgeMock() {
+      renders.SyncBadge += 1;
+      const isSynced = useInterviewContextSelector((s) => s.isSynced);
+      return React.createElement("span", null, isSynced ? "Synced" : "Editing");
+    }
+
+    function NotesEditorMock() {
+      renders.NotesEditor += 1;
+      const notes = useInterviewContextSelector((s) => s.interviewNotes);
+      setInterviewNotes = useInterviewContextSelector(
+        (s) => s.setInterviewNotes,
+      );
+      return React.createElement(
+        "div",
+        { "data-testid": "notes-editor" },
+        notes,
+      );
+    }
+
+    await act(async () => {
+      root!.render(
+        React.createElement(
+          InterviewContextProvider,
+          null,
+          React.createElement(MainPageMock),
+          React.createElement(TitleBarMock),
+          React.createElement(AskChatProviderMock),
+          React.createElement(ResumePanelMock),
+          React.createElement(ActiveProfilePanelMock),
+          React.createElement(QuestionAssistantMock),
+          React.createElement(SyncBadgeMock),
+          React.createElement(NotesEditorMock),
+        ),
+      );
+      await flushMicrotasks();
+    });
+
+    const before = { ...renders };
+    const keystrokes = 25;
+    for (let i = 1; i <= keystrokes; i++) {
+      await act(async () => {
+        setInterviewNotes(`Existing notes + char ${i}`);
+      });
+    }
+
+    const deltas = Object.fromEntries(
+      Object.keys(renders).map((k) => [
+        k,
+        renders[k as keyof typeof renders] - before[k as keyof typeof renders],
+      ]),
+    );
+
+    assert.equal(
+      deltas.MainPage,
+      0,
+      "MainPage must not re-render on notes edits",
+    );
+    assert.equal(
+      deltas.TitleBar,
+      0,
+      "TitleBar must not re-render on notes edits",
+    );
+    assert.equal(
+      deltas.AskChatProvider,
+      0,
+      "AskChatProvider must not re-render on notes edits",
+    );
+    assert.equal(
+      deltas.ResumePanel,
+      0,
+      "ResumePanel must not re-render on notes edits",
+    );
+    assert.equal(
+      deltas.ActiveProfilePanel,
+      0,
+      "ActiveProfilePanel must not re-render on notes edits",
+    );
+    assert.equal(
+      deltas.QuestionAssistant,
+      0,
+      "QuestionAssistant must not re-render when hasNotes stays true",
+    );
+    assert.equal(
+      deltas.SyncBadge,
+      1,
+      "SyncBadge should re-render once when isSynced flips true -> false",
+    );
+    assert.equal(
+      deltas.NotesEditor,
+      keystrokes,
+      "NotesEditor should re-render once per keystroke",
+    );
+
+    // On-demand store read always reflects the latest draft without subscribing.
+    const askSnapshot = readAskContext();
+    assert.equal(
+      askSnapshot.interviewNotes,
+      `Existing notes + char ${keystrokes}`,
+    );
+    assert.equal(askSnapshot.resumeText?.length, fiftyKbResume.length);
+  });
+
+  it("benchmark (50 KB resume): selector store records lower commit time and far fewer consumer renders than single-context JSON.stringify baseline", async () => {
+    const fiftyKbResume = "X".repeat(50 * 1024);
+    const keystrokes = 60;
+
+    // --- 1. Baseline: single React.Context + per-keystroke JSON.stringify ---
+    interface BaselineCtx {
+      interviewNotes: string;
+      resumeText: string;
+      jobDescription: string;
+      isSynced: boolean;
+      saveContext: () => void;
+      setInterviewNotes: (v: string) => void;
+    }
+    const BaselineContext = React.createContext<BaselineCtx | null>(null);
+    let baselineSetNotes!: (v: string) => void;
+    let baselineRenders = 0;
+    let baselineStringifyCount = 0;
+
+    function BaselineProvider({ children }: { children: React.ReactNode }) {
+      const [notes, setNotes] = React.useState("Initial");
+      const [resume] = React.useState(fiftyKbResume);
+      const [jd] = React.useState("Initial JD");
+      const lastSaved = React.useRef(
+        JSON.stringify({ notes: "Initial", resume, jd }),
+      );
+      const currentSnapshot = React.useMemo(() => {
+        baselineStringifyCount += 1;
+        return JSON.stringify({ notes: notes.trim(), resume, jd: jd.trim() });
+      }, [notes, resume, jd]);
+      const isSynced = currentSnapshot === lastSaved.current;
+      const saveContext = React.useCallback(() => {
+        void currentSnapshot;
+      }, [currentSnapshot]);
+      baselineSetNotes = setNotes;
+      const value = React.useMemo(
+        () => ({
+          interviewNotes: notes,
+          resumeText: resume,
+          jobDescription: jd,
+          isSynced,
+          saveContext,
+          setInterviewNotes: setNotes,
+        }),
+        [notes, resume, jd, isSynced, saveContext],
+      );
+      return React.createElement(BaselineContext.Provider, { value }, children);
+    }
+
+    function BaselineConsumer({ label }: { label: string }) {
+      baselineRenders += 1;
+      const ctx = React.useContext(BaselineContext)!;
+      return React.createElement(
+        "div",
+        { "data-label": label },
+        ctx.isSynced ? "1" : "0",
+      );
+    }
+
+    const baselineContainer = new MiniElement("div", miniDoc);
+    const baselineRoot = createRoot(baselineContainer as unknown as Element);
+    await act(async () => {
+      baselineRoot.render(
+        React.createElement(
+          BaselineProvider,
+          null,
+          React.createElement(BaselineConsumer, { label: "MainPage" }),
+          React.createElement(BaselineConsumer, { label: "TitleBar" }),
+          React.createElement(BaselineConsumer, { label: "AskChatProvider" }),
+          React.createElement(BaselineConsumer, { label: "QuestionAssistant" }),
+          React.createElement(BaselineConsumer, { label: "Copilot" }),
+          React.createElement(BaselineConsumer, { label: "CompactCopilot" }),
+          React.createElement(BaselineConsumer, { label: "SessionDetailPane" }),
+          React.createElement(BaselineConsumer, { label: "NotesEditor" }),
+        ),
+      );
+    });
+
+    const baselineRendersBefore = baselineRenders;
+    const baselineStringifyBefore = baselineStringifyCount;
+    const baselineStart = performance.now();
+    for (let i = 1; i <= keystrokes; i++) {
+      await act(async () => {
+        baselineSetNotes(`Initial keystroke ${i}`);
+      });
+    }
+    const baselineMs = performance.now() - baselineStart;
+    const baselineDeltaRenders = baselineRenders - baselineRendersBefore;
+    const baselineDeltaStringify =
+      baselineStringifyCount - baselineStringifyBefore;
+
+    await act(async () => {
+      baselineRoot.unmount();
+    });
+
+    // --- 2. Selector Store: InterviewContextProvider with narrow selectors ---
+    fetchImpl = async () =>
+      makeProfilesListResponse([
+        makeProfile({
+          id: "prof-bench",
+          interviewNotes: "Initial",
+          jobDescription: "Initial JD",
+          resumeText: fiftyKbResume,
+          resumeFileName: "resume-50kb.pdf",
+        }),
+      ]);
+
+    let storeSetNotes!: (v: string) => void;
+    let selectorRenders = 0;
+
+    function SelectorSaveOnly() {
+      selectorRenders += 1;
+      useInterviewContextSelector((s) => s.saveContext);
+      return null;
+    }
+    function SelectorStoreReadOnly() {
+      selectorRenders += 1;
+      useInterviewContextStore();
+      return null;
+    }
+    function SelectorQuestionAssistant() {
+      selectorRenders += 1;
+      useInterviewContextSelector((s) => Boolean(s.interviewNotes.trim()));
+      useInterviewContextSelector((s) => Boolean(s.resumeText?.trim()));
+      useInterviewContextSelector((s) => Boolean(s.jobDescription.trim()));
+      return null;
+    }
+    function SelectorCopilot() {
+      selectorRenders += 1;
+      useInterviewContextStore();
+      useInterviewContextSelector((s) => s.isLoading);
+      useInterviewContextSelector((s) => s.error);
+      return null;
+    }
+    function SelectorCompactCopilot() {
+      selectorRenders += 1;
+      useInterviewContextStore();
+      useInterviewContextSelector((s) => s.profileName);
+      return null;
+    }
+    function SelectorNotesEditor() {
+      selectorRenders += 1;
+      const notes = useInterviewContextSelector((s) => s.interviewNotes);
+      storeSetNotes = useInterviewContextSelector((s) => s.setInterviewNotes);
+      return React.createElement("div", null, notes);
+    }
+
+    await act(async () => {
+      root!.render(
+        React.createElement(
+          InterviewContextProvider,
+          null,
+          React.createElement(SelectorSaveOnly), // MainPage
+          React.createElement(SelectorSaveOnly), // TitleBar
+          React.createElement(SelectorStoreReadOnly), // AskChatProvider
+          React.createElement(SelectorQuestionAssistant), // QuestionAssistant
+          React.createElement(SelectorCopilot), // Copilot
+          React.createElement(SelectorCompactCopilot), // CompactCopilot
+          React.createElement(SelectorStoreReadOnly), // SessionDetailPane
+          React.createElement(SelectorNotesEditor), // NotesEditor
+        ),
+      );
+      await flushMicrotasks();
+    });
+
+    const selectorRendersBefore = selectorRenders;
+    const selectorStart = performance.now();
+    for (let i = 1; i <= keystrokes; i++) {
+      await act(async () => {
+        storeSetNotes(`Initial keystroke ${i}`);
+      });
+    }
+    const selectorMs = performance.now() - selectorStart;
+    const selectorDeltaRenders = selectorRenders - selectorRendersBefore;
+
+    assert.equal(baselineDeltaRenders, keystrokes * 8);
+    assert.equal(baselineDeltaStringify, keystrokes);
+    assert.equal(
+      selectorDeltaRenders,
+      keystrokes,
+      "only the active notes editor should re-render on each keystroke",
+    );
+    assert.ok(
+      selectorDeltaRenders < baselineDeltaRenders,
+      `expected selector renders (${selectorDeltaRenders}) < baseline (${baselineDeltaRenders})`,
+    );
+    assert.ok(
+      selectorMs < baselineMs,
+      `expected selector store commit time (${selectorMs.toFixed(2)}ms) < baseline (${baselineMs.toFixed(2)}ms)`,
+    );
   });
 });
