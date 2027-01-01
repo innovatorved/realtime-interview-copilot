@@ -213,10 +213,7 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       stopAudioMonitor();
       if (!stream || typeof window === "undefined") return;
 
-      const AudioCtxCtor =
-        window.AudioContext ??
-        (window as unknown as { webkitAudioContext?: typeof AudioContext })
-          .webkitAudioContext;
+      const AudioCtxCtor = window.AudioContext;
       if (!AudioCtxCtor) return;
 
       let ctx: AudioContext | null = null;
@@ -343,10 +340,7 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       stopMicAudioMonitor();
       if (!stream || typeof window === "undefined") return;
 
-      const AudioCtxCtor =
-        window.AudioContext ??
-        (window as unknown as { webkitAudioContext?: typeof AudioContext })
-          .webkitAudioContext;
+      const AudioCtxCtor = window.AudioContext;
       if (!AudioCtxCtor) return;
 
       let ctx: AudioContext | null = null;

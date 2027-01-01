@@ -531,11 +531,7 @@ export function startSlicedAudioTranscription(
 
   try {
     const AudioCtxCtor =
-      typeof window !== "undefined"
-        ? (window.AudioContext ??
-          (window as unknown as { webkitAudioContext?: typeof AudioContext })
-            .webkitAudioContext)
-        : undefined;
+      typeof window !== "undefined" ? window.AudioContext : undefined;
     if (AudioCtxCtor) {
       audioCtx = new AudioCtxCtor();
       if (audioCtx.state === "suspended") {
