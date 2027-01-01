@@ -7,6 +7,9 @@ import { cn } from "@/lib/utils";
 
 interface TranscriptionDisplayProps {
   segments: TranscriptionSegment[];
+  /** Optional 0–2 active interim segments rendered after finalized history
+   *  so interim updates never re-render finalized rows. */
+  interimSegments?: readonly TranscriptionSegment[];
   focusedQuestion?: string;
   onAnswerLine?: (text: string) => void;
   className?: string;
@@ -28,17 +31,46 @@ const MAX_RENDERED = 300;
 
 const MemoizedTranscriptionLine = memo(TranscriptionLine);
 
+const FinalizedTranscriptionList = memo(function FinalizedTranscriptionList({
+  segments,
+  normalizedFocus,
+  onAnswerLine,
+}: {
+  segments: readonly TranscriptionSegment[];
+  normalizedFocus: string;
+  onAnswerLine?: (text: string) => void;
+}) {
+  const rendered =
+    segments.length > MAX_RENDERED ? segments.slice(-MAX_RENDERED) : segments;
+
+  return (
+    <>
+      {rendered.map((segment) => (
+        <MemoizedTranscriptionLine
+          key={segment.id}
+          segment={segment}
+          isFocused={
+            normalizedFocus.length > 0 &&
+            segment.text.trim() === normalizedFocus
+          }
+          onAnswerLine={onAnswerLine}
+        />
+      ))}
+    </>
+  );
+});
+
 export function TranscriptionDisplay({
   segments,
+  interimSegments,
   focusedQuestion,
   onAnswerLine,
   className,
   liveRegion = true,
 }: TranscriptionDisplayProps) {
-  const rendered =
-    segments.length > MAX_RENDERED ? segments.slice(-MAX_RENDERED) : segments;
+  const activeInterims = interimSegments ?? [];
 
-  if (rendered.length === 0) {
+  if (segments.length === 0 && activeInterims.length === 0) {
     return null;
   }
 
@@ -52,7 +84,12 @@ export function TranscriptionDisplay({
       aria-label={liveRegion ? "Live transcript" : undefined}
       className={cn("w-full space-y-1.5", className)}
     >
-      {rendered.map((segment) => (
+      <FinalizedTranscriptionList
+        segments={segments}
+        normalizedFocus={normalizedFocus}
+        onAnswerLine={onAnswerLine}
+      />
+      {activeInterims.map((segment) => (
         <MemoizedTranscriptionLine
           key={segment.id}
           segment={segment}

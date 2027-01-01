@@ -49,7 +49,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
   const fetchContext = useInterviewContextSelector((s) => s.fetchContext);
   const clearContextError = useInterviewContextSelector((s) => s.clearError);
 
-  const { transcriptionSegments, hasRestoredTranscript } =
+  const { finalizedSegments, interimSegments, hasRestoredTranscript } =
     useTranscriptionData();
   const { sessionState } = useTranscriptionSession();
   const { startSession, clearTranscription, getTranscribedText } =
@@ -71,12 +71,13 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     archiveActiveSession,
   } = useCopilotSession();
   const { messages: askMessages } = useSharedAskChat();
+  const transcriptScrollTrigger = `${finalizedSegments.length}:${interimSegments.system?.text ?? ""}:${interimSegments.mic?.text ?? ""}`;
   const {
     ref: transcriptionBoxRef,
     showLatest,
     handleScroll: handleTranscriptScroll,
     scrollToLatest,
-  } = useStickToBottom(transcriptionSegments);
+  } = useStickToBottom(transcriptScrollTrigger);
 
   const getEffectiveBg = useCallback(() => {
     const { interviewNotes, resumeText, jobDescription } =
@@ -231,8 +232,13 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
   const isSummaryOutput =
     isSummarizing || (activeTurn?.kind === "summarizer" && hasCompletion);
 
+  const hasTranscript =
+    finalizedSegments.length > 0 ||
+    interimSegments.system !== null ||
+    interimSegments.mic !== null;
+
   const hasSessionData =
-    transcriptionSegments.length > 0 ||
+    hasTranscript ||
     hasCompletion ||
     turns.length > 0 ||
     askMessages.length > 0;
@@ -315,7 +321,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
         onStop={stop}
         onNewSession={handleNewSession}
         hasSessionData={hasSessionData}
-        hasTranscript={transcriptionSegments.length > 0}
+        hasTranscript={hasTranscript}
       />
 
       <ResponsiveSplitView
@@ -345,7 +351,8 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
         primaryPane={
           <TranscriptionCard
             transcriptionBoxRef={transcriptionBoxRef}
-            segments={transcriptionSegments}
+            segments={finalizedSegments}
+            interimSegments={interimSegments}
             isRecording={sessionState === "live"}
             onClear={handleClearTranscription}
             onScroll={handleTranscriptScroll}

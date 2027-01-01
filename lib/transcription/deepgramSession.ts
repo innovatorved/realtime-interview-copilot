@@ -97,6 +97,9 @@ export interface DeepgramSessionCallbacks {
   onState: (state: SessionState) => void;
   onError: (message: string) => void;
   onTranscribedText: (updater: (prev: string) => string) => void;
+  /** Emits only the current interim system caption (or "" when cleared) without
+   *  concatenating finalized history on every partial word. */
+  onInterimText?: (text: string) => void;
   onSegment: (segment: TranscriptionSegment) => void;
   onSpeechActivity?: (speaking: boolean) => void;
   onUtteranceEnd?: () => void;
@@ -173,6 +176,7 @@ export async function startDeepgramSession(
     onState,
     onError,
     onTranscribedText,
+    onInterimText,
     onSegment,
     onSpeechActivity,
     onUtteranceEnd,
@@ -311,8 +315,11 @@ export async function startDeepgramSession(
     if (!trimmed) return;
     const segmentId = (rt.interimId ??= nextSegmentId());
     if (rt.channel === "system") {
-      const combined = finalizedText ? `${finalizedText} ${trimmed}` : trimmed;
-      onTranscribedText(() => combined);
+      if (onInterimText) {
+        onInterimText(trimmed);
+      } else {
+        onTranscribedText(() => trimmed);
+      }
     }
     const elapsedSec = currentElapsedSec();
     onSegment({
@@ -335,6 +342,9 @@ export async function startDeepgramSession(
     const segmentId = rt.interimId ?? nextSegmentId();
     rt.interimId = null;
     finalizedText = finalizedText ? `${finalizedText} ${trimmed}` : trimmed;
+    if (rt.channel === "system") {
+      onInterimText?.("");
+    }
     onTranscribedText(() => finalizedText);
     const elapsedSec = currentElapsedSec();
     onSegment({
@@ -389,12 +399,16 @@ export async function startDeepgramSession(
       if (isFinal) {
         finalizedText = finalizedText ? `${finalizedText} ${caption}` : caption;
         rt.interimId = null;
+        if (isSystem) {
+          onInterimText?.("");
+        }
         onTranscribedText(() => finalizedText);
       } else if (isSystem) {
-        const combined = finalizedText
-          ? `${finalizedText} ${caption}`
-          : caption;
-        onTranscribedText(() => combined);
+        if (onInterimText) {
+          onInterimText(caption);
+        } else {
+          onTranscribedText(() => caption);
+        }
       }
 
       const channelOffsetSec =
@@ -921,6 +935,7 @@ export async function startDeepgramSession(
       finalizedText = "";
       systemRt.interimId = null;
       micRt.interimId = null;
+      onInterimText?.("");
     },
     setSystemEnabled(enabled: boolean) {
       systemRt.enabled = enabled;
@@ -931,6 +946,7 @@ export async function startDeepgramSession(
       }
       if (!enabled) {
         systemRt.interimId = null;
+        onInterimText?.("");
         onSpeechActivity?.(false);
       }
     },
