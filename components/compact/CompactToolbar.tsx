@@ -46,7 +46,11 @@ interface CompactToolbarProps {
   isLoading: boolean;
   isAskBusy?: boolean;
   activeFlag: FLAGS | null;
-  transcribedText: string;
+  /** Combined transcript text (optional legacy prop; prefer split finalizedText + interimSystemText). */
+  transcribedText?: string;
+  finalizedText?: string;
+  interimSystemText?: string;
+  hasTranscript?: boolean;
   attachedImages: string[];
   maxImages: number;
   isElectron: boolean;
@@ -83,6 +87,9 @@ export const CompactToolbar = memo(function CompactToolbar({
   isAskBusy = isLoading,
   activeFlag,
   transcribedText,
+  finalizedText = "",
+  interimSystemText = "",
+  hasTranscript,
   attachedImages,
   maxImages,
   isElectron,
@@ -127,10 +134,40 @@ export const CompactToolbar = memo(function CompactToolbar({
       ? "Save Ask AI chat to notes"
       : "Save answer to notes";
 
-  const collapsedTranscript = useMemo(
-    () => transcribedText.replace(/\s+/g, " ").trim(),
-    [transcribedText],
-  );
+  const hasTranscriptText = useMemo(() => {
+    if (typeof hasTranscript === "boolean") return hasTranscript;
+    if (typeof transcribedText === "string") {
+      return transcribedText.trim().length > 0;
+    }
+    return (
+      finalizedText.trim().length > 0 || interimSystemText.trim().length > 0
+    );
+  }, [finalizedText, hasTranscript, interimSystemText, transcribedText]);
+
+  const collapsedTranscript = useMemo(() => {
+    const rawPreview =
+      typeof transcribedText === "string"
+        ? transcribedText.slice(0, 120)
+        : finalizedText
+          ? finalizedText.length >= 120
+            ? finalizedText.slice(0, 120)
+            : interimSystemText
+              ? `${finalizedText} ${interimSystemText.slice(0, 120)}`
+              : finalizedText
+          : interimSystemText.slice(0, 120);
+    return rawPreview.replace(/\s+/g, " ").trim();
+  }, [finalizedText, interimSystemText, transcribedText]);
+
+  const transcriptTooltip = useMemo(() => {
+    if (typeof transcribedText === "string") return transcribedText;
+    if (finalizedText && interimSystemText) {
+      return finalizedText.length > 200
+        ? `${finalizedText.slice(0, 200)}…`
+        : `${finalizedText} ${interimSystemText}`;
+    }
+    const single = finalizedText || interimSystemText;
+    return single.length > 200 ? `${single.slice(0, 200)}…` : single;
+  }, [finalizedText, interimSystemText, transcribedText]);
 
   return (
     <div
@@ -158,13 +195,13 @@ export const CompactToolbar = memo(function CompactToolbar({
             : onGenerate(FLAGS.COPILOT)
         }
         disabled={
-          (!isLoading && !transcribedText.trim()) ||
+          (!isLoading && !hasTranscriptText) ||
           (isLoading && activeFlag !== FLAGS.COPILOT)
         }
         title={
           isLoading && activeFlag === FLAGS.COPILOT
             ? `Stop generating (${formatShortcut(["Mod", "Shift", "G"])})`
-            : transcribedText.trim()
+            : hasTranscriptText
               ? `Answer the latest question (${formatShortcut(["Mod", "Shift", "G"])} global · ${formatShortcut(["Mod", "Enter"])})`
               : `Start transcription first (${formatShortcut(["Mod", "Shift", "L"])})`
         }
@@ -198,13 +235,13 @@ export const CompactToolbar = memo(function CompactToolbar({
             : onGenerate(FLAGS.SUMMARIZER)
         }
         disabled={
-          (!isLoading && !transcribedText.trim()) ||
+          (!isLoading && !hasTranscriptText) ||
           (isLoading && activeFlag !== FLAGS.SUMMARIZER)
         }
         title={
           isLoading && activeFlag === FLAGS.SUMMARIZER
             ? `Stop summarizing (${formatShortcut(["Mod", "Shift", "S"])})`
-            : transcribedText.trim()
+            : hasTranscriptText
               ? `Summarize full transcript into notes (${formatShortcut(["Mod", "Shift", "S"])} global · ${formatShortcut(["Mod", "Shift", "Enter"])})`
               : `Start transcription first to summarize (${formatShortcut(["Mod", "Shift", "L"])})`
         }
@@ -217,7 +254,7 @@ export const CompactToolbar = memo(function CompactToolbar({
           "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           isLoading && activeFlag === FLAGS.SUMMARIZER
             ? "border-info/30 bg-info/15 text-info hover:bg-info/20 cursor-pointer"
-            : transcribedText.trim() && !isLoading
+            : hasTranscriptText && !isLoading
               ? "border-border-default bg-surface-overlay/60 text-text-secondary hover:bg-surface-overlay hover:text-text-primary cursor-pointer"
               : "border-border-subtle bg-surface-overlay/45 text-text-tertiary cursor-not-allowed",
         )}
@@ -387,7 +424,7 @@ export const CompactToolbar = memo(function CompactToolbar({
             type="button"
             onClick={onExpandTranscript}
             className={`hidden max-w-[32ch] truncate text-[10px] italic text-text-tertiary transition-colors hover:text-text-secondary sm:inline cursor-pointer ${overlayTextShadow}`}
-            title={`${transcribedText}\n\nClick to expand live transcript`}
+            title={`${transcriptTooltip}\n\nClick to expand live transcript`}
             aria-label="Expand live transcript"
           >
             {collapsedTranscript.length > 40
@@ -397,7 +434,7 @@ export const CompactToolbar = memo(function CompactToolbar({
         ) : (
           <span
             className={`hidden max-w-[32ch] truncate text-[10px] italic text-text-tertiary sm:inline ${overlayTextShadow}`}
-            title={transcribedText}
+            title={transcriptTooltip}
           >
             {collapsedTranscript.length > 40
               ? `${collapsedTranscript.slice(0, 40)}…`
@@ -405,7 +442,7 @@ export const CompactToolbar = memo(function CompactToolbar({
           </span>
         ))}
 
-      {transcribedText.trim() && (
+      {hasTranscriptText && (
         <Button
           type="button"
           variant="ghost"
@@ -438,7 +475,7 @@ export const CompactToolbar = memo(function CompactToolbar({
         </Button>
       )}
 
-      {(hasOutput || transcribedText) && (
+      {(hasOutput || hasTranscriptText) && (
         <InlineConfirmReset
           size="compact"
           onConfirm={onClearAll}

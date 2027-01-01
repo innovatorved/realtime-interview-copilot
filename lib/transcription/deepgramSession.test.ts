@@ -297,3 +297,170 @@ describe("openOpenAiSlicedTransport permanent error teardown", () => {
     handle.stop();
   });
 });
+
+describe("deepgramSession interim text isolation", () => {
+  class FakeWebSocket {
+    static OPEN = 1;
+    static CLOSED = 3;
+    static instances: FakeWebSocket[] = [];
+
+    readyState = FakeWebSocket.OPEN;
+    private listeners = new Map<string, Set<(ev: unknown) => void>>();
+
+    constructor(_url: string, _protocols?: string | string[]) {
+      FakeWebSocket.instances.push(this);
+      queueMicrotask(() => {
+        this.dispatch("open", {});
+      });
+    }
+
+    addEventListener(type: string, fn: (ev: unknown) => void) {
+      let set = this.listeners.get(type);
+      if (!set) {
+        set = new Set();
+        this.listeners.set(type, set);
+      }
+      set.add(fn);
+    }
+
+    private dispatch(type: string, ev: unknown) {
+      for (const fn of this.listeners.get(type) ?? []) {
+        fn(ev);
+      }
+    }
+
+    send(_data: unknown) {}
+
+    close() {
+      this.readyState = FakeWebSocket.CLOSED;
+    }
+
+    emitMessage(payload: unknown) {
+      this.dispatch("message", { data: JSON.stringify(payload) });
+    }
+  }
+
+  let origWebSocketDescriptor: PropertyDescriptor | undefined;
+
+  afterEach(() => {
+    if (origWebSocketDescriptor !== undefined) {
+      restoreGlobal("WebSocket", origWebSocketDescriptor);
+      origWebSocketDescriptor = undefined;
+    } else if (
+      "WebSocket" in globalThis &&
+      (globalThis as { WebSocket?: unknown }).WebSocket === FakeWebSocket
+    ) {
+      delete (globalThis as Record<string, unknown>).WebSocket;
+    }
+    if (!mocksInstalled) return;
+    restoreGlobal("window", origWindowDescriptor);
+    restoreGlobal("localStorage", origLocalStorageDescriptor);
+    restoreGlobal("navigator", origNavigatorDescriptor);
+    restoreGlobal("MediaRecorder", origMediaRecorderDescriptor);
+    restoreGlobal("fetch", origFetchDescriptor);
+    mocksInstalled = false;
+  });
+
+  it("emits only interim caption via onInterimText without concatenating finalizedText on partial words", async () => {
+    installBrowserMocks(async () => new Response("{}", { status: 200 }));
+    localStorage.setItem(
+      "byok.runtime.v1",
+      JSON.stringify({
+        sttProvider: "deepgram",
+        deepgram: {
+          token: "dg-test-token-123456789",
+          baseUrl: "https://api.deepgram.com",
+          model: "nova-3",
+        },
+      }),
+    );
+
+    origWebSocketDescriptor = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "WebSocket",
+    );
+    FakeWebSocket.instances = [];
+    Object.defineProperty(globalThis, "WebSocket", {
+      configurable: true,
+      writable: true,
+      value: FakeWebSocket,
+    });
+
+    const finalizedUpdates: string[] = [];
+    const interimUpdates: string[] = [];
+    const segments: Array<{ id: string; text: string; isFinal: boolean }> = [];
+    let counter = 0;
+
+    const handle = await startDeepgramSession({
+      isElectron: false,
+      initialText: "Existing finalized history",
+      initialMicEnabled: false,
+      nextSegmentId: () => `seg-${counter++}`,
+      onState: () => {},
+      onError: () => {},
+      onTranscribedText: (updater) => {
+        finalizedUpdates.push(updater(finalizedUpdates.at(-1) ?? ""));
+      },
+      onInterimText: (text) => {
+        interimUpdates.push(text);
+      },
+      onSegment: (seg) => {
+        segments.push({ id: seg.id, text: seg.text, isFinal: seg.isFinal });
+      },
+    });
+
+    await flushMicrotasks();
+    assert.equal(FakeWebSocket.instances.length, 1);
+    const ws = FakeWebSocket.instances[0];
+
+    // Emit two interim results on the system channel.
+    ws.emitMessage({
+      type: "Results",
+      is_final: false,
+      speech_final: false,
+      channel: { alternatives: [{ transcript: "how do you", words: [] }] },
+    });
+    ws.emitMessage({
+      type: "Results",
+      is_final: false,
+      speech_final: false,
+      channel: {
+        alternatives: [{ transcript: "how do you scale Redis", words: [] }],
+      },
+    });
+
+    assert.equal(
+      finalizedUpdates.length,
+      0,
+      "onTranscribedText must not be called for interim updates",
+    );
+    assert.deepEqual(interimUpdates, ["how do you", "how do you scale Redis"]);
+    assert.equal(segments.length, 2);
+    assert.equal(segments[0].isFinal, false);
+    assert.equal(segments[1].isFinal, false);
+    assert.equal(segments[0].id, segments[1].id);
+
+    // Emit final result: clears interim text and appends to finalizedText.
+    ws.emitMessage({
+      type: "Results",
+      is_final: true,
+      speech_final: true,
+      channel: {
+        alternatives: [{ transcript: "How do you scale Redis?", words: [] }],
+      },
+    });
+
+    assert.deepEqual(interimUpdates, [
+      "how do you",
+      "how do you scale Redis",
+      "",
+    ]);
+    assert.deepEqual(finalizedUpdates, [
+      "Existing finalized history How do you scale Redis?",
+    ]);
+    assert.equal(segments[2].isFinal, true);
+    assert.equal(segments[2].id, segments[0].id);
+
+    handle.stop();
+  });
+});

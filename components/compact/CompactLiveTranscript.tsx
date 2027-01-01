@@ -1,20 +1,55 @@
 "use client";
 
 import { ChevronDown, ChevronUp, Sparkles } from "lucide-react";
-import { useEffect, useMemo, useRef } from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
 import {
   compactTextSurface,
   overlayTextBlock,
   overlayTextShadow,
 } from "@/components/compact/compactTextStyles";
 import { TranscriptionLine } from "@/components/TranscriptionLine";
+import {
+  EMPTY_INTERIM_SEGMENTS,
+  getActiveInterimSegments,
+  type InterimSegmentsMap,
+} from "@/lib/transcription/segmentMerger";
 import type { TranscriptionSegment } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const MAX_LIST_RENDERED = 300;
+const MemoizedTranscriptionLine = memo(TranscriptionLine);
+
+const FinalizedCompactList = memo(function FinalizedCompactList({
+  segments,
+  normalizedFocus,
+  onAnswerLine,
+  isAnswerBusy,
+}: {
+  segments: readonly TranscriptionSegment[];
+  normalizedFocus: string;
+  onAnswerLine?: (text: string) => void;
+  isAnswerBusy: boolean;
+}) {
+  return (
+    <>
+      {segments.map((segment) => (
+        <MemoizedTranscriptionLine
+          key={segment.id}
+          segment={segment}
+          isFocused={
+            normalizedFocus.length > 0 &&
+            segment.text.trim() === normalizedFocus
+          }
+          onAnswerLine={isAnswerBusy ? undefined : onAnswerLine}
+        />
+      ))}
+    </>
+  );
+});
 
 interface CompactLiveTranscriptProps {
   segments: TranscriptionSegment[];
+  interimSegments?: InterimSegmentsMap;
   mode: "ticker" | "list";
   collapsed: boolean;
   onToggleCollapsed: () => void;
@@ -26,6 +61,7 @@ interface CompactLiveTranscriptProps {
 /** Live transcript strip for compact overlay — transparent shell, text halo. */
 export function CompactLiveTranscript({
   segments,
+  interimSegments = EMPTY_INTERIM_SEGMENTS,
   mode,
   collapsed,
   onToggleCollapsed,
@@ -35,21 +71,31 @@ export function CompactLiveTranscript({
 }: CompactLiveTranscriptProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  const visibleSegments = useMemo(
-    () => segments.filter((segment) => segment.text.trim().length > 0),
-    [segments],
+  const renderedFinalizedSegments = useMemo(() => {
+    const visible = segments.filter(
+      (segment) => segment.text.trim().length > 0,
+    );
+    if (visible.length > MAX_LIST_RENDERED) {
+      return visible.slice(-MAX_LIST_RENDERED);
+    }
+    return visible;
+  }, [segments]);
+
+  const renderedInterimSegments = useMemo(
+    () =>
+      getActiveInterimSegments(interimSegments).filter(
+        (segment) => segment.text.trim().length > 0,
+      ),
+    [interimSegments],
   );
 
-  const renderedSegments = useMemo(() => {
-    if (visibleSegments.length > MAX_LIST_RENDERED) {
-      return visibleSegments.slice(-MAX_LIST_RENDERED);
-    }
-    return visibleSegments;
-  }, [visibleSegments]);
-
-  const lastSegment = renderedSegments[renderedSegments.length - 1];
+  const totalRenderedCount =
+    renderedFinalizedSegments.length + renderedInterimSegments.length;
+  const lastSegment =
+    renderedInterimSegments[renderedInterimSegments.length - 1] ??
+    renderedFinalizedSegments[renderedFinalizedSegments.length - 1];
   const scrollTrigger = lastSegment
-    ? `${renderedSegments.length}:${lastSegment.id}:${lastSegment.text}:${lastSegment.isFinal}`
+    ? `${totalRenderedCount}:${lastSegment.id}:${lastSegment.text}:${lastSegment.isFinal}`
     : "";
 
   useEffect(() => {
@@ -59,7 +105,7 @@ export function CompactLiveTranscript({
     el.scrollTop = el.scrollHeight;
   }, [collapsed, mode, scrollTrigger]);
 
-  if (renderedSegments.length === 0) return null;
+  if (totalRenderedCount === 0) return null;
 
   const normalizedFocus = focusedQuestion?.trim() ?? "";
   const isTicker = mode === "ticker";
@@ -125,8 +171,10 @@ export function CompactLiveTranscript({
           aria-label="Live transcript"
           className="custom-scrollbar max-h-[44px] space-y-0.5 overflow-y-auto"
         >
-          {renderedSegments.map((segment, index) => {
-            const isNewest = index === renderedSegments.length - 1;
+          {renderedFinalizedSegments.map((segment, index) => {
+            const isNewest =
+              renderedInterimSegments.length === 0 &&
+              index === renderedFinalizedSegments.length - 1;
             const finalized = segment.isFinal !== false;
             const speakerIdx =
               typeof segment.speaker === "number" ? segment.speaker : null;
@@ -196,6 +244,69 @@ export function CompactLiveTranscript({
               </div>
             );
           })}
+          {renderedInterimSegments.map((segment, index) => {
+            const isNewest = index === renderedInterimSegments.length - 1;
+            const speakerIdx =
+              typeof segment.speaker === "number" ? segment.speaker : null;
+            const cleanText = segment.text.trim();
+            const isFocused =
+              normalizedFocus.length > 0 && cleanText === normalizedFocus;
+
+            return (
+              <div
+                key={segment.id}
+                aria-live="off"
+                className={cn(
+                  "group flex h-5 items-center justify-between gap-2 min-w-0 rounded px-1.5 transition-colors",
+                  overlayTextShadow,
+                  isNewest
+                    ? `${compactTextSurface} py-0`
+                    : `${overlayTextBlock} bg-black/10`,
+                  isFocused && "bg-accent-muted/35",
+                )}
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                  {speakerIdx !== null && (
+                    <span
+                      className={cn(
+                        "shrink-0 rounded px-1 py-px font-mono text-[9px] font-semibold tracking-wide",
+                        speakerIdx % 2 === 0
+                          ? "border border-emerald-500/25 bg-emerald-500/15 text-emerald-300"
+                          : "border border-sky-500/25 bg-sky-500/15 text-sky-300",
+                      )}
+                    >
+                      Speaker {speakerIdx + 1}
+                    </span>
+                  )}
+                  <p
+                    title={cleanText}
+                    className="min-w-0 flex-1 truncate text-[11px] leading-4 italic text-text-secondary"
+                  >
+                    {cleanText}
+                  </p>
+                </div>
+
+                {onAnswerLine && cleanText.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={isAnswerBusy}
+                    onClick={() => onAnswerLine(cleanText)}
+                    title="Answer this turn"
+                    aria-label={`Answer this turn: ${cleanText.slice(0, 60)}`}
+                    className={cn(
+                      "inline-flex shrink-0 items-center gap-1 rounded border border-accent/30 bg-accent-muted px-1.5 py-px text-[10px] font-medium text-accent-text transition-opacity hover:bg-accent/20 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer",
+                      isNewest
+                        ? "opacity-100"
+                        : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100",
+                    )}
+                  >
+                    <Sparkles className="h-2.5 w-2.5" aria-hidden />
+                    <span>Answer this</span>
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </div>
       ) : (
         <div
@@ -206,8 +317,14 @@ export function CompactLiveTranscript({
           aria-label="Live transcript"
           className="custom-scrollbar min-h-0 flex-1 space-y-1 overflow-y-auto pt-0.5"
         >
-          {renderedSegments.map((segment) => (
-            <TranscriptionLine
+          <FinalizedCompactList
+            segments={renderedFinalizedSegments}
+            normalizedFocus={normalizedFocus}
+            onAnswerLine={onAnswerLine}
+            isAnswerBusy={isAnswerBusy}
+          />
+          {renderedInterimSegments.map((segment) => (
+            <MemoizedTranscriptionLine
               key={segment.id}
               segment={segment}
               isFocused={

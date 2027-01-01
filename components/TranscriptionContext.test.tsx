@@ -435,6 +435,10 @@ function restoreMiniDomGlobals() {
 // ---------------------------------------------------------------------------
 let activeDeepgramCallbacks: DeepgramSessionCallbacks | null = null;
 let suiteMocksActive = false;
+let persistSegmentsCallCount = 0;
+let lastPersistedSegments: TranscriptionSegment[] = [];
+let markDirtyCallCount = 0;
+let clearPersistedCallCount = 0;
 
 const realDeepgramSession = {
   ...(await import("@/lib/transcription/deepgramSession")),
@@ -499,12 +503,17 @@ mock.module("@/lib/transcription/transcript-persistence", () => ({
   persistSegments: (segments: TranscriptionSegment[]) => {
     if (!suiteMocksActive) {
       realTranscriptPersistence.persistSegments(segments);
+      return;
     }
+    persistSegmentsCallCount++;
+    lastPersistedSegments = segments;
   },
   clearPersistedSegments: () => {
     if (!suiteMocksActive) {
       realTranscriptPersistence.clearPersistedSegments();
+      return;
     }
+    clearPersistedCallCount++;
   },
   createDeferredPersistScheduler: (
     ...args: Parameters<
@@ -513,9 +522,12 @@ mock.module("@/lib/transcription/transcript-persistence", () => ({
   ) =>
     suiteMocksActive
       ? {
-          markDirtyAndSchedule: () => {},
+          markDirtyAndSchedule: () => {
+            markDirtyCallCount++;
+          },
           flushNow: () => {},
-          dispose: () => {},
+          cancel: () => {},
+          hasPendingWork: () => false,
         }
       : realTranscriptPersistence.createDeferredPersistScheduler(...args),
 }));
@@ -1006,6 +1018,369 @@ describe("TranscriptionContext split & callback memoization", () => {
         null,
         "AlertBanner should be unmounted after dismissError",
       );
+    } finally {
+      try {
+        await act(async () => {
+          root.unmount();
+        });
+      } finally {
+        activeDeepgramCallbacks = null;
+        suiteMocksActive = false;
+        restoreMiniDomGlobals();
+      }
+    }
+  });
+
+  it("does not trigger persistence or clone finalizedSegments on interim updates, while scheduling persistence immediately on finals", async () => {
+    suiteMocksActive = true;
+    persistSegmentsCallCount = 0;
+    lastPersistedSegments = [];
+    markDirtyCallCount = 0;
+    clearPersistedCallCount = 0;
+    installMiniDomGlobals();
+    const container = miniDocument.createElement("div");
+    miniDocument.body.appendChild(container);
+    const root: Root = createRoot(container as unknown as HTMLElement);
+    try {
+      const actionsBox: {
+        current: ReturnType<typeof useTranscriptionActions> | null;
+      } = { current: null };
+      const dataBox: {
+        current: ReturnType<typeof useTranscriptionData> | null;
+      } = { current: null };
+
+      function Probe() {
+        actionsBox.current = useTranscriptionActions();
+        dataBox.current = useTranscriptionData();
+        return null;
+      }
+
+      await act(async () => {
+        root.render(
+          React.createElement(
+            TranscriptionProvider,
+            null,
+            React.createElement(Probe),
+          ),
+        );
+      });
+
+      assert.ok(actionsBox.current);
+      const actions = actionsBox.current;
+      await act(async () => {
+        await actions.startSession();
+      });
+      assert.ok(activeDeepgramCallbacks);
+      const dgCallbacks = activeDeepgramCallbacks as DeepgramSessionCallbacks;
+
+      // Seed 50 finalized segments.
+      for (let i = 0; i < 50; i++) {
+        await act(async () => {
+          dgCallbacks.onTranscribedText((prev) =>
+            prev ? `${prev} final-${i}` : `final-${i}`,
+          );
+          dgCallbacks.onSegment({
+            id: `seg-final-${i}`,
+            text: `final-${i}`,
+            words: [],
+            startTime: i,
+            endTime: i + 0.5,
+            audioChannel: i % 2 === 0 ? "system" : "mic",
+            speakerRole: i % 2 === 0 ? "interviewer" : "candidate",
+            isFinal: true,
+            timestamp: "2026-01-01T00:00:00.000Z",
+          });
+        });
+      }
+
+      assert.equal(markDirtyCallCount, 50);
+      assert.ok(dataBox.current);
+      const finalizedRefBefore = dataBox.current.finalizedSegments;
+      assert.equal(finalizedRefBefore.length, 50);
+
+      // Reset persistence counters before firing 40 dual-channel interim updates.
+      markDirtyCallCount = 0;
+      persistSegmentsCallCount = 0;
+
+      for (let i = 0; i < 40; i++) {
+        const isMic = i % 2 === 1;
+        await act(async () => {
+          if (!isMic) {
+            dgCallbacks.onInterimText?.(`partial system ${i}`);
+          }
+          dgCallbacks.onSegment({
+            id: isMic ? "seg-interim-mic" : "seg-interim-sys",
+            text: isMic ? `partial mic ${i}` : `partial system ${i}`,
+            words: [],
+            startTime: 60 + (isMic ? 1 : 0),
+            endTime: 60 + i * 0.1,
+            audioChannel: isMic ? "mic" : "system",
+            speakerRole: isMic ? "candidate" : "interviewer",
+            isFinal: false,
+            timestamp: "2026-01-01T00:00:00.000Z",
+          });
+        });
+      }
+
+      assert.ok(dataBox.current);
+      assert.equal(
+        dataBox.current.finalizedSegments,
+        finalizedRefBefore,
+        "finalizedSegments reference must remain identical across interim updates",
+      );
+      assert.equal(
+        markDirtyCallCount,
+        0,
+        "interim updates must not schedule deferred persistence",
+      );
+      assert.equal(
+        persistSegmentsCallCount,
+        0,
+        "interim updates must not trigger persistSegments",
+      );
+      assert.equal(dataBox.current.interimSystemText, "partial system 38");
+      assert.equal(
+        dataBox.current.interimSegments.system?.text,
+        "partial system 38",
+      );
+      assert.equal(dataBox.current.interimSegments.mic?.text, "partial mic 39");
+
+      // Finalizing system clears system interim slot and schedules persistence immediately
+      // while leaving the active mic interim slot intact.
+      await act(async () => {
+        dgCallbacks.onInterimText?.("");
+        dgCallbacks.onTranscribedText((prev) => `${prev} system finalized`);
+        dgCallbacks.onSegment({
+          id: "seg-interim-sys",
+          text: "system finalized",
+          words: [],
+          startTime: 60,
+          endTime: 65,
+          audioChannel: "system",
+          speakerRole: "interviewer",
+          isFinal: true,
+          timestamp: "2026-01-01T00:00:00.000Z",
+        });
+      });
+
+      assert.ok(dataBox.current);
+      assert.equal(markDirtyCallCount, 1);
+      assert.equal(dataBox.current.finalizedSegments.length, 51);
+      assert.equal(dataBox.current.interimSegments.system, null);
+      assert.equal(dataBox.current.interimSystemText, "");
+      assert.equal(dataBox.current.interimSegments.mic?.text, "partial mic 39");
+    } finally {
+      try {
+        await act(async () => {
+          root.unmount();
+        });
+      } finally {
+        activeDeepgramCallbacks = null;
+        suiteMocksActive = false;
+        restoreMiniDomGlobals();
+      }
+    }
+  });
+
+  it("preserves getTranscriptionSegments, getTranscribedText, restoreSegments, clearTranscription, answerCursorIndex, and utteranceSeq across system and mic channels", async () => {
+    suiteMocksActive = true;
+    persistSegmentsCallCount = 0;
+    lastPersistedSegments = [];
+    markDirtyCallCount = 0;
+    clearPersistedCallCount = 0;
+    installMiniDomGlobals();
+    const container = miniDocument.createElement("div");
+    miniDocument.body.appendChild(container);
+    const root: Root = createRoot(container as unknown as HTMLElement);
+    try {
+      const actionsBox: {
+        current: ReturnType<typeof useTranscriptionActions> | null;
+      } = { current: null };
+      const dataBox: {
+        current: ReturnType<typeof useTranscriptionData> | null;
+      } = { current: null };
+
+      function Probe() {
+        actionsBox.current = useTranscriptionActions();
+        dataBox.current = useTranscriptionData();
+        return null;
+      }
+
+      await act(async () => {
+        root.render(
+          React.createElement(
+            TranscriptionProvider,
+            null,
+            React.createElement(Probe),
+          ),
+        );
+      });
+
+      assert.ok(actionsBox.current);
+      const actions = actionsBox.current;
+      await act(async () => {
+        await actions.startSession();
+      });
+      assert.ok(activeDeepgramCallbacks);
+      const dgCallbacks = activeDeepgramCallbacks as DeepgramSessionCallbacks;
+
+      // System final -> Mic final -> System interim -> Mic interim
+      await act(async () => {
+        dgCallbacks.onTranscribedText(() => "What is consistent hashing?");
+        dgCallbacks.onSegment({
+          id: "seg-0",
+          text: "What is consistent hashing?",
+          words: [],
+          startTime: 1,
+          endTime: 2,
+          audioChannel: "system",
+          speakerRole: "interviewer",
+          isFinal: true,
+          timestamp: "2026-01-01T00:00:01.000Z",
+        });
+      });
+
+      await act(async () => {
+        dgCallbacks.onTranscribedText(
+          (prev) => `${prev} It maps keys onto a ring.`,
+        );
+        dgCallbacks.onSegment({
+          id: "seg-1",
+          text: "It maps keys onto a ring.",
+          words: [],
+          startTime: 3,
+          endTime: 4,
+          audioChannel: "mic",
+          speakerRole: "candidate",
+          isFinal: true,
+          timestamp: "2026-01-01T00:00:03.000Z",
+        });
+      });
+
+      await act(async () => {
+        dgCallbacks.onInterimText?.("How do virtual nodes");
+        dgCallbacks.onSegment({
+          id: "seg-2",
+          text: "How do virtual nodes",
+          words: [],
+          startTime: 5,
+          endTime: 5.5,
+          audioChannel: "system",
+          speakerRole: "interviewer",
+          isFinal: false,
+          timestamp: "2026-01-01T00:00:05.000Z",
+        });
+        dgCallbacks.onSegment({
+          id: "seg-3",
+          text: "They reduce skew",
+          words: [],
+          startTime: 6,
+          endTime: 6.2,
+          audioChannel: "mic",
+          speakerRole: "candidate",
+          isFinal: false,
+          timestamp: "2026-01-01T00:00:06.000Z",
+        });
+      });
+
+      const combined = actions.getTranscriptionSegments();
+      assert.deepEqual(
+        combined.map((s) => ({
+          id: s.id,
+          channel: s.audioChannel,
+          role: s.speakerRole,
+          isFinal: s.isFinal,
+        })),
+        [
+          {
+            id: "seg-0",
+            channel: "system",
+            role: "interviewer",
+            isFinal: true,
+          },
+          { id: "seg-1", channel: "mic", role: "candidate", isFinal: true },
+          {
+            id: "seg-2",
+            channel: "system",
+            role: "interviewer",
+            isFinal: false,
+          },
+          { id: "seg-3", channel: "mic", role: "candidate", isFinal: false },
+        ],
+      );
+      assert.equal(
+        actions.getTranscribedText(),
+        "What is consistent hashing? It maps keys onto a ring. How do virtual nodes",
+      );
+
+      // Utterance end bumps utteranceSeq for pending interviewer speech.
+      await act(async () => {
+        dgCallbacks.onUtteranceEnd?.();
+      });
+      assert.equal(dataBox.current?.utteranceSeq, 1);
+
+      // markAnsweredUpTo tracks combined length.
+      await act(async () => {
+        actions.markAnsweredUpTo();
+      });
+      assert.equal(dataBox.current?.answerCursorIndex, 4);
+
+      // restoreSegments replaces state cleanly and persists finalized segments.
+      const restoredInput: TranscriptionSegment[] = [
+        {
+          id: "restored-0",
+          text: "Restored interviewer question",
+          words: [],
+          startTime: 10,
+          endTime: 12,
+          audioChannel: "system",
+          speakerRole: "interviewer",
+          isFinal: true,
+          timestamp: "2026-01-01T00:00:10.000Z",
+        },
+        {
+          id: "restored-1",
+          text: "Restored candidate reply",
+          words: [],
+          startTime: 13,
+          endTime: 15,
+          audioChannel: "mic",
+          speakerRole: "candidate",
+          isFinal: true,
+          timestamp: "2026-01-01T00:00:13.000Z",
+        },
+      ];
+
+      await act(async () => {
+        actions.restoreSegments(restoredInput, {
+          answerCursorIndex: 1,
+          hasRestoredTranscript: true,
+        });
+      });
+
+      assert.deepEqual(
+        actions.getTranscriptionSegments().map((s) => s.id),
+        ["restored-0", "restored-1"],
+      );
+      assert.equal(
+        actions.getTranscribedText(),
+        "Restored interviewer question Restored candidate reply",
+      );
+      assert.equal(dataBox.current?.answerCursorIndex, 1);
+      assert.equal(dataBox.current?.hasRestoredTranscript, true);
+      assert.equal(lastPersistedSegments.length, 2);
+
+      // clearTranscription resets both finalized and interim state.
+      await act(async () => {
+        actions.clearTranscription();
+      });
+
+      assert.deepEqual(actions.getTranscriptionSegments(), []);
+      assert.equal(actions.getTranscribedText(), "");
+      assert.equal(dataBox.current?.answerCursorIndex, 0);
+      assert.equal(dataBox.current?.interimSegments.system, null);
+      assert.equal(dataBox.current?.interimSegments.mic, null);
+      assert.ok(clearPersistedCallCount >= 1);
     } finally {
       try {
         await act(async () => {

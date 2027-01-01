@@ -85,7 +85,12 @@ export function CompactCopilot({
   const { isStealth, isStealthRef } = useStealthLock();
   const { profileName, interviewNotes, resumeText, jobDescription } =
     useInterviewContext();
-  const { transcribedText, transcriptionSegments } = useTranscriptionData();
+  const {
+    finalizedSegments,
+    interimSegments,
+    finalizedText,
+    interimSystemText,
+  } = useTranscriptionData();
   const { sessionState, errorMessage: sttError } = useTranscriptionSession();
   const {
     startSession,
@@ -582,9 +587,18 @@ export function CompactCopilot({
     chatError !== null;
   const hasVisibleOutput = hasOutput && !outputCollapsed;
 
-  const showLiveTranscript = transcriptionSegments.some(
-    (segment) => segment.text.trim().length > 0,
+  const hasFinalizedTranscript = useMemo(
+    () => finalizedSegments.some((segment) => segment.text.trim().length > 0),
+    [finalizedSegments],
   );
+  const hasInterimTranscript =
+    (interimSegments.system?.text.trim().length ?? 0) > 0 ||
+    (interimSegments.mic?.text.trim().length ?? 0) > 0;
+  const showLiveTranscript = hasFinalizedTranscript || hasInterimTranscript;
+  const hasAnyTranscriptText =
+    showLiveTranscript ||
+    finalizedText.length > 0 ||
+    interimSystemText.length > 0;
 
   const handleRetryOutputError = useMemo(() => {
     if (outputMode === "chat") {
@@ -724,7 +738,9 @@ export function CompactCopilot({
         isLoading={isLoading}
         isAskBusy={isAnyStreaming}
         activeFlag={activeFlag}
-        transcribedText={transcribedText}
+        finalizedText={finalizedText}
+        interimSystemText={interimSystemText}
+        hasTranscript={hasAnyTranscriptText}
         attachedImages={attachedImages}
         maxImages={MAX_IMAGES}
         isElectron={isElectron}
@@ -799,7 +815,8 @@ export function CompactCopilot({
 
       {showLiveTranscript && (
         <CompactLiveTranscript
-          segments={transcriptionSegments}
+          segments={finalizedSegments}
+          interimSegments={interimSegments}
           mode={hasVisibleOutput ? "ticker" : "list"}
           collapsed={transcriptCollapsed}
           onToggleCollapsed={() => setTranscriptCollapsed((c) => !c)}

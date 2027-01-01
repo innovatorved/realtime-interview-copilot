@@ -89,11 +89,17 @@ export function useCopilotSubmit({
     setFocusedQuestion,
     pushCompletedTurn,
   } = useCopilotSession();
-  const { transcribedText, transcriptionSegments, answerCursorIndex } =
-    useTranscriptionData();
+  const {
+    finalizedSegments,
+    interimSegments,
+    finalizedText,
+    interimSystemText,
+    answerCursorIndex,
+  } = useTranscriptionData();
   const { sessionState, errorMessage: transcriptionError } =
     useTranscriptionSession();
-  const { markAnsweredUpTo } = useTranscriptionActions();
+  const { markAnsweredUpTo, getTranscriptionSegments } =
+    useTranscriptionActions();
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [activeFlag, setActiveFlag] = useState<FLAGS | null>(null);
@@ -114,8 +120,6 @@ export function useCopilotSubmit({
     explicitQuestion?: string;
   } | null>(null);
 
-  const segmentsRef = useRef(transcriptionSegments);
-  segmentsRef.current = transcriptionSegments;
   const sessionStateRef = useRef(sessionState);
   sessionStateRef.current = sessionState;
   const cursorRef = useRef(answerCursorIndex);
@@ -158,12 +162,22 @@ export function useCopilotSubmit({
   useEffect(() => {
     if (errorKind !== "no-input") return;
     const hasTranscript =
-      transcribedText.trim().length > 0 ||
-      transcriptionSegments.some((s) => Boolean(s.text?.trim()));
+      finalizedText.trim().length > 0 ||
+      interimSystemText.trim().length > 0 ||
+      (interimSegments.system?.text.trim().length ?? 0) > 0 ||
+      (interimSegments.mic?.text.trim().length ?? 0) > 0 ||
+      finalizedSegments.some((s) => Boolean(s.text?.trim()));
     if (hasTranscript) {
       setError(null);
     }
-  }, [errorKind, setError, transcribedText, transcriptionSegments]);
+  }, [
+    errorKind,
+    setError,
+    finalizedText,
+    interimSystemText,
+    interimSegments,
+    finalizedSegments,
+  ]);
 
   // Clear empty-transcript warnings when a transcription/audio permission error
   // appears so the underlying STT error stays visible.
@@ -195,7 +209,7 @@ export function useCopilotSubmit({
     ) => {
       if (controller.current) return;
 
-      const segmentsSnapshot = segmentsRef.current;
+      const segmentsSnapshot = getTranscriptionSegments();
       const cursorSnapshot = cursorRef.current;
       const isSummarizer = runFlag === FLAGS.SUMMARIZER;
       const hasTranscriptSegments = segmentsSnapshot.some((s) =>
@@ -355,6 +369,7 @@ export function useCopilotSubmit({
       }
     },
     [
+      getTranscriptionSegments,
       markAnsweredUpTo,
       pushCompletedTurn,
       setAutoAnswerStatus,
@@ -443,8 +458,8 @@ export function useAutoAnswer({
   isBusy: boolean;
   onTrigger: (question: string) => void;
 }) {
-  const { transcriptionSegments, utteranceSeq, answerCursorIndex } =
-    useTranscriptionData();
+  const { utteranceSeq, answerCursorIndex } = useTranscriptionData();
+  const { getTranscriptionSegments } = useTranscriptionActions();
   const { autoAnswer, turns } = useCopilotSession();
   const lastSeqRef = useRef<number>(utteranceSeq);
   const onTriggerRef = useRef(onTrigger);
@@ -460,7 +475,7 @@ export function useAutoAnswer({
 
     if (!autoAnswer || isBusy) return;
     const question = extractAutoAnswerQuestion(
-      transcriptionSegments,
+      getTranscriptionSegments(),
       answerCursorIndex,
     );
     if (!question) return;
@@ -483,8 +498,8 @@ export function useAutoAnswer({
     answerCursorIndex,
     autoAnswer,
     enabled,
+    getTranscriptionSegments,
     isBusy,
-    transcriptionSegments,
     turns,
     utteranceSeq,
   ]);
