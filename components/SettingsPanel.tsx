@@ -282,7 +282,16 @@ export default function SettingsPanel({
           </>
         }
         secondaryPane={
-          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto custom-scrollbar md:h-full">
+          <div
+            tabIndex={0}
+            role="region"
+            aria-label={
+              activeSectionLabel
+                ? `${activeSectionLabel} settings`
+                : "Settings content"
+            }
+            className="min-h-0 min-w-0 flex-1 overflow-y-auto custom-scrollbar focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset md:h-full"
+          >
             <div className="mx-auto w-full max-w-2xl space-y-4 px-4 pt-4 pb-44 sm:px-6 sm:pt-5 md:px-8 md:pt-6">
               {status !== null && !byokReady && (
                 <section

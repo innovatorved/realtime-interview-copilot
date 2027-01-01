@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   type RovingTabItem,
+  resolveNextRovingId,
   resolveNextTabId,
   resolveTabbableId,
 } from "./useRovingTablist";
@@ -199,6 +200,79 @@ describe("resolveNextTabId", () => {
     assert.equal(
       resolveNextTabId({ items: tabs, currentId: "copilot", key: "ArrowDown" }),
       null,
+    );
+  });
+
+  it("supports orientation='both' with all four arrow keys, RTL, Home/End, and disabled skipping", () => {
+    const items: RovingTabItem<string>[] = [
+      { id: "cursor" },
+      { id: "overlay", disabled: true },
+      { id: "display:1" },
+      { id: "display:2" },
+    ];
+    assert.equal(
+      resolveNextRovingId({
+        items,
+        currentId: "cursor",
+        key: "ArrowDown",
+        orientation: "both",
+      }),
+      "display:1",
+    );
+    assert.equal(
+      resolveNextRovingId({
+        items,
+        currentId: "cursor",
+        key: "ArrowRight",
+        orientation: "both",
+      }),
+      "display:1",
+    );
+    assert.equal(
+      resolveNextRovingId({
+        items,
+        currentId: "cursor",
+        key: "ArrowUp",
+        orientation: "both",
+      }),
+      "display:2",
+    );
+    assert.equal(
+      resolveNextRovingId({
+        items,
+        currentId: "cursor",
+        key: "ArrowLeft",
+        orientation: "both",
+      }),
+      "display:2",
+    );
+    assert.equal(
+      resolveNextRovingId({
+        items,
+        currentId: "cursor",
+        key: "ArrowLeft",
+        orientation: "both",
+        dir: "rtl",
+      }),
+      "display:1",
+    );
+    assert.equal(
+      resolveNextRovingId({
+        items,
+        currentId: "display:1",
+        key: "Home",
+        orientation: "both",
+      }),
+      "cursor",
+    );
+    assert.equal(
+      resolveNextRovingId({
+        items,
+        currentId: "cursor",
+        key: "End",
+        orientation: "both",
+      }),
+      "display:2",
     );
   });
 });

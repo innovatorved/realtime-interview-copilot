@@ -296,6 +296,7 @@ export default function History({
               <div className="flex flex-wrap items-center gap-1">
                 <button
                   type="button"
+                  aria-pressed={activeTag === ""}
                   onClick={() => {
                     setActiveTag("");
                     onSearch(searchQuery, "");
@@ -313,6 +314,7 @@ export default function History({
                   <button
                     key={tag}
                     type="button"
+                    aria-pressed={activeTag === tag}
                     onClick={() => {
                       const next = activeTag === tag ? "" : tag;
                       setActiveTag(next);
@@ -410,6 +412,7 @@ export default function History({
                       >
                         <button
                           type="button"
+                          aria-current={isActive ? "true" : undefined}
                           onClick={() => {
                             setActiveSelection({
                               kind: "session",
@@ -451,6 +454,7 @@ export default function History({
                       >
                         <button
                           type="button"
+                          aria-current={isActive ? "true" : undefined}
                           onClick={() => {
                             setActiveSelection({ kind: "note", id: note.id });
                             setActivePane("secondary");
@@ -488,7 +492,7 @@ export default function History({
                             type="checkbox"
                             checked={isSelected}
                             onChange={() => toggleSelect(note.id)}
-                            aria-label="Select note for export"
+                            aria-label={`Select note for export: ${firstLine}`}
                             className="h-3.5 w-3.5 cursor-pointer accent-accent focus-visible:outline-none"
                           />
                         </label>
