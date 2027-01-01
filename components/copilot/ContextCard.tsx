@@ -3,6 +3,7 @@
 /** Context toolbar and two-column multi-profile drawer on the full Copilot surface. */
 
 import {
+  AlertCircle,
   ArrowRight,
   ChevronDown,
   Copy,
@@ -11,11 +12,11 @@ import {
   Loader2,
   Plus,
   Square,
-  Trash2,
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import { memo, type RefObject, useState } from "react";
 import { AutoAnswerToggle } from "@/components/copilot/AutoAnswerToggle";
+import { InlineConfirmDeleteProfile } from "@/components/copilot/InlineConfirmDeleteProfile";
 import { InlineConfirmReset } from "@/components/copilot/InlineConfirmReset";
 import { InterviewContextEditor } from "@/components/InterviewContextEditor";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
@@ -101,6 +102,7 @@ export const ContextCard = memo(function ContextCard({
     isSwitchingProfile,
     isSynced,
     maxProfiles,
+    error,
   } = useInterviewContext();
   const [detailsOpen, setDetailsOpen] = useState(false);
 
@@ -137,24 +139,43 @@ export const ContextCard = memo(function ContextCard({
               type="button"
               onClick={() => setDetailsOpen((open) => !open)}
               title={
-                attached
-                  ? `Active profile: ${activeDisplayName} (resume / JD attached)`
-                  : `Active profile: ${activeDisplayName} — click to switch or edit context`
+                error
+                  ? `Active profile: ${activeDisplayName} — sync error: ${error}`
+                  : attached
+                    ? `Active profile: ${activeDisplayName} (resume / JD attached)`
+                    : `Active profile: ${activeDisplayName} — click to switch or edit context`
               }
               className={cn(
                 "inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap",
                 detailsOpen
                   ? "border-accent/40 bg-accent-muted text-accent-text"
-                  : "border-border-default bg-surface-overlay/60 text-text-secondary hover:bg-surface-overlay hover:text-text-primary",
+                  : error
+                    ? "border-destructive/45 bg-destructive-muted/60 text-destructive hover:bg-destructive-muted"
+                    : "border-border-default bg-surface-overlay/60 text-text-secondary hover:bg-surface-overlay hover:text-text-primary",
               )}
               aria-expanded={detailsOpen}
             >
               <FolderOpen className="h-3.5 w-3.5 shrink-0" aria-hidden />
               <span>Context:</span>
-              <span className="max-w-[160px] truncate text-text-primary">
+              <span
+                className={cn(
+                  "max-w-[160px] truncate",
+                  error && !detailsOpen
+                    ? "text-destructive"
+                    : "text-text-primary",
+                )}
+              >
                 {activeDisplayName}
               </span>
-              {attached ? (
+              {error ? (
+                <span
+                  data-testid="context-toggle-error-indicator"
+                  className="inline-flex shrink-0 items-center text-destructive"
+                >
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                  <span className="sr-only">Context sync error</span>
+                </span>
+              ) : attached ? (
                 <span
                   aria-hidden
                   className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
@@ -363,13 +384,16 @@ export const ContextCard = memo(function ContextCard({
 
                 <div className="flex shrink-0 items-center gap-1.5">
                   <span
+                    data-testid="context-status-indicator"
                     className={cn(
                       "mr-1 inline-flex items-center gap-1.5 font-mono text-[10px]",
                       isSaving || isSwitchingProfile
                         ? "text-text-secondary"
-                        : isSynced
-                          ? "text-accent-text"
-                          : "text-text-tertiary",
+                        : error
+                          ? "text-destructive"
+                          : isSynced
+                            ? "text-accent-text"
+                            : "text-text-tertiary",
                     )}
                   >
                     {isSaving || isSwitchingProfile ? (
@@ -378,6 +402,11 @@ export const ContextCard = memo(function ContextCard({
                         <span>
                           {isSwitchingProfile ? "Switching" : "Saving"}
                         </span>
+                      </>
+                    ) : error ? (
+                      <>
+                        <AlertCircle className="h-3 w-3 shrink-0" aria-hidden />
+                        <span>Sync error</span>
                       </>
                     ) : isSynced ? (
                       <>
@@ -413,18 +442,12 @@ export const ContextCard = memo(function ContextCard({
                     <Copy className="h-3.5 w-3.5" />
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (activeProfileId) void deleteProfile(activeProfileId);
-                    }}
-                    disabled={isBusy || !activeProfileId}
-                    title="Delete profile"
-                    aria-label="Delete profile"
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-border-default bg-surface-overlay/70 text-text-secondary transition-colors hover:border-destructive/40 hover:bg-destructive-muted hover:text-destructive disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  <InlineConfirmDeleteProfile
+                    profileId={activeProfileId}
+                    profileName={activeDisplayName}
+                    disabled={isBusy}
+                    onConfirm={(id) => void deleteProfile(id)}
+                  />
                 </div>
               </div>
 
