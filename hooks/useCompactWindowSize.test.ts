@@ -5,6 +5,7 @@ import {
   COMPACT_HEIGHT_ALERT_EXTRA,
   COMPACT_HEIGHT_CONTEXT_EXTRA,
   COMPACT_HEIGHT_IDLE,
+  COMPACT_HEIGHT_UNDO_EXTRA,
   type CompactLayoutState,
   resolveCompactHeight,
 } from "./useCompactWindowSize";
@@ -192,5 +193,44 @@ describe("resolveCompactHeight", () => {
     });
 
     assert.equal(askWithTranscript - askOnly, 72);
+  });
+
+  it("adds COMPACT_HEIGHT_UNDO_EXTRA to idle height when hasPendingUndo is true and reverts when false", () => {
+    const withUndo = resolveCompactHeight({
+      ...BASE_IDLE,
+      hasPendingUndo: true,
+    });
+    const withoutUndo = resolveCompactHeight({
+      ...BASE_IDLE,
+      hasPendingUndo: false,
+    });
+
+    assert.equal(withUndo, COMPACT_HEIGHT_IDLE + COMPACT_HEIGHT_UNDO_EXTRA);
+    assert.ok(
+      COMPACT_HEIGHT_UNDO_EXTRA >= 66,
+      "undo extra height must clear the ~46px toast card plus its 20px bottom-5 offset",
+    );
+    assert.equal(withoutUndo, COMPACT_HEIGHT_IDLE);
+  });
+
+  it("composes COMPACT_HEIGHT_UNDO_EXTRA cleanly with active panels and alerts", () => {
+    const basePanels: CompactLayoutState = {
+      showContext: true,
+      askMode: true,
+      hasVisibleOutput: true,
+      hasTranscript: true,
+      transcriptCollapsed: false,
+      hasAttachedImages: true,
+      hasAlert: true,
+      alertExpanded: false,
+    };
+
+    const withoutUndo = resolveCompactHeight(basePanels);
+    const withUndo = resolveCompactHeight({
+      ...basePanels,
+      hasPendingUndo: true,
+    });
+
+    assert.equal(withUndo, withoutUndo + COMPACT_HEIGHT_UNDO_EXTRA);
   });
 });

@@ -25,6 +25,8 @@ const COMPACT_HEIGHT_COMPOSER_IMAGES_EXTRA = 120;
 export const COMPACT_HEIGHT_CONTEXT_EXTRA = 244;
 export const COMPACT_HEIGHT_ALERT_EXTRA = 56;
 export const COMPACT_HEIGHT_ALERT_EXPANDED_EXTRA = 104;
+/** Extra height for the floating SessionUndoToast (~46px card + 20px bottom-5 offset + 10px gap). */
+export const COMPACT_HEIGHT_UNDO_EXTRA = 76;
 
 export type CompactLayoutState = {
   showContext: boolean;
@@ -35,6 +37,7 @@ export type CompactLayoutState = {
   hasAttachedImages: boolean;
   hasAlert?: boolean;
   alertExpanded?: boolean;
+  hasPendingUndo?: boolean;
 };
 
 /** Derive pixel height from which compact panels are open. */
@@ -48,6 +51,7 @@ export function resolveCompactHeight(state: CompactLayoutState): number {
     hasAttachedImages,
     hasAlert = false,
     alertExpanded = false,
+    hasPendingUndo = false,
   } = state;
 
   let height = COMPACT_HEIGHT_IDLE;
@@ -87,6 +91,10 @@ export function resolveCompactHeight(state: CompactLayoutState): number {
     height += alertExpanded
       ? COMPACT_HEIGHT_ALERT_EXPANDED_EXTRA
       : COMPACT_HEIGHT_ALERT_EXTRA;
+  }
+
+  if (hasPendingUndo) {
+    height += COMPACT_HEIGHT_UNDO_EXTRA;
   }
 
   return height;

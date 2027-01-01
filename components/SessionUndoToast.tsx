@@ -4,28 +4,32 @@ import { RotateCcw, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
 import { useDismissOnEscape } from "@/hooks/useDismissOnEscape";
-import { SESSION_UNDO_WINDOW_MS } from "@/lib/interview-memory";
+import {
+  type PendingUndoRecord,
+  SESSION_UNDO_WINDOW_MS,
+} from "@/lib/interview-memory";
 
-/**
- * Floating 8-second undo toast displayed after an active session or live
- * transcript is archived and cleared.
- */
-export function SessionUndoToast() {
-  const { pendingUndo, undoLastReset, dismissUndo } = useCopilotSession();
+function SessionUndoToastContent({
+  pendingUndo,
+  undoLastReset,
+  dismissUndo,
+}: {
+  pendingUndo: PendingUndoRecord;
+  undoLastReset: () => Promise<boolean>;
+  dismissUndo: () => void;
+}) {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
-    if (!pendingUndo) return;
     const tick = () => setNowMs(Date.now());
     const id = window.setInterval(tick, 100);
     return () => window.clearInterval(id);
-  }, [pendingUndo]);
+  }, []);
 
-  useDismissOnEscape(Boolean(pendingUndo), dismissUndo);
-
-  if (!pendingUndo) return null;
-
-  const remainingMs = Math.max(0, pendingUndo.expiresAt - nowMs);
+  const remainingMs = Math.max(
+    0,
+    Math.min(SESSION_UNDO_WINDOW_MS, pendingUndo.expiresAt - nowMs),
+  );
   const remainingSeconds = Math.max(1, Math.ceil(remainingMs / 1000));
   const progressPct = Math.max(
     0,
@@ -46,6 +50,7 @@ export function SessionUndoToast() {
       role="status"
       aria-live="polite"
       data-testid="session-undo-toast"
+      data-clickable
       className="fixed bottom-5 left-1/2 z-50 w-full max-w-md -translate-x-1/2 px-4 animate-fade-in-scale"
     >
       <div className="relative overflow-hidden rounded-xl border border-border-strong bg-surface-elevated px-4 py-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.45)] flex items-center justify-between gap-4">
@@ -77,5 +82,26 @@ export function SessionUndoToast() {
         />
       </div>
     </div>
+  );
+}
+
+/**
+ * Floating 8-second undo toast displayed after an active session or live
+ * transcript is archived and cleared.
+ */
+export function SessionUndoToast() {
+  const { pendingUndo, undoLastReset, dismissUndo } = useCopilotSession();
+
+  useDismissOnEscape(Boolean(pendingUndo), dismissUndo);
+
+  if (!pendingUndo) return null;
+
+  return (
+    <SessionUndoToastContent
+      key={`${pendingUndo.snapshot.id}:${pendingUndo.expiresAt}`}
+      pendingUndo={pendingUndo}
+      undoLastReset={undoLastReset}
+      dismissUndo={dismissUndo}
+    />
   );
 }

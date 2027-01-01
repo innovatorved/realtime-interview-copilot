@@ -134,6 +134,7 @@ export function CompactCopilot({
     goPrevTurn,
     goNextTurn,
     archiveActiveSession,
+    pendingUndo,
   } = useCopilotSession();
   const [askMode, setAskMode] = useState<boolean>(false);
   const [askInput, setAskInput] = useState<string>("");
@@ -696,6 +697,7 @@ export function CompactCopilot({
     hasAttachedImages: attachedImages.length > 0,
     hasAlert: Boolean(activeTopError),
     alertExpanded,
+    hasPendingUndo: Boolean(pendingUndo),
   };
   const compactHeight = resolveCompactHeight(compactLayout);
 
