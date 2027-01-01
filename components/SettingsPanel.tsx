@@ -33,6 +33,10 @@ import {
   type SplitViewPane,
 } from "@/components/shell/ResponsiveSplitView";
 import { Button } from "@/components/ui/button";
+import {
+  StatusIndicator,
+  type StatusIndicatorVariant,
+} from "@/components/ui/status-indicator";
 import type { UpdaterStatusPayload } from "@/electron";
 import { useClientReady } from "@/hooks/useClientReady";
 import { type ByokStatus, getByokStatus, isByokReady } from "@/lib/byok-local";
@@ -42,6 +46,21 @@ interface SettingsPanelProps {
   onBack?: () => void;
   initialSection?: SettingsSection;
   onOpenPreflight?: () => void;
+}
+
+export function getSettingsUpdateStatus(
+  updaterStateType: UpdaterStatusPayload["type"] | null,
+): { variant: StatusIndicatorVariant; label: string } | undefined {
+  if (updaterStateType === "downloaded") {
+    return { variant: "downloaded", label: "Update ready to install" };
+  }
+  if (updaterStateType === "downloading") {
+    return { variant: "updating", label: "Downloading update" };
+  }
+  if (updaterStateType === "available") {
+    return { variant: "updating", label: "Update available" };
+  }
+  return undefined;
 }
 
 export default function SettingsPanel({
@@ -116,19 +135,26 @@ export default function SettingsPanel({
     id: SettingsSection;
     label: string;
     icon: typeof Cpu;
-    statusDot?: "ready" | "missing";
+    status?: {
+      variant: StatusIndicatorVariant;
+      label: string;
+    };
   }> = [
     {
       id: "llm",
       label: "AI Provider",
       icon: Cpu,
-      statusDot: llmConfigured ? "ready" : "missing",
+      status: llmConfigured
+        ? { variant: "ready", label: "Ready" }
+        : { variant: "missing", label: "Setup required" },
     },
     {
       id: "stt",
       label: "Speech-to-Text",
       icon: Mic,
-      statusDot: sttConfigured ? "ready" : "missing",
+      status: sttConfigured
+        ? { variant: "ready", label: "Ready" }
+        : { variant: "missing", label: "Setup required" },
     },
     { id: "prompts", label: "System Prompts", icon: Sparkles },
     { id: "shortcuts", label: "Shortcuts", icon: Keyboard },
@@ -137,12 +163,7 @@ export default function SettingsPanel({
       id: "updates",
       label: "App & Updates",
       icon: Download,
-      statusDot:
-        updaterStateType === "available" ||
-        updaterStateType === "downloading" ||
-        updaterStateType === "downloaded"
-          ? "ready"
-          : undefined,
+      status: getSettingsUpdateStatus(updaterStateType),
     },
     { id: "help", label: "Help & Support", icon: LifeBuoy },
   ];
@@ -191,12 +212,10 @@ export default function SettingsPanel({
                   Settings
                 </h1>
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-border-default bg-surface-elevated px-2 py-0.5 font-mono text-[10px] text-text-secondary">
-                  <span
-                    aria-hidden
-                    className={cn(
-                      "h-1.5 w-1.5 rounded-full",
-                      byokReady ? "bg-accent" : "bg-warning",
-                    )}
+                  <StatusIndicator
+                    variant={byokReady ? "ready" : "missing"}
+                    size="xs"
+                    decorative
                   />
                   {byokReady ? "Ready" : "Setup"}
                 </span>
@@ -233,23 +252,12 @@ export default function SettingsPanel({
                       />
                       <span className="truncate">{section.label}</span>
                     </span>
-                    {section.statusDot && (
-                      <span className="inline-flex shrink-0 items-center">
-                        <span
-                          aria-hidden="true"
-                          className={cn(
-                            "h-1.5 w-1.5 shrink-0 rounded-full",
-                            section.statusDot === "ready"
-                              ? "bg-accent"
-                              : "bg-warning",
-                          )}
-                        />
-                        <span className="sr-only">
-                          {section.statusDot === "ready"
-                            ? "Ready"
-                            : "Setup required"}
-                        </span>
-                      </span>
+                    {section.status && (
+                      <StatusIndicator
+                        variant={section.status.variant}
+                        label={section.status.label}
+                        size="sm"
+                      />
                     )}
                   </button>
                 );

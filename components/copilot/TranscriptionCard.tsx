@@ -9,6 +9,7 @@ import {
 import { TranscriptionDisplay } from "@/components/TranscriptionDisplay";
 import { Button } from "@/components/ui/button";
 import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
+import { StatusIndicator } from "@/components/ui/status-indicator";
 import { copyToClipboard } from "@/lib/browser-utils";
 import { filterInterviewerSegments } from "@/lib/transcription/speakerRoles";
 import {
@@ -83,14 +84,11 @@ export const TranscriptionCard = memo(function TranscriptionCard({
           <h2
             className={`m-0 flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-text-tertiary whitespace-nowrap ${overlayTextShadow}`}
           >
-            <span
-              aria-hidden
-              className={cn(
-                "h-1.5 w-1.5 rounded-full",
-                isRecording
-                  ? "animate-recording-pulse bg-signal-copilot"
-                  : "bg-text-tertiary/40",
-              )}
+            <StatusIndicator
+              variant={isRecording ? "recording" : "off"}
+              size="xs"
+              pulse={isRecording ? "recording" : "none"}
+              label={isRecording ? "Recording active" : "Recording idle"}
             />
             Live transcript
           </h2>

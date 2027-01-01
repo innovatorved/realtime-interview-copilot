@@ -1,5 +1,6 @@
 "use client";
 
+import { StatusIndicator } from "@/components/ui/status-indicator";
 import { cn } from "@/lib/utils";
 
 type AutoAnswerStatus = "off" | "listening" | "speaking" | "thinking";
@@ -24,9 +25,11 @@ export function AutoAnswerToggle({
   onToggle,
   compact = false,
 }: AutoAnswerToggleProps) {
-  const isThinking = enabled && status === "thinking";
-  const isSpeaking = enabled && status === "speaking";
-  const stateLabel = enabled && status !== "off" ? STATUS_LABEL[status] : "Off";
+  const effectiveStatus: AutoAnswerStatus = enabled ? status : "off";
+  const isThinking = effectiveStatus === "thinking";
+  const isSpeaking = effectiveStatus === "speaking";
+  const stateLabel =
+    effectiveStatus !== "off" ? STATUS_LABEL[effectiveStatus] : "Off";
 
   return (
     <button
@@ -49,24 +52,19 @@ export function AutoAnswerToggle({
           : "border-border-default bg-surface-overlay/60 text-text-secondary hover:bg-surface-overlay hover:text-text-primary",
       )}
     >
-      <span
-        aria-hidden
-        className={cn(
-          "h-1.5 w-1.5 shrink-0 rounded-full transition-colors",
-          !enabled
-            ? "bg-text-tertiary/60"
-            : isThinking
-              ? "animate-pulse bg-info"
-              : isSpeaking
-                ? "animate-pulse bg-accent"
-                : "bg-accent",
-        )}
+      <StatusIndicator
+        variant={effectiveStatus}
+        size="sm"
+        pulse={isThinking || isSpeaking ? "subtle" : "none"}
+        decorative
       />
       <span>Auto-Answer</span>
       <span
         className={cn(
           "font-mono uppercase tracking-[0.04em]",
-          compact ? "hidden text-[9px] md:inline" : "text-[10px]",
+          compact
+            ? "sr-only text-[9px] md:not-sr-only md:inline"
+            : "text-[10px]",
           !enabled
             ? "text-text-tertiary"
             : isThinking
