@@ -269,12 +269,20 @@ export function userEndpoints(deps: AdminDeps) {
               return {
                 totals: {
                   events: 0,
+                  completions: 0,
+                  sttSessions: 0,
                   promptChars: 0,
                   responseChars: 0,
                   durationMs: 0,
+                  audioSeconds: 0,
                   errors: 0,
                 },
                 perAction: [],
+                providerSplit: {
+                  llm: { openai: 0, openaiCompatible: 0 },
+                  stt: { openai: 0, deepgram: 0 },
+                },
+                perModel: [],
               };
             }),
             getUsagePerModel(db, usageSince, userId).catch((e) => {

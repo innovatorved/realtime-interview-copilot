@@ -3,6 +3,7 @@
 import {
   ArrowLeft,
   ArrowRight,
+  BarChart3,
   CheckCircle2,
   Cpu,
   Download,
@@ -28,6 +29,7 @@ import { PromptsSettingsSection } from "@/components/settings/PromptsSettingsSec
 import { ShortcutsSettingsSection } from "@/components/settings/ShortcutsSettingsSection";
 import { SttSettingsSection } from "@/components/settings/SttSettingsSection";
 import { UpdatesSettingsSection } from "@/components/settings/UpdatesSettingsSection";
+import { UsageSettingsSection } from "@/components/settings/UsageSettingsSection";
 import {
   ResponsiveSplitView,
   type SplitViewPane,
@@ -132,6 +134,7 @@ export default function SettingsPanel({
     },
     { id: "prompts", label: "System Prompts", icon: Sparkles },
     { id: "shortcuts", label: "Shortcuts", icon: Keyboard },
+    { id: "usage", label: "Usage & Spend", icon: BarChart3 },
     { id: "privacy", label: "Privacy & Data", icon: ShieldCheck },
     {
       id: "updates",
@@ -283,7 +286,12 @@ export default function SettingsPanel({
         }
         secondaryPane={
           <div className="min-h-0 min-w-0 flex-1 overflow-y-auto custom-scrollbar md:h-full">
-            <div className="mx-auto w-full max-w-2xl space-y-4 px-4 pt-4 pb-44 sm:px-6 sm:pt-5 md:px-8 md:pt-6">
+            <div
+              className={cn(
+                "mx-auto w-full space-y-4 px-4 pt-4 pb-44 sm:px-6 sm:pt-5 md:px-8 md:pt-6",
+                activeSection === "usage" ? "max-w-4xl" : "max-w-2xl",
+              )}
+            >
               {status !== null && !byokReady && (
                 <section
                   aria-labelledby="quick-setup-heading"
@@ -446,6 +454,10 @@ export default function SettingsPanel({
                   onError={setError}
                   onInfo={setInfo}
                 />
+              )}
+
+              {activeSection === "usage" && (
+                <UsageSettingsSection status={status} />
               )}
 
               {activeSection === "privacy" && (

@@ -231,19 +231,180 @@ function queryPerActionUsage(db: Db, where: SQL | undefined) {
     .groupBy(usageEvent.action);
 }
 
+export interface UserUsagePerModelRow {
+  model: string;
+  action: string;
+  provider: string;
+  host: string | null;
+  events: number;
+  promptChars: number;
+  responseChars: number;
+  audioSeconds: number;
+  errors: number;
+}
+
+export interface UserUsageProviderSplit {
+  llm: { openai: number; openaiCompatible: number };
+  stt: { openai: number; deepgram: number };
+}
+
+const BYOK_USAGE_ACTIONS = [
+  "completion",
+  "stt_session",
+  "ask_mic",
+  "deepgram_key",
+] as const;
+
 /**
  * Aggregate counts + totals for a single user over a window. Returns overall
- * totals plus a per-action breakdown.
+ * totals (including audioSeconds), per-action breakdown, LLM/STT provider
+ * splits, and per-model breakdown.
  */
 export async function getUserUsageSummary(db: Db, userId: string, since: Date) {
-  const perAction = await queryPerActionUsage(
-    db,
-    and(eq(usageEvent.userId, userId), gte(usageEvent.createdAt, since)),
+  const userWhere = and(
+    eq(usageEvent.userId, userId),
+    gte(usageEvent.createdAt, since),
   );
 
+  const providerExpr = sql<
+    string | null
+  >`CASE WHEN json_valid(${usageEvent.metadata}) THEN json_extract(${usageEvent.metadata}, '$.provider') ELSE NULL END`;
+  const hostExpr = sql<
+    string | null
+  >`CASE WHEN json_valid(${usageEvent.metadata}) THEN json_extract(${usageEvent.metadata}, '$.host') ELSE NULL END`;
+  const audioExpr = sql<number>`CASE WHEN json_valid(${usageEvent.metadata}) AND CAST(COALESCE(json_extract(${usageEvent.metadata}, '$.audioSeconds'), 0) AS INTEGER) > 0 THEN CAST(json_extract(${usageEvent.metadata}, '$.audioSeconds') AS INTEGER) ELSE 0 END`;
+
+  const [perAction, groupedRows] = await Promise.all([
+    queryPerActionUsage(db, userWhere),
+    db
+      .select({
+        action: usageEvent.action,
+        model: usageEvent.model,
+        provider: providerExpr.as("meta_provider"),
+        host: hostExpr.as("meta_host"),
+        events: count(),
+        promptChars:
+          sql<number>`COALESCE(SUM(${usageEvent.promptChars}), 0)`.as(
+            "sum_prompt_chars",
+          ),
+        responseChars:
+          sql<number>`COALESCE(SUM(${usageEvent.responseChars}), 0)`.as(
+            "sum_response_chars",
+          ),
+        audioSeconds:
+          sql<number>`COALESCE(SUM(CASE WHEN ${usageEvent.action} IN ('stt_session', 'ask_mic', 'deepgram_key') THEN ${audioExpr} ELSE 0 END), 0)`.as(
+            "sum_audio_seconds",
+          ),
+        errors:
+          sql<number>`COALESCE(SUM(CASE WHEN ${usageEvent.status} != 'ok' THEN 1 ELSE 0 END), 0)`.as(
+            "sum_errors",
+          ),
+      })
+      .from(usageEvent)
+      .where(
+        and(userWhere, inArray(usageEvent.action, [...BYOK_USAGE_ACTIONS])),
+      )
+      .groupBy(usageEvent.action, usageEvent.model, providerExpr, hostExpr)
+      .orderBy(desc(count()))
+      .limit(200),
+  ]);
+
+  const providerSplit: UserUsageProviderSplit = {
+    llm: { openai: 0, openaiCompatible: 0 },
+    stt: { openai: 0, deepgram: 0 },
+  };
+
+  let completions = 0;
+  let sttSessions = 0;
+  let audioSeconds = 0;
+  const perModelMap = new Map<string, UserUsagePerModelRow>();
+
+  for (const row of groupedRows) {
+    const events = Number(row.events ?? 0);
+    const promptChars = Number(row.promptChars ?? 0);
+    const responseChars = Number(row.responseChars ?? 0);
+    const rowAudioSeconds = Number(row.audioSeconds ?? 0);
+    const errors = Number(row.errors ?? 0);
+    const normalizedHost =
+      typeof row.host === "string" && row.host.trim().length > 0
+        ? row.host.trim().toLowerCase()
+        : null;
+
+    audioSeconds += rowAudioSeconds;
+
+    let resolvedProvider: string;
+    if (row.action === "completion") {
+      completions += events;
+      const llmProvider = inferLlmProvider(
+        row.model,
+        row.provider,
+        normalizedHost,
+      );
+      providerSplit.llm[llmProvider] += events;
+      resolvedProvider =
+        row.provider === "openai" || row.provider === "openai_compatible"
+          ? row.provider
+          : llmProvider === "openai"
+            ? "openai"
+            : "openai_compatible";
+    } else {
+      sttSessions += events;
+      const sttProvider = inferSttProvider(
+        row.action,
+        row.model,
+        row.provider,
+        normalizedHost,
+      );
+      if (sttProvider === "openai") providerSplit.stt.openai += events;
+      else if (sttProvider === "deepgram") providerSplit.stt.deepgram += events;
+      resolvedProvider =
+        row.provider === "deepgram" ||
+        row.provider === "openai" ||
+        row.provider === "openai_compatible"
+          ? row.provider
+          : (sttProvider ?? "unknown");
+    }
+
+    const modelName = typeof row.model === "string" ? row.model.trim() : "";
+    if (modelName.length > 0) {
+      const key = `${row.action}\0${resolvedProvider}\0${normalizedHost ?? ""}\0${modelName}`;
+      const existing = perModelMap.get(key);
+      if (existing) {
+        existing.events += events;
+        existing.promptChars += promptChars;
+        existing.responseChars += responseChars;
+        existing.audioSeconds += rowAudioSeconds;
+        existing.errors += errors;
+      } else {
+        perModelMap.set(key, {
+          model: modelName,
+          action: row.action,
+          provider: resolvedProvider,
+          host: normalizedHost,
+          events,
+          promptChars,
+          responseChars,
+          audioSeconds: rowAudioSeconds,
+          errors,
+        });
+      }
+    }
+  }
+
+  const perModel = Array.from(perModelMap.values())
+    .sort((a, b) => b.events - a.events || b.audioSeconds - a.audioSeconds)
+    .slice(0, 50);
+
   return {
-    totals: sumPerAction(perAction),
+    totals: {
+      ...sumPerAction(perAction),
+      completions,
+      sttSessions,
+      audioSeconds,
+    },
     perAction,
+    providerSplit,
+    perModel,
   };
 }
 
@@ -371,9 +532,11 @@ export async function getUsageTimeseries(
 
   const stmt = d1.prepare(
     `SELECT ((createdAt - ?1) / ?2) AS bucket, COUNT(*) AS events,
+            COALESCE(SUM(CASE WHEN action = 'completion' THEN 1 ELSE 0 END), 0) AS completions,
             COALESCE(SUM(promptChars), 0) AS promptChars,
             COALESCE(SUM(responseChars), 0) AS responseChars,
             COALESCE(SUM(durationMs), 0) AS durationMs,
+            COALESCE(SUM(CASE WHEN action IN ('stt_session', 'ask_mic', 'deepgram_key') AND json_valid(metadata) AND CAST(COALESCE(json_extract(metadata, '$.audioSeconds'), 0) AS INTEGER) > 0 THEN CAST(json_extract(metadata, '$.audioSeconds') AS INTEGER) ELSE 0 END), 0) AS audioSeconds,
             COALESCE(SUM(CASE WHEN status != 'ok' THEN 1 ELSE 0 END), 0) AS errors
      FROM usage_event
      WHERE createdAt >= ?3 AND userId = ?4
@@ -385,9 +548,11 @@ export async function getUsageTimeseries(
     .all<{
       bucket: number;
       events: number;
+      completions: number;
       promptChars: number;
       responseChars: number;
       durationMs: number;
+      audioSeconds: number;
       errors: number;
     }>();
   return results;
