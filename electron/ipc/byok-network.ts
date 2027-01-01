@@ -394,6 +394,7 @@ export function registerByokNetworkIpc(): void {
           headers: {
             Authorization: authHeader,
           },
+          redirect: "error",
           signal: controller.signal,
         });
         const latencyMs = Math.max(0, Date.now() - t0);
