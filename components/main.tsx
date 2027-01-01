@@ -12,7 +12,7 @@ import {
 import { Copilot } from "@/components/copilot";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
 import History from "@/components/History";
-import { useInterviewContext } from "@/components/InterviewContextProvider";
+import { useInterviewContextSelector } from "@/components/InterviewContextProvider";
 import {
   CURRENT_TERMS_VERSION,
   hasAcceptedCurrentTerms,
@@ -76,7 +76,7 @@ export default function MainPage() {
   const activeTabRef = useRef(activeTab);
   activeTabRef.current = activeTab;
   const { isElectron } = useAppBackdrop();
-  const { saveContext } = useInterviewContext();
+  const saveContext = useInterviewContextSelector((s) => s.saveContext);
   const { errorMessage: sttError, isActive: isTranscribing } =
     useTranscriptionSession();
   const {

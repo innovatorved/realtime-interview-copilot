@@ -37,7 +37,10 @@ import { FLAGS } from "@/lib/types";
 
 interface UseCopilotSubmitArgs {
   flag: FLAGS;
-  bg: string;
+  bg?: string;
+  /** Read-at-submit interview context accessor — keeps Copilot surfaces from
+   *  re-rendering on every interview-context keystroke. */
+  getBg?: () => string;
   /** Read-at-submit transcript accessor — keeps `submit` referentially
    *  stable across interim transcription updates. */
   getTranscribedText: () => string;
@@ -75,7 +78,8 @@ function makeTurnId(): string {
 
 export function useCopilotSubmit({
   flag,
-  bg,
+  bg = "",
+  getBg,
   getTranscribedText,
   surface = "full",
   onStart,
@@ -366,29 +370,36 @@ export function useCopilotSubmit({
     ],
   );
 
+  const resolveBg = useCallback(() => (getBg ? getBg() : bg), [bg, getBg]);
+
   const generate = useCallback(
     async (runFlag: FLAGS, explicitQuestion?: string) => {
-      await runCompletion(runFlag, bg, getTranscribedText(), explicitQuestion);
+      await runCompletion(
+        runFlag,
+        resolveBg(),
+        getTranscribedText(),
+        explicitQuestion,
+      );
     },
-    [bg, getTranscribedText, runCompletion],
+    [getTranscribedText, resolveBg, runCompletion],
   );
 
   const submit = useCallback(
     async (e: React.SubmitEvent<HTMLFormElement>) => {
       e.preventDefault();
       e.stopPropagation();
-      await runCompletion(flag, bg, getTranscribedText());
+      await runCompletion(flag, resolveBg(), getTranscribedText());
     },
-    [bg, flag, runCompletion, getTranscribedText],
+    [flag, getTranscribedText, resolveBg, runCompletion],
   );
 
   const submitQuestion = useCallback(
     async (questionText: string, runFlag: FLAGS = FLAGS.COPILOT) => {
       const trimmed = questionText.trim();
       if (!trimmed) return;
-      await runCompletion(runFlag, bg, trimmed, trimmed);
+      await runCompletion(runFlag, resolveBg(), trimmed, trimmed);
     },
-    [bg, runCompletion],
+    [resolveBg, runCompletion],
   );
 
   const regenerate = useCallback(async () => {

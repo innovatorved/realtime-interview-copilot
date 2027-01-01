@@ -32,7 +32,7 @@ import { formatShortcut, Kbd } from "@/components/ui/Kbd";
 import { LevelMeter } from "@/components/ui/LevelMeter";
 import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import { useSharedAskChat } from "@/components/AskChatProvider";
-import { useInterviewContext } from "@/components/InterviewContextProvider";
+import { useInterviewContextSelector } from "@/components/InterviewContextProvider";
 import { useTab } from "@/components/TabContext";
 import type { GlobalShortcutAction } from "@/electron";
 import { useAskMic } from "@/hooks/useAskMic";
@@ -84,10 +84,15 @@ export function QuestionAssistant({
   const chat = useSharedAskChat();
   const { messages, isLoading, send, abort, reset, regenerate, canRegenerate } =
     chat;
-  const { resumeText, jobDescription, interviewNotes } = useInterviewContext();
-  const hasResume = Boolean(resumeText?.trim());
-  const hasJd = Boolean(jobDescription.trim());
-  const hasNotes = Boolean(interviewNotes.trim());
+  const hasResume = useInterviewContextSelector((s) =>
+    Boolean(s.resumeText?.trim()),
+  );
+  const hasJd = useInterviewContextSelector((s) =>
+    Boolean(s.jobDescription.trim()),
+  );
+  const hasNotes = useInterviewContextSelector((s) =>
+    Boolean(s.interviewNotes.trim()),
+  );
   const hasAnyContext = hasResume || hasJd || hasNotes;
   const toggleContextDrawer = useCallback(() => {
     setContextOpen((open) => !open);

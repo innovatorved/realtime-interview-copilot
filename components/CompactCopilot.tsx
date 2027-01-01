@@ -15,7 +15,10 @@ import { useSharedAskChat } from "@/components/AskChatProvider";
 import { useAskAttachments } from "@/components/ask/useAskAttachments";
 import { useAskKeyboard } from "@/components/ask/useAskKeyboard";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
-import { useInterviewContext } from "@/components/InterviewContextProvider";
+import {
+  useInterviewContextSelector,
+  useInterviewContextStore,
+} from "@/components/InterviewContextProvider";
 import { AlertBanner } from "@/components/shell/AlertBanner";
 import { PageHeading } from "@/components/shell/PageHeading";
 import { useTab } from "@/components/TabContext";
@@ -83,8 +86,14 @@ export function CompactCopilot({
   const { compactMode, setActiveTab } = useTab();
   const { isElectron } = useAppBackdrop();
   const { isStealth, isStealthRef } = useStealthLock();
-  const { profileName, interviewNotes, resumeText, jobDescription } =
-    useInterviewContext();
+  const interviewStore = useInterviewContextStore();
+  const profileName = useInterviewContextSelector((s) => s.profileName);
+  const contextAttached = useInterviewContextSelector((s) =>
+    hasAttachedContext({
+      resumeText: s.resumeText,
+      jobDescription: s.jobDescription,
+    }),
+  );
   const { transcribedText, transcriptionSegments } = useTranscriptionData();
   const { sessionState, errorMessage: sttError } = useTranscriptionSession();
   const {
@@ -127,20 +136,15 @@ export function CompactCopilot({
   const { data: session } = authClient.useSession();
   const askInputRef = useRef<HTMLInputElement | null>(null);
 
-  const effectiveBg = useMemo(
-    () =>
-      buildContextBlock({
-        existingBg: interviewNotes,
-        resumeText,
-        jobDescription,
-      }),
-    [interviewNotes, resumeText, jobDescription],
-  );
-
-  const contextAttached = hasAttachedContext({
-    resumeText,
-    jobDescription,
-  });
+  const getEffectiveBg = useCallback(() => {
+    const { interviewNotes, resumeText, jobDescription } =
+      interviewStore.getSnapshot();
+    return buildContextBlock({
+      existingBg: interviewNotes,
+      resumeText,
+      jobDescription,
+    });
+  }, [interviewStore]);
 
   // Captured prefix for mic dictation — see QuestionAssistant for rationale.
   const micPrefixRef = useRef<string>("");
@@ -192,7 +196,7 @@ export function CompactCopilot({
     canRegenerate: generateCanRegenerate,
   } = useCopilotSubmit({
     flag: sessionFlag,
-    bg: effectiveBg,
+    getBg: getEffectiveBg,
     getTranscribedText,
     surface: "compact",
     onStart: (runFlag) => {

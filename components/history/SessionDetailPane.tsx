@@ -10,8 +10,8 @@ import {
   Square,
   Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useInterviewContext } from "@/components/InterviewContextProvider";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useInterviewContextStore } from "@/components/InterviewContextProvider";
 import SafeMarkdown from "@/components/SafeMarkdown";
 import { Button } from "@/components/ui/button";
 import { createAiObservabilityId } from "@/lib/ai-observability";
@@ -98,7 +98,7 @@ export function SessionDetailPane({
   onUpdateDebrief,
   onRequestDelete,
 }: SessionDetailPaneProps) {
-  const { interviewNotes, resumeText, jobDescription } = useInterviewContext();
+  const interviewStore = useInterviewContextStore();
   const [copiedTranscript, setCopiedTranscript] = useState(false);
   const [transcriptOpen, setTranscriptOpen] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -120,16 +120,6 @@ export function SessionDetailPane({
       controllerRef.current = null;
     };
   }, []);
-
-  const personaPrompt = useMemo(
-    () =>
-      buildContextBlock({
-        existingBg: interviewNotes,
-        resumeText,
-        jobDescription,
-      }),
-    [interviewNotes, resumeText, jobDescription],
-  );
 
   const handleCopyTranscript = useCallback(async () => {
     const content = buildCopyableSessionText(session);
@@ -172,6 +162,14 @@ export function SessionDetailPane({
           "Configure your OpenAI-compatible API key, base URL, and model in Settings to generate a debrief.",
         );
       }
+
+      const { interviewNotes, resumeText, jobDescription } =
+        interviewStore.getSnapshot();
+      const personaPrompt = buildContextBlock({
+        existingBg: interviewNotes,
+        resumeText,
+        jobDescription,
+      });
 
       const buildMessages = (maxContextTokens?: number) =>
         buildDebriefPromptMessages({
@@ -236,9 +234,9 @@ export function SessionDetailPane({
     }
   }, [
     handleStopDebrief,
+    interviewStore,
     isGenerating,
     onUpdateDebrief,
-    personaPrompt,
     session,
   ]);
 

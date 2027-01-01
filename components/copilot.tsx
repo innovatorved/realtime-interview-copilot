@@ -2,13 +2,16 @@
 
 import { trackAnalyticsEvent } from "@/lib/analytics";
 import { Sparkles } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSharedAskChat } from "@/components/AskChatProvider";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
 import { ContextCard } from "@/components/copilot/ContextCard";
 import { OutputCard } from "@/components/copilot/OutputCard";
 import { TranscriptionCard } from "@/components/copilot/TranscriptionCard";
-import { useInterviewContext } from "@/components/InterviewContextProvider";
+import {
+  useInterviewContextSelector,
+  useInterviewContextStore,
+} from "@/components/InterviewContextProvider";
 import { AlertBanner } from "@/components/shell/AlertBanner";
 import { PageHeading } from "@/components/shell/PageHeading";
 import {
@@ -40,15 +43,11 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
   const isClientReady = useClientReady();
   const [narrowPane, setNarrowPane] = useState<SplitViewPane>("secondary");
   const { compactMode, setActiveTab } = useTab();
-  const {
-    interviewNotes,
-    resumeText,
-    jobDescription,
-    isLoading: contextLoading,
-    error: contextError,
-    fetchContext,
-    clearError: clearContextError,
-  } = useInterviewContext();
+  const interviewStore = useInterviewContextStore();
+  const contextLoading = useInterviewContextSelector((s) => s.isLoading);
+  const contextError = useInterviewContextSelector((s) => s.error);
+  const fetchContext = useInterviewContextSelector((s) => s.fetchContext);
+  const clearContextError = useInterviewContextSelector((s) => s.clearError);
 
   const { transcriptionSegments, hasRestoredTranscript } =
     useTranscriptionData();
@@ -79,15 +78,15 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     scrollToLatest,
   } = useStickToBottom(transcriptionSegments);
 
-  const effectiveBg = useMemo(
-    () =>
-      buildContextBlock({
-        existingBg: interviewNotes,
-        resumeText,
-        jobDescription,
-      }),
-    [interviewNotes, resumeText, jobDescription],
-  );
+  const getEffectiveBg = useCallback(() => {
+    const { interviewNotes, resumeText, jobDescription } =
+      interviewStore.getSnapshot();
+    return buildContextBlock({
+      existingBg: interviewNotes,
+      resumeText,
+      jobDescription,
+    });
+  }, [interviewStore]);
 
   const {
     setCompletion,
@@ -104,7 +103,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     canRegenerate,
   } = useCopilotSubmit({
     flag: FLAGS.COPILOT,
-    bg: effectiveBg,
+    getBg: getEffectiveBg,
     getTranscribedText,
   });
 

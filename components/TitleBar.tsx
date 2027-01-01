@@ -17,7 +17,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppBackdrop } from "@/components/AppBackdropContext";
 import { LogoMark } from "@/components/brand/v-logo";
-import { useInterviewContext } from "@/components/InterviewContextProvider";
+import { useInterviewContextSelector } from "@/components/InterviewContextProvider";
 import { BottomRightOverlayPortal } from "@/components/shell/BottomRightOverlayStack";
 import { SignalStrip } from "@/components/shell/SignalStrip";
 import { UserMenu } from "@/components/shell/UserMenu";
@@ -51,7 +51,7 @@ export default function TitleBar() {
     compactMode,
     setCompactMode,
   } = useTab();
-  const { saveContext } = useInterviewContext();
+  const saveContext = useInterviewContextSelector((s) => s.saveContext);
 
   useEffect(() => {
     if (typeof window !== "undefined" && window.electronAPI) {

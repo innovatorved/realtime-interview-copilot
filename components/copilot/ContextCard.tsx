@@ -18,7 +18,7 @@ import { memo, type RefObject, useState } from "react";
 import { AutoAnswerToggle } from "@/components/copilot/AutoAnswerToggle";
 import { InlineConfirmReset } from "@/components/copilot/InlineConfirmReset";
 import { InterviewContextEditor } from "@/components/InterviewContextEditor";
-import { useInterviewContext } from "@/components/InterviewContextProvider";
+import { useInterviewContextSelector } from "@/components/InterviewContextProvider";
 import { hasAttachedContext } from "@/lib/prompt-context";
 import { FLAGS, INTERVIEW_STAGE_OPTIONS } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -80,31 +80,36 @@ export const ContextCard = memo(function ContextCard({
   hasSessionData = false,
   hasTranscript = false,
 }: ContextCardProps) {
-  const {
-    profiles,
-    activeProfileId,
-    profileName,
-    company,
-    stage,
-    resumeText,
-    resumeFileName,
-    jobDescription,
-    setProfileName,
-    setCompany,
-    setStage,
-    selectProfile,
-    createProfile,
-    duplicateProfile,
-    deleteProfile,
-    isLoading,
-    isSaving,
-    isSwitchingProfile,
-    isSynced,
-    maxProfiles,
-  } = useInterviewContext();
+  const profiles = useInterviewContextSelector((s) => s.profiles);
+  const activeProfileId = useInterviewContextSelector((s) => s.activeProfileId);
+  const profileName = useInterviewContextSelector((s) => s.profileName);
+  const company = useInterviewContextSelector((s) => s.company);
+  const stage = useInterviewContextSelector((s) => s.stage);
+  const resumeFileName = useInterviewContextSelector((s) => s.resumeFileName);
+  const attached = useInterviewContextSelector((s) =>
+    hasAttachedContext({
+      resumeText: s.resumeText,
+      jobDescription: s.jobDescription,
+    }),
+  );
+  const setProfileName = useInterviewContextSelector((s) => s.setProfileName);
+  const setCompany = useInterviewContextSelector((s) => s.setCompany);
+  const setStage = useInterviewContextSelector((s) => s.setStage);
+  const selectProfile = useInterviewContextSelector((s) => s.selectProfile);
+  const createProfile = useInterviewContextSelector((s) => s.createProfile);
+  const duplicateProfile = useInterviewContextSelector(
+    (s) => s.duplicateProfile,
+  );
+  const deleteProfile = useInterviewContextSelector((s) => s.deleteProfile);
+  const isLoading = useInterviewContextSelector((s) => s.isLoading);
+  const isSaving = useInterviewContextSelector((s) => s.isSaving);
+  const isSwitchingProfile = useInterviewContextSelector(
+    (s) => s.isSwitchingProfile,
+  );
+  const isSynced = useInterviewContextSelector((s) => s.isSynced);
+  const maxProfiles = useInterviewContextSelector((s) => s.maxProfiles);
   const [detailsOpen, setDetailsOpen] = useState(false);
 
-  const attached = hasAttachedContext({ resumeText, jobDescription });
   const isSummarizing = isLoadingGenerate && activeFlag === FLAGS.SUMMARIZER;
   const isCopilotGenerating = isLoadingGenerate && !isSummarizing;
   const isBusy = isLoading || isSwitchingProfile;

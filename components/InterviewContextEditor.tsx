@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { type ChangeEvent, useId, useRef, useState } from "react";
 import { overlayInput } from "@/components/compact/compactTextStyles";
-import { useInterviewContext } from "@/components/InterviewContextProvider";
+import { useInterviewContextSelector } from "@/components/InterviewContextProvider";
 import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
 import { Textarea } from "@/components/ui/textarea";
@@ -41,25 +41,31 @@ export function InterviewContextEditor({
   variant = "default",
   className,
 }: InterviewContextEditorProps) {
-  const {
-    profiles,
-    activeProfileId,
-    profileName,
-    interviewNotes,
-    resumeText,
-    resumeFileName,
-    jobDescription,
-    setInterviewNotes,
-    setJobDescription,
-    setResumeParsed,
-    clearResume,
-    selectProfile,
-    isLoading,
-    isSaving,
-    isSwitchingProfile,
-    isHydrated,
-    error,
-  } = useInterviewContext();
+  const profiles = useInterviewContextSelector((s) => s.profiles);
+  const activeProfileId = useInterviewContextSelector((s) => s.activeProfileId);
+  const profileName = useInterviewContextSelector((s) => s.profileName);
+  const interviewNotes = useInterviewContextSelector((s) => s.interviewNotes);
+  const attachedResumeLabel = useInterviewContextSelector(
+    (s) =>
+      s.resumeFileName || (s.resumeText?.trim() ? "Attached resume" : null),
+  );
+  const jobDescription = useInterviewContextSelector((s) => s.jobDescription);
+  const setInterviewNotes = useInterviewContextSelector(
+    (s) => s.setInterviewNotes,
+  );
+  const setJobDescription = useInterviewContextSelector(
+    (s) => s.setJobDescription,
+  );
+  const setResumeParsed = useInterviewContextSelector((s) => s.setResumeParsed);
+  const clearResume = useInterviewContextSelector((s) => s.clearResume);
+  const selectProfile = useInterviewContextSelector((s) => s.selectProfile);
+  const isLoading = useInterviewContextSelector((s) => s.isLoading);
+  const isSaving = useInterviewContextSelector((s) => s.isSaving);
+  const isSwitchingProfile = useInterviewContextSelector(
+    (s) => s.isSwitchingProfile,
+  );
+  const isHydrated = useInterviewContextSelector((s) => s.isHydrated);
+  const error = useInterviewContextSelector((s) => s.error);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [parseError, setParseError] = useState<string | null>(null);
@@ -72,8 +78,6 @@ export function InterviewContextEditor({
   const isCompact = variant === "compact";
   const showHeader = isDrawer || isCompact;
   const isBusy = isLoading || isSwitchingProfile;
-  const attachedResumeLabel =
-    resumeFileName || (resumeText?.trim() ? "Attached resume" : null);
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
