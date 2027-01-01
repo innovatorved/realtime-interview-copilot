@@ -41,12 +41,14 @@ export function AskChatProvider({ children }: { children: ReactNode }) {
     const interviewNotes = snap?.interviewNotes ?? "";
     const resumeText = snap?.resumeText ?? null;
     const jobDescription = snap?.jobDescription ?? "";
+    const supportingDocs = snap?.supportingDocs ?? [];
     return buildContextBlock({
       existingBg: [ASK_AI_BACKGROUND, interviewNotes.trim()]
         .filter(Boolean)
         .join("\n\n"),
       resumeText,
       jobDescription,
+      supportingDocs,
     });
   }, [interviewStore]);
 

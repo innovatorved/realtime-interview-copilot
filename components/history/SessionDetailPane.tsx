@@ -123,6 +123,7 @@ export function SessionDetailPane({
     };
   }, []);
 
+
   const handleCopyTranscript = useCallback(async () => {
     const content = buildCopyableSessionText(session);
     if (!content.trim()) return;
@@ -165,12 +166,13 @@ export function SessionDetailPane({
         );
       }
 
-      const { interviewNotes, resumeText, jobDescription } =
+      const { interviewNotes, resumeText, jobDescription, supportingDocs } =
         interviewStore.getSnapshot();
       const personaPrompt = buildContextBlock({
         existingBg: interviewNotes,
         resumeText,
         jobDescription,
+        supportingDocs,
       });
 
       const buildMessages = (maxContextTokens?: number) =>

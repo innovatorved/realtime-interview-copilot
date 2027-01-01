@@ -75,6 +75,7 @@ export const interviewProfile = sqliteTable(
     resumeText: text("resumeText"),
     resumeFileName: text("resumeFileName"),
     jobDescription: text("jobDescription"),
+    supportingDocsJson: text("supportingDocsJson"),
     isActive: integer("isActive", { mode: "boolean" }).notNull().default(false),
     createdAt: integer("createdAt", { mode: "timestamp" }).notNull(),
     updatedAt: integer("updatedAt", { mode: "timestamp" }).notNull(),

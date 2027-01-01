@@ -109,6 +109,7 @@ export function CompactCopilot({
     hasAttachedContext({
       resumeText: s.resumeText,
       jobDescription: s.jobDescription,
+      supportingDocs: s.supportingDocs,
     }),
   );
   const { sessionState, errorMessage: sttError } = useTranscriptionSession();
@@ -171,12 +172,13 @@ export function CompactCopilot({
   const askInputRef = useRef<HTMLInputElement | null>(null);
 
   const getEffectiveBg = useCallback(() => {
-    const { interviewNotes, resumeText, jobDescription } =
+    const { interviewNotes, resumeText, jobDescription, supportingDocs } =
       interviewStore.getSnapshot();
     return buildContextBlock({
       existingBg: interviewNotes,
       resumeText,
       jobDescription,
+      supportingDocs,
     });
   }, [interviewStore]);
 

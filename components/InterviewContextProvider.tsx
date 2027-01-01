@@ -38,6 +38,13 @@ import {
 import {
   type InterviewProfile,
   MAX_INTERVIEW_PROFILES,
+  MAX_SUPPORTING_DOC_CHARS,
+  MAX_SUPPORTING_DOC_TITLE_CHARS,
+  MAX_SUPPORTING_DOCS,
+  MAX_SUPPORTING_DOCS_TOTAL_CHARS,
+  SUPPORTING_DOC_CATEGORIES,
+  type SupportingDocCategory,
+  type SupportingDocument,
   type UserInterviewContext,
 } from "@/lib/types";
 
@@ -50,6 +57,7 @@ interface InterviewContextFields {
   resumeText?: string | null;
   resumeFileName?: string | null;
   jobDescription?: string | null;
+  supportingDocs?: SupportingDocument[];
 }
 
 export interface CreateInterviewProfileInput extends InterviewContextFields {
@@ -59,6 +67,107 @@ export interface CreateInterviewProfileInput extends InterviewContextFields {
 const DEFAULT_PROFILE_NAME = "Default Profile";
 const UNTITLED_PROFILE_NAME = "Untitled Profile";
 const MAX_PROFILE_NAME_CHARS = 120;
+const SUPPORTING_CATEGORY_SET = new Set<string>(SUPPORTING_DOC_CATEGORIES);
+
+function generateSupportingDocId(): string {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    return crypto.randomUUID();
+  }
+  return `doc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function normalizeSupportingDocs(input: unknown): SupportingDocument[] {
+  if (!Array.isArray(input)) return [];
+  const result: SupportingDocument[] = [];
+  const seenIds = new Set<string>();
+  let totalChars = 0;
+
+  for (const raw of input) {
+    if (result.length >= MAX_SUPPORTING_DOCS) break;
+    if (!raw || typeof raw !== "object") continue;
+    const item = raw as Record<string, unknown>;
+    const fileName =
+      typeof item.fileName === "string" ? item.fileName.trim() : "";
+    const content =
+      typeof item.content === "string"
+        ? item.content.slice(0, MAX_SUPPORTING_DOC_CHARS)
+        : "";
+    if (!fileName || !content) continue;
+
+    const remaining = MAX_SUPPORTING_DOCS_TOTAL_CHARS - totalChars;
+    if (remaining <= 0) break;
+    const boundedContent = content.slice(0, remaining);
+    if (!boundedContent) break;
+
+    const rawId = typeof item.id === "string" ? item.id.trim() : "";
+    const id = rawId && !seenIds.has(rawId) ? rawId : generateSupportingDocId();
+    seenIds.add(id);
+
+    const rawTitle = typeof item.title === "string" ? item.title.trim() : "";
+    const title = (rawTitle || fileName).slice(
+      0,
+      MAX_SUPPORTING_DOC_TITLE_CHARS,
+    );
+    const category: SupportingDocCategory =
+      typeof item.category === "string" &&
+      SUPPORTING_CATEGORY_SET.has(item.category)
+        ? (item.category as SupportingDocCategory)
+        : "Other";
+
+    result.push({
+      id,
+      title,
+      fileName: fileName.slice(0, 255),
+      category,
+      content: boundedContent,
+      enabled: item.enabled !== false,
+    });
+    totalChars += boundedContent.length;
+  }
+
+  return result;
+}
+
+function prepareSupportingDocsForSave(
+  docs: SupportingDocument[],
+): SupportingDocument[] {
+  return docs.slice(0, MAX_SUPPORTING_DOCS).map((doc) => ({
+    ...doc,
+    title: (
+      doc.title.trim() ||
+      doc.fileName.trim() ||
+      "Untitled material"
+    ).slice(0, MAX_SUPPORTING_DOC_TITLE_CHARS),
+    fileName: doc.fileName.trim().slice(0, 255) || "material.txt",
+    content: doc.content.slice(0, MAX_SUPPORTING_DOC_CHARS),
+  }));
+}
+
+function areSupportingDocsEqual(
+  current: SupportingDocument[],
+  saved: SupportingDocument[],
+): boolean {
+  const prepared = prepareSupportingDocsForSave(current);
+  if (prepared.length !== saved.length) return false;
+  for (let i = 0; i < prepared.length; i++) {
+    const a = prepared[i];
+    const b = saved[i];
+    if (
+      a.id !== b.id ||
+      a.title !== b.title ||
+      a.fileName !== b.fileName ||
+      a.category !== b.category ||
+      a.content !== b.content ||
+      a.enabled !== b.enabled
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 interface DraftFields {
   activeProfileId: string | null;
@@ -69,6 +178,7 @@ interface DraftFields {
   resumeText: string | null;
   resumeFileName: string | null;
   jobDescription: string;
+  supportingDocs: SupportingDocument[];
 }
 
 interface SavedFields {
@@ -80,6 +190,7 @@ interface SavedFields {
   resumeText: string | null;
   resumeFileName: string | null;
   jobDescription: string;
+  supportingDocs: SupportingDocument[];
 }
 
 const EMPTY_DRAFT: DraftFields = {
@@ -91,6 +202,7 @@ const EMPTY_DRAFT: DraftFields = {
   resumeText: null,
   resumeFileName: null,
   jobDescription: "",
+  supportingDocs: [],
 };
 
 function hasDraftContent(fields: DraftFields): boolean {
@@ -99,6 +211,7 @@ function hasDraftContent(fields: DraftFields): boolean {
       fields.jobDescription.trim() ||
       fields.resumeText?.trim() ||
       fields.resumeFileName ||
+      fields.supportingDocs.length > 0 ||
       fields.company.trim() ||
       fields.stage.trim() ||
       (fields.name.trim() && fields.name.trim() !== DEFAULT_PROFILE_NAME),
@@ -110,6 +223,7 @@ const EMPTY: UserInterviewContext = {
   resumeText: null,
   resumeFileName: null,
   jobDescription: null,
+  supportingDocs: [],
   updatedAt: null,
 };
 
@@ -125,6 +239,7 @@ export type InterviewContextValue = {
   resumeText: string | null;
   resumeFileName: string | null;
   jobDescription: string;
+  supportingDocs: SupportingDocument[];
   setProfileName: (value: string) => void;
   setCompany: (value: string) => void;
   setStage: (value: string) => void;
@@ -132,6 +247,15 @@ export type InterviewContextValue = {
   setJobDescription: (value: string) => void;
   setResumeParsed: (text: string, fileName: string) => void;
   clearResume: () => void;
+  addSupportingDoc: (
+    doc: Omit<SupportingDocument, "id"> & { id?: string },
+  ) => SupportingDocument | null;
+  updateSupportingDoc: (
+    id: string,
+    patch: Partial<Pick<SupportingDocument, "title" | "category" | "enabled">>,
+  ) => void;
+  toggleSupportingDoc: (id: string) => void;
+  removeSupportingDoc: (id: string) => void;
   isLoading: boolean;
   isSaving: boolean;
   isSwitchingProfile: boolean;
@@ -167,6 +291,7 @@ function toLegacyContext(
     resumeText: profile.resumeText,
     resumeFileName: profile.resumeFileName,
     jobDescription: profile.jobDescription,
+    supportingDocs: normalizeSupportingDocs(profile.supportingDocs),
     updatedAt: profile.updatedAt,
   };
 }
@@ -193,6 +318,7 @@ function normalizeSavedFields(fields: SavedFields): SavedFields {
     resumeText: fields.resumeText,
     resumeFileName: fields.resumeFileName,
     jobDescription: fields.jobDescription.trim(),
+    supportingDocs: prepareSupportingDocsForSave(fields.supportingDocs),
   };
 }
 
@@ -206,6 +332,7 @@ function profileToSavedFields(profile: InterviewProfile | null): SavedFields {
     resumeText: profile?.resumeText ?? null,
     resumeFileName: profile?.resumeFileName ?? null,
     jobDescription: profile?.jobDescription ?? "",
+    supportingDocs: normalizeSupportingDocs(profile?.supportingDocs),
   });
 }
 
@@ -222,7 +349,8 @@ function areFieldsEqual(
     current.interviewNotes.trim() === saved.interviewNotes &&
     current.resumeText === saved.resumeText &&
     current.resumeFileName === saved.resumeFileName &&
-    current.jobDescription.trim() === saved.jobDescription
+    current.jobDescription.trim() === saved.jobDescription &&
+    areSupportingDocsEqual(current.supportingDocs, saved.supportingDocs)
   );
 }
 
@@ -248,6 +376,7 @@ type MutableStateFields = {
   resumeText: string | null;
   resumeFileName: string | null;
   jobDescription: string;
+  supportingDocs: SupportingDocument[];
   isLoading: boolean;
   isSaving: boolean;
   isSwitchingProfile: boolean;
@@ -285,6 +414,7 @@ class InterviewContextStore implements InterviewContextStoreHandle {
       resumeText: null,
       resumeFileName: null,
       jobDescription: "",
+      supportingDocs: [],
       isLoading: false,
       isSaving: false,
       isSwitchingProfile: false,
@@ -299,6 +429,10 @@ class InterviewContextStore implements InterviewContextStoreHandle {
       setJobDescription: this.setJobDescription,
       setResumeParsed: this.setResumeParsed,
       clearResume: this.clearResume,
+      addSupportingDoc: this.addSupportingDoc,
+      updateSupportingDoc: this.updateSupportingDoc,
+      toggleSupportingDoc: this.toggleSupportingDoc,
+      removeSupportingDoc: this.removeSupportingDoc,
       clearError: this.clearError,
       fetchContext: this.fetchContext,
       saveContext: this.saveContext,
@@ -351,6 +485,7 @@ class InterviewContextStore implements InterviewContextStoreHandle {
       | "resumeText"
       | "resumeFileName"
       | "jobDescription"
+      | "supportingDocs"
     > = this.state,
   ): SavedFields {
     return {
@@ -362,6 +497,7 @@ class InterviewContextStore implements InterviewContextStoreHandle {
       resumeText: state.resumeText,
       resumeFileName: state.resumeFileName,
       jobDescription: state.jobDescription,
+      supportingDocs: state.supportingDocs,
     };
   }
 
@@ -379,6 +515,7 @@ class InterviewContextStore implements InterviewContextStoreHandle {
       | "resumeText"
       | "resumeFileName"
       | "jobDescription"
+      | "supportingDocs"
     >,
   ): boolean {
     return (
@@ -437,6 +574,7 @@ class InterviewContextStore implements InterviewContextStoreHandle {
       candidate.resumeText !== prev.resumeText ||
       candidate.resumeFileName !== prev.resumeFileName ||
       candidate.jobDescription !== prev.jobDescription ||
+      candidate.supportingDocs !== prev.supportingDocs ||
       candidate.isLoading !== prev.isLoading ||
       candidate.isSaving !== prev.isSaving ||
       candidate.isSwitchingProfile !== prev.isSwitchingProfile ||
@@ -483,6 +621,7 @@ class InterviewContextStore implements InterviewContextStoreHandle {
       resumeText: s.resumeText,
       resumeFileName: s.resumeFileName,
       jobDescription: s.jobDescription,
+      supportingDocs: s.supportingDocs,
     });
   }
 
@@ -521,6 +660,7 @@ class InterviewContextStore implements InterviewContextStoreHandle {
     const nextResumeText = profile?.resumeText ?? null;
     const nextResumeFileName = profile?.resumeFileName ?? null;
     const nextJd = profile?.jobDescription ?? "";
+    const nextSupportingDocs = normalizeSupportingDocs(profile?.supportingDocs);
 
     this.hasDirtyLocalDraft = false;
     this.lastSavedFields = normalizeSavedFields({
@@ -532,6 +672,7 @@ class InterviewContextStore implements InterviewContextStoreHandle {
       resumeText: nextResumeText,
       resumeFileName: nextResumeFileName,
       jobDescription: nextJd,
+      supportingDocs: nextSupportingDocs,
     });
 
     this.commit(
@@ -546,6 +687,7 @@ class InterviewContextStore implements InterviewContextStoreHandle {
         resumeText: nextResumeText,
         resumeFileName: nextResumeFileName,
         jobDescription: nextJd,
+        supportingDocs: nextSupportingDocs,
       },
       { persistDraft: true, rescheduleSync: true },
     );
@@ -570,6 +712,7 @@ class InterviewContextStore implements InterviewContextStoreHandle {
       resumeText: null,
       resumeFileName: null,
       jobDescription: "",
+      supportingDocs: [],
       isHydrated: false,
       isSwitchingProfile: false,
       error: null,
@@ -579,7 +722,7 @@ class InterviewContextStore implements InterviewContextStoreHandle {
   handleAuthChange(isApproved: boolean) {
     this.isApprovedUser = isApproved;
     if (isApproved) {
-      const restored: DraftFields = { ...EMPTY_DRAFT };
+      const restored: DraftFields = { ...EMPTY_DRAFT, supportingDocs: [] };
       const raw = readAppSession(APP_SESSION_KEYS.interviewDraft);
       if (raw) {
         try {
@@ -610,6 +753,11 @@ class InterviewContextStore implements InterviewContextStoreHandle {
           if (typeof draft.jobDescription === "string") {
             restored.jobDescription = draft.jobDescription;
           }
+          if (Array.isArray(draft.supportingDocs)) {
+            restored.supportingDocs = normalizeSupportingDocs(
+              draft.supportingDocs,
+            );
+          }
         } catch {
           /* ignore corrupt draft */
         }
@@ -626,6 +774,7 @@ class InterviewContextStore implements InterviewContextStoreHandle {
           resumeText: restored.resumeText,
           resumeFileName: restored.resumeFileName,
           jobDescription: restored.jobDescription,
+          supportingDocs: restored.supportingDocs,
           isHydrated: false,
         },
         { persistDraft: true, rescheduleSync: true },
@@ -742,6 +891,9 @@ class InterviewContextStore implements InterviewContextStoreHandle {
             has_notes: Boolean(data.profile.interviewNotes?.trim()),
             has_company: Boolean(data.profile.company?.trim()),
             has_stage: Boolean(data.profile.stage?.trim()),
+            supporting_docs_count: normalizeSupportingDocs(
+              data.profile.supportingDocs,
+            ).length,
           });
         } else {
           await this.fetchContext();
@@ -761,6 +913,9 @@ class InterviewContextStore implements InterviewContextStoreHandle {
           resumeText: fields.resumeText ?? null,
           resumeFileName: fields.resumeFileName ?? null,
           jobDescription: fields.jobDescription ?? null,
+          supportingDocs: fields.supportingDocs
+            ? prepareSupportingDocsForSave(fields.supportingDocs)
+            : [],
           isActive: true,
         }),
       });
@@ -824,6 +979,7 @@ class InterviewContextStore implements InterviewContextStoreHandle {
       resumeText: s.resumeText,
       resumeFileName: s.resumeFileName,
       jobDescription: s.jobDescription.trim() || null,
+      supportingDocs: prepareSupportingDocsForSave(s.supportingDocs),
     });
   };
 
@@ -906,6 +1062,9 @@ class InterviewContextStore implements InterviewContextStoreHandle {
           resumeText: input?.resumeText ?? null,
           resumeFileName: input?.resumeFileName ?? null,
           jobDescription: input?.jobDescription ?? null,
+          supportingDocs: input?.supportingDocs
+            ? prepareSupportingDocsForSave(input.supportingDocs)
+            : [],
           isActive: input?.isActive ?? true,
         }),
       });
@@ -962,6 +1121,14 @@ class InterviewContextStore implements InterviewContextStoreHandle {
       : source.name;
     const copyName = `${baseName} (Copy)`.slice(0, MAX_PROFILE_NAME_CHARS);
 
+    const sourceDocs = isActiveSource
+      ? latest.supportingDocs
+      : normalizeSupportingDocs(source.supportingDocs);
+    const clonedDocs = sourceDocs.map((doc) => ({
+      ...doc,
+      id: generateSupportingDocId(),
+    }));
+
     return this.createProfile({
       name: copyName,
       company: isActiveSource ? latest.company.trim() || null : source.company,
@@ -976,6 +1143,7 @@ class InterviewContextStore implements InterviewContextStoreHandle {
       jobDescription: isActiveSource
         ? latest.jobDescription.trim() || null
         : source.jobDescription,
+      supportingDocs: clonedDocs,
       isActive: true,
     });
   };
@@ -1080,6 +1248,94 @@ class InterviewContextStore implements InterviewContextStoreHandle {
     this.hasDirtyLocalDraft = true;
     this.commit(
       { resumeText: null, resumeFileName: null },
+      { persistDraft: true, rescheduleSync: true },
+    );
+  };
+
+  addSupportingDoc = (
+    input: Omit<SupportingDocument, "id"> & { id?: string },
+  ): SupportingDocument | null => {
+    const current = this.state.supportingDocs;
+    if (current.length >= MAX_SUPPORTING_DOCS) return null;
+    const totalChars = current.reduce((sum, d) => sum + d.content.length, 0);
+    const remaining = MAX_SUPPORTING_DOCS_TOTAL_CHARS - totalChars;
+    if (remaining <= 0) return null;
+
+    const content = input.content.slice(
+      0,
+      Math.min(MAX_SUPPORTING_DOC_CHARS, remaining),
+    );
+    if (!content.trim()) return null;
+
+    const fileName = input.fileName.trim().slice(0, 255) || "material.txt";
+    const title = (input.title.trim() || fileName).slice(
+      0,
+      MAX_SUPPORTING_DOC_TITLE_CHARS,
+    );
+    const category: SupportingDocCategory = SUPPORTING_CATEGORY_SET.has(
+      input.category,
+    )
+      ? input.category
+      : "Other";
+    const doc: SupportingDocument = {
+      id: input.id?.trim() || generateSupportingDocId(),
+      title,
+      fileName,
+      category,
+      content,
+      enabled: input.enabled,
+    };
+    this.hasDirtyLocalDraft = true;
+    this.commit(
+      { supportingDocs: [...current, doc] },
+      { persistDraft: true, rescheduleSync: true },
+    );
+    return doc;
+  };
+
+  updateSupportingDoc = (
+    id: string,
+    patch: Partial<Pick<SupportingDocument, "title" | "category" | "enabled">>,
+  ) => {
+    const next = this.state.supportingDocs.map((doc) => {
+      if (doc.id !== id) return doc;
+      return {
+        ...doc,
+        title:
+          patch.title !== undefined
+            ? patch.title.slice(0, MAX_SUPPORTING_DOC_TITLE_CHARS)
+            : doc.title,
+        category:
+          patch.category !== undefined &&
+          SUPPORTING_CATEGORY_SET.has(patch.category)
+            ? patch.category
+            : doc.category,
+        enabled: patch.enabled !== undefined ? patch.enabled : doc.enabled,
+      };
+    });
+    this.hasDirtyLocalDraft = true;
+    this.commit(
+      { supportingDocs: next },
+      { persistDraft: true, rescheduleSync: true },
+    );
+  };
+
+  toggleSupportingDoc = (id: string) => {
+    const next = this.state.supportingDocs.map((doc) =>
+      doc.id === id ? { ...doc, enabled: !doc.enabled } : doc,
+    );
+    this.hasDirtyLocalDraft = true;
+    this.commit(
+      { supportingDocs: next },
+      { persistDraft: true, rescheduleSync: true },
+    );
+  };
+
+  removeSupportingDoc = (id: string) => {
+    const next = this.state.supportingDocs.filter((doc) => doc.id !== id);
+    this.hasDirtyLocalDraft = true;
+    this.commit(
+      { supportingDocs: next },
       { persistDraft: true, rescheduleSync: true },
     );
   };

@@ -97,12 +97,13 @@ export function Copilot({
   } = useStickToBottom(transcriptScrollTrigger);
 
   const getEffectiveBg = useCallback(() => {
-    const { interviewNotes, resumeText, jobDescription } =
+    const { interviewNotes, resumeText, jobDescription, supportingDocs } =
       interviewStore.getSnapshot();
     return buildContextBlock({
       existingBg: interviewNotes,
       resumeText,
       jobDescription,
+      supportingDocs,
     });
   }, [interviewStore]);
 

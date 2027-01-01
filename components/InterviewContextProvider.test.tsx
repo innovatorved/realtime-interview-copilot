@@ -160,6 +160,7 @@ function makeProfile(
     resumeText: overrides.resumeText ?? null,
     resumeFileName: overrides.resumeFileName ?? null,
     jobDescription: overrides.jobDescription ?? null,
+    supportingDocs: overrides.supportingDocs ?? [],
     isActive: overrides.isActive ?? true,
     createdAt: overrides.createdAt ?? "2026-01-01T00:00:00.000Z",
     updatedAt: overrides.updatedAt ?? "2026-01-01T00:00:00.000Z",
@@ -1243,5 +1244,149 @@ describe("InterviewContextProvider draft preservation & retry", () => {
         }
       }
     }
+  });
+
+  it("syncs supporting document edits through saveContext, sessionStorage drafts, and duplicateProfile", async () => {
+    let savedPatchBody: Record<string, unknown> | null = null;
+    let createdPostBody: Record<string, unknown> | null = null;
+
+    fetchImpl = async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = init?.method ?? "GET";
+      if (method === "GET" && url.includes("/api/interview-profiles")) {
+        return makeProfilesListResponse([
+          makeProfile({
+            id: "prof-1",
+            name: "Stripe · Staff Backend",
+            supportingDocs: [],
+          }),
+        ]);
+      }
+      if (
+        method === "PATCH" &&
+        url.includes("/api/interview-profiles/prof-1")
+      ) {
+        savedPatchBody = JSON.parse(String(init?.body ?? "{}")) as Record<
+          string,
+          unknown
+        >;
+        return makeProfileMutationResponse(
+          makeProfile({
+            id: "prof-1",
+            name: "Stripe · Staff Backend",
+            supportingDocs:
+              savedPatchBody.supportingDocs as InterviewProfile["supportingDocs"],
+          }),
+        );
+      }
+      if (method === "POST" && url.endsWith("/api/interview-profiles")) {
+        createdPostBody = JSON.parse(String(init?.body ?? "{}")) as Record<
+          string,
+          unknown
+        >;
+        return makeProfileMutationResponse(
+          makeProfile({
+            id: "prof-2",
+            name: String(createdPostBody.name ?? "Copy"),
+            supportingDocs:
+              createdPostBody.supportingDocs as InterviewProfile["supportingDocs"],
+          }),
+          201,
+        );
+      }
+      return makeProfilesListResponse([]);
+    };
+
+    let latest!: CtxValue;
+    function Probe() {
+      latest = useInterviewContext();
+      return null;
+    }
+
+    await act(async () => {
+      root!.render(
+        React.createElement(
+          InterviewContextProvider,
+          null,
+          React.createElement(Probe),
+        ),
+      );
+      await flushMicrotasks();
+    });
+
+    let addedId = "";
+    await act(async () => {
+      const added = latest.addSupportingDoc({
+        title: "STAR Leadership Stories",
+        fileName: "STAR_Leadership_Stories.md",
+        category: "STAR Stories",
+        content: "Led payments reliability rollout.",
+        enabled: true,
+      });
+      assert.ok(added);
+      addedId = added.id;
+    });
+
+    assert.equal(latest.supportingDocs.length, 1);
+    assert.equal(latest.supportingDocs[0].enabled, true);
+
+    // Toggle off and update category
+    await act(async () => {
+      latest.toggleSupportingDoc(addedId);
+      latest.updateSupportingDoc(addedId, {
+        category: "Playbook",
+        title: "Payments Playbook",
+      });
+    });
+
+    assert.equal(latest.supportingDocs[0].enabled, false);
+    assert.equal(latest.supportingDocs[0].category, "Playbook");
+    assert.equal(latest.supportingDocs[0].title, "Payments Playbook");
+
+    // Flush to sessionStorage draft
+    dispatchWindowEvent("pagehide");
+    const draftRaw = sessionStore.getItem(APP_SESSION_KEYS.interviewDraft);
+    assert.ok(draftRaw);
+    const parsedDraft = JSON.parse(draftRaw) as {
+      supportingDocs?: Array<{
+        title: string;
+        category: string;
+        enabled: boolean;
+      }>;
+    };
+    assert.equal(parsedDraft.supportingDocs?.length, 1);
+    assert.equal(parsedDraft.supportingDocs?.[0].title, "Payments Playbook");
+    assert.equal(parsedDraft.supportingDocs?.[0].enabled, false);
+
+    // Save to server sends supportingDocs in PATCH body
+    await act(async () => {
+      const ok = await latest.saveContext();
+      assert.equal(ok, true);
+    });
+    assert.ok(savedPatchBody);
+    const savedDocs = (savedPatchBody as { supportingDocs?: unknown[] })
+      .supportingDocs;
+    assert.equal(savedDocs?.length, 1);
+
+    // Duplicate profile clones supportingDocs with fresh IDs
+    await act(async () => {
+      const duplicated = await latest.duplicateProfile("prof-1");
+      assert.ok(duplicated);
+    });
+    assert.ok(createdPostBody);
+    const copiedDocs = (
+      createdPostBody as {
+        supportingDocs?: Array<{ id: string; title: string }>;
+      }
+    ).supportingDocs;
+    assert.equal(copiedDocs?.length, 1);
+    assert.equal(copiedDocs?.[0].title, "Payments Playbook");
+    assert.notEqual(copiedDocs?.[0].id, addedId);
+
+    // Removing a supporting doc updates state
+    await act(async () => {
+      latest.removeSupportingDoc(latest.supportingDocs[0].id);
+    });
+    assert.equal(latest.supportingDocs.length, 0);
   });
 });

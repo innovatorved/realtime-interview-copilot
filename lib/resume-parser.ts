@@ -1,31 +1,42 @@
-/** Parse resume files (txt, pdf, docx) into plain text for interview context. */
+/** Parse resume and supporting document files (txt, md, pdf, docx) into plain text for interview context. */
+
+import { MAX_SUPPORTING_DOC_CHARS } from "@/lib/types";
 
 export const RESUME_MAX_CHARS = 6000;
+export const SUPPORTING_DOC_MAX_CHARS = MAX_SUPPORTING_DOC_CHARS;
 
-const ALLOWED_EXTENSIONS = new Set(["txt", "pdf", "docx"]);
+const RESUME_ALLOWED_EXTENSIONS = new Set(["txt", "pdf", "docx"]);
+const SUPPORTING_DOC_ALLOWED_EXTENSIONS = new Set(["txt", "md", "pdf", "docx"]);
 
 function truncateWithMeta(
   text: string,
+  maxChars: number,
   stoppedEarly = false,
 ): {
   text: string;
   truncated: boolean;
   originalLength: number;
 } {
-  if (text.length <= RESUME_MAX_CHARS && !stoppedEarly) {
+  if (text.length <= maxChars && !stoppedEarly) {
     return { text, truncated: false, originalLength: text.length };
   }
   return {
-    text: text.slice(0, RESUME_MAX_CHARS),
+    text: text.slice(0, maxChars),
     truncated: true,
     originalLength: text.length,
   };
 }
 
-function extensionOf(file: File): string {
+function extensionOf(file: File, allowedExtensions: Set<string>): string {
   const fromName = file.name.split(".").pop()?.toLowerCase() ?? "";
-  if (fromName && ALLOWED_EXTENSIONS.has(fromName)) return fromName;
+  if (fromName && allowedExtensions.has(fromName)) return fromName;
   const mime = file.type.toLowerCase();
+  if (
+    (mime === "text/markdown" || mime === "text/x-markdown") &&
+    allowedExtensions.has("md")
+  ) {
+    return "md";
+  }
   if (mime === "text/plain") return "txt";
   if (mime === "application/pdf") return "pdf";
   if (
@@ -37,11 +48,11 @@ function extensionOf(file: File): string {
   return fromName;
 }
 
-async function parseTxt(file: File) {
-  return truncateWithMeta(await file.text());
+async function parseTextFile(file: File, maxChars: number) {
+  return truncateWithMeta(await file.text(), maxChars);
 }
 
-async function parsePdf(file: File) {
+async function parsePdf(file: File, maxChars: number) {
   const pdfjs = await import("pdfjs-dist");
   if (typeof window !== "undefined") {
     pdfjs.GlobalWorkerOptions.workerSrc = new URL(
@@ -66,22 +77,22 @@ async function parsePdf(file: File) {
         pages.push(text);
         totalChars += text.length + 2;
       }
-      if (totalChars >= RESUME_MAX_CHARS) {
+      if (totalChars >= maxChars) {
         if (i < doc.numPages) stoppedEarly = true;
         break;
       }
     }
-    return truncateWithMeta(pages.join("\n\n"), stoppedEarly);
+    return truncateWithMeta(pages.join("\n\n"), maxChars, stoppedEarly);
   } finally {
     void loadingTask.destroy().catch(() => {});
   }
 }
 
-async function parseDocx(file: File) {
+async function parseDocx(file: File, maxChars: number) {
   const mammoth = await import("mammoth");
   const buffer = await file.arrayBuffer();
   const result = await mammoth.extractRawText({ arrayBuffer: buffer });
-  return truncateWithMeta(result.value);
+  return truncateWithMeta(result.value, maxChars);
 }
 
 export interface ParseResumeResult {
@@ -91,25 +102,33 @@ export interface ParseResumeResult {
   originalLength: number;
 }
 
-export async function parseResumeFile(file: File): Promise<ParseResumeResult> {
-  const ext = extensionOf(file);
-  if (!ALLOWED_EXTENSIONS.has(ext)) {
-    throw new Error("Unsupported file type. Use .txt, .pdf, or .docx.");
+async function parseDocumentFile(
+  file: File,
+  options: {
+    allowedExtensions: Set<string>;
+    maxChars: number;
+    unsupportedMessage: string;
+  },
+): Promise<ParseResumeResult> {
+  const ext = extensionOf(file, options.allowedExtensions);
+  if (!options.allowedExtensions.has(ext)) {
+    throw new Error(options.unsupportedMessage);
   }
 
   let parsed: { text: string; truncated: boolean; originalLength: number };
   switch (ext) {
     case "txt":
-      parsed = await parseTxt(file);
+    case "md":
+      parsed = await parseTextFile(file, options.maxChars);
       break;
     case "pdf":
-      parsed = await parsePdf(file);
+      parsed = await parsePdf(file, options.maxChars);
       break;
     case "docx":
-      parsed = await parseDocx(file);
+      parsed = await parseDocx(file, options.maxChars);
       break;
     default:
-      throw new Error("Unsupported file type. Use .txt, .pdf, or .docx.");
+      throw new Error(options.unsupportedMessage);
   }
 
   if (!parsed.text.trim()) {
@@ -122,4 +141,30 @@ export async function parseResumeFile(file: File): Promise<ParseResumeResult> {
     truncated: parsed.truncated,
     originalLength: parsed.originalLength,
   };
+}
+
+export async function parseResumeFile(file: File): Promise<ParseResumeResult> {
+  return parseDocumentFile(file, {
+    allowedExtensions: RESUME_ALLOWED_EXTENSIONS,
+    maxChars: RESUME_MAX_CHARS,
+    unsupportedMessage: "Unsupported file type. Use .txt, .pdf, or .docx.",
+  });
+}
+
+export async function parseSupportingDocumentFile(
+  file: File,
+  options?: { maxChars?: number },
+): Promise<ParseResumeResult> {
+  const maxChars = Math.max(
+    1,
+    Math.min(
+      SUPPORTING_DOC_MAX_CHARS,
+      options?.maxChars ?? SUPPORTING_DOC_MAX_CHARS,
+    ),
+  );
+  return parseDocumentFile(file, {
+    allowedExtensions: SUPPORTING_DOC_ALLOWED_EXTENSIONS,
+    maxChars,
+    unsupportedMessage: "Unsupported file type. Use .txt, .md, .pdf, or .docx.",
+  });
 }

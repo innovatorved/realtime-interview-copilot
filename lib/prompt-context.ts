@@ -1,24 +1,44 @@
-/** Build the interview background block from notes + resume/JD. */
+/** Build the interview background block from notes + resume/JD + supporting documents. */
 
 import {
   BoundedLruCache,
   countTokens,
   type BoundedLruCacheStats,
 } from "@/lib/token-cache";
+import type { SupportingDocument } from "@/lib/types";
 
 const RESUME_MARKER = "--- RESUME ---";
 const JD_MARKER = "--- JOB DESCRIPTION ---";
+const SUPPORTING_MATERIAL_MARKER_RE =
+  /^--- SUPPORTING MATERIAL \[[^\r\n\]]+\]: [^\r\n]+ ---$/gm;
+
+function sanitizeMarkerLabel(label: string): string {
+  const cleaned = label
+    .replace(/[\r\n]+/g, " ")
+    .replace(/---+/g, "-")
+    .trim();
+  return cleaned || "Untitled";
+}
+
+export function formatSupportingDocMarker(
+  doc: Pick<SupportingDocument, "category" | "title" | "fileName">,
+): string {
+  const label = sanitizeMarkerLabel(doc.title || doc.fileName);
+  return `--- SUPPORTING MATERIAL [${doc.category}]: ${label} ---`;
+}
 
 interface BuildContextBlockArgs {
   resumeText?: string | null;
   jobDescription?: string | null;
   existingBg?: string;
+  supportingDocs?: SupportingDocument[];
 }
 
 export function buildContextBlock({
   resumeText,
   jobDescription,
   existingBg = "",
+  supportingDocs = [],
 }: BuildContextBlockArgs): string {
   const parts: string[] = [];
   const base = existingBg.trim();
@@ -34,14 +54,29 @@ export function buildContextBlock({
     parts.push(`${JD_MARKER}\n${jd}`);
   }
 
+  for (const doc of supportingDocs) {
+    if (!doc.enabled) continue;
+    const content = doc.content.trim();
+    if (!content) continue;
+    parts.push(`${formatSupportingDocMarker(doc)}\n${content}`);
+  }
+
   return parts.join("\n\n");
 }
 
 export function hasAttachedContext(fields: {
   resumeText?: string | null;
   jobDescription?: string | null;
+  supportingDocs?: SupportingDocument[];
 }): boolean {
-  return !!(fields.resumeText?.trim() || fields.jobDescription?.trim());
+  const hasSupporting = Boolean(
+    fields.supportingDocs?.some((doc) => doc.enabled && doc.content.trim()),
+  );
+  return !!(
+    fields.resumeText?.trim() ||
+    fields.jobDescription?.trim() ||
+    hasSupporting
+  );
 }
 
 export const TRUNCATE_CONTEXT_CACHE_MAX_ENTRIES = 128;
@@ -120,24 +155,61 @@ function findAnchoredMarker(text: string, marker: string): number {
   return -1;
 }
 
+function findSupportingMaterialMarkers(
+  text: string,
+): Array<{ idx: number; marker: string }> {
+  const found: Array<{ idx: number; marker: string }> = [];
+  SUPPORTING_MATERIAL_MARKER_RE.lastIndex = 0;
+  for (
+    let match = SUPPORTING_MATERIAL_MARKER_RE.exec(text);
+    match !== null;
+    match = SUPPORTING_MATERIAL_MARKER_RE.exec(text)
+  ) {
+    found.push({ idx: match.index, marker: match[0] });
+  }
+  return found;
+}
+
 function splitContextSections(clean: string): ContextSection[] | null {
   const resumeIdx = findAnchoredMarker(clean, RESUME_MARKER);
   const jdIdx = findAnchoredMarker(clean, JD_MARKER);
-  if (resumeIdx === -1 && jdIdx === -1) return null;
+  const supportingMarkers = findSupportingMaterialMarkers(clean);
+  if (resumeIdx === -1 && jdIdx === -1 && supportingMarkers.length === 0) {
+    return null;
+  }
+
+  const hasSupporting = supportingMarkers.length > 0;
+  const notesWeight = hasSupporting ? 0.15 : 0.25;
+  const resumeWeight = hasSupporting ? 0.35 : 0.45;
+  const jdWeight = hasSupporting ? 0.2 : 0.3;
+  const supportingWeightEach = hasSupporting
+    ? 0.3 / supportingMarkers.length
+    : 0;
 
   const markers: Array<{ idx: number; marker: string; weight: number }> = [];
   if (resumeIdx !== -1) {
-    markers.push({ idx: resumeIdx, marker: RESUME_MARKER, weight: 0.45 });
+    markers.push({
+      idx: resumeIdx,
+      marker: RESUME_MARKER,
+      weight: resumeWeight,
+    });
   }
   if (jdIdx !== -1) {
-    markers.push({ idx: jdIdx, marker: JD_MARKER, weight: 0.3 });
+    markers.push({ idx: jdIdx, marker: JD_MARKER, weight: jdWeight });
+  }
+  for (const sm of supportingMarkers) {
+    markers.push({
+      idx: sm.idx,
+      marker: sm.marker,
+      weight: supportingWeightEach,
+    });
   }
   markers.sort((a, b) => a.idx - b.idx);
 
   const sections: ContextSection[] = [];
   const notesBody = clean.slice(0, markers[0].idx).trim();
   if (notesBody) {
-    sections.push({ header: "", body: notesBody, weight: 0.25 });
+    sections.push({ header: "", body: notesBody, weight: notesWeight });
   }
 
   for (let i = 0; i < markers.length; i++) {

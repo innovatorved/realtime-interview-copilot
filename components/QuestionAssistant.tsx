@@ -103,7 +103,10 @@ export function QuestionAssistant({
   const hasNotes = useInterviewContextSelector((s) =>
     Boolean(s.interviewNotes.trim()),
   );
-  const hasAnyContext = hasResume || hasJd || hasNotes;
+  const hasSupportingDocs = useInterviewContextSelector((s) =>
+    s.supportingDocs.some((doc) => doc.enabled && doc.content.trim()),
+  );
+  const hasAnyContext = hasResume || hasJd || hasNotes || hasSupportingDocs;
   const toggleContextDrawer = useCallback(() => {
     setContextOpen((open) => !open);
   }, []);
