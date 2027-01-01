@@ -34,6 +34,7 @@ export {
   persistTurns,
   saveArchivedSession,
   serializeSessionSnapshot,
+  SESSION_UNDO_EXTEND_MS,
   SESSION_UNDO_WINDOW_MS,
   updateArchivedSession,
   type ArchivedAskMessage,
@@ -43,4 +44,5 @@ export {
   type PendingUndoRecord,
   type SessionDebrief,
   type SessionStorageAdapter,
+  type UndoRollbackManager,
 } from "./memory/turn-store";

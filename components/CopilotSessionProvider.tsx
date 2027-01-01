@@ -68,7 +68,7 @@ export interface ArchiveActiveSessionOptions {
 const TURN_SESSION_ID = "active";
 const MAX_TURNS_IN_MEMORY = 200;
 
-type CopilotSessionValue = {
+export type CopilotSessionValue = {
   /** True when there is non-empty completion text (changes only on empty <-> non-empty transitions). */
   hasCompletion: boolean;
   /** Read-on-demand access to the latest completion text without subscribing to 30ms token flushes. */
@@ -102,6 +102,10 @@ type CopilotSessionValue = {
   restoreSessionSnapshot: (snapshot: ArchivedSessionSnapshot) => void;
   undoLastReset: () => Promise<boolean>;
   dismissUndo: () => void;
+  pauseUndo: () => void;
+  resumeUndo: () => void;
+  extendUndo: (additionalMs?: number) => void;
+  disableUndoTimeout: () => void;
   updateSessionDebrief: (
     sessionId: string,
     debrief: SessionDebrief | null,
@@ -110,7 +114,9 @@ type CopilotSessionValue = {
   registerAskChatBridge: (bridge: AskChatBridge | null) => void;
 };
 
-const CopilotSessionContext = createContext<CopilotSessionValue | null>(null);
+export const CopilotSessionContext = createContext<CopilotSessionValue | null>(
+  null,
+);
 const CopilotCompletionContext = createContext<string>("");
 
 function readFlag(): FLAGS {
@@ -482,6 +488,25 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
     setPendingUndo(null);
   }, [getUndoManager]);
 
+  const pauseUndo = useCallback(() => {
+    setPendingUndo(getUndoManager().pause());
+  }, [getUndoManager]);
+
+  const resumeUndo = useCallback(() => {
+    setPendingUndo(getUndoManager().resume());
+  }, [getUndoManager]);
+
+  const extendUndo = useCallback(
+    (additionalMs?: number) => {
+      setPendingUndo(getUndoManager().extend(additionalMs));
+    },
+    [getUndoManager],
+  );
+
+  const disableUndoTimeout = useCallback(() => {
+    setPendingUndo(getUndoManager().disableTimeout());
+  }, [getUndoManager]);
+
   const updateSessionDebrief = useCallback(
     async (sessionId: string, debrief: SessionDebrief | null) => {
       setArchivedSessions((prev) =>
@@ -541,6 +566,10 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
       restoreSessionSnapshot,
       undoLastReset,
       dismissUndo,
+      pauseUndo,
+      resumeUndo,
+      extendUndo,
+      disableUndoTimeout,
       updateSessionDebrief,
       deleteSessionArchive,
       registerAskChatBridge,
@@ -570,6 +599,10 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
       restoreSessionSnapshot,
       undoLastReset,
       dismissUndo,
+      pauseUndo,
+      resumeUndo,
+      extendUndo,
+      disableUndoTimeout,
       updateSessionDebrief,
       deleteSessionArchive,
       registerAskChatBridge,

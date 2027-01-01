@@ -77,6 +77,7 @@ interface ArchiveSaveResult {
 }
 
 export const SESSION_UNDO_WINDOW_MS = 8_000;
+export const SESSION_UNDO_EXTEND_MS = SESSION_UNDO_WINDOW_MS * 10;
 
 const TURN_STORE_PREFIX = "ric.turns.v1.";
 const ARCHIVED_SESSIONS_KEY = "ric.sessions.archive.v1";
@@ -599,10 +600,14 @@ export interface PendingUndoRecord {
   snapshot: ArchivedSessionSnapshot;
   scope: "full" | "transcript-only";
   expiresAt: number;
+  windowMs: number;
+  remainingMs: number;
+  paused: boolean;
+  timeoutDisabled: boolean;
   persistedToArchive: boolean;
 }
 
-interface UndoRollbackManager {
+export interface UndoRollbackManager {
   schedule: (
     snapshot: ArchivedSessionSnapshot,
     options: {
@@ -612,6 +617,10 @@ interface UndoRollbackManager {
       onExpire?: (expired: PendingUndoRecord) => void;
     },
   ) => PendingUndoRecord;
+  pause: () => PendingUndoRecord | null;
+  resume: () => PendingUndoRecord | null;
+  extend: (additionalMs?: number) => PendingUndoRecord | null;
+  disableTimeout: () => PendingUndoRecord | null;
   undo: () => PendingUndoRecord | null;
   dismiss: () => void;
   getPending: () => PendingUndoRecord | null;
@@ -628,6 +637,7 @@ export function createUndoRollbackManager(
 ): UndoRollbackManager {
   let pending: PendingUndoRecord | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let currentOnExpire: ((expired: PendingUndoRecord) => void) | undefined;
 
   const clearTimer = () => {
     if (timer !== null) {
@@ -635,6 +645,23 @@ export function createUndoRollbackManager(
       timer = null;
     }
   };
+
+  const armTimer = (record: PendingUndoRecord, delayMs: number) => {
+    clearTimer();
+    timer = scheduleTimeout(() => {
+      if (pending === record) {
+        const expired = pending;
+        const onExpire = currentOnExpire;
+        pending = null;
+        timer = null;
+        currentOnExpire = undefined;
+        onExpire?.(expired);
+      }
+    }, delayMs);
+  };
+
+  const isExpired = (record: PendingUndoRecord) =>
+    !record.paused && !record.timeoutDisabled && now() > record.expiresAt;
 
   return {
     schedule(
@@ -647,28 +674,127 @@ export function createUndoRollbackManager(
       },
     ) {
       clearTimer();
+      currentOnExpire = onExpire;
       const record: PendingUndoRecord = {
         snapshot,
         scope,
         expiresAt: now() + windowMs,
+        windowMs,
+        remainingMs: windowMs,
+        paused: false,
+        timeoutDisabled: false,
         persistedToArchive,
       };
       pending = record;
-      timer = scheduleTimeout(() => {
-        if (pending === record) {
-          pending = null;
-          timer = null;
-          onExpire?.(record);
-        }
-      }, windowMs);
+      armTimer(record, windowMs);
       return record;
+    },
+    pause() {
+      if (!pending) return null;
+      if (pending.paused || pending.timeoutDisabled) return pending;
+      if (isExpired(pending)) {
+        const expired = pending;
+        const onExpire = currentOnExpire;
+        clearTimer();
+        pending = null;
+        currentOnExpire = undefined;
+        onExpire?.(expired);
+        return null;
+      }
+      const remaining = Math.max(0, pending.expiresAt - now());
+      clearTimer();
+      const updated: PendingUndoRecord = {
+        ...pending,
+        remainingMs: remaining,
+        expiresAt: now() + remaining,
+        paused: true,
+      };
+      pending = updated;
+      return updated;
+    },
+    resume() {
+      if (!pending) return null;
+      if (pending.timeoutDisabled || !pending.paused) return pending;
+      const remaining = Math.max(0, pending.remainingMs);
+      if (remaining <= 0) {
+        const expired = pending;
+        const onExpire = currentOnExpire;
+        clearTimer();
+        pending = null;
+        currentOnExpire = undefined;
+        onExpire?.(expired);
+        return null;
+      }
+      const updated: PendingUndoRecord = {
+        ...pending,
+        expiresAt: now() + remaining,
+        remainingMs: remaining,
+        paused: false,
+      };
+      pending = updated;
+      armTimer(updated, remaining);
+      return updated;
+    },
+    extend(additionalMs = SESSION_UNDO_EXTEND_MS) {
+      if (!pending) return null;
+      if (pending.timeoutDisabled) return pending;
+      if (!Number.isFinite(additionalMs) || additionalMs <= 0) return pending;
+      if (isExpired(pending)) {
+        const expired = pending;
+        const onExpire = currentOnExpire;
+        clearTimer();
+        pending = null;
+        currentOnExpire = undefined;
+        onExpire?.(expired);
+        return null;
+      }
+      const baseRemaining = pending.paused
+        ? pending.remainingMs
+        : Math.max(0, pending.expiresAt - now());
+      const nextRemaining = baseRemaining + additionalMs;
+      const nextWindow = Math.max(pending.windowMs, nextRemaining);
+      const updated: PendingUndoRecord = {
+        ...pending,
+        windowMs: nextWindow,
+        remainingMs: nextRemaining,
+        expiresAt: now() + nextRemaining,
+      };
+      pending = updated;
+      if (!updated.paused) {
+        armTimer(updated, nextRemaining);
+      }
+      return updated;
+    },
+    disableTimeout() {
+      if (!pending) return null;
+      if (pending.timeoutDisabled) return pending;
+      if (isExpired(pending)) {
+        const expired = pending;
+        const onExpire = currentOnExpire;
+        clearTimer();
+        pending = null;
+        currentOnExpire = undefined;
+        onExpire?.(expired);
+        return null;
+      }
+      clearTimer();
+      const updated: PendingUndoRecord = {
+        ...pending,
+        expiresAt: Number.POSITIVE_INFINITY,
+        remainingMs: Number.POSITIVE_INFINITY,
+        paused: false,
+        timeoutDisabled: true,
+      };
+      pending = updated;
+      return updated;
     },
     undo() {
       if (!pending) return null;
       const current = pending;
       clearTimer();
       pending = null;
-      if (now() > current.expiresAt) {
+      currentOnExpire = undefined;
+      if (isExpired(current)) {
         return null;
       }
       return current;
@@ -676,11 +802,13 @@ export function createUndoRollbackManager(
     dismiss() {
       clearTimer();
       pending = null;
+      currentOnExpire = undefined;
     },
     getPending() {
-      if (pending && now() > pending.expiresAt) {
+      if (pending && isExpired(pending)) {
         clearTimer();
         pending = null;
+        currentOnExpire = undefined;
       }
       return pending;
     },

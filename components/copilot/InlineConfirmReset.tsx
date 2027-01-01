@@ -3,9 +3,10 @@
 import { RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { usePausableTimer } from "@/hooks/usePausableTimer";
 import { cn } from "@/lib/utils";
 
-const AUTO_CANCEL_MS = 5_000;
+export const INLINE_CONFIRM_AUTO_CANCEL_MS = 5_000;
 
 interface InlineConfirmResetProps {
   onConfirm: () => void;
@@ -24,40 +25,55 @@ export function InlineConfirmReset({
 }: InlineConfirmResetProps) {
   const [confirming, setConfirming] = useState(false);
   const groupRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const shouldRestoreFocusRef = useRef(false);
 
-  const cancel = useCallback(() => {
+  const cancel = useCallback((options?: { restoreFocus?: boolean }) => {
+    shouldRestoreFocusRef.current = Boolean(options?.restoreFocus);
     setConfirming(false);
   }, []);
 
+  const handleExpire = useCallback(() => {
+    cancel({ restoreFocus: true });
+  }, [cancel]);
+
+  const { pauseHandlers } = usePausableTimer({
+    active: confirming,
+    durationMs: INLINE_CONFIRM_AUTO_CANCEL_MS,
+    onExpire: handleExpire,
+  });
+
   useEffect(() => {
     if (disabled && confirming) {
-      setConfirming(false);
+      cancel({ restoreFocus: false });
     }
-  }, [disabled, confirming]);
+  }, [cancel, disabled, confirming]);
+
+  useEffect(() => {
+    if (!confirming && shouldRestoreFocusRef.current) {
+      shouldRestoreFocusRef.current = false;
+      triggerRef.current?.focus();
+    }
+  }, [confirming]);
 
   useEffect(() => {
     if (!confirming) return;
 
     groupRef.current?.focus();
 
-    const timer = window.setTimeout(() => {
-      setConfirming(false);
-    }, AUTO_CANCEL_MS);
-
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        setConfirming(false);
+        cancel({ restoreFocus: true });
       }
     };
 
     window.addEventListener("keydown", handleKeyDown, true);
     return () => {
-      window.clearTimeout(timer);
       window.removeEventListener("keydown", handleKeyDown, true);
     };
-  }, [confirming]);
+  }, [cancel, confirming]);
 
   const isCompact = size === "compact";
 
@@ -68,9 +84,13 @@ export function InlineConfirmReset({
         tabIndex={-1}
         role="group"
         aria-label="Confirm session reset"
+        onMouseEnter={pauseHandlers.onMouseEnter}
+        onMouseLeave={pauseHandlers.onMouseLeave}
+        onFocus={pauseHandlers.onFocus}
         onBlur={(e) => {
+          pauseHandlers.onBlur(e);
           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-            cancel();
+            cancel({ restoreFocus: false });
           }
         }}
         className="inline-flex shrink-0 items-center gap-1 outline-none"
@@ -80,6 +100,7 @@ export function InlineConfirmReset({
           variant="destructive"
           size="sm"
           onClick={() => {
+            shouldRestoreFocusRef.current = false;
             setConfirming(false);
             onConfirm();
           }}
@@ -94,7 +115,7 @@ export function InlineConfirmReset({
           type="button"
           variant="ghost"
           size="sm"
-          onClick={cancel}
+          onClick={() => cancel({ restoreFocus: true })}
           className={cn(
             "shrink-0 whitespace-nowrap text-text-secondary hover:text-text-primary cursor-pointer",
             isCompact ? "h-7 px-1.5 text-[11px]" : "h-8 px-2 text-xs",
@@ -108,6 +129,7 @@ export function InlineConfirmReset({
 
   return (
     <Button
+      ref={triggerRef}
       type="button"
       variant="ghost"
       size="sm"
@@ -122,7 +144,7 @@ export function InlineConfirmReset({
           : "h-8 gap-1.5 px-2.5 text-xs text-text-secondary hover:bg-destructive-muted hover:text-destructive disabled:opacity-40",
       )}
     >
-      <RotateCcw className="h-3.5 w-3.5" />
+      <RotateCcw className="h-3.5 w-3.5" aria-hidden />
       <span
         className={cn(
           "hidden lg:inline",

@@ -24,6 +24,7 @@ import {
   parseDebriefMarkdown,
   saveArchivedSession,
   serializeSessionSnapshot,
+  SESSION_UNDO_EXTEND_MS,
   SESSION_UNDO_WINDOW_MS,
   updateArchivedSession,
   type ArchivedAskMessage,
@@ -1234,6 +1235,97 @@ describe("session snapshot archiving, 8-second undo rollback, and debrief", () =
     (scheduledFn as () => void)();
     assert.equal(expiredCount, 1);
     assert.equal(manager.getPending(), null);
+  });
+
+  it("supports pausing, resuming, extending, and disabling the undo rollback timeout", () => {
+    let clock = 10_000;
+    let scheduledFn: (() => void) | null = null;
+    let scheduledMs = 0;
+    let cancelCount = 0;
+    let expiredCount = 0;
+
+    const manager = createUndoRollbackManager(
+      () => clock,
+      (fn, ms) => {
+        scheduledFn = fn;
+        scheduledMs = ms;
+        return 1 as unknown as ReturnType<typeof setTimeout>;
+      },
+      () => {
+        scheduledFn = null;
+        cancelCount++;
+      },
+    );
+
+    const snapshot = createSessionSnapshot({
+      id: "undo-pausable",
+      segments: [seg("s1", "Explain Raft consensus.", { speaker: 0 })],
+      turns: [],
+      askMessages: [],
+      completion: "Leader election and log replication.",
+    });
+    assert.ok(snapshot);
+
+    const initial = manager.schedule(snapshot, {
+      scope: "full",
+      persistedToArchive: true,
+      onExpire: () => {
+        expiredCount++;
+      },
+    });
+    assert.equal(initial.windowMs, SESSION_UNDO_WINDOW_MS);
+    assert.equal(initial.remainingMs, SESSION_UNDO_WINDOW_MS);
+    assert.equal(initial.paused, false);
+    assert.equal(initial.timeoutDisabled, false);
+    assert.equal(scheduledMs, SESSION_UNDO_WINDOW_MS);
+
+    // Pause at t + 3s -> 5s remaining, timer cleared, does not expire while paused
+    clock += 3_000;
+    const paused = manager.pause();
+    assert.ok(paused);
+    assert.equal(paused.paused, true);
+    assert.equal(paused.remainingMs, 5_000);
+    assert.equal(scheduledFn, null);
+    assert.equal(cancelCount, 1);
+
+    // Advance clock by 60s while paused -> still pending and not expired
+    clock += 60_000;
+    assert.equal(manager.getPending()?.snapshot.id, "undo-pausable");
+    assert.equal(expiredCount, 0);
+
+    // Resume -> re-schedules timer for the remaining 5s
+    const resumed = manager.resume();
+    assert.ok(resumed);
+    assert.equal(resumed.paused, false);
+    assert.equal(resumed.remainingMs, 5_000);
+    assert.equal(resumed.expiresAt, clock + 5_000);
+    assert.equal(scheduledMs, 5_000);
+    assert.ok(scheduledFn);
+
+    // Extend by default (10x = 80s) after 1s elapsed -> 84s remaining
+    clock += 1_000;
+    const extended = manager.extend();
+    assert.ok(extended);
+    assert.equal(SESSION_UNDO_EXTEND_MS, SESSION_UNDO_WINDOW_MS * 10);
+    assert.equal(extended.remainingMs, 4_000 + SESSION_UNDO_EXTEND_MS);
+    assert.equal(scheduledMs, 4_000 + SESSION_UNDO_EXTEND_MS);
+    assert.ok(extended.remainingMs >= SESSION_UNDO_WINDOW_MS * 10);
+
+    // Disable timeout -> cancels timer, never expires even after huge clock jump
+    const disabled = manager.disableTimeout();
+    assert.ok(disabled);
+    assert.equal(disabled.timeoutDisabled, true);
+    assert.equal(disabled.paused, false);
+    assert.equal(disabled.expiresAt, Number.POSITIVE_INFINITY);
+    assert.equal(scheduledFn, null);
+
+    clock += 1_000_000;
+    assert.equal(manager.getPending()?.snapshot.id, "undo-pausable");
+    const undone = manager.undo();
+    assert.ok(undone);
+    assert.equal(undone.snapshot.id, "undo-pausable");
+    assert.equal(manager.getPending(), null);
+    assert.equal(expiredCount, 0);
   });
 
   it("builds structured debrief prompts including transcript, Q&A turns, and Ask AI thread", () => {
