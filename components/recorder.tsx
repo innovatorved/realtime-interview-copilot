@@ -29,7 +29,7 @@ import {
   useTranscriptionSession,
   useTranscriptionSpeaking,
 } from "@/components/TranscriptionContext";
-import { Button } from "@/components/ui/button";
+import { ActionButton } from "@/components/ui/button";
 import { formatShortcut } from "@/components/ui/Kbd";
 import { LevelMeter } from "@/components/ui/LevelMeter";
 import { cn } from "@/lib/utils";
@@ -145,6 +145,9 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
           : isBusy
             ? "Starting"
             : "Start";
+    const labelContext = isReconnecting
+      ? "to transcription service — click to stop"
+      : "transcription";
     const actionLabel = isReconnecting
       ? "Reconnecting to transcription service — click to stop"
       : isLive || isSystemPaused
@@ -164,16 +167,47 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
 
     return (
       <div className="inline-flex shrink-0 items-center gap-1">
-        <Button
-          type="button"
+        <ActionButton
           size="sm"
           title={tooltip}
-          aria-label={actionLabel}
+          label={label}
+          labelContext={labelContext}
+          labelVisibility="sm"
           aria-pressed={isActive || isReconnecting}
           aria-invalid={hasError || undefined}
           aria-describedby={errorMessage ? errorId : undefined}
           onClick={canClickStop ? stopSession : startSession}
           disabled={isStarting || !isClientReady}
+          icon={
+            isBusy ? (
+              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+            ) : isLive || isSystemPaused || hasError ? (
+              <MicOffIcon className="h-3 w-3" aria-hidden="true" />
+            ) : (
+              <Mic className="h-3 w-3" aria-hidden="true" />
+            )
+          }
+          trailing={
+            <>
+              {hasError && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-destructive ring-2 ring-surface-raised"
+                />
+              )}
+              {isLive && systemEnabled && (
+                <LevelMeter
+                  level={audioLevel}
+                  bars={3}
+                  activeClassName={
+                    isSpeaking ? "bg-accent" : "bg-destructive/80"
+                  }
+                  inactiveClassName="bg-destructive/25"
+                  className="h-3"
+                />
+              )}
+            </>
+          }
           className={cn(
             "relative h-7 gap-1.5 px-2.5 text-[11px] font-semibold rounded-md border transition-all",
             isLive || isSystemPaused
@@ -184,31 +218,7 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
                   ? "bg-destructive-muted text-destructive border-destructive/50 hover:bg-destructive/20"
                   : "bg-accent-muted text-accent-text border-accent/30 hover:bg-accent/20",
           )}
-        >
-          {isBusy ? (
-            <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-          ) : isLive || isSystemPaused || hasError ? (
-            <MicOffIcon className="h-3 w-3" aria-hidden="true" />
-          ) : (
-            <Mic className="h-3 w-3" aria-hidden="true" />
-          )}
-          <span className="hidden sm:inline">{label}</span>
-          {hasError && (
-            <span
-              aria-hidden="true"
-              className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-destructive ring-2 ring-surface-raised"
-            />
-          )}
-          {isLive && systemEnabled && (
-            <LevelMeter
-              level={audioLevel}
-              bars={3}
-              activeClassName={isSpeaking ? "bg-accent" : "bg-destructive/80"}
-              inactiveClassName="bg-destructive/25"
-              className="h-3"
-            />
-          )}
-        </Button>
+        />
 
         {(isLive || isSystemPaused) && (
           <button
@@ -375,18 +385,48 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
     sessionState !== "paused" &&
     !isBusy;
 
+  const listenVisibleLabel = isReconnecting
+    ? "Reconnecting (Stop)"
+    : isBusy
+      ? "Starting…"
+      : isLive || isSystemPaused
+        ? "Stop"
+        : "Start Listening";
+  const listenContext = isReconnecting
+    ? "— click to stop listening"
+    : isBusy
+      ? "transcription"
+      : isLive || isSystemPaused
+        ? "listening"
+        : `(${sourceHint} + Mic)`;
+
   return (
     <div className="inline-flex shrink-0 items-center gap-1.5">
-      <Button
-        type="button"
+      <ActionButton
         size="sm"
         title={listenTitle}
-        aria-label={listenLabel}
+        label={listenVisibleLabel}
+        labelContext={listenContext}
         aria-pressed={isActive || isReconnecting}
         aria-invalid={hasFullError || undefined}
         aria-describedby={errorMessage ? errorId : undefined}
         onClick={canClickStop ? stopSession : startSession}
         disabled={isStarting || !isClientReady}
+        icon={
+          isReconnecting || isBusy ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          ) : isLive || isSystemPaused ? (
+            <span
+              className={cn(
+                "h-2 w-2 rounded-[2px] bg-destructive",
+                isLive && "animate-pulse",
+              )}
+              aria-hidden="true"
+            />
+          ) : (
+            <Mic className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          )
+        }
         className={cn(
           "h-8 px-3 text-xs font-semibold shrink-0 gap-1.5 rounded-md whitespace-nowrap border",
           isLive || isSystemPaused || isReconnecting
@@ -395,87 +435,70 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
               ? "bg-destructive-muted text-destructive border-destructive/50 hover:bg-destructive/20"
               : "bg-accent-muted text-accent-text border-accent/30 hover:bg-accent/20",
         )}
-      >
-        {isReconnecting ? (
-          <>
-            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-            Reconnecting (Stop)
-          </>
-        ) : isBusy ? (
-          <>
-            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-            Starting…
-          </>
-        ) : isLive || isSystemPaused ? (
-          <>
-            <span
-              className={cn(
-                "h-2 w-2 rounded-[2px] bg-destructive",
-                isLive && "animate-pulse",
-              )}
-              aria-hidden="true"
-            />
-            <span>Stop</span>
-          </>
-        ) : (
-          <>
-            <Mic className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            Start Listening
-          </>
-        )}
-      </Button>
+      />
 
       {/* System · Interviewer channel toggle */}
-      <button
-        type="button"
+      <ActionButton
+        variant="ghost"
+        size="sm"
         onClick={
           isSystemPaused
             ? () => void handleReconnectClick()
             : toggleSystemChannel
         }
         aria-pressed={systemEnabled && !isSystemPaused}
-        aria-label={systemTooltip}
         title={systemTooltip}
-        className={cn(
-          "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer",
+        label={isSystemPaused ? "System · Paused" : "System · Interviewer"}
+        description={
           isSystemPaused
-            ? "border-warning/40 bg-warning/15 text-warning hover:bg-warning/20"
+            ? "System audio is paused. Click to reconnect"
             : systemEnabled
-              ? "border-accent/30 bg-accent-muted text-accent-text hover:bg-accent/20"
+              ? "Interviewer system audio is on. Click to pause"
+              : "Interviewer system audio is paused. Click to resume"
+        }
+        shortcut={!isSystemPaused ? ["Mod", "Shift", "S"] : undefined}
+        shortcutPlacement="none"
+        icon={
+          isSystemPaused ? (
+            <VolumeX className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          ) : systemEnabled ? (
+            isLive ? (
+              <LevelMeter
+                level={audioLevel}
+                bars={3}
+                activeClassName={isSpeaking ? "bg-accent" : "bg-accent-text"}
+                inactiveClassName="bg-accent/30"
+                className="h-3"
+              />
+            ) : (
+              <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            )
+          ) : (
+            <VolumeX className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          )
+        }
+        trailing={
+          !isSystemPaused ? (
+            <span
+              aria-hidden="true"
+              className={cn(
+                "font-mono text-[10px]",
+                systemEnabled ? "text-accent-text/70" : "text-text-tertiary",
+              )}
+            >
+              {systemShortcut}
+            </span>
+          ) : undefined
+        }
+        className={cn(
+          "h-8 shrink-0 gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer",
+          isSystemPaused
+            ? "border-warning/40 bg-warning/15 text-warning hover:bg-warning/20 hover:text-warning"
+            : systemEnabled
+              ? "border-accent/30 bg-accent-muted text-accent-text hover:bg-accent/20 hover:text-accent-text"
               : "border-border-default bg-surface-overlay/60 text-text-tertiary hover:bg-surface-overlay hover:text-text-secondary",
         )}
-      >
-        {isSystemPaused ? (
-          <VolumeX className="h-3.5 w-3.5 shrink-0" aria-hidden />
-        ) : systemEnabled ? (
-          isLive ? (
-            <LevelMeter
-              level={audioLevel}
-              bars={3}
-              activeClassName={isSpeaking ? "bg-accent" : "bg-accent-text"}
-              inactiveClassName="bg-accent/30"
-              className="h-3"
-            />
-          ) : (
-            <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          )
-        ) : (
-          <VolumeX className="h-3.5 w-3.5 shrink-0" aria-hidden />
-        )}
-        <span>
-          {isSystemPaused ? "System · Paused" : "System · Interviewer"}
-        </span>
-        {!isSystemPaused && (
-          <span
-            className={cn(
-              "font-mono text-[10px]",
-              systemEnabled ? "text-accent-text/70" : "text-text-tertiary",
-            )}
-          >
-            {systemShortcut}
-          </span>
-        )}
-      </button>
+      />
 
       {/* Split Mic · Me channel toggle + inline microphone selector */}
       <div
@@ -489,44 +512,55 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
               : "border-border-default bg-surface-overlay/60 text-text-tertiary",
         )}
       >
-        <button
-          type="button"
+        <ActionButton
+          variant="ghost"
+          size="sm"
           onClick={() => void toggleMicChannel()}
           aria-pressed={micEffectivelyOn}
-          aria-label={micActionLabel}
           aria-describedby={distinctMicError ? micErrorId : undefined}
           title={micTooltip}
-          className="inline-flex h-full items-center gap-1.5 pl-2.5 pr-2 text-xs font-medium whitespace-nowrap transition-colors hover:bg-white/5 cursor-pointer"
-        >
-          {micEffectivelyOn ? (
-            (isLive || isSystemPaused) && micStatus === "active" ? (
-              <LevelMeter
-                level={micAudioLevel}
-                bars={3}
-                activeClassName="bg-sky-300"
-                inactiveClassName="bg-sky-300/30"
-                className="h-3"
-              />
+          label={micBlocked ? "Mic · Off" : "Mic · Me"}
+          description={
+            micEffectivelyOn
+              ? "Your microphone is on. Click to mute"
+              : "Your microphone is muted. Click to enable"
+          }
+          shortcut={["Mod", "Shift", "M"]}
+          shortcutPlacement="none"
+          icon={
+            micEffectivelyOn ? (
+              (isLive || isSystemPaused) && micStatus === "active" ? (
+                <LevelMeter
+                  level={micAudioLevel}
+                  bars={3}
+                  activeClassName="bg-sky-300"
+                  inactiveClassName="bg-sky-300/30"
+                  className="h-3"
+                />
+              ) : (
+                <Mic className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              )
             ) : (
-              <Mic className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              <MicOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             )
-          ) : (
-            <MicOff className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          )}
-          <span>{micBlocked ? "Mic · Off" : "Mic · Me"}</span>
-          <span
-            className={cn(
-              "font-mono text-[10px]",
-              micBlocked
-                ? "text-warning/75"
-                : micEffectivelyOn
-                  ? "text-sky-300/70"
-                  : "text-text-tertiary",
-            )}
-          >
-            {micShortcut}
-          </span>
-        </button>
+          }
+          trailing={
+            <span
+              aria-hidden="true"
+              className={cn(
+                "font-mono text-[10px]",
+                micBlocked
+                  ? "text-warning/75"
+                  : micEffectivelyOn
+                    ? "text-sky-300/70"
+                    : "text-text-tertiary",
+              )}
+            >
+              {micShortcut}
+            </span>
+          }
+          className="h-full gap-1.5 rounded-none border-0 pl-2.5 pr-2 text-xs font-medium whitespace-nowrap text-inherit transition-colors hover:bg-white/5 hover:text-inherit cursor-pointer"
+        />
         <button
           type="button"
           onClick={() => setMicPickerOpen((open) => !open)}

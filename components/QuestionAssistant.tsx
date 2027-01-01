@@ -29,7 +29,7 @@ import { useAskAttachments } from "@/components/ask/useAskAttachments";
 import { useAskKeyboard } from "@/components/ask/useAskKeyboard";
 import { InterviewContextEditor } from "@/components/InterviewContextEditor";
 import { PageHeading } from "@/components/shell/PageHeading";
-import { Button } from "@/components/ui/button";
+import { ActionButton, Button } from "@/components/ui/button";
 import { ChatThread } from "@/components/ui/ChatThread";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
@@ -496,75 +496,89 @@ export function QuestionAssistant({
             {messages.length > 0 && (
               <div className="flex shrink-0 items-center gap-1.5">
                 {addInSavedData && (
-                  <button
-                    type="button"
+                  <ActionButton
+                    variant="ghost"
+                    size="sm"
                     onClick={() => void handleSaveNote()}
                     disabled={!canSaveNote}
-                    aria-label={
-                      savedNote
-                        ? "Saved to notes"
-                        : "Save Ask AI thread to notes"
-                    }
+                    label={savedNote ? "Saved" : "Save note"}
+                    labelContext={savedNote ? "to notes" : "from Ask AI thread"}
+                    labelVisibility="sm"
                     title={
                       savedNote
                         ? "Saved to notes"
                         : "Save Ask AI thread to notes"
                     }
-                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border-subtle px-2 py-1 text-[10px] text-text-tertiary transition-colors hover:border-accent/30 hover:bg-accent-muted hover:text-accent-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45 disabled:pointer-events-none cursor-pointer"
-                  >
-                    {savedNote ? (
-                      <Check className="w-2.5 h-2.5 text-accent-text" />
-                    ) : (
-                      <BookmarkPlus className="w-2.5 h-2.5" />
-                    )}
-                    <span className="hidden sm:inline">
-                      {savedNote ? "Saved" : "Save note"}
-                    </span>
-                  </button>
+                    icon={
+                      savedNote ? (
+                        <Check
+                          className="w-2.5 h-2.5 text-accent-text"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <BookmarkPlus
+                          className="w-2.5 h-2.5"
+                          aria-hidden="true"
+                        />
+                      )
+                    }
+                    className="h-auto shrink-0 gap-1 rounded-md border border-border-subtle px-2 py-1 text-[10px] font-normal text-text-tertiary transition-colors hover:border-accent/30 hover:bg-accent-muted hover:text-accent-text disabled:opacity-45 cursor-pointer"
+                  />
                 )}
-                <button
-                  type="button"
+                <ActionButton
+                  variant="ghost"
+                  size="sm"
                   onClick={() => void handleCopyThread()}
-                  aria-label="Copy thread as Markdown"
-                  title="Copy thread as Markdown"
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border-subtle px-2 py-1 text-[10px] text-text-tertiary transition-colors hover:border-accent/30 hover:bg-accent-muted hover:text-accent-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  {copiedThread ? (
-                    <Check className="w-2.5 h-2.5 text-accent-text" />
-                  ) : (
-                    <Copy className="w-2.5 h-2.5" />
-                  )}
-                  <span className="hidden sm:inline">
-                    {copiedThread ? "Copied" : "Copy"}
-                  </span>
-                </button>
-                <Button
-                  type="button"
+                  label={copiedThread ? "Copied" : "Copy"}
+                  labelContext="thread as Markdown"
+                  labelVisibility="sm"
+                  title={
+                    copiedThread
+                      ? "Copied thread as Markdown"
+                      : "Copy thread as Markdown"
+                  }
+                  icon={
+                    copiedThread ? (
+                      <Check
+                        className="w-2.5 h-2.5 text-accent-text"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <Copy className="w-2.5 h-2.5" aria-hidden="true" />
+                    )
+                  }
+                  className="h-auto shrink-0 gap-1 rounded-md border border-border-subtle px-2 py-1 text-[10px] font-normal text-text-tertiary transition-colors hover:border-accent/30 hover:bg-accent-muted hover:text-accent-text cursor-pointer"
+                />
+                <ActionButton
                   variant="ghost"
                   size="sm"
                   onClick={handleExportThread}
-                  aria-label="Export thread as Markdown"
+                  label="Export .md"
+                  labelContext="thread as Markdown"
+                  labelVisibility="sm"
                   title="Export thread as Markdown (.md)"
+                  icon={
+                    <FileDown
+                      className="h-3.5 w-3.5 shrink-0"
+                      aria-hidden="true"
+                    />
+                  }
                   className="h-7 shrink-0 gap-1 px-2 text-[11px] text-text-secondary hover:text-text-primary"
-                >
-                  <FileDown className="h-3.5 w-3.5 shrink-0" />
-                  <span className="hidden sm:inline">Export .md</span>
-                </Button>
-                <button
-                  type="button"
+                />
+                <ActionButton
+                  variant="ghost"
+                  size="sm"
                   onClick={handleNewChat}
-                  aria-label="Start a new chat"
+                  label="New chat"
+                  description="Start a new Ask AI conversation"
+                  shortcut={["Mod", "Shift", "N"]}
+                  shortcutPlacement="inside"
+                  shortcutSize="xs"
+                  shortcutClassName="hidden md:inline-flex ml-0.5 text-text-tertiary"
                   title={`Start a new chat (${formatShortcut(["Mod", "Shift", "N"])})`}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border-subtle px-2 py-1 text-[10px] text-text-tertiary transition-colors hover:border-accent/30 hover:bg-accent-muted hover:text-accent-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <Plus className="w-2.5 h-2.5" />
-                  <span>New chat</span>
-                  <Kbd
-                    keys={["Mod", "Shift", "N"]}
-                    size="xs"
-                    className="hidden md:inline-flex ml-0.5 text-text-tertiary"
-                  />
-                </button>
+                  icon={<Plus className="w-2.5 h-2.5" aria-hidden="true" />}
+                  className="h-auto shrink-0 gap-1 rounded-md border border-border-subtle px-2 py-1 text-[10px] font-normal text-text-tertiary transition-colors hover:border-accent/30 hover:bg-accent-muted hover:text-accent-text cursor-pointer"
+                />
               </div>
             )}
           </div>
@@ -686,12 +700,30 @@ export function QuestionAssistant({
                   className="h-9 min-w-0 flex-1 border-0 bg-transparent px-2.5 text-xs shadow-none"
                 />
                 <div className="flex shrink-0 items-center gap-1">
-                  <button
-                    type="button"
+                  <ActionButton
+                    variant="ghost"
+                    size="icon"
                     {...ptt.pointerHandlers}
                     {...ptt.keyboardHandlers}
                     disabled={isLoading}
-                    aria-label="Tap to start recording, hold to push-to-talk"
+                    label={
+                      askMic.state === "recording"
+                        ? ptt.isTapLocked
+                          ? "Stop recording and send"
+                          : "Recording voice question"
+                        : "Voice input"
+                    }
+                    labelVisibility="sr-only"
+                    description={
+                      askMic.state === "recording"
+                        ? ptt.isTapLocked
+                          ? "Tap to stop and send"
+                          : "Release to send"
+                        : "Tap to start recording, hold to push-to-talk"
+                    }
+                    shortcut={["Ctrl", "Space"]}
+                    shortcutSize="xs"
+                    shortcutClassName="hidden text-text-secondary sm:inline-flex"
                     aria-pressed={askMic.state === "recording"}
                     title={
                       askMic.state === "recording"
@@ -700,64 +732,66 @@ export function QuestionAssistant({
                           : "Release to send"
                         : `Tap to start · Hold to push-to-talk (${formatShortcut(["Ctrl", "Space"])})`
                     }
+                    icon={<Mic className="h-3.5 w-3.5" aria-hidden="true" />}
+                    trailing={
+                      askMic.state === "recording" ? (
+                        <LevelMeter
+                          level={askMic.level}
+                          activeClassName="bg-destructive"
+                          inactiveClassName="bg-destructive/25"
+                          className="h-3"
+                        />
+                      ) : undefined
+                    }
                     className={cn(
-                      "relative flex shrink-0 items-center gap-1 rounded-md p-1.5 transition-all select-none touch-none cursor-pointer",
+                      "relative h-auto w-auto shrink-0 gap-1 rounded-md p-1.5 transition-all select-none touch-none cursor-pointer",
                       askMic.state === "recording"
                         ? ptt.isTapLocked
-                          ? "bg-destructive-muted text-destructive ring-2 ring-destructive/50"
-                          : "bg-destructive-muted text-destructive ring-2 ring-destructive/30"
+                          ? "bg-destructive-muted text-destructive ring-2 ring-destructive/50 hover:bg-destructive-muted hover:text-destructive"
+                          : "bg-destructive-muted text-destructive ring-2 ring-destructive/30 hover:bg-destructive-muted hover:text-destructive"
                         : askMic.state === "fetching-key" ||
                             askMic.state === "connecting"
-                          ? "animate-pulse bg-accent-muted text-accent-text"
+                          ? "animate-pulse bg-accent-muted text-accent-text hover:bg-accent-muted hover:text-accent-text"
                           : "text-text-tertiary hover:bg-surface-overlay hover:text-text-primary",
                     )}
-                  >
-                    <Mic className="h-3.5 w-3.5" />
-                    <Kbd
-                      keys={["Ctrl", "Space"]}
-                      size="xs"
-                      className="ml-0.5 hidden text-text-secondary sm:inline-flex"
-                    />
-                    {askMic.state === "recording" && (
-                      <LevelMeter
-                        level={askMic.level}
-                        activeClassName="bg-destructive"
-                        inactiveClassName="bg-destructive/25"
-                        className="h-3"
-                      />
-                    )}
-                  </button>
+                  />
                   {isElectron && (
-                    <button
-                      type="button"
+                    <ActionButton
+                      variant="ghost"
+                      size="icon"
                       onClick={handleCaptureScreen}
                       disabled={
                         isLoading ||
                         isCapturing ||
                         attachedImages.length >= MAX_IMAGES
                       }
-                      aria-label="Attach screenshot"
+                      label="Attach screenshot"
+                      labelVisibility="sr-only"
+                      description={
+                        attachedImages.length >= MAX_IMAGES
+                          ? `Maximum ${MAX_IMAGES} screenshots attached`
+                          : "Capture and attach a screen image to your question"
+                      }
+                      shortcut={["Mod", "Shift", "1"]}
+                      shortcutSize="xs"
+                      shortcutClassName="hidden text-accent-text/90 xl:inline-flex"
                       title={
                         attachedImages.length >= MAX_IMAGES
                           ? `Maximum ${MAX_IMAGES} screenshots attached`
                           : `Attach screenshot (${formatShortcut(["Mod", "Shift", "1"])})`
                       }
+                      icon={
+                        <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                      }
                       className={cn(
-                        "flex shrink-0 items-center gap-1 rounded-md p-1.5 transition-colors cursor-pointer",
+                        "h-auto w-auto shrink-0 gap-1 rounded-md p-1.5 transition-colors cursor-pointer",
                         isCapturing
                           ? "animate-pulse text-accent-text"
                           : attachedImages.length > 0
-                            ? "bg-accent-muted text-accent-text"
+                            ? "bg-accent-muted text-accent-text hover:bg-accent-muted hover:text-accent-text"
                             : "text-text-tertiary hover:bg-surface-overlay hover:text-text-primary",
                       )}
-                    >
-                      <Camera className="h-3.5 w-3.5" />
-                      <Kbd
-                        keys={["Mod", "Shift", "1"]}
-                        size="xs"
-                        className="ml-0.5 hidden text-accent-text/90 xl:inline-flex"
-                      />
-                    </button>
+                    />
                   )}
                 </div>
                 <Button

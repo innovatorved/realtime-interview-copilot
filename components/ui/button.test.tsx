@@ -6,7 +6,14 @@ import { CompactAskComposer } from "@/components/compact/CompactAskComposer";
 import { CompactToolbar } from "@/components/compact/CompactToolbar";
 import { LoadingDots } from "@/components/compact/LoadingDots";
 import { TurnStepper } from "@/components/copilot/TurnStepper";
-import { Button, buttonVariants, IconButton } from "@/components/ui/button";
+import { TranscriptionCard } from "@/components/copilot/TranscriptionCard";
+import {
+  ActionButton,
+  Button,
+  buttonVariants,
+  IconButton,
+} from "@/components/ui/button";
+import { formatAriaKeyShortcuts } from "@/components/ui/Kbd";
 import { FLAGS } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -51,6 +58,163 @@ describe("Button and IconButton accessible name enforcement", () => {
     };
 
     assert.equal(typeof typeChecks, "function");
+  });
+});
+
+describe("ActionButton accessible name, description, and shortcut semantics", () => {
+  it("composes accessible name from label + sr-only labelContext without aria-label", () => {
+    const html = renderToStaticMarkup(
+      <ActionButton
+        variant="ghost"
+        size="sm"
+        label="Export .md"
+        labelContext="transcript as Markdown"
+        labelVisibility="sm"
+      />,
+    );
+
+    assert.doesNotMatch(html, /aria-label=/);
+    assert.match(
+      html,
+      /<span class="sr-only sm:not-sr-only">Export \.md<\/span>/,
+    );
+    assert.match(html, /<span class="sr-only"> transcript as Markdown<\/span>/);
+  });
+
+  it("wires description via aria-describedby to a sibling sr-only node outside <button>", () => {
+    const html = renderToStaticMarkup(
+      <ActionButton
+        label="System · Interviewer"
+        description="Interviewer system audio is on. Click to pause."
+        aria-describedby="external-error"
+        aria-pressed={true}
+      />,
+    );
+
+    const describedByMatch = html.match(/aria-describedby="([^"]+)"/);
+    assert.ok(describedByMatch, "expected aria-describedby attribute");
+    const ids = describedByMatch[1].split(" ");
+    assert.equal(ids.length, 2);
+    assert.equal(ids[0], "external-error");
+
+    const descId = ids[1];
+    // Ensure the description span is outside </button> so it does not pollute the button's accessible name.
+    const buttonCloseIdx = html.indexOf("</button>");
+    const descSpanIdx = html.indexOf(`id="${descId}"`);
+    assert.ok(buttonCloseIdx > 0 && descSpanIdx > buttonCloseIdx);
+    assert.match(
+      html,
+      new RegExp(
+        `<span id="${descId}" class="sr-only">Interviewer system audio is on\\. Click to pause</span>`,
+      ),
+    );
+  });
+
+  it("renders Kbd outside icon-only <button>, sets aria-keyshortcuts, and includes shortcut in title and description", () => {
+    const html = renderToStaticMarkup(
+      <ActionButton
+        variant="ghost"
+        size="icon"
+        label="Voice input"
+        labelVisibility="sr-only"
+        description="Tap to start recording, hold to push-to-talk"
+        shortcut={["Ctrl", "Space"]}
+        onPointerDown={() => {}}
+        aria-pressed={false}
+      />,
+    );
+
+    assert.doesNotMatch(html, /aria-label=/);
+    assert.match(html, /aria-keyshortcuts="Control\+Space"/);
+    assert.match(html, /title="Voice input \(Ctrl\+Space\)"/);
+    assert.match(
+      html,
+      /<button[^>]*>.*<span class="sr-only">Voice input<\/span>.*<\/button>/,
+    );
+
+    // Kbd must appear after </button> so visible keycaps never collide with an icon-only button's name.
+    const buttonCloseIdx = html.indexOf("</button>");
+    const kbdIdx = html.indexOf("<kbd");
+    assert.ok(buttonCloseIdx > 0 && kbdIdx > buttonCloseIdx);
+
+    // Description must include the spoken shortcut for ATs with uneven aria-keyshortcuts support.
+    assert.match(
+      html,
+      /Tap to start recording, hold to push-to-talk\. Shortcut: Control \+ Space/,
+    );
+  });
+
+  it("formats WAI-ARIA aria-keyshortcuts across macOS and non-macOS", () => {
+    assert.equal(
+      formatAriaKeyShortcuts(["Ctrl", "Space"], { isMac: false }),
+      "Control+Space",
+    );
+    assert.equal(
+      formatAriaKeyShortcuts(["Ctrl", "Space"], { isMac: true }),
+      "Control+Space",
+    );
+    assert.equal(
+      formatAriaKeyShortcuts(["Mod", "Shift", "1"], { isMac: false }),
+      "Control+Shift+1",
+    );
+    assert.equal(
+      formatAriaKeyShortcuts(["Mod", "Shift", "1"], { isMac: true }),
+      "Meta+Shift+1",
+    );
+  });
+
+  it("rejects aria-label and aria-labelledby overrides on ActionButton at compile time", () => {
+    // Type-level assertions checked by `bun x tsc -p tsconfig.json --noEmit`.
+    const typeChecks = () => {
+      const validLabeled = (
+        <ActionButton
+          label="Export .md"
+          labelContext="transcript as Markdown"
+        />
+      );
+      const invalidAriaLabel = (
+        // @ts-expect-error ActionButton forbids aria-label overrides
+        <ActionButton
+          label="Export .md"
+          aria-label="Export transcript as Markdown"
+        />
+      );
+      const invalidAriaLabelledBy = (
+        // @ts-expect-error ActionButton forbids aria-labelledby overrides
+        <ActionButton label="Export .md" aria-labelledby="other-label" />
+      );
+      return [validLabeled, invalidAriaLabel, invalidAriaLabelledBy];
+    };
+
+    assert.equal(typeof typeChecks, "function");
+  });
+
+  it("renders TranscriptionCard Export .md button with visible label leading accessible name", () => {
+    const html = renderToStaticMarkup(
+      <TranscriptionCard
+        transcriptionBoxRef={{ current: null }}
+        segments={[
+          {
+            id: "1",
+            text: "Walk me through your system design.",
+            words: [],
+            startTime: 0,
+            endTime: 1,
+            speaker: 0,
+            speakerRole: "interviewer",
+            timestamp: new Date().toISOString(),
+            isFinal: true,
+          },
+        ]}
+        onClear={() => {}}
+      />,
+    );
+
+    assert.doesNotMatch(html, /aria-label="Export transcript as Markdown"/);
+    assert.match(
+      html,
+      /<span class="sr-only sm:not-sr-only">Export \.md<\/span><span class="sr-only"> transcript as Markdown<\/span>/,
+    );
   });
 });
 
