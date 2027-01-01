@@ -14,6 +14,7 @@ import {
   IMPORTANT_EVENT_ACTIONS,
 } from "./plugins/self-hosted-admin/constants";
 import {
+  buildDesktopSsoStartUrl,
   handleDesktopSsoComplete,
   handleDesktopSsoExchange,
   handleDesktopSsoStart,
@@ -698,6 +699,175 @@ describe("sso-desktop security hardening & banned user handling", () => {
     });
     assert.equal(replayRes.status, 401);
   });
+
+  it("preserves PKCE parameters on /api/sso/desktop/start error page and keeps bare link for legacy start", async () => {
+    const baseURL = "https://realtime-worker-api-prod.vedgupta.in";
+    const failingDb = {
+      prepare() {
+        throw new Error("simulated D1 failure");
+      },
+    } as unknown as D1Database;
+    const env = {
+      DB: failingDb,
+      BETTER_AUTH_URL: baseURL,
+      BETTER_AUTH_SECRET: "test-secret-start-error-32chars!!",
+      SSO_BASE_URL: "https://sso.vedgupta.in",
+      SSO_CLIENT_ID: "realtime-interview-copilot-app",
+      SSO_CLIENT_SECRET: "test-sso-secret",
+    } as unknown as Env;
+
+    const validState = "desktop_start_error_state_1234";
+    const validChallenge = sha256Base64Url("v".repeat(48));
+
+    const pkceRes = await handleDesktopSsoStart(
+      new Request(
+        `${baseURL}/api/sso/desktop/start?state=${encodeURIComponent(validState)}&code_challenge=${encodeURIComponent(validChallenge)}&code_challenge_method=S256`,
+      ),
+      env,
+    );
+    assert.equal(pkceRes.status, 500);
+    const pkceHtml = await pkceRes.text();
+    const expectedEscapedHref = `${baseURL}/api/sso/desktop/start?state=${encodeURIComponent(validState)}&amp;code_challenge=${encodeURIComponent(validChallenge)}&amp;code_challenge_method=S256`;
+    assert.ok(
+      pkceHtml.includes(
+        `<a class="btn" href="${expectedEscapedHref}">Try Again</a>`,
+      ),
+      `Expected PKCE-preserving Try Again link, got: ${pkceHtml}`,
+    );
+
+    const legacyRes = await handleDesktopSsoStart(
+      new Request(`${baseURL}/api/sso/desktop/start`),
+      env,
+    );
+    assert.equal(legacyRes.status, 500);
+    const legacyHtml = await legacyRes.text();
+    assert.ok(
+      legacyHtml.includes(
+        `<a class="btn" href="${baseURL}/api/sso/desktop/start">Try Again</a>`,
+      ),
+      "Expected bare Try Again link for legacy start error",
+    );
+
+    assert.equal(
+      buildDesktopSsoStartUrl(baseURL, validState, validChallenge),
+      `${baseURL}/api/sso/desktop/start?state=${encodeURIComponent(validState)}&code_challenge=${encodeURIComponent(validChallenge)}&code_challenge_method=S256`,
+    );
+    assert.equal(
+      buildDesktopSsoStartUrl(baseURL, null, null),
+      `${baseURL}/api/sso/desktop/start`,
+    );
+  });
+
+  it("preserves PKCE parameters on /api/sso/desktop/complete error page without consuming pending PKCE row and omits retry link on expired/invalid state", async () => {
+    const baseURL = "https://realtime-worker-api-prod.vedgupta.in";
+    const { sqlite, d1 } = createVerificationD1();
+    const env = {
+      DB: d1,
+      BETTER_AUTH_URL: baseURL,
+    } as Env;
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const validState = "desktop_error_pkce_state_12345";
+    const validChallenge = sha256Base64Url("e".repeat(48));
+    const expiredState = "desktop_expired_pkce_state_123";
+
+    sqlite
+      .prepare(
+        `INSERT INTO verification (id, identifier, value, expiresAt, createdAt, updatedAt)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        "pkce_valid_row",
+        `sso_desktop_pkce:${validState}`,
+        JSON.stringify({ codeChallenge: validChallenge, state: validState }),
+        nowSec + 600,
+        nowSec,
+        nowSec,
+      );
+
+    sqlite
+      .prepare(
+        `INSERT INTO verification (id, identifier, value, expiresAt, createdAt, updatedAt)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        "pkce_expired_row",
+        `sso_desktop_pkce:${expiredState}`,
+        JSON.stringify({ codeChallenge: validChallenge, state: expiredState }),
+        nowSec - 60,
+        nowSec - 660,
+        nowSec - 660,
+      );
+
+    // 1. Valid pending PKCE state on error page -> preserves PKCE params & keeps D1 row intact
+    const validErrRes = await handleDesktopSsoComplete(
+      new Request(
+        `${baseURL}/api/sso/desktop/complete?error=access_denied&state=${encodeURIComponent(validState)}`,
+      ),
+      env,
+    );
+    assert.equal(validErrRes.status, 400);
+    const validErrHtml = await validErrRes.text();
+    const expectedEscapedHref = `${baseURL}/api/sso/desktop/start?state=${encodeURIComponent(validState)}&amp;code_challenge=${encodeURIComponent(validChallenge)}&amp;code_challenge_method=S256`;
+    assert.ok(
+      validErrHtml.includes(
+        `<a class="btn" href="${expectedEscapedHref}">Try Again</a>`,
+      ),
+      "Expected PKCE-preserving Try Again link on error page",
+    );
+
+    const remainingRow = sqlite
+      .prepare("SELECT id FROM verification WHERE identifier = ?")
+      .get(`sso_desktop_pkce:${validState}`) as { id: string } | undefined;
+    assert.ok(
+      remainingRow,
+      "Pending PKCE row must not be deleted when rendering error page",
+    );
+
+    // 2. Expired PKCE state on error page -> omits retry link instead of downgrading to legacy
+    const expiredErrRes = await handleDesktopSsoComplete(
+      new Request(
+        `${baseURL}/api/sso/desktop/complete?error=pending_approval&state=${encodeURIComponent(expiredState)}`,
+      ),
+      env,
+    );
+    assert.equal(expiredErrRes.status, 400);
+    const expiredErrHtml = await expiredErrRes.text();
+    assert.ok(
+      !expiredErrHtml.includes("/api/sso/desktop/start"),
+      "Expired state error page must omit retry link",
+    );
+    assert.ok(!expiredErrHtml.includes("Try Again"));
+
+    // 3. Unknown or malformed state on error page -> omits retry link
+    for (const badState of ["unknown_state_value_123456", "short", ""]) {
+      const badRes = await handleDesktopSsoComplete(
+        new Request(
+          `${baseURL}/api/sso/desktop/complete?error=access_denied&state=${encodeURIComponent(badState)}`,
+        ),
+        env,
+      );
+      assert.equal(badRes.status, 400);
+      const badHtml = await badRes.text();
+      assert.ok(
+        !badHtml.includes("/api/sso/desktop/start"),
+        `Error page for invalid/unknown state "${badState}" must omit retry link`,
+      );
+    }
+
+    // 4. Legacy error page without state param -> keeps bare /api/sso/desktop/start link
+    const legacyErrRes = await handleDesktopSsoComplete(
+      new Request(`${baseURL}/api/sso/desktop/complete?error=access_denied`),
+      env,
+    );
+    assert.equal(legacyErrRes.status, 400);
+    const legacyErrHtml = await legacyErrRes.text();
+    assert.ok(
+      legacyErrHtml.includes(
+        `<a class="btn" href="${baseURL}/api/sso/desktop/start">Try Again</a>`,
+      ),
+    );
+  });
 });
 
 describe("OAuth state cookie binding and single-use callbacks", () => {
@@ -1186,6 +1356,12 @@ describe("OAuth state cookie binding and single-use callbacks", () => {
       ),
       "Expected legacy deep link without state parameter",
     );
+    assert.ok(
+      html.includes(
+        `<a class="mono-link" href="${BASE_URL}/api/sso/desktop/start">Switch account</a>`,
+      ),
+      "Expected bare Switch account link for legacy desktop flow",
+    );
     assert.ok(!html.includes("&state="));
 
     const ticketRow = sqlite
@@ -1329,5 +1505,287 @@ describe("OAuth state cookie binding and single-use callbacks", () => {
       ctx,
     );
     assert.equal(downgradeRes.status, 401);
+  });
+
+  it("preserves PKCE parameters on missing-session 401 page, omits retry link when state is expired/invalid, and keeps bare link for legacy", async () => {
+    const { sqlite, d1 } = createSqliteD1();
+    const { ctx } = createExecCtx();
+    const env = createOAuthTestEnv(d1, () => {}, {
+      sub: "sub-missing-session-1",
+      email: "missing-session@example.com",
+      name: "Missing Session User",
+    });
+
+    const verifier = "m".repeat(48);
+    const challenge = sha256Base64Url(verifier);
+    const desktopState = "desktop_missing_session_state1";
+
+    // Register a pending PKCE flow via /api/sso/desktop/start
+    const startRes = await worker.fetch(
+      new Request(
+        `${BASE_URL}/api/sso/desktop/start?state=${encodeURIComponent(desktopState)}&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256`,
+      ),
+      env,
+      ctx,
+    );
+    assert.equal(startRes.status, 302);
+
+    // 1. Missing session with valid pending state -> 401 with PKCE-preserving link, row preserved
+    const validMissingRes = await worker.fetch(
+      new Request(
+        `${BASE_URL}/api/sso/desktop/complete?state=${encodeURIComponent(desktopState)}`,
+      ),
+      env,
+      ctx,
+    );
+    assert.equal(validMissingRes.status, 401);
+    const validMissingHtml = await validMissingRes.text();
+    const expectedEscapedHref = `${BASE_URL}/api/sso/desktop/start?state=${encodeURIComponent(desktopState)}&amp;code_challenge=${encodeURIComponent(challenge)}&amp;code_challenge_method=S256`;
+    assert.ok(
+      validMissingHtml.includes(
+        `<a class="btn" href="${expectedEscapedHref}">Sign in with VedGupta SSO</a>`,
+      ),
+      "Expected PKCE-preserving Sign in link on missing-session page",
+    );
+
+    const pendingRow = sqlite
+      .prepare("SELECT id FROM verification WHERE identifier = ?")
+      .get(`sso_desktop_pkce:${desktopState}`) as { id: string } | undefined;
+    assert.ok(
+      pendingRow,
+      "Pending PKCE row must not be deleted on missing-session 401 page",
+    );
+
+    // 2. Expired PKCE state on missing-session page -> 401 without retry link
+    const expiredState = "desktop_missing_expired_state1";
+    const nowSec = Math.floor(Date.now() / 1000);
+    sqlite
+      .prepare(
+        `INSERT INTO verification (id, identifier, value, expiresAt, createdAt, updatedAt)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        "pkce_missing_expired",
+        `sso_desktop_pkce:${expiredState}`,
+        JSON.stringify({ codeChallenge: challenge, state: expiredState }),
+        nowSec - 30,
+        nowSec - 630,
+        nowSec - 630,
+      );
+    const expiredMissingRes = await worker.fetch(
+      new Request(
+        `${BASE_URL}/api/sso/desktop/complete?state=${encodeURIComponent(expiredState)}`,
+      ),
+      env,
+      ctx,
+    );
+    assert.equal(expiredMissingRes.status, 401);
+    const expiredMissingHtml = await expiredMissingRes.text();
+    assert.ok(!expiredMissingHtml.includes("/api/sso/desktop/start"));
+    assert.ok(!expiredMissingHtml.includes("Sign in with VedGupta SSO"));
+
+    // 3. Unknown/invalid state on missing-session page -> 401 without retry link
+    const unknownMissingRes = await worker.fetch(
+      new Request(
+        `${BASE_URL}/api/sso/desktop/complete?state=unknown_missing_state_1234`,
+      ),
+      env,
+      ctx,
+    );
+    assert.equal(unknownMissingRes.status, 401);
+    const unknownMissingHtml = await unknownMissingRes.text();
+    assert.ok(!unknownMissingHtml.includes("/api/sso/desktop/start"));
+
+    // 4. Legacy missing-session page (no state) -> 401 with bare link
+    const legacyMissingRes = await worker.fetch(
+      new Request(`${BASE_URL}/api/sso/desktop/complete`),
+      env,
+      ctx,
+    );
+    assert.equal(legacyMissingRes.status, 401);
+    const legacyMissingHtml = await legacyMissingRes.text();
+    assert.ok(
+      legacyMissingHtml.includes(
+        `<a class="btn" href="${BASE_URL}/api/sso/desktop/start">Sign in with VedGupta SSO</a>`,
+      ),
+    );
+  });
+
+  it("preserves PKCE parameters on Switch account link and completes end-to-end switch-account exchange", async () => {
+    const { sqlite, d1 } = createSqliteD1();
+    const { ctx, flush } = createExecCtx();
+
+    let currentUser = {
+      sub: "sub-switch-user-a",
+      email: "user-a@example.com",
+      name: "User A",
+    };
+
+    const env = {
+      ...createOAuthTestEnv(d1, () => {}, currentUser),
+      SSO_SERVICE: {
+        fetch: async (req: Request) => {
+          const url = new URL(req.url);
+          if (url.pathname === "/api/auth/oauth2/token") {
+            return new Response(
+              JSON.stringify({
+                access_token: `access_token_${currentUser.sub}_${Date.now()}`,
+                id_token: makeJwt({
+                  sub: currentUser.sub,
+                  email: currentUser.email,
+                  name: currentUser.name,
+                  email_verified: true,
+                  iss: "https://sso.vedgupta.in",
+                  aud: "realtime-interview-copilot-app",
+                  exp: Math.floor(Date.now() / 1000) + 3600,
+                }),
+                expires_in: 3600,
+              }),
+              {
+                status: 200,
+                headers: { "content-type": "application/json" },
+              },
+            );
+          }
+          return new Response("Not found", { status: 404 });
+        },
+      } as unknown as Fetcher,
+    } as unknown as Env;
+
+    const verifier = "s".repeat(48);
+    const challenge = sha256Base64Url(verifier);
+    const desktopState = "desktop_switch_acct_state_1234";
+
+    // 1. Complete initial PKCE sign-in as User A
+    const startRes1 = await worker.fetch(
+      new Request(
+        `${BASE_URL}/api/sso/desktop/start?state=${encodeURIComponent(desktopState)}&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256`,
+      ),
+      env,
+      ctx,
+    );
+    assert.equal(startRes1.status, 302);
+    const stateCookie1 = extractCookieHeader(startRes1.headers);
+    const authUrl1 = new URL(startRes1.headers.get("location") || "");
+    const oauthState1 = authUrl1.searchParams.get("state");
+    const redirectUri1 = authUrl1.searchParams.get("redirect_uri");
+    assert.ok(oauthState1);
+    assert.ok(redirectUri1);
+
+    const cbRes1 = await worker.fetch(
+      new Request(
+        `${redirectUri1}?code=code-user-a&state=${encodeURIComponent(oauthState1)}`,
+        { headers: { Cookie: stateCookie1 } },
+      ),
+      env,
+      ctx,
+    );
+    await flush();
+    assert.equal(cbRes1.status, 302);
+    const sessionCookieA = extractCookieHeader(cbRes1.headers);
+
+    const completeResA = await worker.fetch(
+      new Request(
+        `${BASE_URL}/api/sso/desktop/complete?state=${encodeURIComponent(desktopState)}`,
+        { headers: { Cookie: sessionCookieA } },
+      ),
+      env,
+      ctx,
+    );
+    assert.equal(completeResA.status, 200);
+    const htmlA = await completeResA.text();
+
+    // Extract Switch account href and verify it preserves PKCE parameters
+    const switchMatch = htmlA.match(
+      /<a class="mono-link" href="([^"]+)">Switch account<\/a>/,
+    );
+    assert.ok(
+      switchMatch?.[1],
+      "Expected Switch account link in complete HTML",
+    );
+    const expectedEscapedHref = `${BASE_URL}/api/sso/desktop/start?state=${encodeURIComponent(desktopState)}&amp;code_challenge=${encodeURIComponent(challenge)}&amp;code_challenge_method=S256`;
+    assert.equal(switchMatch[1], expectedEscapedHref);
+
+    // 2. Follow the Switch account link to re-register PKCE and sign in as User B
+    const switchHref = switchMatch[1].replace(/&amp;/g, "&");
+    currentUser = {
+      sub: "sub-switch-user-b",
+      email: "user-b@example.com",
+      name: "User B",
+    };
+
+    const startRes2 = await worker.fetch(new Request(switchHref), env, ctx);
+    assert.equal(startRes2.status, 302);
+    const stateCookie2 = extractCookieHeader(startRes2.headers);
+    const authUrl2 = new URL(startRes2.headers.get("location") || "");
+    const oauthState2 = authUrl2.searchParams.get("state");
+    const redirectUri2 = authUrl2.searchParams.get("redirect_uri");
+    assert.ok(oauthState2);
+    assert.ok(redirectUri2);
+
+    const cbRes2 = await worker.fetch(
+      new Request(
+        `${redirectUri2}?code=code-user-b&state=${encodeURIComponent(oauthState2)}`,
+        { headers: { Cookie: stateCookie2 } },
+      ),
+      env,
+      ctx,
+    );
+    await flush();
+    assert.equal(cbRes2.status, 302);
+    assert.equal(
+      cbRes2.headers.get("Location"),
+      `${BASE_URL}/api/sso/desktop/complete?state=${encodeURIComponent(desktopState)}`,
+    );
+    const sessionCookieB = extractCookieHeader(cbRes2.headers);
+
+    const completeResB = await worker.fetch(
+      new Request(
+        `${BASE_URL}/api/sso/desktop/complete?state=${encodeURIComponent(desktopState)}`,
+        { headers: { Cookie: sessionCookieB } },
+      ),
+      env,
+      ctx,
+    );
+    assert.equal(completeResB.status, 200);
+    const htmlB = await completeResB.text();
+    const ticketMatchB = htmlB.match(/var rawTicket = "([^"]+)"/);
+    assert.ok(ticketMatchB?.[1], "Expected ticket for User B");
+    const ticketB = ticketMatchB[1];
+    assert.ok(
+      htmlB.includes(
+        `realtime-copilot://auth-callback?ticket=${encodeURIComponent(ticketB)}&state=${encodeURIComponent(desktopState)}`,
+      ),
+    );
+
+    // 3. Exchange User B's ticket using the original desktop app's code_verifier + state -> 200
+    const exchangeRes = await worker.fetch(
+      new Request(`${BASE_URL}/api/sso/desktop/exchange`, {
+        method: "POST",
+        headers: {
+          Origin: "null",
+          "Content-Type": "application/json",
+          "X-Requested-With": "RIC-Desktop",
+        },
+        body: JSON.stringify({
+          ticket: ticketB,
+          code_verifier: verifier,
+          state: desktopState,
+        }),
+      }),
+      env,
+      ctx,
+    );
+    assert.equal(exchangeRes.status, 200);
+    const exchangeBody = (await exchangeRes.json()) as {
+      token: string;
+      userId: string;
+    };
+    assert.ok(exchangeBody.token);
+    const userBRow = sqlite
+      .prepare("SELECT id FROM user WHERE email = ?")
+      .get("user-b@example.com") as { id: string } | undefined;
+    assert.ok(userBRow, "Expected User B row in SQLite");
+    assert.equal(exchangeBody.userId, userBRow.id);
   });
 });

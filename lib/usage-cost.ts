@@ -367,7 +367,7 @@ export interface ProviderBillingLink {
   url: string;
 }
 
-const KNOWN_BILLING_LINKS: Record<string, ProviderBillingLink> = {
+export const KNOWN_BILLING_LINKS: Record<string, ProviderBillingLink> = {
   openai: {
     id: "openai",
     label: "OpenAI Billing",

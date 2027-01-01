@@ -996,7 +996,7 @@ export async function startDeepgramSession(
         if (isSystem) onUtteranceEnd?.();
       },
       onStateChange: (state) => {
-        if (stale || tornDown) return;
+        if (!isSystem || stale || tornDown) return;
         setState(state);
       },
       onError: (err, meta) => {
