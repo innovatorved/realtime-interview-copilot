@@ -296,3 +296,89 @@ body {
     animation-timeline: scroll(self), scroll(self);
   }
 }
+
+/* Syntax highlighting tokens for fenced code blocks (rehype-highlight / highlight.js) */
+pre code {
+  color: var(--text-primary);
+  background-color: transparent;
+}
+
+.hljs {
+  color: var(--text-primary);
+  background: transparent;
+}
+
+.hljs-comment,
+.hljs-quote,
+.hljs-doctag {
+  color: var(--text-tertiary);
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-meta .hljs-keyword,
+.hljs-template-tag,
+.hljs-type {
+  color: oklch(0.75 0.16 305);
+}
+
+.hljs-title,
+.hljs-title.function_,
+.hljs-section,
+.hljs-selector-id {
+  color: oklch(0.82 0.11 225);
+}
+
+.hljs-title.class_,
+.hljs-title.class_.inherited__,
+.hljs-built_in,
+.hljs-attr,
+.hljs-attribute,
+.hljs-property {
+  color: oklch(0.82 0.1 195);
+}
+
+.hljs-string,
+.hljs-regexp,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-addition,
+.hljs-meta .hljs-string {
+  color: var(--accent-text);
+}
+
+.hljs-number,
+.hljs-literal,
+.hljs-variable.constant_,
+.hljs-params {
+  color: oklch(0.82 0.14 85);
+}
+
+.hljs-variable,
+.hljs-template-variable,
+.hljs-tag,
+.hljs-name,
+.hljs-selector-class,
+.hljs-deletion {
+  color: oklch(0.75 0.14 25);
+}
+
+.hljs-operator,
+.hljs-punctuation,
+.hljs-subst {
+  color: var(--text-secondary);
+}
+
+.hljs-meta,
+.hljs-link {
+  color: var(--info);
+}
+
+.hljs-emphasis {
+  font-style: italic;
+}
+
+.hljs-strong {
+  font-weight: 600;
+}
