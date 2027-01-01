@@ -486,4 +486,222 @@ describe("useCopilotSubmit regeneration and refinement", () => {
     assert.equal(capturedBodies.length, 3);
     assert.match(capturedBodies[2], /time and space complexity/i);
   });
+
+  it("includes interview context from getBg when refining without static bg", async () => {
+    const capturedBodies: string[] = [];
+    let interviewContext =
+      "Resume: Senior Backend Engineer specializing in Rust and Kafka.";
+
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/chat/completions")) {
+        capturedBodies.push(String(init?.body ?? ""));
+        return createSseResponse("Refined answer.");
+      }
+      return new Response("{}", { status: 200 });
+    }) as typeof globalThis.fetch;
+
+    let handle: CopilotSubmitHandle | null = null;
+
+    function Harness() {
+      handle = useCopilotSubmit({
+        flag: FLAGS.COPILOT,
+        getBg: () => interviewContext,
+        getTranscribedText: () => "",
+      });
+      return null;
+    }
+
+    await act(async () => {
+      root.render(
+        <AppBackdropProvider>
+          <TranscriptionProvider>
+            <CopilotSessionProvider>
+              <Harness />
+            </CopilotSessionProvider>
+          </TranscriptionProvider>
+        </AppBackdropProvider>,
+      );
+    });
+
+    assert.ok(handle);
+
+    await act(async () => {
+      await (handle as CopilotSubmitHandle).submitQuestion(
+        "How do you design an event-driven pipeline?",
+      );
+    });
+
+    interviewContext =
+      "Updated Notes: Staff Engineer focusing on distributed consensus.";
+
+    await act(async () => {
+      await (handle as CopilotSubmitHandle).refine(REFINEMENT_PRESETS[1]);
+    });
+
+    await act(async () => {
+      await (handle as CopilotSubmitHandle).regenerate();
+    });
+
+    assert.equal(capturedBodies.length, 3);
+    assert.match(
+      capturedBodies[0],
+      /Senior Backend Engineer specializing in Rust and Kafka/,
+    );
+    assert.match(
+      capturedBodies[1],
+      /Updated Notes: Staff Engineer focusing on distributed consensus/,
+    );
+    assert.match(
+      capturedBodies[2],
+      /Updated Notes: Staff Engineer focusing on distributed consensus/,
+    );
+  });
+
+  it("includes interview context from getBg in copilot fallback regenerate when lastRequestRef is empty", async () => {
+    const capturedBodies: string[] = [];
+    const interviewContext =
+      "Resume: Principal Frontend Engineer specializing in WebGL.";
+
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/chat/completions")) {
+        capturedBodies.push(String(init?.body ?? ""));
+        return createSseResponse("Regenerated copilot answer.");
+      }
+      return new Response("{}", { status: 200 });
+    }) as typeof globalThis.fetch;
+
+    let handle: CopilotSubmitHandle | null = null;
+    let pushCompletedTurn:
+      | ReturnType<typeof useCopilotSession>["pushCompletedTurn"]
+      | null = null;
+
+    function Harness() {
+      const session = useCopilotSession();
+      pushCompletedTurn = session.pushCompletedTurn;
+      handle = useCopilotSubmit({
+        flag: FLAGS.COPILOT,
+        getBg: () => interviewContext,
+        getTranscribedText: () => "",
+      });
+      return null;
+    }
+
+    await act(async () => {
+      root.render(
+        <AppBackdropProvider>
+          <TranscriptionProvider>
+            <CopilotSessionProvider>
+              <Harness />
+            </CopilotSessionProvider>
+          </TranscriptionProvider>
+        </AppBackdropProvider>,
+      );
+    });
+
+    assert.ok(handle);
+    assert.ok(pushCompletedTurn);
+
+    await act(async () => {
+      pushCompletedTurn?.({
+        id: "restored-copilot-turn",
+        question: "Explain WebGL fragment shaders.",
+        answer: "Fragment shaders compute pixel colors on the GPU.",
+        createdAt: Date.now(),
+        kind: "copilot",
+      });
+    });
+
+    await act(async () => {
+      await (handle as CopilotSubmitHandle).regenerate();
+    });
+
+    assert.equal(capturedBodies.length, 1);
+    assert.match(
+      capturedBodies[0],
+      /Principal Frontend Engineer specializing in WebGL/,
+    );
+    assert.match(capturedBodies[0], /Explain WebGL fragment shaders/);
+  });
+
+  it("includes interview context from getBg in summarizer fallback regenerate when lastRequestRef is empty", async () => {
+    const capturedBodies: string[] = [];
+    const interviewContext =
+      "Job Description: Engineering Manager for Payments Platform.";
+
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/chat/completions")) {
+        capturedBodies.push(String(init?.body ?? ""));
+        return createSseResponse("Regenerated discussion summary.");
+      }
+      return new Response("{}", { status: 200 });
+    }) as typeof globalThis.fetch;
+
+    let handle: CopilotSubmitHandle | null = null;
+    let pushCompletedTurn:
+      | ReturnType<typeof useCopilotSession>["pushCompletedTurn"]
+      | null = null;
+
+    function Harness() {
+      const session = useCopilotSession();
+      pushCompletedTurn = session.pushCompletedTurn;
+      handle = useCopilotSubmit({
+        flag: FLAGS.SUMMARIZER,
+        getBg: () => interviewContext,
+        getTranscribedText: () =>
+          "We discussed ledger consistency and idempotency keys.",
+      });
+      return null;
+    }
+
+    await act(async () => {
+      root.render(
+        <AppBackdropProvider>
+          <TranscriptionProvider>
+            <CopilotSessionProvider>
+              <Harness />
+            </CopilotSessionProvider>
+          </TranscriptionProvider>
+        </AppBackdropProvider>,
+      );
+    });
+
+    assert.ok(handle);
+    assert.ok(pushCompletedTurn);
+
+    await act(async () => {
+      pushCompletedTurn?.({
+        id: "restored-summarizer-turn",
+        question: "Discussion Summary",
+        answer: "Earlier summary of the interview.",
+        createdAt: Date.now(),
+        kind: "summarizer",
+      });
+    });
+
+    await act(async () => {
+      await (handle as CopilotSubmitHandle).regenerate();
+    });
+
+    assert.equal(capturedBodies.length, 1);
+    assert.match(
+      capturedBodies[0],
+      /Engineering Manager for Payments Platform/,
+    );
+    assert.match(
+      capturedBodies[0],
+      /We discussed ledger consistency and idempotency keys/,
+    );
+  });
 });
