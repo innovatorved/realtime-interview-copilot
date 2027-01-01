@@ -8,6 +8,7 @@ import {
   Copy,
   Download,
   FileDown,
+  Loader2,
   Search,
   Trash2,
 } from "lucide-react";
@@ -25,6 +26,7 @@ import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import { Modal } from "@/components/ui/modal";
 import { copyToClipboard } from "@/lib/browser-utils";
 import type {
+  ArchivedSessionMeta,
   ArchivedSessionSnapshot,
   SessionDebrief,
 } from "@/lib/interview-memory";
@@ -33,7 +35,9 @@ import { cn } from "@/lib/utils";
 
 interface HistoryProps {
   notes: SavedNote[];
-  archivedSessions?: ArchivedSessionSnapshot[];
+  archivedSessions?: ArchivedSessionMeta[];
+  archivedSessionDetails?: Record<string, ArchivedSessionSnapshot>;
+  isActive?: boolean;
   pagination: PaginationInfo;
   isLoading: boolean;
   onPageChange: (page: number) => void;
@@ -41,6 +45,9 @@ interface HistoryProps {
   onSearch: (query: string, tag: string) => void;
   onDelete: (noteId: string) => void;
   onDeleteSession?: (sessionId: string) => Promise<void> | void;
+  onLoadSessionDetail?: (
+    sessionId: string,
+  ) => Promise<ArchivedSessionSnapshot | null>;
   onResumeSession?: (session: ArchivedSessionSnapshot) => void;
   onUpdateSessionDebrief?: (
     sessionId: string,
@@ -57,12 +64,15 @@ type PendingDeleteTarget =
 export default function History({
   notes,
   archivedSessions = [],
+  archivedSessionDetails = {},
+  isActive = true,
   pagination,
   isLoading,
   onPageChange,
   onSearch,
   onDelete,
   onDeleteSession,
+  onLoadSessionDetail,
   onResumeSession,
   onUpdateSessionDebrief,
   onExport,
@@ -80,6 +90,7 @@ export default function History({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] =
     useState<PendingDeleteTarget | null>(null);
+  const [failedSessionId, setFailedSessionId] = useState<string | null>(null);
   const searchTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showSessions = activeTag === "" || activeTag === "Sessions";
@@ -91,11 +102,14 @@ export default function History({
     if (!q) return archivedSessions;
     return archivedSessions.filter((s) => {
       if (s.title.toLowerCase().includes(q)) return true;
-      if (s.segments.some((seg) => seg.text.toLowerCase().includes(q))) {
+      if (s.searchSnippet.toLowerCase().includes(q)) return true;
+      const detail = archivedSessionDetails[s.id];
+      if (!detail) return false;
+      if (detail.segments.some((seg) => seg.text.toLowerCase().includes(q))) {
         return true;
       }
       if (
-        s.turns.some(
+        detail.turns.some(
           (t) =>
             t.question.toLowerCase().includes(q) ||
             t.answer.toLowerCase().includes(q),
@@ -103,13 +117,13 @@ export default function History({
       ) {
         return true;
       }
-      if (s.askMessages.some((m) => m.text.toLowerCase().includes(q))) {
+      if (detail.askMessages.some((m) => m.text.toLowerCase().includes(q))) {
         return true;
       }
-      if (s.debrief?.rawMarkdown?.toLowerCase().includes(q)) return true;
+      if (detail.debrief?.rawMarkdown?.toLowerCase().includes(q)) return true;
       return false;
     });
-  }, [archivedSessions, searchQuery, showSessions]);
+  }, [archivedSessionDetails, archivedSessions, searchQuery, showSessions]);
 
   const visibleNotes = useMemo(
     () => (showNotes ? notes : []),
@@ -128,6 +142,36 @@ export default function History({
     }
     return null;
   }, [activeSelection, activeTag, filteredSessions, visibleNotes.length]);
+
+  const activeSessionDetail = activeSession
+    ? (archivedSessionDetails[activeSession.id] ?? null)
+    : null;
+
+  useEffect(() => {
+    if (
+      !isActive ||
+      !activeSession ||
+      activeSessionDetail ||
+      !onLoadSessionDetail
+    ) {
+      return;
+    }
+    let cancelled = false;
+    const targetId = activeSession.id;
+    setFailedSessionId((prev) => (prev === targetId ? null : prev));
+    void onLoadSessionDetail(targetId)
+      .then((loaded) => {
+        if (!cancelled && !loaded) {
+          setFailedSessionId(targetId);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setFailedSessionId(targetId);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSession, activeSessionDetail, isActive, onLoadSessionDetail]);
 
   const activeNote = useMemo(() => {
     if (activeSession) return null;
@@ -385,16 +429,14 @@ export default function History({
                 <>
                   {filteredSessions.map((session) => {
                     const isActive = activeSession?.id === session.id;
-                    const turnCount = session.turns.filter(
-                      (t) => t.kind !== "summarizer",
-                    ).length;
+                    const turnCount = session.turnCount;
                     const metaParts = [
                       "Session",
                       formatDate(session.archivedAt),
                       turnCount > 0
                         ? `${turnCount} turn${turnCount === 1 ? "" : "s"}`
-                        : session.segments.length > 0
-                          ? `${session.segments.length} lines`
+                        : session.segmentCount > 0
+                          ? `${session.segmentCount} lines`
                           : null,
                     ].filter(Boolean);
 
@@ -581,17 +623,53 @@ export default function History({
         secondaryPane={
           <div className="min-h-0 min-w-0 flex-1 overflow-y-auto custom-scrollbar md:h-full">
             {activeSession ? (
-              <SessionDetailPane
-                session={activeSession}
-                formatRelativeTime={formatDate}
-                onResumeSession={(s) => onResumeSession?.(s)}
-                onUpdateDebrief={(id, debrief) =>
-                  onUpdateSessionDebrief?.(id, debrief)
-                }
-                onRequestDelete={(id) =>
-                  setPendingDelete({ kind: "session", id })
-                }
-              />
+              activeSessionDetail ? (
+                <SessionDetailPane
+                  session={activeSessionDetail}
+                  formatRelativeTime={formatDate}
+                  onResumeSession={(s) => onResumeSession?.(s)}
+                  onUpdateDebrief={(id, debrief) =>
+                    onUpdateSessionDebrief?.(id, debrief)
+                  }
+                  onRequestDelete={(id) =>
+                    setPendingDelete({ kind: "session", id })
+                  }
+                />
+              ) : failedSessionId === activeSession.id ? (
+                <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+                  <p className="text-sm font-medium text-text-secondary">
+                    Session details could not be loaded
+                  </p>
+                  <p className="text-xs text-text-tertiary">
+                    The stored payload for &ldquo;{activeSession.title}&rdquo;
+                    is unavailable on this device.
+                  </p>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 gap-1.5 text-xs text-destructive hover:bg-destructive-muted hover:text-destructive"
+                    onClick={() =>
+                      setPendingDelete({
+                        kind: "session",
+                        id: activeSession.id,
+                      })
+                    }
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete
+                  </Button>
+                </div>
+              ) : (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center"
+                >
+                  <Loader2 className="h-4 w-4 animate-spin text-text-tertiary" />
+                  <p className="text-xs text-text-tertiary">Loading session…</p>
+                </div>
+              )
             ) : activeNote ? (
               <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-4 sm:px-7 sm:py-6 md:px-10 md:py-7">
                 <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-4">
