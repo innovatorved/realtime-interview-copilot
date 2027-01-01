@@ -20,6 +20,10 @@ export function isStealthActive(): boolean {
   return stealthActive;
 }
 
+export function isContentProtectionEnabled(): boolean {
+  return contentProtectionEnabled;
+}
+
 export function setContentProtectionState(enabled: boolean): void {
   contentProtectionEnabled = Boolean(enabled);
 }
