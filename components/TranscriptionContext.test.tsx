@@ -1480,7 +1480,7 @@ describe("TranscriptionContext Web Audio level monitors", () => {
     }
   });
 
-  it("supports webkitAudioContext fallback and cleans up partial contexts on setup errors", async () => {
+  it("handles missing AudioContext, cleans up partial contexts on setup errors, and monitors with standard AudioContext", async () => {
     installMiniDomGlobals();
     suiteMocksActive = true;
     activeDeepgramCallbacks = null;
@@ -1489,7 +1489,6 @@ describe("TranscriptionContext Web Audio level monitors", () => {
     const fakeIntervals = installFakeIntervals();
     const win = miniWindow as unknown as Record<string, unknown>;
     const prevAudioContext = win.AudioContext;
-    const prevWebkitAudioContext = win.webkitAudioContext;
 
     const container = miniDocument.createElement("div");
     miniDocument.body.appendChild(container);
@@ -1529,7 +1528,6 @@ describe("TranscriptionContext Web Audio level monitors", () => {
 
       // 1. Missing AudioContext & null stream gracefully no-op.
       delete win.AudioContext;
-      delete win.webkitAudioContext;
       await act(async () => {
         dg.onMediaStream?.(null);
         dg.onMicMediaStream?.({ id: "mic-1" } as unknown as MediaStream);
@@ -1550,19 +1548,18 @@ describe("TranscriptionContext Web Audio level monitors", () => {
       assert.equal(failingHarness.contexts[0].closeCalls, 1);
       assert.equal(fakeIntervals.intervals.size, 0);
 
-      // 3. webkitAudioContext fallback works when AudioContext is undefined.
-      delete win.AudioContext;
-      const webkitHarness = createMockAudioContextHarness({
+      // 3. Standard AudioContext in running state skips resume and cleans up on stopSession.
+      const runningHarness = createMockAudioContextHarness({
         initialState: "running",
       });
-      win.webkitAudioContext = webkitHarness.FakeAudioContext;
+      win.AudioContext = runningHarness.FakeAudioContext;
       await act(async () => {
-        dg.onMicMediaStream?.({ id: "mic-webkit" } as unknown as MediaStream);
+        dg.onMicMediaStream?.({ id: "mic-running" } as unknown as MediaStream);
       });
-      assert.equal(webkitHarness.contexts.length, 1);
-      assert.equal(webkitHarness.contexts[0].resumeCalls, 0);
-      assert.ok(webkitHarness.contexts[0].analyser);
-      webkitHarness.contexts[0].analyser.fillBuffer = (buf) => buf.fill(138);
+      assert.equal(runningHarness.contexts.length, 1);
+      assert.equal(runningHarness.contexts[0].resumeCalls, 0);
+      assert.ok(runningHarness.contexts[0].analyser);
+      runningHarness.contexts[0].analyser.fillBuffer = (buf) => buf.fill(138);
       await act(async () => {
         fakeIntervals.tickAll();
       });
@@ -1571,7 +1568,7 @@ describe("TranscriptionContext Web Audio level monitors", () => {
       await act(async () => {
         actions.stopSession();
       });
-      assert.equal(webkitHarness.contexts[0].closeCalls, 1);
+      assert.equal(runningHarness.contexts[0].closeCalls, 1);
       assert.equal(fakeIntervals.intervals.size, 0);
     } finally {
       try {
@@ -1584,11 +1581,6 @@ describe("TranscriptionContext Web Audio level monitors", () => {
           delete win.AudioContext;
         } else {
           win.AudioContext = prevAudioContext;
-        }
-        if (prevWebkitAudioContext === undefined) {
-          delete win.webkitAudioContext;
-        } else {
-          win.webkitAudioContext = prevWebkitAudioContext;
         }
         activeDeepgramCallbacks = null;
         suiteMocksActive = false;
