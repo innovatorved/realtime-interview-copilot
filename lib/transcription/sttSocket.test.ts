@@ -198,6 +198,9 @@ describe("one-way IPC for transcription WebSocket sends", () => {
           shouldReEncrypt: false,
         }),
       },
+      shell: {
+        openExternal: async () => {},
+      },
     }));
 
     const byokStorePath = "../../electron/ipc/byok-store";

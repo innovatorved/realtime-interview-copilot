@@ -13,6 +13,11 @@ const ALLOWED_HTTPS_HOSTS = new Set([
   "realtime-worker-api-prod.vedgupta.in",
   "copilot.vedgupta.in",
   "admin.copilot.vedgupta.in",
+  "platform.openai.com",
+  "console.deepgram.com",
+  "openrouter.ai",
+  "console.groq.com",
+  "aistudio.google.com",
 ]);
 
 const DEV_LOCAL_HOSTS = new Set(["localhost", "127.0.0.1"]);

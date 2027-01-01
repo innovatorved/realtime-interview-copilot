@@ -36,6 +36,9 @@ mock.module("electron", () => ({
       shouldReEncrypt: false,
     }),
   },
+  shell: {
+    openExternal: async () => {},
+  },
 }));
 
 const { installDisplayMediaHandler, installPermissionRequestHandler } =

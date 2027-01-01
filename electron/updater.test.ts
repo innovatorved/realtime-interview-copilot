@@ -77,6 +77,9 @@ function installMocks() {
         shouldReEncrypt: false,
       }),
     },
+    shell: {
+      openExternal: async () => {},
+    },
   }));
 
   mock.module("electron-updater", () => ({
