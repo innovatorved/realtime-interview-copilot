@@ -183,7 +183,6 @@ export const ContextCard = memo(function ContextCard({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [styleTrayOpen]);
 
-
   const isSummarizing = isLoadingGenerate && activeFlag === FLAGS.SUMMARIZER;
   const isCopilotGenerating = isLoadingGenerate && !isSummarizing;
   const isBusy = isLoading || isSwitchingProfile;
@@ -230,7 +229,7 @@ export const ContextCard = memo(function ContextCard({
                     ? `Active profile: ${activeDisplayName} (${activeDocCount} ${activeDocCount === 1 ? "document" : "documents"} active)`
                     : attached
                       ? `Active profile: ${activeDisplayName} (context attached)`
-                    : `Active profile: ${activeDisplayName} — click to switch or edit context`
+                      : `Active profile: ${activeDisplayName} — click to switch or edit context`
               }
               className={cn(
                 "inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap",

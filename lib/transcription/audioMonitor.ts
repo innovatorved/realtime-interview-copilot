@@ -128,9 +128,7 @@ function computeAnalyserRms(
 
 function getAudioContextConstructor(): typeof AudioContext | undefined {
   if (typeof window === "undefined") return undefined;
-  return (
-    window.AudioContext
-  );
+  return window.AudioContext;
 }
 
 function isDocumentHidden(): boolean {

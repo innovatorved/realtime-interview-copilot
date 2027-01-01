@@ -1029,7 +1029,7 @@ export function SttSettingsSection({
                   </FormField>
                 </div>
 
-<CustomVocabularyPanel
+                <CustomVocabularyPanel
                   idPrefix="oai-stt"
                   autoExtractVocabulary={autoExtractVocabulary}
                   onAutoExtractChange={setAutoExtractVocabulary}
@@ -1191,7 +1191,7 @@ export function SttSettingsSection({
                   )}
                 </FormField>
 
-<CustomVocabularyPanel
+                <CustomVocabularyPanel
                   idPrefix="dg-stt"
                   autoExtractVocabulary={autoExtractVocabulary}
                   onAutoExtractChange={setAutoExtractVocabulary}

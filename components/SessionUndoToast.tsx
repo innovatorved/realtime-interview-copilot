@@ -181,7 +181,10 @@ export function SessionUndoToast() {
     ? 0
     : Math.max(0, Math.min(100, (remainingMs / windowMs) * 100));
 
-  const label = getArchiveLabel(isResumeArchive, pendingUndo.persistedToArchive);
+  const label = getArchiveLabel(
+    isResumeArchive,
+    pendingUndo.persistedToArchive,
+  );
 
   const undoLabel = isTimeoutDisabled
     ? "Undo"

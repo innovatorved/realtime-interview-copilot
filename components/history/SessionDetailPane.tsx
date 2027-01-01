@@ -119,7 +119,6 @@ export function SessionDetailPane({
     };
   }, []);
 
-
   const handleCopyTranscript = useCallback(async () => {
     const content = buildCopyableSessionText(session);
     if (!content.trim()) return;
