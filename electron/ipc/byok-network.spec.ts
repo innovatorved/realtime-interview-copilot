@@ -52,6 +52,9 @@ mock.module("electron", () => ({
       shouldReEncrypt: false,
     }),
   },
+  shell: {
+    openExternal: async () => {},
+  },
 }));
 
 const store = await import("./byok-store");

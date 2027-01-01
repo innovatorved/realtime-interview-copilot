@@ -14,13 +14,15 @@ class FakeMediaRecorder {
   static throwOnStart = false;
   static isTypeSupported = () => true;
 
+  readonly stream: MediaStream;
   state: "inactive" | "recording" = "inactive";
   mimeType = "audio/webm";
   ondataavailable: ((ev: { data: Blob }) => void) | null = null;
   onstop: (() => void) | null = null;
   stopCalls = 0;
 
-  constructor(_stream: MediaStream, _opts?: MediaRecorderOptions) {
+  constructor(stream: MediaStream, _opts?: MediaRecorderOptions) {
+    this.stream = stream;
     FakeMediaRecorder.instances.push(this);
   }
 
@@ -379,6 +381,357 @@ describe("openOpenAiSlicedTransport permanent error teardown", () => {
     );
 
     handle.stop();
+  });
+
+  describe("dual-channel onStateChange isolation", () => {
+    const realSetTimeout = globalThis.setTimeout;
+    const realClearTimeout = globalThis.clearTimeout;
+    let origSetTimeoutDescriptor: PropertyDescriptor | undefined;
+    let origClearTimeoutDescriptor: PropertyDescriptor | undefined;
+    let timerMocksInstalled = false;
+
+    interface PendingTimer {
+      id: number;
+      fn: () => void;
+      delay: number;
+      cancelled: boolean;
+    }
+
+    function installDualChannelSlicedHarness(fetchImpl: typeof fetch) {
+      installBrowserMocks(fetchImpl);
+      const systemStream = createControllableStream({ label: "System Audio" });
+      const micStream = createControllableStream({
+        deviceId: "mic-1",
+        label: "Built-in Microphone",
+      });
+      Object.defineProperty(globalThis, "navigator", {
+        configurable: true,
+        writable: true,
+        value: {
+          mediaDevices: {
+            getDisplayMedia: async () => systemStream.stream,
+            getUserMedia: async () => micStream.stream,
+          },
+        },
+      });
+
+      const pendingTimers: PendingTimer[] = [];
+      let nextTimerId = 20_000;
+      if (!timerMocksInstalled) {
+        origSetTimeoutDescriptor = Object.getOwnPropertyDescriptor(
+          globalThis,
+          "setTimeout",
+        );
+        origClearTimeoutDescriptor = Object.getOwnPropertyDescriptor(
+          globalThis,
+          "clearTimeout",
+        );
+        timerMocksInstalled = true;
+      }
+      Object.defineProperty(globalThis, "setTimeout", {
+        configurable: true,
+        writable: true,
+        value: ((fn: (...args: unknown[]) => void, delay?: number) => {
+          if (typeof delay === "number" && delay >= 500) {
+            const id = nextTimerId++;
+            pendingTimers.push({
+              id,
+              fn: () => fn(),
+              delay,
+              cancelled: false,
+            });
+            return id as unknown as ReturnType<typeof setTimeout>;
+          }
+          return realSetTimeout(fn, delay);
+        }) as typeof setTimeout,
+      });
+      Object.defineProperty(globalThis, "clearTimeout", {
+        configurable: true,
+        writable: true,
+        value: ((id: ReturnType<typeof setTimeout>) => {
+          const numeric = Number(id);
+          const entry = pendingTimers.find((t) => t.id === numeric);
+          if (entry) {
+            entry.cancelled = true;
+            return;
+          }
+          realClearTimeout(id);
+        }) as typeof clearTimeout,
+      });
+
+      return {
+        systemStream,
+        micStream,
+        latestRecorderFor: (stream: MediaStream) => {
+          const matches = FakeMediaRecorder.instances.filter(
+            (r) => r.stream === stream && r.state === "recording",
+          );
+          const recorder = matches[matches.length - 1];
+          assert.ok(recorder, "expected an active recorder for stream");
+          return recorder;
+        },
+        activeTimers: () => pendingTimers.filter((t) => !t.cancelled),
+        runTimer: async (timer: PendingTimer) => {
+          assert.equal(
+            timer.cancelled,
+            false,
+            "expected timer not to be cancelled",
+          );
+          timer.cancelled = true;
+          timer.fn();
+          await flushMicrotasks();
+        },
+      };
+    }
+
+    afterEach(() => {
+      if (timerMocksInstalled) {
+        restoreGlobal("setTimeout", origSetTimeoutDescriptor);
+        restoreGlobal("clearTimeout", origClearTimeoutDescriptor);
+        timerMocksInstalled = false;
+      }
+    });
+
+    it("keeps global SessionState at live when microphone hits a transient HTTP 500 error", async () => {
+      let transcriptionFetchCalls = 0;
+      const env = installDualChannelSlicedHarness(async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (!url.includes("/audio/transcriptions")) {
+          return new Response("{}", { status: 200 });
+        }
+        transcriptionFetchCalls += 1;
+        return new Response("Internal Server Error", { status: 500 });
+      });
+
+      const states: SessionState[] = [];
+      const errors: string[] = [];
+      const micStatuses: MicChannelStatus[] = [];
+
+      const handle = await startDeepgramSession({
+        isElectron: false,
+        nextSegmentId: () => "seg-mic-500",
+        onState: (s) => states.push(s),
+        onError: (msg) => errors.push(msg),
+        onMicStatus: (status) => micStatuses.push(status),
+        onTranscribedText: () => {},
+        onSegment: () => {},
+      });
+
+      await flushMicrotasks();
+      assert.equal(states[states.length - 1], "live");
+
+      // Trigger a transient HTTP 500 on the microphone channel only.
+      env.latestRecorderFor(env.micStream.stream).stop();
+      await flushMicrotasks();
+
+      assert.equal(transcriptionFetchCalls, 1);
+      assert.equal(
+        states[states.length - 1],
+        "live",
+        "transient mic HTTP 500 must not switch global SessionState to reconnecting",
+      );
+      assert.equal(
+        states.includes("reconnecting"),
+        false,
+        "global SessionState should never enter reconnecting from mic failure",
+      );
+      assert.equal(errors.length, 0);
+      assert.equal(env.systemStream.isTrackStopped(), false);
+      assert.equal(env.micStream.isTrackStopped(), false);
+      assert.equal(micStatuses[micStatuses.length - 1], "active");
+
+      handle.stop();
+    });
+
+    it("does not overwrite a paused system SessionState when microphone recovers after backoff", async () => {
+      let nextStatus = 500;
+      let nextText = "";
+      let transcriptionFetchCalls = 0;
+
+      const env = installDualChannelSlicedHarness(async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (!url.includes("/audio/transcriptions")) {
+          return new Response("{}", { status: 200 });
+        }
+        transcriptionFetchCalls += 1;
+        if (nextStatus !== 200) {
+          return new Response("Internal Server Error", { status: nextStatus });
+        }
+        return new Response(JSON.stringify({ text: nextText }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      });
+
+      const states: SessionState[] = [];
+      const segments: TranscriptionSegment[] = [];
+
+      const handle = await startDeepgramSession({
+        isElectron: false,
+        nextSegmentId: () => `seg-paused-${segments.length + 1}`,
+        onState: (s) => states.push(s),
+        onError: () => {},
+        onTranscribedText: () => {},
+        onSegment: (seg) => segments.push(seg),
+      });
+
+      await flushMicrotasks();
+      assert.equal(states[states.length - 1], "live");
+
+      // 1. Mic hits a transient HTTP 500 and enters its internal backoff.
+      nextStatus = 500;
+      env.latestRecorderFor(env.micStream.stream).stop();
+      await flushMicrotasks();
+      assert.equal(states[states.length - 1], "live");
+
+      // 2. System audio track ends -> global SessionState becomes paused.
+      env.systemStream.triggerEnded();
+      await flushMicrotasks();
+      assert.equal(states[states.length - 1], "paused");
+
+      // 3. Mic finishes backoff and succeeds on its next upload.
+      const backoffTimers = env.activeTimers().filter((t) => t.delay < 4_000);
+      assert.equal(backoffTimers.length, 1);
+      await env.runTimer(backoffTimers[0]);
+
+      nextStatus = 200;
+      nextText = "candidate follow-up";
+      env.latestRecorderFor(env.micStream.stream).stop();
+      await flushMicrotasks();
+
+      assert.equal(transcriptionFetchCalls, 2);
+      assert.equal(
+        states[states.length - 1],
+        "paused",
+        "mic recovery upload must not overwrite paused system SessionState",
+      );
+
+      handle.stop();
+    });
+
+    it("does not overwrite a reconnecting system SessionState when microphone recovers after backoff", async () => {
+      let nextStatus = 500;
+      let nextText = "";
+      let transcriptionFetchCalls = 0;
+
+      const env = installDualChannelSlicedHarness(async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (!url.includes("/audio/transcriptions")) {
+          return new Response("{}", { status: 200 });
+        }
+        transcriptionFetchCalls += 1;
+        if (nextStatus !== 200) {
+          return new Response("Internal Server Error", { status: nextStatus });
+        }
+        return new Response(JSON.stringify({ text: nextText }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      });
+
+      const states: SessionState[] = [];
+
+      const handle = await startDeepgramSession({
+        isElectron: false,
+        nextSegmentId: () => "seg-reconnecting",
+        onState: (s) => states.push(s),
+        onError: () => {},
+        onTranscribedText: () => {},
+        onSegment: () => {},
+      });
+
+      await flushMicrotasks();
+      assert.equal(states[states.length - 1], "live");
+
+      // 1. Mic hits transient HTTP 500 -> enters mic backoff; global state stays live.
+      nextStatus = 500;
+      env.latestRecorderFor(env.micStream.stream).stop();
+      await flushMicrotasks();
+      assert.equal(states[states.length - 1], "live");
+
+      // 2. System hits transient HTTP 500 -> global state transitions to reconnecting.
+      env.latestRecorderFor(env.systemStream.stream).stop();
+      await flushMicrotasks();
+      assert.equal(states[states.length - 1], "reconnecting");
+
+      // 3. Run only the mic backoff timer (scheduled first) and complete a healthy mic upload.
+      const backoffTimers = env.activeTimers().filter((t) => t.delay < 4_000);
+      assert.equal(backoffTimers.length, 2);
+      await env.runTimer(backoffTimers[0]);
+
+      nextStatus = 200;
+      nextText = "mic recovered while system reconnecting";
+      env.latestRecorderFor(env.micStream.stream).stop();
+      await flushMicrotasks();
+
+      assert.equal(transcriptionFetchCalls, 3);
+      assert.equal(
+        states[states.length - 1],
+        "reconnecting",
+        "mic recovery upload must not overwrite reconnecting system SessionState",
+      );
+
+      handle.stop();
+    });
+
+    it("still transitions global SessionState between reconnecting and live for system channel failures and recoveries", async () => {
+      let nextStatus = 500;
+      let nextText = "";
+      let transcriptionFetchCalls = 0;
+
+      const env = installDualChannelSlicedHarness(async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (!url.includes("/audio/transcriptions")) {
+          return new Response("{}", { status: 200 });
+        }
+        transcriptionFetchCalls += 1;
+        if (nextStatus !== 200) {
+          return new Response("Internal Server Error", { status: nextStatus });
+        }
+        return new Response(JSON.stringify({ text: nextText }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      });
+
+      const states: SessionState[] = [];
+      const segments: TranscriptionSegment[] = [];
+
+      const handle = await startDeepgramSession({
+        isElectron: false,
+        nextSegmentId: () => `seg-sys-${segments.length + 1}`,
+        onState: (s) => states.push(s),
+        onError: () => {},
+        onTranscribedText: () => {},
+        onSegment: (seg) => segments.push(seg),
+      });
+
+      await flushMicrotasks();
+      assert.equal(states[states.length - 1], "live");
+
+      // System transient HTTP 500 -> global state enters reconnecting.
+      nextStatus = 500;
+      env.latestRecorderFor(env.systemStream.stream).stop();
+      await flushMicrotasks();
+      assert.equal(states[states.length - 1], "reconnecting");
+
+      // System finishes backoff and uploads successfully -> global state recovers to live.
+      const backoffTimers = env.activeTimers().filter((t) => t.delay < 4_000);
+      assert.equal(backoffTimers.length, 1);
+      await env.runTimer(backoffTimers[0]);
+
+      nextStatus = 200;
+      nextText = "interviewer recovered question";
+      env.latestRecorderFor(env.systemStream.stream).stop();
+      await flushMicrotasks();
+
+      assert.equal(transcriptionFetchCalls, 2);
+      assert.equal(states[states.length - 1], "live");
+      assert.equal(segments.length, 1);
+      assert.equal(segments[0].text, "interviewer recovered question");
+
+      handle.stop();
+    });
   });
 });
 

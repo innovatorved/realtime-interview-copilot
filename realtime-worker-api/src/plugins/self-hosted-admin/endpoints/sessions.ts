@@ -1,7 +1,7 @@
 /** Better Auth session listing + revocation. */
 
 import { createAuthEndpoint, sessionMiddleware } from "better-auth/api";
-import { and, count, desc, eq, or } from "drizzle-orm";
+import { and, count, desc, eq, gte, or } from "drizzle-orm";
 import { session, user } from "../../../db/schema";
 import { DEFAULT_LIMIT } from "../constants";
 import { likeEscaped, parseAdminQuery, sanitizeSearch } from "../helpers";
@@ -38,7 +38,10 @@ export function sessionEndpoints(deps: AdminDeps) {
           userName: user.name,
         };
 
-        const conditions: ReturnType<typeof eq>[] = [];
+        const now = new Date();
+        const conditions: ReturnType<typeof eq>[] = [
+          gte(session.expiresAt, now),
+        ];
         if (q) {
           const searchCondition = or(
             likeEscaped(user.email, q),
@@ -46,7 +49,7 @@ export function sessionEndpoints(deps: AdminDeps) {
           );
           if (searchCondition) conditions.push(searchCondition);
         }
-        const where = conditions.length > 0 ? and(...conditions) : undefined;
+        const where = and(...conditions);
 
         const baseQuery = db
           .select(baseSelect)
@@ -54,23 +57,18 @@ export function sessionEndpoints(deps: AdminDeps) {
           .innerJoin(user, eq(session.userId, user.id));
 
         const [rows, [{ total }]] = await Promise.all([
-          where
-            ? baseQuery
-                .where(where)
-                .orderBy(desc(session.updatedAt))
-                .limit(limit)
-                .offset(offset)
-            : baseQuery
-                .orderBy(desc(session.updatedAt))
-                .limit(limit)
-                .offset(offset),
-          where
+          baseQuery
+            .where(where)
+            .orderBy(desc(session.updatedAt))
+            .limit(limit)
+            .offset(offset),
+          q
             ? db
                 .select({ total: count() })
                 .from(session)
                 .innerJoin(user, eq(session.userId, user.id))
                 .where(where)
-            : db.select({ total: count() }).from(session),
+            : db.select({ total: count() }).from(session).where(where),
         ]);
         return ctx.json({ sessions: rows, total });
       },
