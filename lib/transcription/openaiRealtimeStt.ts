@@ -128,7 +128,7 @@ export function startOpenAiRealtimeStt(
             model,
             delay: "low",
             ...(languages.length > 0 ? { languages } : {}),
-            ...(cleanPrompt ? { prompt: cleanPrompt } : {}),
+            ...(trimmedPrompt ? { prompt: trimmedPrompt } : {}),
           },
           turn_detection: null,
         }
@@ -140,7 +140,7 @@ export function startOpenAiRealtimeStt(
           transcription: {
             model,
             ...(language ? { language } : {}),
-            ...(cleanPrompt ? { prompt: cleanPrompt } : {}),
+            ...(trimmedPrompt ? { prompt: trimmedPrompt } : {}),
           },
           turn_detection: {
             type: "server_vad",
@@ -585,9 +585,7 @@ export function startSlicedAudioTranscription(
   if (!getChannelRms) {
     try {
       const AudioCtxCtor =
-        typeof window !== "undefined"
-          ? window.AudioContext
-          : undefined;
+        typeof window !== "undefined" ? window.AudioContext : undefined;
       if (AudioCtxCtor) {
         audioCtx = new AudioCtxCtor();
         if (audioCtx.state === "suspended") {

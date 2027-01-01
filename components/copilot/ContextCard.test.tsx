@@ -461,9 +461,12 @@ describe("InlineConfirmDeleteProfile, ContextCard, and InterviewContextEditor", 
     });
 
     // Open the Context drawer
-    const toggleBtn = container.querySelector(
-      "button[aria-expanded]",
-    ) as HTMLButtonElement | null;
+    const toggleBtn =
+      (
+        Array.from(
+          container.querySelectorAll("button[aria-expanded]"),
+        ) as HTMLButtonElement[]
+      ).find((btn) => btn.textContent?.includes("Context:")) ?? null;
     assert.ok(toggleBtn, "Context toggle button should exist");
 
     await act(async () => {

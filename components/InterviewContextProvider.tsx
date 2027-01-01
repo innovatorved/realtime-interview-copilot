@@ -1444,6 +1444,14 @@ export function useInterviewContext(): InterviewContextValue {
   );
 }
 
-export function useOptionalInterviewContext() {
-  return useContext(InterviewContext);
+const noopSubscribe = () => () => {};
+const getNullSnapshot = () => null;
+
+export function useOptionalInterviewContext(): InterviewContextValue | null {
+  const store = useContext(InterviewStoreContext);
+  return useSyncExternalStore(
+    store ? store.subscribe : noopSubscribe,
+    store ? store.getSnapshot : getNullSnapshot,
+    store ? store.getSnapshot : getNullSnapshot,
+  );
 }
