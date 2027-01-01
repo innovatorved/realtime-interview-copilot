@@ -60,6 +60,83 @@ const LOCAL_DEV_WEB_CALLBACK_ORIGINS: ReadonlySet<string> = new Set([
   ...LOCAL_DEV_ORIGINS,
 ]);
 
+export function buildDesktopSsoStartUrl(
+  baseURL: string,
+  state?: string | null,
+  codeChallenge?: string | null,
+): string {
+  const baseStartUrl = `${baseURL}/api/sso/desktop/start`;
+  if (state && codeChallenge) {
+    return `${baseStartUrl}?state=${encodeURIComponent(state)}&code_challenge=${encodeURIComponent(codeChallenge)}&code_challenge_method=S256`;
+  }
+  return baseStartUrl;
+}
+
+function parsePendingPkceChallenge(
+  pkceRow: { value: string; expiresAt: Date } | undefined,
+  expectedState: string,
+): string | null {
+  if (!pkceRow || pkceRow.expiresAt.getTime() <= Date.now()) {
+    return null;
+  }
+  try {
+    const parsedPkce = JSON.parse(pkceRow.value) as {
+      codeChallenge?: unknown;
+      state?: unknown;
+    };
+    if (
+      typeof parsedPkce.codeChallenge === "string" &&
+      CODE_CHALLENGE_RE.test(parsedPkce.codeChallenge) &&
+      parsedPkce.state === expectedState
+    ) {
+      return parsedPkce.codeChallenge;
+    }
+  } catch {
+    // malformed pending PKCE record
+  }
+  return null;
+}
+
+async function lookupPendingPkceChallenge(
+  env: Env,
+  rawState: string,
+): Promise<string | null> {
+  if (!STATE_RE.test(rawState) || !env.DB) {
+    return null;
+  }
+  try {
+    const db = getDb(env);
+    const pkceKey = `${PKCE_STATE_PREFIX}${rawState}`;
+    const rows = await db
+      .select({
+        value: verification.value,
+        expiresAt: verification.expiresAt,
+      })
+      .from(verification)
+      .where(eq(verification.identifier, pkceKey))
+      .limit(1);
+    return parsePendingPkceChallenge(rows[0], rawState);
+  } catch {
+    return null;
+  }
+}
+
+async function resolveRetryStartUrl(
+  reqUrl: URL,
+  baseURL: string,
+  env: Env,
+): Promise<string | null> {
+  if (!reqUrl.searchParams.has("state")) {
+    return buildDesktopSsoStartUrl(baseURL);
+  }
+  const rawState = reqUrl.searchParams.get("state")?.trim() ?? "";
+  const pendingChallenge = await lookupPendingPkceChallenge(env, rawState);
+  if (!pendingChallenge) {
+    return null;
+  }
+  return buildDesktopSsoStartUrl(baseURL, rawState, pendingChallenge);
+}
+
 export function resolveDesktopSsoCallbackUrl(
   mode: string | null,
   webCallback: string | null,
@@ -617,6 +694,11 @@ export async function handleDesktopSsoStart(
     const errText = escapeHtml(
       await res.text().catch(() => "Failed to start SSO"),
     );
+    const retryStartUrl = buildDesktopSsoStartUrl(
+      baseURL,
+      desktopState,
+      codeChallenge,
+    );
     return renderHtml(
       "Sign-in Error",
       `<div class="card-header">
@@ -626,7 +708,7 @@ export async function handleDesktopSsoStart(
          <h1>Could not start VedGupta SSO</h1>
          <p style="margin-bottom:0">${errText}</p>
        </div>
-       <a class="btn" href="${escapeHtml(baseURL)}/api/sso/desktop/start">Try Again</a>`,
+       <a class="btn" href="${escapeHtml(retryStartUrl)}">Try Again</a>`,
       500,
     );
   }
@@ -705,6 +787,10 @@ export async function handleDesktopSsoComplete(
           ? "Your account is not permitted to sign in. Contact an administrator if you believe this is an error."
           : "Your account requires administrator approval before signing in."),
     );
+    const retryStartUrl = await resolveRetryStartUrl(reqUrl, baseURL, env);
+    const retryLinkHtml = retryStartUrl
+      ? `\n       <a class="btn" href="${escapeHtml(retryStartUrl)}">Try Again</a>`
+      : "";
     return renderHtml(
       title,
       `<div class="card-header">
@@ -713,14 +799,17 @@ export async function handleDesktopSsoComplete(
          </div>
          <h1>${title}</h1>
          <p style="margin-bottom:0">${desc}</p>
-       </div>
-       <a class="btn" href="${escapeHtml(baseURL)}/api/sso/desktop/start">Try Again</a>`,
+       </div>${retryLinkHtml}`,
       400,
     );
   }
 
   const session = await auth(env).api.getSession({ headers: request.headers });
   if (!session?.session?.token || !session?.user) {
+    const retryStartUrl = await resolveRetryStartUrl(reqUrl, baseURL, env);
+    const retryLinkHtml = retryStartUrl
+      ? `\n       <a class="btn" href="${escapeHtml(retryStartUrl)}">Sign in with VedGupta SSO</a>`
+      : "";
     return renderHtml(
       "Sign-in Incomplete",
       `<div class="card-header">
@@ -729,8 +818,7 @@ export async function handleDesktopSsoComplete(
          </div>
          <h1>Sign-in session not found</h1>
          <p style="margin-bottom:0">Please complete sign-in on VedGupta SSO and ensure your account is approved.</p>
-       </div>
-       <a class="btn" href="${escapeHtml(baseURL)}/api/sso/desktop/start">Sign in with VedGupta SSO</a>`,
+       </div>${retryLinkHtml}`,
       401,
     );
   }
@@ -822,24 +910,7 @@ export async function handleDesktopSsoComplete(
         expiresAt: verification.expiresAt,
       });
     const pkceRow = deletedPkceRows[0];
-    let matchedChallenge = "";
-    if (pkceRow && pkceRow.expiresAt.getTime() > Date.now()) {
-      try {
-        const parsedPkce = JSON.parse(pkceRow.value) as {
-          codeChallenge?: unknown;
-          state?: unknown;
-        };
-        if (
-          typeof parsedPkce.codeChallenge === "string" &&
-          CODE_CHALLENGE_RE.test(parsedPkce.codeChallenge) &&
-          parsedPkce.state === rawState
-        ) {
-          matchedChallenge = parsedPkce.codeChallenge;
-        }
-      } catch {
-        // malformed pending PKCE record
-      }
-    }
+    const matchedChallenge = parsePendingPkceChallenge(pkceRow, rawState);
 
     if (!matchedChallenge) {
       return renderHtml(
@@ -901,6 +972,12 @@ export async function handleDesktopSsoComplete(
     ? "Redirecting back to the Realtime Interview Copilot desktop app…"
     : "Redirecting back to the Realtime Interview Copilot desktop app to wait for administrator approval…";
 
+  const switchAccountUrl = buildDesktopSsoStartUrl(
+    baseURL,
+    state,
+    codeChallenge,
+  );
+
   return renderHtml(
     headingText,
     `<div class="card-header">
@@ -915,7 +992,7 @@ export async function handleDesktopSsoComplete(
          <p class="identity-label">Signed in as</p>
          <p class="identity-email">${safeEmail}</p>
        </div>
-       <a class="mono-link" href="${escapeHtml(baseURL)}/api/sso/desktop/start">Switch account</a>
+       <a class="mono-link" href="${escapeHtml(switchAccountUrl)}">Switch account</a>
      </div>
      <a class="btn" id="open-app-btn" href="${deepLink}">Open Realtime Interview Copilot</a>
      <div style="text-align:center" id="fallback-toggle-wrap">
