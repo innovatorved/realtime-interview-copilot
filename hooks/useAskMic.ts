@@ -8,6 +8,10 @@ import {
   type ResolvedSttConfig,
 } from "@/lib/byok-local";
 import {
+  acquireMicStreamWithFallback,
+  loadSelectedMicDeviceId,
+} from "@/lib/transcription/audioDevices";
+import {
   closeDeepgramLive,
   connectDeepgramLiveFromByok,
   isDeepgramResultsMessage,
@@ -297,15 +301,11 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
 
     setState("fetching-key");
 
+    const savedMicDeviceId = loadSelectedMicDeviceId();
     const mediaPromise =
-      typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia
-        ? navigator.mediaDevices.getUserMedia({
-            audio: {
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true,
-            },
-          })
+      typeof navigator !== "undefined" &&
+      typeof navigator.mediaDevices?.getUserMedia === "function"
+        ? acquireMicStreamWithFallback(savedMicDeviceId).then((r) => r.stream)
         : Promise.reject(
             new Error("Microphone access is not supported in this browser."),
           );

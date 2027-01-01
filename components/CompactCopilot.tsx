@@ -89,6 +89,7 @@ export function CompactCopilot({
   const { sessionState, errorMessage: sttError } = useTranscriptionSession();
   const {
     startSession,
+    reconnectAudio,
     dismissError: dismissSttError,
     getTranscribedText,
     clearTranscription,
@@ -677,7 +678,8 @@ export function CompactCopilot({
 
   const isNoInputWarning =
     !captureError && !chatError && generateErrorKind === "no-input";
-  const isStartListeningDisabled = sessionState !== "idle";
+  const isStartListeningDisabled =
+    sessionState !== "idle" && sessionState !== "paused";
 
   const handleCheckAudio = useCallback(() => {
     onExitCompact?.();
@@ -690,14 +692,18 @@ export function CompactCopilot({
         <button
           type="button"
           disabled={isStartListeningDisabled}
-          onClick={() => void startSession()}
+          onClick={() =>
+            void (sessionState === "paused" ? reconnectAudio() : startSession())
+          }
           className="cursor-pointer rounded-md bg-accent px-2 py-0.5 text-[10px] font-medium text-accent-foreground transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {sessionState === "reconnecting"
-            ? "Reconnecting…"
-            : sessionState === "connecting" || sessionState === "fetching-key"
-              ? "Starting…"
-              : "Start Listening"}
+          {sessionState === "paused"
+            ? "Reconnect Audio"
+            : sessionState === "reconnecting"
+              ? "Reconnecting…"
+              : sessionState === "connecting" || sessionState === "fetching-key"
+                ? "Starting…"
+                : "Start Listening"}
         </button>
       )}
       <button

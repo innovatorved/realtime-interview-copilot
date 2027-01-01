@@ -22,6 +22,12 @@ import { useClientReady } from "@/hooks/useClientReady";
 import { scrubSecrets } from "@/lib/api-errors";
 import { isEditableTarget } from "@/lib/browser-utils";
 import {
+  loadSelectedMicDeviceId,
+  normalizeMicDeviceId,
+  saveSelectedMicDeviceId,
+} from "@/lib/transcription/audioDevices";
+import {
+  type AudioRecoveryInfo,
   type DeepgramSessionHandle,
   type MicChannelStatus,
   type SessionState,
@@ -42,6 +48,8 @@ import type { TranscriptionSegment } from "@/lib/types";
 export interface TranscriptionActionsContextValue {
   toggleSystemChannel: () => void;
   toggleMicChannel: () => Promise<void>;
+  reconnectAudio: () => Promise<void>;
+  setMicDeviceId: (deviceId: string | null) => Promise<void>;
   markAnsweredUpTo: (segmentCount?: number) => void;
   startSession: () => Promise<void>;
   stopSession: () => void;
@@ -70,10 +78,16 @@ export interface TranscriptionSessionContextValue {
   isActive: boolean;
   isBusy: boolean;
   isReconnecting: boolean;
+  isSystemPaused: boolean;
   systemEnabled: boolean;
   micEnabled: boolean;
   micStatus: MicChannelStatus;
   micError: string | null;
+  selectedMicDeviceId: string | null;
+  activeMicDeviceId: string | null;
+  activeMicLabel: string | null;
+  audioRecoveryNotice: string | null;
+  disconnectedMicLabel: string | null;
 }
 
 export interface TranscriptionSpeakingContextValue {
@@ -128,6 +142,19 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
   const [micEnabled, setMicEnabled] = useState(true);
   const [micStatus, setMicStatus] = useState<MicChannelStatus>("off");
   const [micError, setMicError] = useState<string | null>(null);
+  const [selectedMicDeviceId, setSelectedMicDeviceIdState] = useState<
+    string | null
+  >(null);
+  const [activeMicDeviceId, setActiveMicDeviceId] = useState<string | null>(
+    null,
+  );
+  const [activeMicLabel, setActiveMicLabel] = useState<string | null>(null);
+  const [audioRecoveryNotice, setAudioRecoveryNotice] = useState<string | null>(
+    null,
+  );
+  const [disconnectedMicLabel, setDisconnectedMicLabel] = useState<
+    string | null
+  >(null);
   const [utteranceSeq, setUtteranceSeq] = useState(0);
   const [answerCursorIndex, setAnswerCursorIndex] = useState(0);
 
@@ -150,6 +177,16 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
   micEnabledRef.current = micEnabled;
   const micStatusRef = useRef(micStatus);
   micStatusRef.current = micStatus;
+  const selectedMicDeviceIdRef = useRef(selectedMicDeviceId);
+  selectedMicDeviceIdRef.current = selectedMicDeviceId;
+
+  useEffect(() => {
+    const saved = loadSelectedMicDeviceId();
+    if (saved !== selectedMicDeviceIdRef.current) {
+      selectedMicDeviceIdRef.current = saved;
+      setSelectedMicDeviceIdState(saved);
+    }
+  }, []);
 
   const sessionHandleRef = useRef<DeepgramSessionHandle | null>(null);
   const segmentCounterRef = useRef<number>(0);
@@ -435,6 +472,10 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     }
     setMicStatus("off");
     setMicError(null);
+    setActiveMicDeviceId(null);
+    setActiveMicLabel(null);
+    setAudioRecoveryNotice(null);
+    setDisconnectedMicLabel(null);
   }, [stopAudioMonitor, stopMicAudioMonitor]);
 
   const toggleSystemChannel = useCallback(() => {
@@ -485,12 +526,15 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     const thisSession = ++sessionIdRef.current;
     setErrorMessage(null);
     setMicError(null);
+    setAudioRecoveryNotice(null);
+    setDisconnectedMicLabel(null);
 
     const handle = await startDeepgramSession({
       isElectron: !!isElectron,
       initialText: transcribedTextRef.current,
       initialSystemEnabled: systemEnabledRef.current,
       initialMicEnabled: micEnabledRef.current,
+      initialMicDeviceId: selectedMicDeviceIdRef.current,
       nextSegmentId: () => `segment-${segmentCounterRef.current++}`,
       onState: (s) => {
         if (sessionIdRef.current !== thisSession) return;
@@ -533,6 +577,17 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
         setMicStatus(status);
         setMicError(message ? scrubSecrets(message) : null);
       },
+      onAudioRecovery: (info: AudioRecoveryInfo) => {
+        if (sessionIdRef.current !== thisSession) return;
+        setAudioRecoveryNotice(info.notice ? scrubSecrets(info.notice) : null);
+        setDisconnectedMicLabel(info.disconnectedDeviceLabel ?? null);
+        if (info.activeMicDeviceId !== undefined) {
+          setActiveMicDeviceId(info.activeMicDeviceId ?? null);
+        }
+        if (info.activeMicLabel !== undefined) {
+          setActiveMicLabel(info.activeMicLabel ?? null);
+        }
+      },
     });
 
     if (sessionIdRef.current !== thisSession) {
@@ -547,6 +602,28 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     startMicAudioMonitor,
     stopHandle,
   ]);
+
+  const reconnectAudio = useCallback(async () => {
+    setErrorMessage(null);
+    setMicError(null);
+    if (sessionHandleRef.current) {
+      await sessionHandleRef.current.reconnectAudio();
+      return;
+    }
+    await startSession();
+  }, [startSession]);
+
+  const setMicDeviceId = useCallback(async (deviceId: string | null) => {
+    const normalized = normalizeMicDeviceId(deviceId);
+    selectedMicDeviceIdRef.current = normalized;
+    setSelectedMicDeviceIdState(normalized);
+    saveSelectedMicDeviceId(normalized);
+    setMicError(null);
+    setDisconnectedMicLabel(null);
+    if (sessionHandleRef.current) {
+      await sessionHandleRef.current.setMicDeviceId(normalized);
+    }
+  }, []);
 
   // Dual-channel toggle shortcuts: Ctrl/Cmd + Shift + S (System · Interviewer)
   // and Ctrl/Cmd + Shift + M (Mic · Me).
@@ -755,6 +832,7 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
 
   const isActive = sessionState !== "idle";
   const isReconnecting = sessionState === "reconnecting";
+  const isSystemPaused = sessionState === "paused";
   const isBusy =
     sessionState === "fetching-key" ||
     sessionState === "connecting" ||
@@ -764,6 +842,8 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     () => ({
       toggleSystemChannel,
       toggleMicChannel,
+      reconnectAudio,
+      setMicDeviceId,
       markAnsweredUpTo,
       startSession,
       stopSession,
@@ -776,6 +856,8 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     [
       toggleSystemChannel,
       toggleMicChannel,
+      reconnectAudio,
+      setMicDeviceId,
       markAnsweredUpTo,
       startSession,
       stopSession,
@@ -796,10 +878,16 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       isActive,
       isBusy,
       isReconnecting,
+      isSystemPaused,
       systemEnabled,
       micEnabled,
       micStatus,
       micError,
+      selectedMicDeviceId,
+      activeMicDeviceId,
+      activeMicLabel,
+      audioRecoveryNotice,
+      disconnectedMicLabel,
     }),
     [
       sessionState,
@@ -809,10 +897,16 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       isActive,
       isBusy,
       isReconnecting,
+      isSystemPaused,
       systemEnabled,
       micEnabled,
       micStatus,
       micError,
+      selectedMicDeviceId,
+      activeMicDeviceId,
+      activeMicLabel,
+      audioRecoveryNotice,
+      disconnectedMicLabel,
     ],
   );
 

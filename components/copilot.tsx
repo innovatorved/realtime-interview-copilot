@@ -53,8 +53,12 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
   const { transcriptionSegments, hasRestoredTranscript } =
     useTranscriptionData();
   const { sessionState } = useTranscriptionSession();
-  const { startSession, clearTranscription, getTranscribedText } =
-    useTranscriptionActions();
+  const {
+    startSession,
+    reconnectAudio,
+    clearTranscription,
+    getTranscribedText,
+  } = useTranscriptionActions();
   const {
     hasCompletion,
     getCompletion,
@@ -244,7 +248,8 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
 
   const displayError = error ?? (contextError ? new Error(contextError) : null);
   const isNoInputWarning = Boolean(error && errorKind === "no-input");
-  const isStartListeningDisabled = sessionState !== "idle";
+  const isStartListeningDisabled =
+    sessionState !== "idle" && sessionState !== "paused";
 
   const noInputAction = isNoInputWarning ? (
     <>
@@ -252,14 +257,18 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
         <button
           type="button"
           disabled={isStartListeningDisabled}
-          onClick={() => void startSession()}
+          onClick={() =>
+            void (sessionState === "paused" ? reconnectAudio() : startSession())
+          }
           className="cursor-pointer rounded-full bg-accent px-3 py-1 text-xs font-medium text-accent-foreground transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {sessionState === "reconnecting"
-            ? "Reconnecting…"
-            : sessionState === "connecting" || sessionState === "fetching-key"
-              ? "Starting…"
-              : "Start Listening"}
+          {sessionState === "paused"
+            ? "Reconnect Audio"
+            : sessionState === "reconnecting"
+              ? "Reconnecting…"
+              : sessionState === "connecting" || sessionState === "fetching-key"
+                ? "Starting…"
+                : "Start Listening"}
         </button>
       )}
       <button
