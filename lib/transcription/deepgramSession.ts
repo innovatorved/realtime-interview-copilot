@@ -44,6 +44,11 @@ import {
   stopMediaRecorderSafe,
   stopMediaStreamSafe,
 } from "@/lib/transcription/sttHelpers";
+import {
+  formatOpenAiSttPrompt,
+  resolveSttVocabulary,
+  type VocabularyProfileInput,
+} from "@/lib/transcription/sttVocabulary";
 import type {
   AudioChannel,
   SpeakerRole,
@@ -93,6 +98,7 @@ export interface DeepgramSessionCallbacks {
   initialText?: string;
   initialSystemEnabled?: boolean;
   initialMicEnabled?: boolean;
+  vocabularyProfile?: VocabularyProfileInput | null;
   nextSegmentId: () => string;
   onState: (state: SessionState) => void;
   onError: (message: string) => void;
@@ -167,6 +173,7 @@ export async function startDeepgramSession(
     initialText = "",
     initialSystemEnabled = true,
     initialMicEnabled = true,
+    vocabularyProfile = null,
     nextSegmentId,
     onState,
     onError,
@@ -522,12 +529,18 @@ export async function startDeepgramSession(
     media: MediaStream,
   ) {
     const isSystem = rt.channel === "system";
+    const vocabularyTerms = resolveSttVocabulary({
+      customVocabulary: stt.customVocabulary,
+      autoExtractVocabulary: stt.autoExtractVocabulary,
+      profile: vocabularyProfile,
+    });
     const conn = await connectDeepgramLiveFromByok({
       baseUrl: stt.baseUrl,
       token: stt.token,
       model: stt.model,
       language: stt.language,
       pipeline: isSystem ? "system" : "mic",
+      vocabularyTerms,
     });
     if (
       stale ||
@@ -608,10 +621,17 @@ export async function startDeepgramSession(
     media: MediaStream,
   ) {
     const isSystem = rt.channel === "system";
+    const vocabularyTerms = resolveSttVocabulary({
+      customVocabulary: stt.customVocabulary,
+      autoExtractVocabulary: stt.autoExtractVocabulary,
+      profile: vocabularyProfile,
+    });
+    const openAiPrompt = formatOpenAiSttPrompt(vocabularyTerms);
     const rtHandle = startOpenAiRealtimeStt({
       token: stt.token,
       model: stt.model,
       language: stt.language,
+      prompt: openAiPrompt,
       autoCommitOnSilence: true,
       onOpen: () => {
         if (stale || rt.openAiRt !== rtHandle) {
@@ -719,6 +739,12 @@ export async function startDeepgramSession(
     media: MediaStream,
   ) {
     const isSystem = rt.channel === "system";
+    const vocabularyTerms = resolveSttVocabulary({
+      customVocabulary: stt.customVocabulary,
+      autoExtractVocabulary: stt.autoExtractVocabulary,
+      profile: vocabularyProfile,
+    });
+    const openAiPrompt = formatOpenAiSttPrompt(vocabularyTerms);
     let tornDown = false;
     rt.slicedStt = startSlicedAudioTranscription({
       stream: media,
@@ -726,6 +752,7 @@ export async function startDeepgramSession(
       apiKey: stt.token,
       model: stt.model,
       language: stt.language,
+      prompt: openAiPrompt,
       sliceMs: 4_000,
       onTranscript: (text) => {
         if (stale || tornDown || !rt.enabled) return;

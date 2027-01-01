@@ -124,7 +124,7 @@ describe("Settings forms use FormField", () => {
     assert.ok(html.includes('id="oai-key"'));
   });
 
-  it("renders SttSettingsSection with FormField labels and noValidate", () => {
+  it("renders SttSettingsSection with FormField labels, noValidate, and Custom Vocabulary panel", () => {
     const html = renderToStaticMarkup(
       <SttSettingsSection
         status={null}
@@ -139,6 +139,10 @@ describe("Settings forms use FormField", () => {
     assert.ok(html.includes('id="oai-stt-model"'));
     assert.ok(html.includes('for="oai-stt-lang"'));
     assert.ok(html.includes('id="oai-stt-lang"'));
+    assert.ok(html.includes("Custom Vocabulary"));
+    assert.ok(html.includes("Auto-boost terms from active interview profile"));
+    assert.ok(html.includes("0 / 50 terms"));
+    assert.ok(html.includes("Manual terms (optional)"));
   });
 });
 

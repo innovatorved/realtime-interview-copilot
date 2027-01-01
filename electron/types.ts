@@ -120,6 +120,8 @@ export interface ByokRuntime {
   llmProviders?: SavedLlmProvider[];
   activeLlmProviderId?: string;
   openaiStt?: OpenAISttKeys;
+  customVocabulary?: string[];
+  autoExtractVocabulary?: boolean;
 }
 
 export interface ByokSetPayload {
@@ -130,6 +132,8 @@ export interface ByokSetPayload {
   activeLlmProviderId?: string;
   removeLlmProviderId?: string;
   openaiStt?: OpenAISttKeys | null;
+  customVocabulary?: string[];
+  autoExtractVocabulary?: boolean;
 }
 
 export interface ByokStatus {
@@ -163,6 +167,8 @@ export interface ByokStatus {
     model: string;
     language?: string;
   } | null;
+  customVocabulary?: string[];
+  autoExtractVocabulary?: boolean;
   encryptionAvailable: boolean;
 }
 
@@ -217,6 +223,7 @@ export interface ByokTranscribeAudioArgs {
   apiKey: string;
   model: string;
   language?: string;
+  prompt?: string;
   audioBytes: Uint8Array;
   mimeType: string;
   fileName: string;

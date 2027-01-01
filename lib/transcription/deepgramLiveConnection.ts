@@ -5,6 +5,7 @@
 
 import { deepgramWssUrl } from "@/lib/byok-local";
 import { openSttSocket, type SttSocketHandle } from "./sttSocket";
+import { appendDeepgramVocabularyParams } from "./sttVocabulary";
 
 /** Minimal surface we use from the live WebSocket connection. */
 export interface DeepgramLiveConnection {
@@ -22,6 +23,8 @@ interface ByokListenOptions {
   language?: string;
   /** System-audio uses diarize + multi-lang; Ask mic uses a simpler query. */
   pipeline?: "system" | "mic";
+  /** Normalized custom + auto-extracted vocabulary terms to boost. */
+  vocabularyTerms?: string[];
 }
 
 function createDeferredWebSocketConnection(
@@ -89,9 +92,10 @@ export function buildByokQueryString(options: ByokListenOptions): string {
     if (explicitLanguage) {
       params.set("language", explicitLanguage);
     }
+    appendDeepgramVocabularyParams(params, model, options.vocabularyTerms);
     return params.toString();
   }
-  return new URLSearchParams({
+  const params = new URLSearchParams({
     model,
     diarize: "true",
     language,
@@ -100,7 +104,9 @@ export function buildByokQueryString(options: ByokListenOptions): string {
     endpointing: "450",
     vad_events: "true",
     utterance_end_ms: "1000",
-  }).toString();
+  });
+  appendDeepgramVocabularyParams(params, model, options.vocabularyTerms);
+  return params.toString();
 }
 
 /** Open a live listen connection using BYOK credentials (US, EU, or custom host). */

@@ -1111,3 +1111,7 @@ export function useInterviewContext() {
   }
   return ctx;
 }
+
+export function useOptionalInterviewContext() {
+  return useContext(InterviewContext);
+}

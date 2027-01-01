@@ -90,8 +90,8 @@ export default function RootLayout({
             <PostHogProvider>
               <AppBackdropProvider>
                 <TabProvider>
-                  <TranscriptionProvider>
-                    <InterviewContextProvider>
+                  <InterviewContextProvider>
+                    <TranscriptionProvider>
                       <CopilotSessionProvider>
                         <AskChatProvider>
                           <BottomRightOverlayProvider>
@@ -101,8 +101,8 @@ export default function RootLayout({
                           </BottomRightOverlayProvider>
                         </AskChatProvider>
                       </CopilotSessionProvider>
-                    </InterviewContextProvider>
-                  </TranscriptionProvider>
+                    </TranscriptionProvider>
+                  </InterviewContextProvider>
                 </TabProvider>
               </AppBackdropProvider>
             </PostHogProvider>

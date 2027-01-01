@@ -18,6 +18,7 @@ import {
   useState,
 } from "react";
 import { useAppBackdrop } from "@/components/AppBackdropContext";
+import { useOptionalInterviewContext } from "@/components/InterviewContextProvider";
 import { useClientReady } from "@/hooks/useClientReady";
 import { scrubSecrets } from "@/lib/api-errors";
 import { isEditableTarget } from "@/lib/browser-utils";
@@ -150,6 +151,22 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
   micEnabledRef.current = micEnabled;
   const micStatusRef = useRef(micStatus);
   micStatusRef.current = micStatus;
+
+  const interviewCtx = useOptionalInterviewContext();
+  const vocabularyProfileRef = useRef<{
+    company?: string | null;
+    interviewNotes?: string | null;
+    jobDescription?: string | null;
+    resumeText?: string | null;
+  } | null>(null);
+  vocabularyProfileRef.current = interviewCtx
+    ? {
+        company: interviewCtx.company,
+        interviewNotes: interviewCtx.interviewNotes,
+        jobDescription: interviewCtx.jobDescription,
+        resumeText: interviewCtx.resumeText,
+      }
+    : null;
 
   const sessionHandleRef = useRef<DeepgramSessionHandle | null>(null);
   const segmentCounterRef = useRef<number>(0);
@@ -491,6 +508,7 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       initialText: transcribedTextRef.current,
       initialSystemEnabled: systemEnabledRef.current,
       initialMicEnabled: micEnabledRef.current,
+      vocabularyProfile: vocabularyProfileRef.current,
       nextSegmentId: () => `segment-${segmentCounterRef.current++}`,
       onState: (s) => {
         if (sessionIdRef.current !== thisSession) return;

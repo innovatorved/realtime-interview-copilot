@@ -30,6 +30,8 @@ export type ResolvedSttConfig =
       host: string;
       model: string;
       language?: string;
+      customVocabulary: string[];
+      autoExtractVocabulary: boolean;
     }
   | {
       provider: "openai";
@@ -39,6 +41,8 @@ export type ResolvedSttConfig =
       model: string;
       language?: string;
       isOfficialOpenAi: boolean;
+      customVocabulary: string[];
+      autoExtractVocabulary: boolean;
     };
 
 import {
@@ -47,6 +51,7 @@ import {
   DEFAULT_OPENAI_STT_MODEL,
   joinOpenAiUrl,
   mergeByokPartial,
+  normalizeCustomVocabulary,
   resolveSttProvider,
   safeHost,
 } from "@/lib/byok-shared";
@@ -166,6 +171,12 @@ function lsLoad(): ByokRuntime {
         language: typeof s.language === "string" ? s.language : undefined,
       };
     }
+    if (Array.isArray(parsed.customVocabulary)) {
+      out.customVocabulary = normalizeCustomVocabulary(parsed.customVocabulary);
+    }
+    if (typeof parsed.autoExtractVocabulary === "boolean") {
+      out.autoExtractVocabulary = parsed.autoExtractVocabulary;
+    }
     return out;
   } catch {
     return {};
@@ -191,6 +202,8 @@ function runtimeFromElectronStatus(status: ByokStatus | null): ByokRuntime {
   if (!status) return {};
   const out: ByokRuntime = {
     sttProvider: status.sttProvider,
+    customVocabulary: normalizeCustomVocabulary(status.customVocabulary),
+    autoExtractVocabulary: status.autoExtractVocabulary !== false,
   };
   if (status.openai) {
     out.openai = {
@@ -324,6 +337,8 @@ export function isByokReady(status: ByokStatus | null): boolean {
 
 export function resolveSttConfig(cfg: ByokRuntime): ResolvedSttConfig {
   const provider = resolveSttProvider(cfg);
+  const customVocabulary = normalizeCustomVocabulary(cfg.customVocabulary);
+  const autoExtractVocabulary = cfg.autoExtractVocabulary !== false;
   if (provider === "deepgram") {
     const d = cfg.deepgram;
     if (!d?.token || !d?.baseUrl) {
@@ -338,6 +353,8 @@ export function resolveSttConfig(cfg: ByokRuntime): ResolvedSttConfig {
       host: safeHost(d.baseUrl),
       model: d.model?.trim() || "nova-3",
       language: d.language?.trim() || undefined,
+      customVocabulary,
+      autoExtractVocabulary,
     };
   }
 
@@ -364,6 +381,8 @@ export function resolveSttConfig(cfg: ByokRuntime): ResolvedSttConfig {
     model,
     language: stt?.language?.trim() || undefined,
     isOfficialOpenAi: host === "api.openai.com",
+    customVocabulary,
+    autoExtractVocabulary,
   };
 }
 

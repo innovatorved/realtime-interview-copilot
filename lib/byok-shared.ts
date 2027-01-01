@@ -47,6 +47,7 @@ export interface TranscribeOpenAiAudioOptions {
   blob: Blob;
   fileName?: string;
   language?: string;
+  prompt?: string;
   signal?: AbortSignal;
   redirect?: RequestRedirect;
   fetchImpl?: typeof fetch;
@@ -99,6 +100,8 @@ export const formatProviderHttpError: (
 ) => string = shared.formatProviderHttpError;
 export const resolveSttProvider: (cfg: ByokRuntime) => SttProvider =
   shared.resolveSttProvider;
+export const normalizeCustomVocabulary: (raw: unknown) => string[] =
+  shared.normalizeCustomVocabulary;
 export const buildMaskedByokStatus: (
   cfg: ByokRuntime,
   encryptionAvailable: boolean,
