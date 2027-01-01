@@ -1247,6 +1247,185 @@ describe("self-hosted-admin BYOK control plane", () => {
     assert.equal(body.mode, "byok_local");
     assert.deepEqual(body.checks, { database: { ok: true } });
   });
+
+  it("excludes expired sessions from /list-sessions (with and without q) and /get-user to match /overview", async () => {
+    const { sqlite, d1 } = createSqliteD1();
+    const adminToken = "tok_admin_sess_filter_123456";
+    seedUserAndSession(sqlite, {
+      userId: "admin-sess-filter",
+      email: "admin@vedgupta.in",
+      name: "Admin",
+      role: "admin",
+      isApproved: true,
+      token: adminToken,
+      sessionId: "sess-admin-active",
+    });
+
+    seedUserAndSession(sqlite, {
+      userId: "user-sess-mixed",
+      email: "mixed@example.com",
+      name: "Mixed Session User",
+      role: "user",
+      isApproved: true,
+      token: "tok_mixed_active_1",
+      sessionId: "sess-mixed-active",
+    });
+
+    seedUserAndSession(sqlite, {
+      userId: "user-sess-expired-only",
+      email: "expiredonly@example.com",
+      name: "Expired Only User",
+      role: "user",
+      isApproved: true,
+    });
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const insertExpired = sqlite.prepare(
+      `INSERT INTO session (id, expiresAt, token, createdAt, updatedAt, userId)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    );
+    insertExpired.run(
+      "sess-mixed-expired-1",
+      nowSec - 3600,
+      "tok_mixed_expired_1",
+      nowSec - 7200,
+      nowSec - 7200,
+      "user-sess-mixed",
+    );
+    insertExpired.run(
+      "sess-mixed-expired-2",
+      nowSec - 60,
+      "tok_mixed_expired_2",
+      nowSec - 120,
+      nowSec - 120,
+      "user-sess-mixed",
+    );
+    insertExpired.run(
+      "sess-expired-only",
+      nowSec - 300,
+      "tok_expired_only_1",
+      nowSec - 600,
+      nowSec - 600,
+      "user-sess-expired-only",
+    );
+
+    const env = createTestEnv(d1);
+    const adminHeaders = {
+      Origin: "https://admin.copilot.vedgupta.in",
+      "X-Requested-With": "RIC-Admin",
+      Authorization: `Bearer ${adminToken}`,
+    };
+
+    // 1. /overview activeSessions counts only non-expired sessions
+    const { ctx: overviewCtx } = createExecCtx();
+    const overviewRes = await worker.fetch(
+      new Request(
+        "https://realtime-worker-api-prod.vedgupta.in/api/auth/self-hosted-admin/overview",
+        { method: "GET", headers: adminHeaders },
+      ),
+      env,
+      overviewCtx,
+    );
+    assert.equal(overviewRes.status, 200);
+    const overviewBody = (await overviewRes.json()) as {
+      stats: { activeSessions: number };
+    };
+    assert.equal(overviewBody.stats.activeSessions, 2);
+
+    // 2. /list-sessions without q excludes expired rows and matches /overview
+    const { ctx: listAllCtx } = createExecCtx();
+    const listAllRes = await worker.fetch(
+      new Request(
+        "https://realtime-worker-api-prod.vedgupta.in/api/auth/self-hosted-admin/list-sessions",
+        { method: "GET", headers: adminHeaders },
+      ),
+      env,
+      listAllCtx,
+    );
+    assert.equal(listAllRes.status, 200);
+    const listAllBody = (await listAllRes.json()) as {
+      sessions: Array<{ id: string }>;
+      total: number;
+    };
+    assert.equal(listAllBody.total, overviewBody.stats.activeSessions);
+    assert.deepEqual(listAllBody.sessions.map((s) => s.id).sort(), [
+      "sess-admin-active",
+      "sess-mixed-active",
+    ]);
+
+    // 3. /list-sessions with q matching user with mixed sessions returns only active session
+    const { ctx: listMixedCtx } = createExecCtx();
+    const listMixedRes = await worker.fetch(
+      new Request(
+        "https://realtime-worker-api-prod.vedgupta.in/api/auth/self-hosted-admin/list-sessions?q=mixed@example.com",
+        { method: "GET", headers: adminHeaders },
+      ),
+      env,
+      listMixedCtx,
+    );
+    assert.equal(listMixedRes.status, 200);
+    const listMixedBody = (await listMixedRes.json()) as {
+      sessions: Array<{ id: string }>;
+      total: number;
+    };
+    assert.equal(listMixedBody.total, 1);
+    assert.deepEqual(
+      listMixedBody.sessions.map((s) => s.id),
+      ["sess-mixed-active"],
+    );
+
+    // 4. /list-sessions with q matching user with only expired sessions returns empty list
+    const { ctx: listExpiredCtx } = createExecCtx();
+    const listExpiredRes = await worker.fetch(
+      new Request(
+        "https://realtime-worker-api-prod.vedgupta.in/api/auth/self-hosted-admin/list-sessions?q=expiredonly@example.com",
+        { method: "GET", headers: adminHeaders },
+      ),
+      env,
+      listExpiredCtx,
+    );
+    assert.equal(listExpiredRes.status, 200);
+    const listExpiredBody = (await listExpiredRes.json()) as {
+      sessions: Array<{ id: string }>;
+      total: number;
+    };
+    assert.equal(listExpiredBody.total, 0);
+    assert.deepEqual(listExpiredBody.sessions, []);
+
+    // 5. /get-user excludes expired sessions for both mixed and expired-only users
+    const { ctx: getMixedCtx } = createExecCtx();
+    const getMixedRes = await worker.fetch(
+      new Request(
+        "https://realtime-worker-api-prod.vedgupta.in/api/auth/self-hosted-admin/get-user?userId=user-sess-mixed",
+        { method: "GET", headers: adminHeaders },
+      ),
+      env,
+      getMixedCtx,
+    );
+    assert.equal(getMixedRes.status, 200);
+    const getMixedBody = (await getMixedRes.json()) as {
+      sessions: Array<{ id: string }>;
+    };
+    assert.deepEqual(
+      getMixedBody.sessions.map((s) => s.id),
+      ["sess-mixed-active"],
+    );
+
+    const { ctx: getExpiredCtx } = createExecCtx();
+    const getExpiredRes = await worker.fetch(
+      new Request(
+        "https://realtime-worker-api-prod.vedgupta.in/api/auth/self-hosted-admin/get-user?userId=user-sess-expired-only",
+        { method: "GET", headers: adminHeaders },
+      ),
+      env,
+      getExpiredCtx,
+    );
+    assert.equal(getExpiredRes.status, 200);
+    const getExpiredBody = (await getExpiredRes.json()) as {
+      sessions: Array<{ id: string }>;
+    };
+    assert.deepEqual(getExpiredBody.sessions, []);
+  });
 });
 
 describe("SSO auto_approve_signups end-to-end", () => {

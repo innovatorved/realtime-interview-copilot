@@ -5,7 +5,7 @@ import {
   createAuthEndpoint,
   sessionMiddleware,
 } from "better-auth/api";
-import { and, count, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, or, sql } from "drizzle-orm";
 import {
   account,
   savedNote,
@@ -253,7 +253,12 @@ export function userEndpoints(deps: AdminDeps) {
                 userAgent: session.userAgent,
               })
               .from(session)
-              .where(eq(session.userId, userId))
+              .where(
+                and(
+                  eq(session.userId, userId),
+                  gte(session.expiresAt, new Date(now)),
+                ),
+              )
               .orderBy(desc(session.createdAt))
               .limit(10),
             queryPostHogAuditEvents(opts.env, {
