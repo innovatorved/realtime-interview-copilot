@@ -9,9 +9,15 @@ import {
   useCopilotSession,
 } from "@/components/CopilotSessionProvider";
 import { TranscriptionCard } from "@/components/copilot/TranscriptionCard";
+import { SessionUndoToast } from "@/components/SessionUndoToast";
 import { TranscriptionProvider } from "@/components/TranscriptionContext";
 import { APP_SESSION_KEYS } from "@/lib/app-session-storage";
-import type { CopilotTurn } from "@/lib/interview-memory";
+import {
+  SESSION_UNDO_WINDOW_MS,
+  type ArchivedAskMessage,
+  type ArchivedSessionSnapshot,
+  type CopilotTurn,
+} from "@/lib/interview-memory";
 import { createStreamFlusher } from "@/lib/stream-flush";
 
 interface FakeStyle {
@@ -601,5 +607,219 @@ describe("CopilotSessionProvider split completion context", () => {
     assert.equal(sessionRef.current.hasCompletion, false);
     assert.equal(sessionRef.current.getCompletion(), "");
     assert.equal(sessionRef.current.turns.length, 0);
+  });
+
+  it("auto-archives non-empty live session on restoreSessionSnapshot, shows resume toast copy, and rolls back via undoLastReset", async () => {
+    const sessionRef: {
+      current: ReturnType<typeof useCopilotSession> | null;
+    } = { current: null };
+    let displayedCompletion = "";
+    let askMessages: ArchivedAskMessage[] = [
+      {
+        id: "live-ask-1",
+        role: "user",
+        text: "How does consistent hashing work?",
+        ts: 1000,
+      },
+    ];
+
+    function Probe() {
+      sessionRef.current = useCopilotSession();
+      displayedCompletion = useCopilotCompletion();
+      return React.createElement(
+        React.Fragment,
+        null,
+        React.createElement("div", null, displayedCompletion),
+        React.createElement(SessionUndoToast),
+      );
+    }
+
+    await act(async () => {
+      root?.render(
+        React.createElement(
+          AppBackdropProvider,
+          null,
+          React.createElement(
+            TranscriptionProvider,
+            null,
+            React.createElement(
+              CopilotSessionProvider,
+              null,
+              React.createElement(Probe),
+            ),
+          ),
+        ),
+      );
+    });
+
+    assert.ok(sessionRef.current);
+
+    await act(async () => {
+      sessionRef.current?.registerAskChatBridge({
+        getMessages: () => askMessages,
+        restoreMessages: (next) => {
+          askMessages = [...next];
+        },
+        reset: () => {
+          askMessages = [];
+        },
+      });
+      sessionRef.current?.pushCompletedTurn({
+        id: "live-turn-1",
+        question: "Explain CAP theorem",
+        answer: "Consistency, Availability, Partition Tolerance.",
+        createdAt: 1000,
+        kind: "copilot",
+      });
+      sessionRef.current?.setCompletion(
+        "Consistency, Availability, Partition Tolerance.",
+      );
+    });
+
+    const targetSnapshot: ArchivedSessionSnapshot = {
+      id: "archived-target-1",
+      title: "Past System Design",
+      archivedAt: 500,
+      reason: "new-session",
+      segments: [],
+      turns: [
+        {
+          id: "past-turn-1",
+          question: "Design a URL shortener",
+          answer: "Use base62 IDs with a write-through cache.",
+          createdAt: 500,
+          kind: "copilot",
+        },
+      ],
+      askMessages: [
+        {
+          id: "past-ask-1",
+          role: "user",
+          text: "What about collision handling?",
+          ts: 500,
+        },
+      ],
+      completion: "Use base62 IDs with a write-through cache.",
+      focusedQuestion: "Design a URL shortener",
+    };
+
+    const archivedPreviousRef: { current: ArchivedSessionSnapshot | null } = {
+      current: null,
+    };
+    await act(async () => {
+      archivedPreviousRef.current =
+        (await sessionRef.current?.restoreSessionSnapshot(targetSnapshot)) ??
+        null;
+    });
+
+    // Target snapshot is now active.
+    assert.equal(displayedCompletion, targetSnapshot.completion);
+    assert.equal(sessionRef.current.turns.length, 1);
+    assert.equal(sessionRef.current.turns[0]?.id, "past-turn-1");
+    assert.equal(askMessages.length, 1);
+    assert.equal(askMessages[0]?.id, "past-ask-1");
+
+    // Previous live session was archived with reason "resume-session" and 8-second undo scheduled.
+    const archivedPrevious = archivedPreviousRef.current;
+    assert.ok(archivedPrevious);
+    assert.equal(archivedPrevious.reason, "resume-session");
+    assert.equal(
+      archivedPrevious.completion,
+      "Consistency, Availability, Partition Tolerance.",
+    );
+    assert.equal(archivedPrevious.askMessages[0]?.id, "live-ask-1");
+
+    assert.ok(sessionRef.current.pendingUndo);
+    assert.equal(
+      sessionRef.current.pendingUndo.snapshot.reason,
+      "resume-session",
+    );
+    assert.ok(
+      sessionRef.current.pendingUndo.expiresAt - Date.now() <=
+        SESSION_UNDO_WINDOW_MS + 100,
+    );
+
+    // SessionUndoToast displays resume-specific copy.
+    const bodyText = document.body.textContent ?? "";
+    assert.match(bodyText, /Previous session archived/);
+
+    // Undo restores the prior live session without re-archiving the resumed session.
+    let didUndo = false;
+    await act(async () => {
+      didUndo = (await sessionRef.current?.undoLastReset()) ?? false;
+    });
+    assert.equal(didUndo, true);
+    assert.equal(sessionRef.current.pendingUndo, null);
+    assert.equal(
+      displayedCompletion,
+      "Consistency, Availability, Partition Tolerance.",
+    );
+    assert.equal(sessionRef.current.turns[0]?.id, "live-turn-1");
+    assert.equal(askMessages[0]?.id, "live-ask-1");
+  });
+
+  it("restores snapshot directly without archiving or showing undo when live workspace is empty", async () => {
+    const sessionRef: {
+      current: ReturnType<typeof useCopilotSession> | null;
+    } = { current: null };
+    let displayedCompletion = "";
+
+    function Probe() {
+      sessionRef.current = useCopilotSession();
+      displayedCompletion = useCopilotCompletion();
+      return React.createElement("div", null, displayedCompletion);
+    }
+
+    await act(async () => {
+      root?.render(
+        React.createElement(
+          AppBackdropProvider,
+          null,
+          React.createElement(
+            TranscriptionProvider,
+            null,
+            React.createElement(
+              CopilotSessionProvider,
+              null,
+              React.createElement(Probe),
+            ),
+          ),
+        ),
+      );
+    });
+
+    assert.ok(sessionRef.current);
+
+    const targetSnapshot: ArchivedSessionSnapshot = {
+      id: "archived-target-empty-ws",
+      title: "Clean Workspace Restore",
+      archivedAt: 800,
+      reason: "manual",
+      segments: [],
+      turns: [
+        {
+          id: "clean-turn-1",
+          question: "What is Raft?",
+          answer: "A consensus algorithm.",
+          createdAt: 800,
+          kind: "copilot",
+        },
+      ],
+      askMessages: [],
+      completion: "A consensus algorithm.",
+      focusedQuestion: "What is Raft?",
+    };
+
+    let archivedPrevious: ArchivedSessionSnapshot | null = null;
+    await act(async () => {
+      archivedPrevious =
+        (await sessionRef.current?.restoreSessionSnapshot(targetSnapshot)) ??
+        null;
+    });
+
+    assert.equal(archivedPrevious, null);
+    assert.equal(sessionRef.current.pendingUndo, null);
+    assert.equal(displayedCompletion, "A consensus algorithm.");
+    assert.equal(sessionRef.current.turns[0]?.id, "clean-turn-1");
   });
 });

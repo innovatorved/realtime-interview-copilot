@@ -34,7 +34,11 @@ export interface SessionDebrief {
   generatedAt: number;
 }
 
-export type ArchiveReason = "new-session" | "clear-transcript" | "manual";
+export type ArchiveReason =
+  | "new-session"
+  | "clear-transcript"
+  | "resume-session"
+  | "manual";
 
 export interface ArchivedSessionSnapshot {
   id: string;
@@ -356,7 +360,9 @@ export function deserializeSessionSnapshot(
       ? obj.archivedAt
       : Date.now();
   const reason: ArchiveReason =
-    obj.reason === "clear-transcript" || obj.reason === "manual"
+    obj.reason === "clear-transcript" ||
+    obj.reason === "resume-session" ||
+    obj.reason === "manual"
       ? obj.reason
       : "new-session";
 

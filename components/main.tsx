@@ -258,7 +258,7 @@ export default function MainPage() {
 
   const handleResumeSession = useCallback(
     (snapshot: (typeof archivedSessions)[number]) => {
-      restoreSessionSnapshot(snapshot);
+      void restoreSessionSnapshot(snapshot);
       setActiveTab("copilot");
     },
     [restoreSessionSnapshot, setActiveTab],

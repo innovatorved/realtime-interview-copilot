@@ -20,6 +20,11 @@ import { trackAnalyticsEvent } from "@/lib/analytics";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useAppBackdrop } from "@/components/AppBackdropContext";
 import { AskListeningBanner } from "@/components/ask/AskListeningBanner";
+import {
+  NO_SCREENSHOTS_QUEUED_MESSAGE,
+  ScreenshotClearNotice,
+  useScreenshotClearNotice,
+} from "@/components/ask/ScreenshotClearNotice";
 import { useAskAttachments } from "@/components/ask/useAskAttachments";
 import { useAskKeyboard } from "@/components/ask/useAskKeyboard";
 import { InterviewContextEditor } from "@/components/InterviewContextEditor";
@@ -70,6 +75,11 @@ export function QuestionAssistant({
   const { isElectron } = useAppBackdrop();
   const { isStealthRef } = useStealthLock();
   const announce = useLiveAnnouncement();
+  const {
+    notice: screenshotClearNotice,
+    showNotice: showScreenshotClearNotice,
+    clearNotice: clearScreenshotClearNotice,
+  } = useScreenshotClearNotice();
   const { compactMode } = useTab();
   const [question, setQuestion] = useState("");
   const [contextOpen, setContextOpen] = useState(false);
@@ -228,14 +238,11 @@ export function QuestionAssistant({
       if (action === "clear-ask-screenshots") {
         setCaptureError(null);
         if (attachedImages.length > 0) {
+          clearScreenshotClearNotice();
           clearAttachedImages();
         } else {
-          reset();
-          setQuestion("");
-          clearAttachedImages();
-          micPrefixRef.current = "";
-          setShowScrollTop(false);
-          stickToTopRef.current = true;
+          showScreenshotClearNotice(NO_SCREENSHOTS_QUEUED_MESSAGE);
+          announce(NO_SCREENSHOTS_QUEUED_MESSAGE, "polite");
         }
         return;
       }
@@ -252,14 +259,16 @@ export function QuestionAssistant({
       window.removeEventListener(GLOBAL_SHORTCUT_DOM_EVENT, onGlobalAction);
   }, [
     abort,
+    announce,
     askMic,
     attachedImages.length,
     clearAttachedImages,
+    clearScreenshotClearNotice,
     compactMode,
     isLoading,
     onMicArm,
     question,
-    reset,
+    showScreenshotClearNotice,
     submitQuestion,
   ]);
 
@@ -885,6 +894,8 @@ export function QuestionAssistant({
           </button>
         )}
       </div>
+
+      <ScreenshotClearNotice message={screenshotClearNotice} />
     </div>
   );
 }

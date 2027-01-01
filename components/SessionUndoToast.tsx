@@ -32,9 +32,14 @@ export function SessionUndoToast() {
     Math.min(100, (remainingMs / SESSION_UNDO_WINDOW_MS) * 100),
   );
 
-  const label = pendingUndo.persistedToArchive
-    ? "Session archived to Notes"
-    : "Session archived (temporary backup)";
+  const isResumeArchive = pendingUndo.snapshot.reason === "resume-session";
+  const label = isResumeArchive
+    ? pendingUndo.persistedToArchive
+      ? "Previous session archived to History"
+      : "Previous session archived (temporary backup)"
+    : pendingUndo.persistedToArchive
+      ? "Session archived to Notes"
+      : "Session archived (temporary backup)";
 
   return (
     <div
