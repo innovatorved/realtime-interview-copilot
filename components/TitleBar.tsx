@@ -59,34 +59,38 @@ export default function TitleBar() {
       window.electronAPI.windowIsMaximized().then(setIsMaximized);
       window.electronAPI.windowIsStealth?.().then(setIsStealth);
 
+      let cancelled = false;
+      const applyUpdaterStatus = (status: {
+        type: string;
+        version?: string;
+      }) => {
+        if (cancelled) return;
+        setUpdateStateType(status.type);
+        if (status.type === "downloaded") {
+          // Non-modal toast so the user can restart when ready without
+          // interrupting active work.
+          setUpdateToast(
+            status.version
+              ? `Update v${status.version} is ready — restart to install.`
+              : "An update is ready — restart to install.",
+          );
+        }
+      };
+
       if (window.electronAPI.updaterGetStatus) {
-        void window.electronAPI
-          .updaterGetStatus()
-          .then((s) => setUpdateStateType(s.type));
+        void window.electronAPI.updaterGetStatus().then(applyUpdaterStatus);
       }
       const unsubs: Array<() => void> = [];
       if (window.electronAPI.onWindowStealthChanged) {
         unsubs.push(window.electronAPI.onWindowStealthChanged(setIsStealth));
       }
       if (window.electronAPI.onUpdaterStatus) {
-        unsubs.push(
-          window.electronAPI.onUpdaterStatus((status) => {
-            setUpdateStateType(status.type);
-            if (status.type === "downloaded") {
-              // Non-modal toast so the user can act even after dismissing
-              // the native dialog.
-              setUpdateToast(
-                `Update v${status.version} is ready — restart to install.`,
-              );
-            }
-          }),
-        );
+        unsubs.push(window.electronAPI.onUpdaterStatus(applyUpdaterStatus));
       }
-      if (unsubs.length > 0) {
-        return () => {
-          for (const unsub of unsubs) unsub();
-        };
-      }
+      return () => {
+        cancelled = true;
+        for (const unsub of unsubs) unsub();
+      };
     }
   }, []);
 
@@ -332,8 +336,16 @@ export default function TitleBar() {
                     toggleSettings();
                   }
                 }}
-                title="Settings (⌥S / Alt+S)"
-                aria-label="Open Settings"
+                title={
+                  updateStateType === "downloaded"
+                    ? "Settings (⌥S / Alt+S) — Update ready to install"
+                    : "Settings (⌥S / Alt+S)"
+                }
+                aria-label={
+                  updateStateType === "downloaded"
+                    ? "Open Settings — Update ready to install"
+                    : "Open Settings"
+                }
                 aria-pressed={activeTab === "settings" && !compactMode}
               >
                 <Settings className="h-3.5 w-3.5" aria-hidden="true" />
