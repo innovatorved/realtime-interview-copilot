@@ -34,8 +34,6 @@ export type CompactLayoutState = {
   transcriptCollapsed?: boolean;
   hasAttachedImages: boolean;
   hasAlert?: boolean;
-  /** @deprecated Use `hasAlert`. Preserved for backward compatibility. */
-  hasTopError?: boolean;
   alertExpanded?: boolean;
 };
 
@@ -49,7 +47,6 @@ export function resolveCompactHeight(state: CompactLayoutState): number {
     transcriptCollapsed = false,
     hasAttachedImages,
     hasAlert = false,
-    hasTopError = false,
     alertExpanded = false,
   } = state;
 
@@ -86,7 +83,7 @@ export function resolveCompactHeight(state: CompactLayoutState): number {
     height += COMPACT_HEIGHT_CONTEXT_EXTRA;
   }
 
-  if (hasAlert || hasTopError) {
+  if (hasAlert) {
     height += alertExpanded
       ? COMPACT_HEIGHT_ALERT_EXPANDED_EXTRA
       : COMPACT_HEIGHT_ALERT_EXTRA;

@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  COMPACT_HEIGHT_IDLE,
-  resolveCompactHeight,
-} from "@/hooks/useCompactWindowSize";
-import {
   formatConnectionTestError,
   humanizeError,
   humanizeHttpStatus,
@@ -108,53 +104,6 @@ describe("isSettingsRelatedError", () => {
       ),
       false,
     );
-  });
-});
-
-describe("resolveCompactHeight with hasTopError", () => {
-  const idleBase = {
-    showContext: false,
-    askMode: false,
-    hasVisibleOutput: false,
-    hasTranscript: false,
-    hasAttachedImages: false,
-  };
-
-  it("expands idle compact height when hasTopError is true and returns to idle height when cleared", () => {
-    const idleHeight = resolveCompactHeight({
-      ...idleBase,
-      hasTopError: false,
-    });
-    assert.equal(idleHeight, COMPACT_HEIGHT_IDLE);
-
-    const errorHeight = resolveCompactHeight({
-      ...idleBase,
-      hasTopError: true,
-    });
-    assert.ok(
-      errorHeight > COMPACT_HEIGHT_IDLE,
-      `expected expanded height > ${COMPACT_HEIGHT_IDLE}, got ${errorHeight}`,
-    );
-
-    const restoredHeight = resolveCompactHeight({
-      ...idleBase,
-      hasTopError: false,
-    });
-    assert.equal(restoredHeight, COMPACT_HEIGHT_IDLE);
-  });
-
-  it("adds top error height on top of visible output height", () => {
-    const withoutError = resolveCompactHeight({
-      ...idleBase,
-      hasVisibleOutput: true,
-      hasTopError: false,
-    });
-    const withError = resolveCompactHeight({
-      ...idleBase,
-      hasVisibleOutput: true,
-      hasTopError: true,
-    });
-    assert.ok(withError > withoutError);
   });
 });
 
