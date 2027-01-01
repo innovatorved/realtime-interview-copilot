@@ -10,8 +10,21 @@
  *    - a "generating…" indicator with the appropriate copy
  */
 
-import { AlertTriangle, CornerDownRight, FileText, X } from "lucide-react";
-import { type ReactNode, useEffect, useRef } from "react";
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  CornerDownRight,
+  FileText,
+  X,
+} from "lucide-react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   compactTextSurface,
   overlayErrorBlock,
@@ -24,6 +37,7 @@ import { ChatThread } from "@/components/ui/ChatThread";
 import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import type { ChatMessage } from "@/hooks/useAskChat";
 import { isSettingsRelatedError } from "@/lib/api-errors";
+import { copyToClipboard } from "@/lib/browser-utils";
 import { resolveOutputPanelViewState } from "@/lib/output-view-state";
 import type { FLAGS } from "@/lib/types";
 
@@ -161,11 +175,34 @@ export function OutputPanel({
 }: OutputPanelProps) {
   const completion = useCopilotCompletion();
   const announce = useLiveAnnouncement();
+  const [copied, setCopied] = useState(false);
   const wasLoadingRef = useRef(isLoading);
   const isStreaming = outputMode === "chat" ? chatIsStreaming : isLoading;
+  const hasCompletion = Boolean(completion.trim());
   const showQuestionHeader = Boolean(
     isSummary || focusedQuestion?.trim() || turnsCount > 0,
   );
+  const showCompletionHeader = Boolean(showQuestionHeader || hasCompletion);
+
+  useEffect(() => {
+    setCopied(false);
+  }, [completion]);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  const handleCopyCompletion = useCallback(() => {
+    if (!completion.trim()) return;
+    void copyToClipboard(completion).then((ok) => {
+      if (ok) {
+        setCopied(true);
+        announce("Output copied to clipboard");
+      }
+    });
+  }, [announce, completion]);
   const viewState = resolveOutputPanelViewState({
     outputMode,
     completion,
@@ -283,7 +320,7 @@ export function OutputPanel({
           data-clickable
           className={`rounded-lg px-2.5 py-1.5 text-xs leading-relaxed text-text-primary ${compactTextSurface} ${overlayTextShadow}`}
         >
-          {(isSummary || focusedQuestion?.trim() || turnsCount > 0) && (
+          {showCompletionHeader && (
             <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-border-subtle/50 pb-1 text-[10px] text-text-secondary">
               <div className="flex min-w-0 items-center gap-1.5">
                 {isSummary ? (
@@ -308,17 +345,42 @@ export function OutputPanel({
                   )
                 )}
               </div>
-              {turnsCount > 0 && onPrevTurn && onNextTurn && (
-                <TurnStepper
-                  compact
-                  turnsCount={turnsCount}
-                  activeTurnIndex={activeTurnIndex}
-                  canGoPrev={canGoPrevTurn}
-                  canGoNext={canGoNextTurn}
-                  onPrev={onPrevTurn}
-                  onNext={onNextTurn}
-                />
-              )}
+              <div className="flex shrink-0 items-center gap-1.5">
+                {turnsCount > 0 && onPrevTurn && onNextTurn && (
+                  <TurnStepper
+                    compact
+                    turnsCount={turnsCount}
+                    activeTurnIndex={activeTurnIndex}
+                    canGoPrev={canGoPrevTurn}
+                    canGoNext={canGoNextTurn}
+                    onPrev={onPrevTurn}
+                    onNext={onNextTurn}
+                  />
+                )}
+                {hasCompletion && (
+                  <button
+                    type="button"
+                    data-clickable
+                    onClick={handleCopyCompletion}
+                    title="Copy answer"
+                    aria-label={copied ? "Copied to clipboard" : "Copy answer"}
+                    className="inline-flex min-h-6 min-w-6 cursor-pointer items-center gap-1 rounded border border-border-subtle bg-surface-raised/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-text-secondary transition-colors hover:bg-surface-overlay hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {copied ? (
+                      <Check
+                        className="h-2.5 w-2.5 shrink-0 text-accent-text"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <Copy
+                        className="h-2.5 w-2.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span>{copied ? "Copied" : "Copy"}</span>
+                  </button>
+                )}
+              </div>
             </div>
           )}
           <div className="prose prose-invert prose-sm max-w-none break-words prose-p:my-1.5 prose-ul:my-1.5 prose-ol:my-1.5 prose-pre:my-2 prose-pre:rounded-md prose-headings:my-2 prose-headings:font-semibold prose-code:text-accent-text prose-code:before:content-none prose-code:after:content-none prose-a:text-accent-text">
