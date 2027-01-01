@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { type SessionState, startDeepgramSession } from "./deepgramSession";
+import type { TranscriptionSegment } from "@/lib/types";
+import { DEEPGRAM_RECONNECT_MAX_ATTEMPTS } from "./deepgramLiveConnection";
+import {
+  type MicChannelStatus,
+  type SessionState,
+  startDeepgramSession,
+} from "./deepgramSession";
 
 class FakeMediaRecorder {
   static instances: FakeMediaRecorder[] = [];
@@ -537,6 +543,621 @@ describe("deepgramSession interim text isolation", () => {
     ]);
     assert.equal(segments[2].isFinal, true);
     assert.equal(segments[2].id, segments[0].id);
+
+    handle.stop();
+  });
+});
+
+class FakeWebSocket {
+  static OPEN = 1;
+  static CLOSED = 3;
+  static instances: FakeWebSocket[] = [];
+
+  readonly url: string;
+  readonly protocols: string | string[] | undefined;
+  readyState = 0;
+  sent: Array<string | Blob> = [];
+  closed = false;
+  private listeners = new Map<string, Array<(ev: unknown) => void>>();
+
+  constructor(url: string, protocols?: string | string[]) {
+    this.url = url;
+    this.protocols = protocols;
+    FakeWebSocket.instances.push(this);
+  }
+
+  addEventListener(type: string, fn: (ev: unknown) => void) {
+    const list = this.listeners.get(type) ?? [];
+    list.push(fn);
+    this.listeners.set(type, list);
+  }
+
+  send(data: string | Blob) {
+    this.sent.push(data);
+  }
+
+  close() {
+    this.closed = true;
+    this.readyState = FakeWebSocket.CLOSED;
+  }
+
+  emitOpen() {
+    this.readyState = FakeWebSocket.OPEN;
+    for (const fn of this.listeners.get("open") ?? []) fn({});
+  }
+
+  emitMessage(data: string) {
+    for (const fn of this.listeners.get("message") ?? []) fn({ data });
+  }
+
+  emitError() {
+    for (const fn of this.listeners.get("error") ?? []) fn({});
+  }
+
+  emitClose(code = 1006, reason = "network_drop") {
+    this.readyState = FakeWebSocket.CLOSED;
+    for (const fn of this.listeners.get("close") ?? []) fn({ code, reason });
+  }
+}
+
+class FakeAudioContext {
+  state = "running";
+  destination = {};
+  audioWorklet = {
+    addModule: async () => {},
+  };
+  createMediaStreamSource() {
+    return { connect() {}, disconnect() {} };
+  }
+  createGain() {
+    return { gain: { value: 0 }, connect() {}, disconnect() {} };
+  }
+  async resume() {
+    this.state = "running";
+  }
+  async close() {
+    this.state = "closed";
+  }
+}
+
+class FakeAudioWorkletNode {
+  port = {
+    onmessage: null as ((ev: { data: ArrayBuffer }) => void) | null,
+    postMessage() {},
+  };
+  connect() {}
+  disconnect() {}
+}
+
+describe("dual-channel mic reconnection and system reconnect recovery", () => {
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const savedDescriptors = new Map<string, PropertyDescriptor | undefined>();
+  let origCreateObjectURL: typeof URL.createObjectURL | undefined;
+  let origRevokeObjectURL: typeof URL.revokeObjectURL | undefined;
+
+  interface PendingTimer {
+    id: number;
+    fn: () => void;
+    delay: number;
+    cancelled: boolean;
+  }
+  let pendingTimers: PendingTimer[] = [];
+  let nextTimerId = 10_000;
+
+  function saveAndDefine(key: string, value: unknown) {
+    if (!savedDescriptors.has(key)) {
+      savedDescriptors.set(
+        key,
+        Object.getOwnPropertyDescriptor(globalThis, key),
+      );
+    }
+    Object.defineProperty(globalThis, key, {
+      configurable: true,
+      writable: true,
+      value,
+    });
+  }
+
+  function installDualChannelMocks(byokConfig: Record<string, unknown>) {
+    FakeWebSocket.instances = [];
+    FakeMediaRecorder.instances = [];
+    FakeMediaRecorder.throwOnStart = false;
+    pendingTimers = [];
+    nextTimerId = 10_000;
+
+    const storage = new Map<string, string>();
+    storage.set("byok.runtime.v1", JSON.stringify(byokConfig));
+
+    const systemStream = createFakeMediaStream();
+    const micStream = createFakeMediaStream();
+
+    saveAndDefine("window", {
+      dispatchEvent: () => true,
+      AudioContext: FakeAudioContext,
+    });
+    saveAndDefine("AudioWorkletNode", FakeAudioWorkletNode);
+    saveAndDefine("localStorage", {
+      getItem: (k: string) => storage.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        storage.set(k, v);
+      },
+      removeItem: (k: string) => {
+        storage.delete(k);
+      },
+    });
+    saveAndDefine("navigator", {
+      mediaDevices: {
+        getDisplayMedia: async () => systemStream.stream,
+        getUserMedia: async () => micStream.stream,
+      },
+    });
+    saveAndDefine("MediaRecorder", FakeMediaRecorder);
+    saveAndDefine("WebSocket", FakeWebSocket);
+    saveAndDefine("fetch", async () => new Response("{}", { status: 200 }));
+
+    origCreateObjectURL = URL.createObjectURL;
+    origRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = () => "blob:fake-worklet";
+    URL.revokeObjectURL = () => {};
+
+    saveAndDefine("setTimeout", ((
+      fn: (...args: unknown[]) => void,
+      delay?: number,
+    ) => {
+      if (typeof delay === "number" && delay >= 500) {
+        const id = nextTimerId++;
+        pendingTimers.push({
+          id,
+          fn: () => fn(),
+          delay,
+          cancelled: false,
+        });
+        return id as unknown as ReturnType<typeof setTimeout>;
+      }
+      return realSetTimeout(fn, delay);
+    }) as typeof setTimeout);
+    saveAndDefine("clearTimeout", ((id: ReturnType<typeof setTimeout>) => {
+      const numeric = Number(id);
+      const entry = pendingTimers.find((t) => t.id === numeric);
+      if (entry) {
+        entry.cancelled = true;
+        return;
+      }
+      realClearTimeout(id);
+    }) as typeof clearTimeout);
+
+    return {
+      storage,
+      systemStream,
+      micStream,
+      activeTimers: () => pendingTimers.filter((t) => !t.cancelled),
+      runTimer: async (timer: PendingTimer) => {
+        assert.equal(
+          timer.cancelled,
+          false,
+          "expected timer not to be cancelled",
+        );
+        timer.cancelled = true;
+        timer.fn();
+        await flushMicrotasks();
+      },
+    };
+  }
+
+  afterEach(() => {
+    for (const [key, desc] of savedDescriptors.entries()) {
+      restoreGlobal(key, desc);
+    }
+    savedDescriptors.clear();
+    if (origCreateObjectURL) {
+      URL.createObjectURL = origCreateObjectURL;
+      origCreateObjectURL = undefined;
+    }
+    if (origRevokeObjectURL) {
+      URL.revokeObjectURL = origRevokeObjectURL;
+      origRevokeObjectURL = undefined;
+    }
+    pendingTimers = [];
+  });
+
+  it("reconnects Deepgram micRt on close and error without dropping mic stream and resets backoff on clean open", async () => {
+    const env = installDualChannelMocks({
+      sttProvider: "deepgram",
+      deepgram: {
+        token: "dg-test-key-123456",
+        baseUrl: "https://api.deepgram.com",
+        model: "nova-3",
+      },
+    });
+
+    const states: SessionState[] = [];
+    const micStatuses: Array<{ status: MicChannelStatus; message?: string }> =
+      [];
+    const segments: TranscriptionSegment[] = [];
+    let segIdx = 0;
+
+    const handle = await startDeepgramSession({
+      isElectron: false,
+      nextSegmentId: () => `seg-${++segIdx}`,
+      onState: (s) => states.push(s),
+      onError: () => {},
+      onTranscribedText: () => {},
+      onSegment: (seg) => segments.push(seg),
+      onMicStatus: (status, message) => micStatuses.push({ status, message }),
+    });
+    await flushMicrotasks();
+
+    assert.equal(FakeWebSocket.instances.length, 2);
+    const [sysWs, micWs1] = FakeWebSocket.instances;
+    sysWs.emitOpen();
+    micWs1.emitOpen();
+    assert.equal(states[states.length - 1], "live");
+    assert.equal(micStatuses[micStatuses.length - 1]?.status, "active");
+
+    // Transient close on mic socket schedules reconnect while keeping mic stream open.
+    micWs1.emitClose();
+    assert.equal(env.micStream.isTrackStopped(), false);
+    assert.equal(
+      micStatuses.some((m) => m.status === "unavailable"),
+      false,
+      "mic should not become unavailable on first transient close",
+    );
+    assert.equal(env.activeTimers().length, 1);
+    const firstTimer = env.activeTimers()[0];
+    assert.ok(firstTimer.delay >= 1000 && firstTimer.delay < 1500);
+
+    await env.runTimer(firstTimer);
+    assert.equal(FakeWebSocket.instances.length, 3);
+    const micWs2 = FakeWebSocket.instances[2];
+    micWs2.emitOpen();
+    micWs2.emitMessage(
+      JSON.stringify({
+        type: "Results",
+        is_final: true,
+        channel: { alternatives: [{ transcript: "candidate recovered" }] },
+      }),
+    );
+    assert.equal(segments.length, 1);
+    assert.equal(segments[0].audioChannel, "mic");
+    assert.equal(segments[0].text, "candidate recovered");
+
+    // Subsequent error after a clean open should start backoff from attempt 0 again.
+    micWs2.emitError();
+    assert.equal(env.micStream.isTrackStopped(), false);
+    assert.equal(env.activeTimers().length, 1);
+    const secondTimer = env.activeTimers()[0];
+    assert.ok(
+      secondTimer.delay >= 1000 && secondTimer.delay < 1500,
+      "mic reconnect attempt counter should reset on clean open",
+    );
+
+    await env.runTimer(secondTimer);
+    assert.equal(FakeWebSocket.instances.length, 4);
+    const micWs3 = FakeWebSocket.instances[3];
+    micWs3.emitOpen();
+    micWs3.emitMessage(
+      JSON.stringify({
+        type: "Results",
+        is_final: true,
+        channel: { alternatives: [{ transcript: "after error recovery" }] },
+      }),
+    );
+    assert.equal(segments.length, 2);
+    assert.equal(segments[1].text, "after error recovery");
+
+    handle.stop();
+  });
+
+  it("reconnects OpenAI Realtime micRt on close and error without dropping mic stream", async () => {
+    const env = installDualChannelMocks({
+      sttProvider: "openai",
+      openai: {
+        token: "sk-openai-live-test-123456",
+        baseUrl: "https://api.openai.com/v1",
+        modelName: "gpt-4o",
+      },
+      openaiStt: {
+        useLlmKey: true,
+        model: "gpt-4o-transcribe",
+      },
+    });
+
+    const micStatuses: Array<{ status: MicChannelStatus; message?: string }> =
+      [];
+    const segments: TranscriptionSegment[] = [];
+    let segIdx = 0;
+
+    const handle = await startDeepgramSession({
+      isElectron: false,
+      nextSegmentId: () => `seg-${++segIdx}`,
+      onState: () => {},
+      onError: () => {},
+      onTranscribedText: () => {},
+      onSegment: (seg) => segments.push(seg),
+      onMicStatus: (status, message) => micStatuses.push({ status, message }),
+    });
+    await flushMicrotasks();
+
+    assert.equal(FakeWebSocket.instances.length, 2);
+    const [sysWs, micWs1] = FakeWebSocket.instances;
+    sysWs.emitOpen();
+    micWs1.emitOpen();
+    await flushMicrotasks();
+
+    // Simulate OpenAI Realtime close on mic channel.
+    micWs1.emitClose();
+    assert.equal(env.micStream.isTrackStopped(), false);
+    assert.equal(
+      micStatuses.some((m) => m.status === "unavailable"),
+      false,
+    );
+    assert.equal(env.activeTimers().length, 1);
+
+    await env.runTimer(env.activeTimers()[0]);
+    assert.equal(FakeWebSocket.instances.length, 3);
+    const micWs2 = FakeWebSocket.instances[2];
+    micWs2.emitOpen();
+    await flushMicrotasks();
+
+    micWs2.emitMessage(
+      JSON.stringify({
+        type: "conversation.item.input_audio_transcription.completed",
+        item_id: "item-1",
+        transcript: "openai mic resumed",
+      }),
+    );
+    assert.equal(segments.length, 1);
+    assert.equal(segments[0].audioChannel, "mic");
+    assert.equal(segments[0].text, "openai mic resumed");
+
+    // Simulate OpenAI Realtime error on mic channel.
+    micWs2.emitError();
+    assert.equal(env.micStream.isTrackStopped(), false);
+    assert.equal(env.activeTimers().length, 1);
+
+    await env.runTimer(env.activeTimers()[0]);
+    assert.equal(FakeWebSocket.instances.length, 4);
+    FakeWebSocket.instances[3].emitOpen();
+    await flushMicrotasks();
+
+    handle.stop();
+  });
+
+  it("marks mic unavailable after DEEPGRAM_RECONNECT_MAX_ATTEMPTS while system audio keeps running", async () => {
+    const env = installDualChannelMocks({
+      sttProvider: "deepgram",
+      deepgram: {
+        token: "dg-test-key-123456",
+        baseUrl: "https://api.deepgram.com",
+        model: "nova-3",
+      },
+    });
+
+    const states: SessionState[] = [];
+    const micStatuses: Array<{ status: MicChannelStatus; message?: string }> =
+      [];
+    const segments: TranscriptionSegment[] = [];
+    let segIdx = 0;
+
+    const handle = await startDeepgramSession({
+      isElectron: false,
+      nextSegmentId: () => `seg-${++segIdx}`,
+      onState: (s) => states.push(s),
+      onError: () => {},
+      onTranscribedText: () => {},
+      onSegment: (seg) => segments.push(seg),
+      onMicStatus: (status, message) => micStatuses.push({ status, message }),
+    });
+    await flushMicrotasks();
+
+    const [sysWs, initialMicWs] = FakeWebSocket.instances;
+    sysWs.emitOpen();
+    initialMicWs.emitOpen();
+
+    let currentMicWs = initialMicWs;
+    for (
+      let attempt = 0;
+      attempt < DEEPGRAM_RECONNECT_MAX_ATTEMPTS;
+      attempt++
+    ) {
+      currentMicWs.emitClose();
+      assert.equal(
+        env.micStream.isTrackStopped(),
+        false,
+        `mic stream should stay open during retry ${attempt + 1}`,
+      );
+      assert.equal(env.activeTimers().length, 1);
+      await env.runTimer(env.activeTimers()[0]);
+      currentMicWs =
+        FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
+    }
+
+    // One more failure after max attempts exhausts retries and marks mic unavailable.
+    currentMicWs.emitClose();
+    assert.equal(env.activeTimers().length, 0);
+    assert.equal(env.micStream.isTrackStopped(), true);
+    assert.equal(micStatuses[micStatuses.length - 1]?.status, "unavailable");
+
+    // System channel must still be live and producing interviewer segments.
+    assert.equal(states[states.length - 1], "live");
+    assert.equal(env.systemStream.isTrackStopped(), false);
+    sysWs.emitMessage(
+      JSON.stringify({
+        type: "Results",
+        is_final: true,
+        channel: { alternatives: [{ transcript: "interviewer continues" }] },
+      }),
+    );
+    assert.equal(segments.length, 1);
+    assert.equal(segments[0].audioChannel, "system");
+    assert.equal(segments[0].text, "interviewer continues");
+
+    handle.stop();
+  });
+
+  it("cancels pending mic reconnect timer immediately on setMicEnabled(false) and stop()", async () => {
+    const env = installDualChannelMocks({
+      sttProvider: "deepgram",
+      deepgram: {
+        token: "dg-test-key-123456",
+        baseUrl: "https://api.deepgram.com",
+        model: "nova-3",
+      },
+    });
+
+    const micStatuses: Array<{ status: MicChannelStatus; message?: string }> =
+      [];
+
+    const handle = await startDeepgramSession({
+      isElectron: false,
+      nextSegmentId: () => "seg-1",
+      onState: () => {},
+      onError: () => {},
+      onTranscribedText: () => {},
+      onSegment: () => {},
+      onMicStatus: (status, message) => micStatuses.push({ status, message }),
+    });
+    await flushMicrotasks();
+
+    const [sysWs, micWs1] = FakeWebSocket.instances;
+    sysWs.emitOpen();
+    micWs1.emitOpen();
+
+    // Drop mic socket -> pending timer scheduled.
+    micWs1.emitClose();
+    assert.equal(env.activeTimers().length, 1);
+
+    // Muting mic cancels the pending reconnect timer immediately.
+    await handle.setMicEnabled(false);
+    assert.equal(env.activeTimers().length, 0);
+    assert.equal(micStatuses[micStatuses.length - 1]?.status, "muted");
+    assert.equal(FakeWebSocket.instances.length, 2);
+
+    // Re-enable mic, drop it again, then stop() the whole session.
+    await handle.setMicEnabled(true);
+    await flushMicrotasks();
+    assert.equal(FakeWebSocket.instances.length, 3);
+    const micWs2 = FakeWebSocket.instances[2];
+    micWs2.emitOpen();
+    micWs2.emitClose();
+    assert.equal(env.activeTimers().length, 1);
+
+    handle.stop();
+    assert.equal(env.activeTimers().length, 0);
+    assert.equal(FakeWebSocket.instances.length, 3);
+  });
+
+  it("reopens an enabled micRt with disconnected transport using refreshed BYOK config during reconnectLive", async () => {
+    const env = installDualChannelMocks({
+      sttProvider: "deepgram",
+      deepgram: {
+        token: "dg-initial-token-123456",
+        baseUrl: "https://api.deepgram.com",
+        model: "nova-3",
+      },
+    });
+
+    const handle = await startDeepgramSession({
+      isElectron: false,
+      nextSegmentId: () => "seg-1",
+      onState: () => {},
+      onError: () => {},
+      onTranscribedText: () => {},
+      onSegment: () => {},
+    });
+    await flushMicrotasks();
+
+    assert.equal(FakeWebSocket.instances.length, 2);
+    const [sysWs1, micWs1] = FakeWebSocket.instances;
+    sysWs1.emitOpen();
+    micWs1.emitOpen();
+
+    // Both channels drop during a network outage.
+    sysWs1.emitClose();
+    micWs1.emitClose();
+    assert.equal(env.activeTimers().length, 2);
+    const [sysTimer, micTimer] = env.activeTimers();
+
+    // Refresh BYOK token in localStorage before system reconnect runs.
+    env.storage.set(
+      "byok.runtime.v1",
+      JSON.stringify({
+        sttProvider: "deepgram",
+        deepgram: {
+          token: "dg-refreshed-token-999999",
+          baseUrl: "https://api.deepgram.com",
+          model: "nova-3",
+        },
+      }),
+    );
+
+    // Run only the system reconnectLive timer.
+    await env.runTimer(sysTimer);
+
+    // Both system and mic should have reopened with the refreshed token, and the
+    // stale mic reconnect timer should have been cancelled.
+    assert.equal(micTimer.cancelled, true);
+    assert.equal(env.activeTimers().length, 0);
+    assert.equal(FakeWebSocket.instances.length, 4);
+    const sysWs2 = FakeWebSocket.instances[2];
+    const micWs2 = FakeWebSocket.instances[3];
+    assert.deepEqual(sysWs2.protocols, ["token", "dg-refreshed-token-999999"]);
+    assert.deepEqual(micWs2.protocols, ["token", "dg-refreshed-token-999999"]);
+    assert.match(sysWs2.url, /diarize=true/);
+    assert.doesNotMatch(micWs2.url, /diarize=true/);
+
+    handle.stop();
+  });
+
+  it("emits an idle-accurate error message without asking the user to stop recording when systemRt exhausts retries", async () => {
+    const env = installDualChannelMocks({
+      sttProvider: "deepgram",
+      deepgram: {
+        token: "dg-test-key-123456",
+        baseUrl: "https://api.deepgram.com",
+        model: "nova-3",
+      },
+    });
+
+    const states: SessionState[] = [];
+    const errors: string[] = [];
+
+    const handle = await startDeepgramSession({
+      isElectron: false,
+      initialMicEnabled: false,
+      nextSegmentId: () => "seg-1",
+      onState: (s) => states.push(s),
+      onError: (msg) => errors.push(msg),
+      onTranscribedText: () => {},
+      onSegment: () => {},
+    });
+    await flushMicrotasks();
+
+    let currentSysWs = FakeWebSocket.instances[0];
+    currentSysWs.emitOpen();
+    assert.equal(states[states.length - 1], "live");
+
+    for (
+      let attempt = 0;
+      attempt < DEEPGRAM_RECONNECT_MAX_ATTEMPTS;
+      attempt++
+    ) {
+      currentSysWs.emitClose();
+      assert.equal(states[states.length - 1], "reconnecting");
+      assert.equal(env.activeTimers().length, 1);
+      await env.runTimer(env.activeTimers()[0]);
+      currentSysWs =
+        FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
+    }
+
+    // Final failure exhausts retries -> emits error and tears down to idle.
+    currentSysWs.emitClose();
+    assert.equal(states[states.length - 1], "idle");
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /stopped/i);
+    assert.match(errors[0], /click start/i);
+    assert.doesNotMatch(errors[0], /please stop/i);
 
     handle.stop();
   });

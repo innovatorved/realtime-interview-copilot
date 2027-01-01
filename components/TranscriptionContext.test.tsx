@@ -1669,4 +1669,123 @@ describe("TranscriptionContext split & callback memoization", () => {
       }
     }
   });
+
+  it("clears stale errorMessage when transitioning from reconnecting to live, and preserves terminal errors on idle", async () => {
+    suiteMocksActive = true;
+    installMiniDomGlobals();
+    const container = miniDocument.createElement("div");
+    miniDocument.body.appendChild(container);
+    const root: Root = createRoot(container as unknown as HTMLElement);
+    try {
+      let actionsRef: ReturnType<typeof useTranscriptionActions> | null = null;
+      let sessionRef: ReturnType<typeof useTranscriptionSession> | null = null;
+
+      function Harness() {
+        actionsRef = useTranscriptionActions();
+        sessionRef = useTranscriptionSession();
+        return React.createElement(
+          "div",
+          null,
+          sessionRef.errorMessage
+            ? React.createElement(AlertBanner, {
+                message: sessionRef.errorMessage,
+                onDismiss: actionsRef.dismissError,
+              })
+            : null,
+        );
+      }
+
+      await act(async () => {
+        root.render(
+          React.createElement(
+            TranscriptionProvider,
+            null,
+            React.createElement(Harness),
+          ),
+        );
+      });
+
+      assert.ok(actionsRef);
+      const actions = actionsRef as ReturnType<typeof useTranscriptionActions>;
+      await act(async () => {
+        await actions.startSession();
+      });
+      assert.ok(activeDeepgramCallbacks);
+      const dgCallbacks = activeDeepgramCallbacks as DeepgramSessionCallbacks;
+
+      // Transient error during reconnecting (e.g. sliced OpenAI STT upload failure).
+      await act(async () => {
+        dgCallbacks.onState("reconnecting");
+        dgCallbacks.onError("Transcription request failed (HTTP 500).");
+      });
+      assert.equal(
+        (sessionRef as unknown as ReturnType<typeof useTranscriptionSession>)
+          .sessionState,
+        "reconnecting",
+      );
+      assert.equal(
+        (sessionRef as unknown as ReturnType<typeof useTranscriptionSession>)
+          .errorMessage,
+        "Transcription request failed (HTTP 500).",
+      );
+      assert.ok(
+        container.findByAttribute("role", "alert"),
+        "AlertBanner should be visible during reconnecting error",
+      );
+
+      // Recovering to live clears the stale error banner automatically.
+      await act(async () => {
+        dgCallbacks.onState("live");
+      });
+      assert.equal(
+        (sessionRef as unknown as ReturnType<typeof useTranscriptionSession>)
+          .sessionState,
+        "live",
+      );
+      assert.equal(
+        (sessionRef as unknown as ReturnType<typeof useTranscriptionSession>)
+          .errorMessage,
+        null,
+        "errorMessage must be cleared to null when returning to live",
+      );
+      assert.equal(
+        container.findByAttribute("role", "alert"),
+        null,
+        "AlertBanner should be unmounted after returning to live",
+      );
+
+      // Terminal error followed by idle teardown must keep errorMessage visible.
+      const terminalMsg =
+        "Transcription connection lost and recording stopped. Click Start to record again.";
+      await act(async () => {
+        dgCallbacks.onError(terminalMsg);
+        dgCallbacks.onState("idle");
+      });
+      assert.equal(
+        (sessionRef as unknown as ReturnType<typeof useTranscriptionSession>)
+          .sessionState,
+        "idle",
+      );
+      assert.equal(
+        (sessionRef as unknown as ReturnType<typeof useTranscriptionSession>)
+          .errorMessage,
+        terminalMsg,
+        "terminal errorMessage must remain visible after transitioning to idle",
+      );
+      assert.ok(
+        container.findByAttribute("role", "alert"),
+        "AlertBanner should remain mounted on idle terminal failure",
+      );
+    } finally {
+      try {
+        await act(async () => {
+          root.unmount();
+        });
+      } finally {
+        activeDeepgramCallbacks = null;
+        suiteMocksActive = false;
+        restoreMiniDomGlobals();
+      }
+    }
+  });
 });

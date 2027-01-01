@@ -362,6 +362,9 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       onState: (s) => {
         if (sessionIdRef.current !== thisSession) return;
         setSessionState(s);
+        if (s === "live") {
+          setErrorMessage(null);
+        }
       },
       onError: (msg) => {
         if (sessionIdRef.current !== thisSession) return;
