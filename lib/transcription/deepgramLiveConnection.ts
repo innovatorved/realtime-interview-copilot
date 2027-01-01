@@ -9,6 +9,7 @@ import {
   type PauseTimingPresetId,
 } from "./pauseTimingPresets";
 import { openSttSocket, type SttSocketHandle } from "./sttSocket";
+import { appendDeepgramVocabularyParams } from "./sttVocabulary";
 
 /** Minimal surface we use from the live WebSocket connection. */
 export interface DeepgramLiveConnection {
@@ -28,6 +29,8 @@ interface ByokListenOptions {
   pipeline?: "system" | "mic";
   /** Pause timing preset controlling endpointing & utterance_end_ms. */
   pauseTimingPreset?: PauseTimingPresetId;
+  /** Normalized custom + auto-extracted vocabulary terms to boost. */
+  vocabularyTerms?: string[];
 }
 
 function createDeferredWebSocketConnection(
@@ -95,10 +98,11 @@ export function buildByokQueryString(options: ByokListenOptions): string {
     if (explicitLanguage) {
       params.set("language", explicitLanguage);
     }
+    appendDeepgramVocabularyParams(params, model, options.vocabularyTerms);
     return params.toString();
   }
   const preset = getPauseTimingPreset(options.pauseTimingPreset);
-  return new URLSearchParams({
+  const params = new URLSearchParams({
     model,
     diarize: "true",
     language,
@@ -107,7 +111,9 @@ export function buildByokQueryString(options: ByokListenOptions): string {
     endpointing: String(preset.deepgramEndpointingMs),
     vad_events: "true",
     utterance_end_ms: String(preset.deepgramUtteranceEndMs),
-  }).toString();
+  });
+  appendDeepgramVocabularyParams(params, model, options.vocabularyTerms);
+  return params.toString();
 }
 
 /** Open a live listen connection using BYOK credentials (US, EU, or custom host). */

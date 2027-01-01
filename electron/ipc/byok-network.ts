@@ -52,6 +52,7 @@ const {
     blob: Blob;
     fileName?: string;
     language?: string;
+    prompt?: string;
     signal?: AbortSignal;
     redirect?: "follow" | "error" | "manual";
   }) => Promise<string>;
@@ -435,6 +436,14 @@ export function registerByokNetworkIpc(): void {
       const requestedBaseUrl = String(args?.baseUrl || "").trim();
       const model = String(args?.model || "").trim();
       const language = args?.language ? String(args.language).trim() : "";
+      const prompt =
+        typeof args?.prompt === "string"
+          ? args.prompt
+              .replace(/[\x00-\x1f\x7f]+/g, " ")
+              .replace(/\s+/g, " ")
+              .trim()
+              .slice(0, 500)
+          : "";
       const mimeType = String(args?.mimeType || "audio/webm").trim();
       const fileName = String(args?.fileName || "audio.webm").trim();
 
@@ -478,6 +487,7 @@ export function registerByokNetworkIpc(): void {
           apiKey,
           model,
           language,
+          ...(prompt ? { prompt } : {}),
           blob,
           fileName: fileName || "audio.webm",
           redirect: "error",

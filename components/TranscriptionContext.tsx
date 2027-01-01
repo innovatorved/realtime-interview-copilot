@@ -19,6 +19,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useAppBackdrop } from "@/components/AppBackdropContext";
+import { useOptionalInterviewContext } from "@/components/InterviewContextProvider";
 import { useActiveShortcuts } from "@/hooks/useActiveShortcuts";
 import { useClientReady } from "@/hooks/useClientReady";
 import { scrubSecrets } from "@/lib/api-errors";
@@ -260,6 +261,22 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const interviewCtx = useOptionalInterviewContext();
+  const vocabularyProfileRef = useRef<{
+    company?: string | null;
+    interviewNotes?: string | null;
+    jobDescription?: string | null;
+    resumeText?: string | null;
+  } | null>(null);
+  vocabularyProfileRef.current = interviewCtx
+    ? {
+        company: interviewCtx.company,
+        interviewNotes: interviewCtx.interviewNotes,
+        jobDescription: interviewCtx.jobDescription,
+        resumeText: interviewCtx.resumeText,
+      }
+    : null;
+
   const sessionHandleRef = useRef<DeepgramSessionHandle | null>(null);
   const segmentCounterRef = useRef<number>(0);
   const sessionIdRef = useRef<number>(0);
@@ -436,6 +453,7 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       initialMicEnabled: micEnabledRef.current,
       initialMicDeviceId: selectedMicDeviceIdRef.current,
       initialPauseTimingPreset: pauseTimingPresetRef.current,
+      vocabularyProfile: vocabularyProfileRef.current,
       nextSegmentId: () => `segment-${segmentCounterRef.current++}`,
       onState: (s) => {
         if (sessionIdRef.current !== thisSession) return;

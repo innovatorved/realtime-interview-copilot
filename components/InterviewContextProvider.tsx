@@ -1443,3 +1443,7 @@ export function useInterviewContext(): InterviewContextValue {
     store.getSnapshot,
   );
 }
+
+export function useOptionalInterviewContext() {
+  return useContext(InterviewContext);
+}

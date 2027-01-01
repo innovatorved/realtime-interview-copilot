@@ -54,6 +54,11 @@ import {
   stopMediaRecorderSafe,
   stopMediaStreamSafe,
 } from "@/lib/transcription/sttHelpers";
+import {
+  formatOpenAiSttPrompt,
+  resolveSttVocabulary,
+  type VocabularyProfileInput,
+} from "@/lib/transcription/sttVocabulary";
 import type {
   AudioChannel,
   SpeakerRole,
@@ -116,6 +121,7 @@ export interface DeepgramSessionCallbacks {
   initialMicDeviceId?: string | null;
   initialPauseTimingPreset?: PauseTimingPresetId;
   deviceChangeDebounceMs?: number;
+  vocabularyProfile?: VocabularyProfileInput | null;
   nextSegmentId: () => string;
   onState: (state: SessionState) => void;
   onError: (message: string) => void;
@@ -202,6 +208,7 @@ export async function startDeepgramSession(
     initialMicDeviceId = null,
     initialPauseTimingPreset,
     deviceChangeDebounceMs = DEVICE_CHANGE_DEBOUNCE_MS,
+    vocabularyProfile = null,
     nextSegmentId,
     onState,
     onError,
@@ -744,6 +751,11 @@ export async function startDeepgramSession(
   ) {
     const isSystem = rt.channel === "system";
     const connectPreset = currentPauseTimingPreset;
+    const vocabularyTerms = resolveSttVocabulary({
+      customVocabulary: stt.customVocabulary,
+      autoExtractVocabulary: stt.autoExtractVocabulary,
+      profile: vocabularyProfile,
+    });
     const conn = await connectDeepgramLiveFromByok({
       baseUrl: stt.baseUrl,
       token: stt.token,
@@ -751,6 +763,7 @@ export async function startDeepgramSession(
       language: stt.language,
       pipeline: isSystem ? "system" : "mic",
       pauseTimingPreset: connectPreset,
+      vocabularyTerms,
     });
     if (
       stale ||
@@ -836,11 +849,18 @@ export async function startDeepgramSession(
     media: MediaStream,
   ) {
     const isSystem = rt.channel === "system";
+    const vocabularyTerms = resolveSttVocabulary({
+      customVocabulary: stt.customVocabulary,
+      autoExtractVocabulary: stt.autoExtractVocabulary,
+      profile: vocabularyProfile,
+    });
+    const openAiPrompt = formatOpenAiSttPrompt(vocabularyTerms);
     const rtHandle = startOpenAiRealtimeStt({
       token: stt.token,
       model: stt.model,
       language: stt.language,
       pauseTimingPreset: currentPauseTimingPreset,
+      prompt: openAiPrompt,
       autoCommitOnSilence: true,
       onOpen: () => {
         if (stale || rt.openAiRt !== rtHandle) {
@@ -952,6 +972,12 @@ export async function startDeepgramSession(
     media: MediaStream,
   ) {
     const isSystem = rt.channel === "system";
+    const vocabularyTerms = resolveSttVocabulary({
+      customVocabulary: stt.customVocabulary,
+      autoExtractVocabulary: stt.autoExtractVocabulary,
+      profile: vocabularyProfile,
+    });
+    const openAiPrompt = formatOpenAiSttPrompt(vocabularyTerms);
     let tornDown = false;
     rt.slicedStt = startSlicedAudioTranscription({
       stream: media,
@@ -959,6 +985,7 @@ export async function startDeepgramSession(
       apiKey: stt.token,
       model: stt.model,
       language: stt.language,
+      prompt: openAiPrompt,
       sliceMs: 4_000,
       getChannelRms: getChannelRms
         ? () => getChannelRms(rt.channel)

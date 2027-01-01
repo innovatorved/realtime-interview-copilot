@@ -45,6 +45,7 @@ interface OpenAiRealtimeSttOptions {
   language?: string;
   /** Pause timing preset controlling server_vad silence_duration_ms and RMS commit chunks. */
   pauseTimingPreset?: PauseTimingPresetId;
+  prompt?: string;
   /**
    * When true and using `gpt-live-transcribe` (which requires `turn_detection: null`),
    * run lightweight client-side RMS VAD and auto-commit on silence pauses.
@@ -77,6 +78,7 @@ export function startOpenAiRealtimeStt(
     model,
     language,
     pauseTimingPreset,
+    prompt,
     autoCommitOnSilence = false,
     onOpen,
     onInterim,
@@ -86,6 +88,14 @@ export function startOpenAiRealtimeStt(
     onError,
     onClose,
   } = options;
+  const trimmedPrompt =
+    typeof prompt === "string"
+      ? prompt
+          .replace(/[\x00-\x1f\x7f]+/g, " ")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 500)
+      : "";
 
   const isLiveTranscribe = isLiveTranscribeModel(model);
   const interimByItem = new Map<string, string>();
@@ -118,6 +128,7 @@ export function startOpenAiRealtimeStt(
             model,
             delay: "low",
             ...(languages.length > 0 ? { languages } : {}),
+            ...(cleanPrompt ? { prompt: cleanPrompt } : {}),
           },
           turn_detection: null,
         }
@@ -129,6 +140,7 @@ export function startOpenAiRealtimeStt(
           transcription: {
             model,
             ...(language ? { language } : {}),
+            ...(cleanPrompt ? { prompt: cleanPrompt } : {}),
           },
           turn_detection: {
             type: "server_vad",
@@ -322,6 +334,7 @@ interface TranscribeAudioBlobArgs {
   apiKey: string;
   model: string;
   language?: string;
+  prompt?: string;
   blob: Blob;
   filename?: string;
   signal?: AbortSignal;
@@ -332,6 +345,7 @@ export async function transcribeAudioBlob({
   apiKey,
   model,
   language,
+  prompt,
   blob,
   filename = "audio.webm",
   signal,
@@ -342,6 +356,14 @@ export async function transcribeAudioBlob({
     safeHost(baseUrl) === "api.openai.com" && isLiveTranscribeModel(model)
       ? "gpt-transcribe"
       : model;
+  const trimmedPrompt =
+    typeof prompt === "string"
+      ? prompt
+          .replace(/[\x00-\x1f\x7f]+/g, " ")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 500)
+      : "";
 
   if (
     typeof window !== "undefined" &&
@@ -359,6 +381,7 @@ export async function transcribeAudioBlob({
       apiKey,
       model: effectiveModel,
       language,
+      ...(trimmedPrompt ? { prompt: trimmedPrompt } : {}),
       audioBytes: new Uint8Array(buf),
       mimeType: blob.type || "audio/webm",
       fileName: filename,
@@ -374,6 +397,7 @@ export async function transcribeAudioBlob({
     apiKey,
     model: effectiveModel,
     language,
+    ...(trimmedPrompt ? { prompt: trimmedPrompt } : {}),
     blob,
     fileName: filename,
     signal,
@@ -499,6 +523,7 @@ interface SlicedAudioTranscriptionOptions {
   apiKey: string;
   model: string;
   language?: string;
+  prompt?: string;
   sliceMs?: number;
   maxConsecutiveFailures?: number;
   retryDelayMs?: (attempt: number) => number;
@@ -527,6 +552,7 @@ export function startSlicedAudioTranscription(
     apiKey,
     model,
     language,
+    prompt,
     sliceMs = 4_000,
     maxConsecutiveFailures = DEEPGRAM_RECONNECT_MAX_ATTEMPTS,
     retryDelayMs = deepgramReconnectDelayMs,
@@ -655,6 +681,7 @@ export function startSlicedAudioTranscription(
           apiKey,
           model,
           language,
+          prompt,
           blob,
           signal: abortController.signal,
         });

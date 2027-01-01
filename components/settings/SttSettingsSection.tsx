@@ -10,7 +10,8 @@ import {
   XCircle,
 } from "lucide-react";
 import { trackAnalyticsEvent } from "@/lib/analytics";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useOptionalInterviewContext } from "@/components/InterviewContextProvider";
 import { usePauseTimingPreset } from "@/components/TranscriptionContext";
 import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
@@ -25,10 +26,17 @@ import {
   type SttProvider,
   setByok,
 } from "@/lib/byok-local";
-import { sanitizeApiKey } from "@/lib/byok-shared";
+import { normalizeCustomVocabulary, sanitizeApiKey } from "@/lib/byok-shared";
 import { testSttConnection } from "@/lib/byok-stt-test";
 import { PAUSE_TIMING_PRESETS } from "@/lib/transcription/pauseTimingPresets";
+import {
+  extractProfileVocabulary,
+  MAX_STT_VOCABULARY_TERMS,
+  resolveSttVocabulary,
+  sanitizeVocabularyTerm,
+} from "@/lib/transcription/sttVocabulary";
 import { cn } from "@/lib/utils";
+import { CustomVocabularyPanel } from "./CustomVocabularyPanel";
 import {
   DG_DEFAULT_BASE,
   DG_DEFAULT_LANGUAGE,
@@ -282,6 +290,9 @@ export function SttSettingsSection({
   const [dgModelSelect, setDgModelSelect] = useState(DG_DEFAULT_MODEL);
   const [dgModelCustom, setDgModelCustom] = useState("");
   const [dgLanguage, setDgLanguage] = useState(DG_DEFAULT_LANGUAGE);
+  const [manualVocabulary, setManualVocabulary] = useState<string[]>([]);
+  const [pendingVocabInput, setPendingVocabInput] = useState("");
+  const [autoExtractVocabulary, setAutoExtractVocabulary] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<SttTestResult | null>(null);
@@ -291,6 +302,96 @@ export function SttSettingsSection({
   const [confirmRemoveDeepgram, setConfirmRemoveDeepgram] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<SttFieldErrors>({});
   const hasInitializedTabRef = useRef(false);
+  const interviewCtx = useOptionalInterviewContext();
+  const hasInterviewCtx = Boolean(interviewCtx);
+  const interviewCompany = interviewCtx?.company ?? null;
+  const interviewNotes = interviewCtx?.interviewNotes ?? null;
+  const interviewJobDescription = interviewCtx?.jobDescription ?? null;
+  const interviewResumeText = interviewCtx?.resumeText ?? null;
+  const interviewProfileName = interviewCtx?.profileName ?? null;
+
+  const activeProfileForVocab = useMemo(
+    () =>
+      hasInterviewCtx
+        ? {
+            company: interviewCompany,
+            interviewNotes,
+            jobDescription: interviewJobDescription,
+            resumeText: interviewResumeText,
+          }
+        : null,
+    [
+      hasInterviewCtx,
+      interviewCompany,
+      interviewNotes,
+      interviewJobDescription,
+      interviewResumeText,
+    ],
+  );
+
+  const activeProfileLabel = useMemo(() => {
+    if (!hasInterviewCtx) return null;
+    const name = interviewProfileName?.trim();
+    if (name && name !== "Default Profile" && name !== "Untitled Profile") {
+      return name;
+    }
+    const company = interviewCompany?.trim();
+    if (company) return company;
+    return name || null;
+  }, [hasInterviewCtx, interviewProfileName, interviewCompany]);
+
+  const autoExtractedTerms = useMemo(
+    () => extractProfileVocabulary(activeProfileForVocab),
+    [activeProfileForVocab],
+  );
+
+  const resolvedEffectiveVocabulary = useMemo(
+    () =>
+      resolveSttVocabulary({
+        customVocabulary: manualVocabulary,
+        autoExtractVocabulary,
+        profile: activeProfileForVocab,
+      }),
+    [manualVocabulary, autoExtractVocabulary, activeProfileForVocab],
+  );
+
+  const parseAndMergeManualTerms = (
+    current: string[],
+    raw: string,
+  ): string[] => {
+    const parts = raw
+      .split(/[,\n\r]+/)
+      .map((part) => sanitizeVocabularyTerm(part, { allowStopWords: true }))
+      .filter((term): term is string => Boolean(term));
+    if (parts.length === 0) return current;
+    return normalizeCustomVocabulary([...current, ...parts]).slice(
+      0,
+      MAX_STT_VOCABULARY_TERMS,
+    );
+  };
+
+  const handleCommitManualTerms = (raw: string) => {
+    setManualVocabulary((prev) => parseAndMergeManualTerms(prev, raw));
+    setPendingVocabInput("");
+  };
+
+  const handleRemoveManualTerm = (termToRemove: string) => {
+    const lower = termToRemove.toLowerCase();
+    setManualVocabulary((prev) =>
+      prev.filter((item) => item.toLowerCase() !== lower),
+    );
+  };
+
+  const getFlushedManualVocabulary = (): string[] => {
+    if (!pendingVocabInput.trim()) return manualVocabulary;
+    const flushed = parseAndMergeManualTerms(
+      manualVocabulary,
+      pendingVocabInput,
+    );
+    setManualVocabulary(flushed);
+    setPendingVocabInput("");
+    return flushed;
+  };
 
   const clearFieldError = (field: SttFieldErrorKey) => {
     setFieldErrors((prev) => {
@@ -368,6 +469,9 @@ export function SttSettingsSection({
       setDgModelCustom("");
       setDgLanguage(DG_DEFAULT_LANGUAGE);
     }
+
+    setManualVocabulary(normalizeCustomVocabulary(status.customVocabulary));
+    setAutoExtractVocabulary(status.autoExtractVocabulary !== false);
   }, [status]);
 
   const hasSavedSeparateSttKey = Boolean(
@@ -424,6 +528,7 @@ export function SttSettingsSection({
     setSaving(true);
     setConfirmRemoveOpenAi(false);
     try {
+      const nextCustomVocabulary = getFlushedManualVocabulary();
       const shouldActivate =
         !hasActiveSttProvider || status?.sttProvider === "openai";
       const res = await setByok({
@@ -437,6 +542,8 @@ export function SttSettingsSection({
           model: resolvedOaiModel(),
           language: oaiLanguage.trim() || undefined,
         },
+        customVocabulary: nextCustomVocabulary,
+        autoExtractVocabulary,
       });
       if (!res.ok) {
         onError(res.error);
@@ -564,6 +671,7 @@ export function SttSettingsSection({
     setSaving(true);
     setConfirmRemoveDeepgram(false);
     try {
+      const nextCustomVocabulary = getFlushedManualVocabulary();
       const shouldActivate =
         !hasActiveSttProvider || status?.sttProvider === "deepgram";
       const res = await setByok({
@@ -574,6 +682,8 @@ export function SttSettingsSection({
           model: resolvedDgModel(),
           language: dgLanguage.trim() || DG_DEFAULT_LANGUAGE,
         },
+        customVocabulary: nextCustomVocabulary,
+        autoExtractVocabulary,
       });
       if (!res.ok) {
         onError(res.error);
@@ -919,6 +1029,20 @@ export function SttSettingsSection({
                   </FormField>
                 </div>
 
+<CustomVocabularyPanel
+                  idPrefix="oai-stt"
+                  autoExtractVocabulary={autoExtractVocabulary}
+                  onAutoExtractChange={setAutoExtractVocabulary}
+                  autoExtractedTerms={autoExtractedTerms}
+                  profileLabel={activeProfileLabel}
+                  manualTerms={manualVocabulary}
+                  pendingInput={pendingVocabInput}
+                  onPendingInputChange={setPendingVocabInput}
+                  onCommitTerms={handleCommitManualTerms}
+                  onRemoveTerm={handleRemoveManualTerm}
+                  totalTermCount={resolvedEffectiveVocabulary.length}
+                />
+
                 <SttProviderActionBar
                   saving={saving}
                   testing={testing}
@@ -1066,6 +1190,20 @@ export function SttSettingsSection({
                     />
                   )}
                 </FormField>
+
+<CustomVocabularyPanel
+                  idPrefix="dg-stt"
+                  autoExtractVocabulary={autoExtractVocabulary}
+                  onAutoExtractChange={setAutoExtractVocabulary}
+                  autoExtractedTerms={autoExtractedTerms}
+                  profileLabel={activeProfileLabel}
+                  manualTerms={manualVocabulary}
+                  pendingInput={pendingVocabInput}
+                  onPendingInputChange={setPendingVocabInput}
+                  onCommitTerms={handleCommitManualTerms}
+                  onRemoveTerm={handleRemoveManualTerm}
+                  totalTermCount={resolvedEffectiveVocabulary.length}
+                />
 
                 <SttProviderActionBar
                   saving={saving}
