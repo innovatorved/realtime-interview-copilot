@@ -38,6 +38,10 @@ mock.module("@/lib/auth-client", () => ({
 const { InterviewContextProvider, useInterviewContext } = await import(
   "@/components/InterviewContextProvider"
 );
+const { InterviewContextEditor } = await import(
+  "@/components/InterviewContextEditor"
+);
+const { overlayInput } = await import("@/components/compact/compactTextStyles");
 
 // ---------------------------------------------------------------------------
 // Minimal DOM & storage harness for React 19 createRoot in Bun test
@@ -54,6 +58,13 @@ class MiniElement {
   attributes = new Map<string, string>();
   textContent = "";
   style: Record<string, string> = {};
+  value = "";
+  selected = false;
+  defaultSelected = false;
+
+  get options(): MiniElement[] {
+    return this.children.filter((c) => c.tagName === "OPTION");
+  }
 
   constructor(tag: string, doc: MiniDocument) {
     this.tagName = tag.toUpperCase();
@@ -84,6 +95,9 @@ class MiniElement {
   setAttribute(k: string, v: string) {
     this.attributes.set(k, String(v));
   }
+  setAttributeNS(_ns: string | null, k: string, v: string) {
+    this.attributes.set(k, String(v));
+  }
   removeAttribute(k: string) {
     this.attributes.delete(k);
   }
@@ -99,6 +113,7 @@ interface MiniDocument {
   activeElement: MiniElement | null;
   defaultView: unknown;
   createElement: (tag: string) => MiniElement;
+  createElementNS: (ns: string, tag: string) => MiniElement;
   createTextNode: (text: string) => MiniElement;
   createComment: (text: string) => MiniElement;
   addEventListener: () => void;
@@ -226,6 +241,9 @@ describe("InterviewContextProvider draft preservation & retry", () => {
       activeElement: null,
       defaultView: null,
       createElement(tag: string) {
+        return new MiniElement(tag, miniDoc);
+      },
+      createElementNS(_ns: string, tag: string) {
         return new MiniElement(tag, miniDoc);
       },
       createTextNode(text: string) {
@@ -572,5 +590,59 @@ describe("InterviewContextProvider draft preservation & retry", () => {
     assert.equal(latest.interviewNotes, "");
     assert.equal(latest.isHydrated, false);
     assert.equal(sessionStore.getItem(APP_SESSION_KEYS.interviewDraft), null);
+  });
+
+  it("renders InterviewContextEditor profile Select with focus-visible ring and compact overlayInput", async () => {
+    fetchImpl = async () =>
+      makeProfilesListResponse([
+        makeProfile({ id: "p-1", name: "Stripe Backend", stage: "Onsite" }),
+      ]);
+
+    const findSelect = (node: MiniElement): MiniElement | null => {
+      if (
+        node.tagName === "SELECT" &&
+        node.attributes.get("aria-label") === "Active interview profile"
+      ) {
+        return node;
+      }
+      for (const child of node.childNodes) {
+        const found = findSelect(child);
+        if (found) return found;
+      }
+      return null;
+    };
+
+    for (const variant of ["drawer", "compact"] as const) {
+      await act(async () => {
+        root!.render(
+          React.createElement(
+            InterviewContextProvider,
+            null,
+            React.createElement(InterviewContextEditor, { variant }),
+          ),
+        );
+        await flushMicrotasks();
+      });
+
+      const selectEl = findSelect(container!);
+      assert.ok(selectEl, `expected profile select in ${variant} variant`);
+      const cls = selectEl.attributes.get("class") ?? "";
+      assert.ok(cls.includes("focus-visible:outline-none"));
+      assert.ok(cls.includes("focus-visible:ring-2"));
+      assert.ok(cls.includes("focus-visible:ring-ring"));
+      assert.ok(cls.includes("focus-visible:ring-offset-1"));
+      assert.ok(cls.includes("focus-visible:ring-offset-surface-base"));
+      assert.ok(!cls.includes("focus:border-accent/60"));
+      assert.ok(!/(^|\s)focus:outline-none(\s|$)/.test(cls));
+
+      if (variant === "compact") {
+        for (const token of overlayInput.split(/\s+/)) {
+          assert.ok(
+            cls.includes(token),
+            `compact variant should preserve overlayInput token ${token}`,
+          );
+        }
+      }
+    }
   });
 });

@@ -768,7 +768,7 @@ export function ShortcutsSettingsSection({
                                       ? captureErrorId
                                       : captureHintId
                                   }
-                                  className="inline-flex min-w-[116px] items-center justify-center rounded border border-accent bg-surface-inset px-2.5 py-1 font-mono text-xs text-accent-text ring-2 ring-accent/20 focus:outline-none"
+                                  className="inline-flex min-w-[116px] items-center justify-center rounded border border-accent bg-surface-inset px-2.5 py-1 font-mono text-xs text-accent-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-surface-base"
                                 >
                                   {previewKeys && previewKeys.length > 0 ? (
                                     <Kbd

@@ -320,7 +320,7 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
         <span
           className={cn(
             "font-mono text-[10px]",
-            systemEnabled ? "text-accent-text/70" : "text-text-tertiary/70",
+            systemEnabled ? "text-accent-text/70" : "text-text-tertiary",
           )}
         >
           {systemShortcut}
@@ -367,7 +367,7 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
               ? "text-warning/75"
               : micEffectivelyOn
                 ? "text-sky-300/70"
-                : "text-text-tertiary/70",
+                : "text-text-tertiary",
           )}
         >
           {micShortcut}

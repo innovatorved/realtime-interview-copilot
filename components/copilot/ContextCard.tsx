@@ -19,6 +19,8 @@ import { AutoAnswerToggle } from "@/components/copilot/AutoAnswerToggle";
 import { InlineConfirmReset } from "@/components/copilot/InlineConfirmReset";
 import { InterviewContextEditor } from "@/components/InterviewContextEditor";
 import { useInterviewContext } from "@/components/InterviewContextProvider";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { hasAttachedContext } from "@/lib/prompt-context";
 import { FLAGS, INTERVIEW_STAGE_OPTIONS } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -316,7 +318,7 @@ export const ContextCard = memo(function ContextCard({
               {/* Profile Metadata & Actions Header */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex min-w-[220px] flex-1 flex-wrap items-center gap-2">
-                  <input
+                  <Input
                     type="text"
                     aria-label="Profile name"
                     placeholder="Profile name (e.g. Stripe · Staff Backend)"
@@ -324,9 +326,9 @@ export const ContextCard = memo(function ContextCard({
                     value={profileName}
                     onChange={(e) => setProfileName(e.target.value)}
                     disabled={isBusy}
-                    className="h-8 w-52 flex-1 min-w-[160px] max-w-[260px] rounded-md border border-border-default bg-surface-elevated/80 px-2.5 text-xs font-semibold text-text-primary placeholder:font-normal placeholder:text-text-tertiary focus:border-accent/60 focus:outline-none disabled:opacity-50"
+                    className="h-8 w-52 flex-1 min-w-[160px] max-w-[260px] bg-surface-elevated/80 px-2.5 py-1 text-xs font-semibold placeholder:font-normal"
                   />
-                  <input
+                  <Input
                     type="text"
                     aria-label="Company"
                     placeholder="Company"
@@ -334,31 +336,25 @@ export const ContextCard = memo(function ContextCard({
                     value={company}
                     onChange={(e) => setCompany(e.target.value)}
                     disabled={isBusy}
-                    className="h-8 w-32 rounded-md border border-border-default bg-surface-elevated/80 px-2.5 text-xs text-text-primary placeholder:text-text-tertiary focus:border-accent/60 focus:outline-none disabled:opacity-50"
+                    className="h-8 w-32 bg-surface-elevated/80 px-2.5 py-1 text-xs"
                   />
-                  <div className="relative">
-                    <select
-                      aria-label="Interview stage"
-                      value={stage}
-                      onChange={(e) => setStage(e.target.value)}
-                      disabled={isBusy}
-                      className="h-8 cursor-pointer appearance-none rounded-md border border-border-default bg-surface-elevated/80 pl-2.5 pr-7 text-xs text-text-primary focus:border-accent/60 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <option value="">Stage…</option>
-                      {INTERVIEW_STAGE_OPTIONS.map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                      {hasCustomStage && (
-                        <option value={stage.trim()}>{stage.trim()}</option>
-                      )}
-                    </select>
-                    <ChevronDown
-                      className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-secondary"
-                      aria-hidden
-                    />
-                  </div>
+                  <Select
+                    aria-label="Interview stage"
+                    value={stage}
+                    onChange={(e) => setStage(e.target.value)}
+                    disabled={isBusy}
+                    className="h-8 w-auto bg-surface-elevated/80 pl-2.5 pr-7 text-xs"
+                  >
+                    <option value="">Stage…</option>
+                    {INTERVIEW_STAGE_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                    {hasCustomStage && (
+                      <option value={stage.trim()}>{stage.trim()}</option>
+                    )}
+                  </Select>
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1.5">

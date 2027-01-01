@@ -511,6 +511,25 @@ describe("ShortcutsSettingsSection accessibility", () => {
       capturePill.getAttribute("aria-describedby"),
       "shortcut-capture-hint-generate-answer",
     );
+    assert.ok(
+      capturePill.className.includes("focus-visible:outline-none") &&
+        capturePill.className.includes("focus-visible:ring-2") &&
+        capturePill.className.includes("focus-visible:ring-ring") &&
+        capturePill.className.includes("focus-visible:ring-offset-1") &&
+        capturePill.className.includes(
+          "focus-visible:ring-offset-surface-base",
+        ) &&
+        capturePill.className.includes("border-accent"),
+      "Shortcut capture box should use WCAG 2.2 AA focus-visible ring tokens",
+    );
+    assert.ok(
+      !capturePill.className.includes("ring-accent/20"),
+      "Shortcut capture box must not use low-contrast static ring-accent/20",
+    );
+    assert.ok(
+      !/(^|\s)focus:outline-none(\s|$)/.test(capturePill.className),
+      "Shortcut capture box must not use bare focus:outline-none",
+    );
 
     const liveRegion = findFirst(
       container,
