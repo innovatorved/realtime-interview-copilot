@@ -6,7 +6,7 @@
  * The live STT session, media streams and transcribed text live in
  * `TranscriptionProvider`. This component renders the Start/Stop control plus
  * independent `System · Interviewer` and `Mic · Me` channel toggles with live
- * audio level meters and keyboard shortcut hints (`Ctrl/Cmd+Shift+S` and `M`).
+ * audio level meters and dynamic keyboard shortcut hints (`Alt+Shift+S` and `M` by default).
  */
 
 import {
@@ -26,8 +26,8 @@ import {
   useTranscriptionSpeaking,
 } from "@/components/TranscriptionContext";
 import { Button } from "@/components/ui/button";
-import { formatShortcut } from "@/components/ui/Kbd";
 import { LevelMeter } from "@/components/ui/LevelMeter";
+import { useActiveShortcuts } from "@/hooks/useActiveShortcuts";
 import { cn } from "@/lib/utils";
 
 interface RecorderTranscriberProps {
@@ -67,8 +67,9 @@ const RecorderTranscriber = memo(function RecorderTranscriber({
   const distinctMicError =
     micError && micError !== errorMessage ? micError : null;
 
-  const systemShortcut = formatShortcut(["Mod", "Shift", "S"]);
-  const micShortcut = formatShortcut(["Mod", "Shift", "M"]);
+  const { getFormatted } = useActiveShortcuts();
+  const systemShortcut = getFormatted("toggle-system-audio");
+  const micShortcut = getFormatted("toggle-mic-audio");
 
   const systemTooltip = systemEnabled
     ? `Interviewer system audio ON — click or press ${systemShortcut} to pause`

@@ -18,6 +18,7 @@ import {
   useState,
 } from "react";
 import { useAppBackdrop } from "@/components/AppBackdropContext";
+import { useActiveShortcuts } from "@/hooks/useActiveShortcuts";
 import { useClientReady } from "@/hooks/useClientReady";
 import { scrubSecrets } from "@/lib/api-errors";
 import { isEditableTarget } from "@/lib/browser-utils";
@@ -548,23 +549,28 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     stopHandle,
   ]);
 
-  // Dual-channel toggle shortcuts: Ctrl/Cmd + Shift + S (System · Interviewer)
-  // and Ctrl/Cmd + Shift + M (Mic · Me).
+  const { globalShortcutsActive } = useActiveShortcuts();
+
+  // Dual-channel toggle shortcuts (web-only / fallback when Electron global
+  // shortcuts are disabled): Alt+Shift+S (System · Interviewer) and
+  // Alt+Shift+M (Mic · Me). Match on `e.code` because macOS Option+Shift
+  // combinations emit non-ASCII characters in `e.key`.
   useEffect(() => {
     if (
+      globalShortcutsActive ||
       typeof window === "undefined" ||
       typeof window.addEventListener !== "function"
     ) {
       return;
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.altKey) return;
+      if (e.repeat) return;
+      if (!e.altKey || !e.shiftKey || e.metaKey || e.ctrlKey) return;
       if (isEditableTarget(e.target)) return;
-      const key = e.key.toLowerCase();
-      if (key === "s") {
+      if (e.code === "KeyS") {
         e.preventDefault();
         toggleSystemChannel();
-      } else if (key === "m") {
+      } else if (e.code === "KeyM") {
         e.preventDefault();
         void toggleMicChannel();
       }
@@ -578,7 +584,7 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
         window.removeEventListener("keydown", onKeyDown);
       }
     };
-  }, [toggleMicChannel, toggleSystemChannel]);
+  }, [globalShortcutsActive, toggleMicChannel, toggleSystemChannel]);
 
   const lastFinalSignatureRef = useRef("");
   const persistSchedulerRef = useRef<DeferredPersistScheduler | null>(null);

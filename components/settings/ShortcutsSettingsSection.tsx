@@ -38,7 +38,7 @@ interface InAppShortcutItem {
   combos: string[][];
 }
 
-const IN_APP_SHORTCUTS: InAppShortcutItem[] = [
+export const IN_APP_SHORTCUTS: InAppShortcutItem[] = [
   {
     id: "tabs",
     label: "Switch Workspace Tabs",

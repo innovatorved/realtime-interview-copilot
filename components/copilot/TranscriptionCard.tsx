@@ -9,6 +9,7 @@ import {
 import { TranscriptionDisplay } from "@/components/TranscriptionDisplay";
 import { Button } from "@/components/ui/button";
 import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
+import { useActiveShortcuts } from "@/hooks/useActiveShortcuts";
 import { copyToClipboard } from "@/lib/browser-utils";
 import { filterInterviewerSegments } from "@/lib/transcription/speakerRoles";
 import {
@@ -53,6 +54,8 @@ export const TranscriptionCard = memo(function TranscriptionCard({
   summarizeDisabled = false,
 }: TranscriptionCardProps) {
   const announce = useLiveAnnouncement();
+  const { getFormatted } = useActiveShortcuts();
+  const summaryShortcut = getFormatted("generate-summary");
   const [copied, setCopied] = useState(false);
   const [speakerFilter, setSpeakerFilter] =
     useState<TranscriptSpeakerFilter>("all");
@@ -138,9 +141,9 @@ export const TranscriptionCard = memo(function TranscriptionCard({
                 }
                 title={
                   isSummarizing
-                    ? "Stop summarizing"
+                    ? `Stop summarizing (${summaryShortcut})`
                     : segments.length > 0
-                      ? "Summarize this entire transcript into structured notes (⌘⇧S)"
+                      ? `Summarize this entire transcript into structured notes (${summaryShortcut})`
                       : "Capture live audio first to summarize"
                 }
                 aria-label={

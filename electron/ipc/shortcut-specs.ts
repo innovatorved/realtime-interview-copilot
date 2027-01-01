@@ -59,6 +59,20 @@ export const DEFAULT_SHORTCUT_SPECS: readonly DefaultShortcutSpec[] = [
       "Start or stop live interview audio transcription from anywhere.",
   },
   {
+    action: "toggle-system-audio",
+    accelerator: "Alt+Shift+S",
+    label: "System Audio (Mute / Unmute)",
+    description:
+      "Pause or resume interviewer system audio capture without focusing the copilot.",
+  },
+  {
+    action: "toggle-mic-audio",
+    accelerator: "Alt+Shift+M",
+    label: "Microphone (Mute / Unmute)",
+    description:
+      "Mute or unmute your microphone channel without focusing the copilot.",
+  },
+  {
     action: "toggle-visibility",
     accelerator: "CommandOrControl+Shift+H",
     label: "Show / Hide Overlay",

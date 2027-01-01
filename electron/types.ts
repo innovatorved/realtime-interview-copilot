@@ -252,6 +252,8 @@ export type GlobalShortcutAction =
   | "clear-ask-screenshots"
   | "toggle-ask-mic"
   | "toggle-transcription"
+  | "toggle-system-audio"
+  | "toggle-mic-audio"
   | "toggle-visibility"
   | "toggle-stealth"
   | "scroll-up"
