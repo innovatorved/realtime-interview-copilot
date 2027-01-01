@@ -3,10 +3,12 @@ import { ipcMain } from "electron";
 import type {
   ByokChatStreamArgs,
   ByokTestLlmArgs,
+  ByokTestLlmResult,
   ByokTestSttArgs,
   ByokTestSttResult,
   ByokTranscribeAudioArgs,
   ReasoningEffort,
+  SttProvider,
 } from "../types";
 import {
   ELECTRON_STORED_TOKEN_SENTINEL,
@@ -21,32 +23,17 @@ import {
 const {
   scrubSecrets,
   sanitizeApiKey,
-  joinOpenAiUrl,
-  buildDeepgramProjectsUrl,
   validateHttpUrl,
-  validateHttpOrWsUrl,
   matchesHttpBaseUrl,
-  formatProviderHttpError,
-  fetchWithTokenParamFallback,
   streamOpenAiChatCompletion,
   transcribeOpenAiAudio,
+  probeOpenAiChatConnection,
+  probeSttConnection,
 } = require("../../lib/byok-shared.mjs") as {
   scrubSecrets: (msg: string) => string;
   sanitizeApiKey: (raw: unknown) => string;
-  joinOpenAiUrl: (base: string, suffix: string) => string;
-  buildDeepgramProjectsUrl: (base: string) => string;
   validateHttpUrl: (raw: string) => boolean;
-  validateHttpOrWsUrl: (raw: string) => boolean;
   matchesHttpBaseUrl: (candidateUrl: string, storedBaseUrl: string) => boolean;
-  formatProviderHttpError: (status: number, rawBody: string) => string;
-  fetchWithTokenParamFallback: (options: {
-    url: string;
-    model: string;
-    maxTokens?: number;
-    send: (
-      tokenField: "max_completion_tokens" | "max_tokens" | null,
-    ) => Promise<Response>;
-  }) => Promise<{ response: Response; errorText?: string }>;
   streamOpenAiChatCompletion: (options: {
     baseUrl: string;
     apiKey: string;
@@ -65,14 +52,126 @@ const {
     blob: Blob;
     fileName?: string;
     language?: string;
+    prompt?: string;
     signal?: AbortSignal;
     redirect?: "follow" | "error" | "manual";
   }) => Promise<string>;
+  probeOpenAiChatConnection: (options: {
+    baseUrl: string;
+    apiKey: string;
+    model: string;
+    reasoningEffort?: ReasoningEffort;
+    timeoutMs?: number;
+    redirect?: "follow" | "error" | "manual";
+  }) => Promise<ByokTestLlmResult>;
+  probeSttConnection: (options: {
+    provider: SttProvider;
+    baseUrl: string;
+    apiKey: string;
+    timeoutMs?: number;
+    redirect?: "follow" | "error" | "manual";
+  }) => Promise<ByokTestSttResult>;
 };
 
-const TEST_LLM_TIMEOUT_MS = 15_000;
-const TEST_STT_TIMEOUT_MS = 15_000;
+export const CHAT_DELTA_COALESCE_INTERVAL_MS = 30;
+export const CHAT_DELTA_COALESCE_MAX_CHARS = 4096;
 
+export interface ChatDeltaCoalescer {
+  push: (delta: string) => void;
+  flush: () => void;
+  cancel: () => void;
+}
+
+export interface ChatDeltaCoalescerOptions {
+  onFlush: (delta: string) => void;
+  intervalMs?: number;
+  maxBufferedChars?: number;
+  isCancelled?: () => boolean;
+  now?: () => number;
+  setTimeoutFn?: typeof setTimeout;
+  clearTimeoutFn?: typeof clearTimeout;
+}
+
+/**
+ * Leading-edge + trailing-timer string delta coalescer for BYOK chat IPC.
+ *
+ * - First non-empty delta flushes synchronously (zero timer delay for TTFT).
+ * - Subsequent deltas within `intervalMs` accumulate in a per-stream buffer
+ *   and flush either when the interval elapses or when buffered characters
+ *   reach `maxBufferedChars`.
+ * - `flush()` synchronously drains any remaining buffered text (normal end /
+ *   non-abort error).
+ * - `cancel()` immediately clears any pending timer and discards buffered text.
+ */
+export function createChatDeltaCoalescer({
+  onFlush,
+  intervalMs = CHAT_DELTA_COALESCE_INTERVAL_MS,
+  maxBufferedChars = CHAT_DELTA_COALESCE_MAX_CHARS,
+  isCancelled = () => false,
+  now = () => Date.now(),
+  setTimeoutFn = setTimeout,
+  clearTimeoutFn = clearTimeout,
+}: ChatDeltaCoalescerOptions): ChatDeltaCoalescer {
+  let buffer = "";
+  let lastFlushedAt = Number.NEGATIVE_INFINITY;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let cancelled = false;
+
+  const clearTimer = () => {
+    if (timer !== null) {
+      clearTimeoutFn(timer);
+      timer = null;
+    }
+  };
+
+  const cancel = () => {
+    cancelled = true;
+    buffer = "";
+    clearTimer();
+  };
+
+  const flushNow = () => {
+    clearTimer();
+    if (cancelled || isCancelled()) {
+      cancel();
+      return;
+    }
+    if (!buffer) return;
+    const payload = buffer;
+    buffer = "";
+    lastFlushedAt = now();
+    onFlush(payload);
+  };
+
+  return {
+    push(delta: string) {
+      if (cancelled || isCancelled()) {
+        cancel();
+        return;
+      }
+      if (!delta) return;
+
+      buffer += delta;
+      const elapsed = now() - lastFlushedAt;
+      if (elapsed >= intervalMs || buffer.length >= maxBufferedChars) {
+        flushNow();
+        return;
+      }
+
+      if (timer === null) {
+        const delay = Math.max(0, intervalMs - elapsed);
+        timer = setTimeoutFn(() => {
+          timer = null;
+          flushNow();
+        }, delay);
+      }
+    },
+    flush() {
+      flushNow();
+    },
+    cancel,
+  };
+}
 type TranscribeAudioPayload = Omit<ByokTranscribeAudioArgs, "audioBytes"> & {
   audioBytes: Uint8Array | ArrayBuffer;
 };
@@ -198,6 +297,14 @@ export function registerByokNetworkIpc(): void {
         }
       };
 
+      const coalescer = createChatDeltaCoalescer({
+        onFlush: (delta) => sendChunk({ streamId, delta }),
+        isCancelled: () =>
+          controller.signal.aborted || event.sender.isDestroyed(),
+      });
+      const onAbort = () => coalescer.cancel();
+      controller.signal.addEventListener("abort", onAbort, { once: true });
+
       try {
         await streamOpenAiChatCompletion({
           baseUrl,
@@ -208,9 +315,15 @@ export function registerByokNetworkIpc(): void {
           reasoningEffort,
           redirect: "error",
           signal: controller.signal,
-          onDelta: (delta) => sendChunk({ streamId, delta }),
+          onDelta: (delta) => coalescer.push(delta),
         });
 
+        if (controller.signal.aborted) {
+          coalescer.cancel();
+          return { ok: false as const, error: "Aborted", aborted: true };
+        }
+
+        coalescer.flush();
         sendChunk({ streamId, done: true });
         return { ok: true as const };
       } catch (err) {
@@ -218,14 +331,18 @@ export function registerByokNetworkIpc(): void {
           controller.signal.aborted ||
           (err instanceof Error && err.name === "AbortError")
         ) {
+          coalescer.cancel();
           return { ok: false as const, error: "Aborted", aborted: true };
         }
+        coalescer.flush();
         const msg = scrubSecrets(
           err instanceof Error ? err.message : String(err),
         );
         sendChunk({ streamId, done: true, error: msg });
         return { ok: false as const, error: msg, aborted: false };
       } finally {
+        controller.signal.removeEventListener("abort", onAbort);
+        coalescer.cancel();
         if (activeStreams.get(streamId) === entry) {
           activeStreams.delete(streamId);
         }
@@ -233,108 +350,42 @@ export function registerByokNetworkIpc(): void {
     },
   );
 
-  ipcMain.handle("byok:test-llm", async (_e, args: ByokTestLlmArgs) => {
-    await ensureByokConfigLoaded();
-    const requestedBaseUrl = String(args?.baseUrl || "").trim();
-    const model = String(args?.model || "").trim();
-    const resolved = resolveBoundEndpoint(
-      args?.apiKey,
-      requestedBaseUrl,
-      () => resolveStoredLlmConfigById(args?.providerId),
-      {
-        allowOmittedKeyForStored: false,
-        mismatchError:
-          "Base URL does not match the saved provider. Enter an API key to test a different endpoint.",
-      },
-    );
-
-    if (!model || !resolved.ok) {
-      return {
-        ok: false,
-        message:
-          (!resolved.ok && resolved.error) ||
-          "Base URL, API key, and model name are required.",
-      };
-    }
-    const { apiKey, baseUrl } = resolved;
-
-    const url = joinOpenAiUrl(baseUrl, "/chat/completions");
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), TEST_LLM_TIMEOUT_MS);
-    const t0 = Date.now();
-
-    const testMaxTokens = 16;
-    const post = (tokenField: "max_completion_tokens" | "max_tokens" | null) =>
-      fetch(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
+  ipcMain.handle(
+    "byok:test-llm",
+    async (_e, args: ByokTestLlmArgs): Promise<ByokTestLlmResult> => {
+      await ensureByokConfigLoaded();
+      const requestedBaseUrl = String(args?.baseUrl || "").trim();
+      const model = String(args?.model || "").trim();
+      const resolved = resolveBoundEndpoint(
+        args?.apiKey,
+        requestedBaseUrl,
+        () => resolveStoredLlmConfigById(args?.providerId),
+        {
+          allowOmittedKeyForStored: false,
+          mismatchError:
+            "Base URL does not match the saved provider. Enter an API key to test a different endpoint.",
         },
-        body: JSON.stringify({
-          model,
-          messages: [{ role: "user", content: "Reply with ok" }],
-          ...(tokenField ? { [tokenField]: testMaxTokens } : {}),
-          stream: false,
-        }),
-        redirect: "error",
-        signal: controller.signal,
-      });
+      );
 
-    try {
-      const { response: res, errorText } = await fetchWithTokenParamFallback({
-        url,
-        model,
-        maxTokens: testMaxTokens,
-        send: post,
-      });
-
-      const latencyMs = Math.max(0, Date.now() - t0);
-      if (res.ok) {
-        await res.body?.cancel().catch(() => {});
-        return {
-          ok: true,
-          status: res.status,
-          latencyMs,
-          message: `Connected (${latencyMs}ms)`,
-        };
-      }
-
-      let bodyText = errorText ?? "";
-      if (errorText === undefined) {
-        try {
-          bodyText = await res.text();
-        } catch {
-          /* ignore */
-        }
-      }
-      return {
-        ok: false,
-        status: res.status,
-        latencyMs,
-        message: formatProviderHttpError(res.status, bodyText),
-      };
-    } catch (err) {
-      const latencyMs = Math.max(0, Date.now() - t0);
-      if (controller.signal.aborted) {
+      if (!model || !resolved.ok) {
         return {
           ok: false,
-          latencyMs,
-          message: "Connection test timed out after 15s.",
+          message:
+            (!resolved.ok && resolved.error) ||
+            "Base URL, API key, and model name are required.",
         };
       }
-      const msg = scrubSecrets(
-        err instanceof Error ? err.message : String(err),
-      );
-      return {
-        ok: false,
-        latencyMs,
-        message: msg || "Failed to reach LLM provider.",
-      };
-    } finally {
-      clearTimeout(timer);
-    }
-  });
+      const { apiKey, baseUrl } = resolved;
+
+      return probeOpenAiChatConnection({
+        baseUrl,
+        apiKey,
+        model,
+        reasoningEffort: args?.reasoningEffort,
+        redirect: "error",
+      });
+    },
+  );
 
   ipcMain.handle(
     "byok:test-stt",
@@ -358,88 +409,23 @@ export function registerByokNetworkIpc(): void {
         },
       );
       if (!resolved.ok) {
-        return { ok: false, message: resolved.error };
-      }
-      const { apiKey, baseUrl } = resolved;
-
-      const urlValid =
-        provider === "deepgram"
-          ? validateHttpOrWsUrl(baseUrl)
-          : validateHttpUrl(baseUrl);
-
-      if (!apiKey || !urlValid) {
         return {
           ok: false,
           message:
-            provider === "deepgram"
+            resolved.error ||
+            (provider === "deepgram"
               ? "Deepgram Base URL and API key are required."
-              : "OpenAI STT Base URL and API key are required.",
+              : "OpenAI STT Base URL and API key are required."),
         };
       }
+      const { apiKey, baseUrl } = resolved;
 
-      const targetUrl =
-        provider === "deepgram"
-          ? buildDeepgramProjectsUrl(baseUrl)
-          : joinOpenAiUrl(baseUrl, "/models");
-      const authHeader =
-        provider === "deepgram" ? `Token ${apiKey}` : `Bearer ${apiKey}`;
-
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), TEST_STT_TIMEOUT_MS);
-      const t0 = Date.now();
-
-      try {
-        const res = await fetch(targetUrl, {
-          method: "GET",
-          headers: {
-            Authorization: authHeader,
-          },
-          signal: controller.signal,
-        });
-        const latencyMs = Math.max(0, Date.now() - t0);
-
-        if (res.ok) {
-          await res.body?.cancel().catch(() => {});
-          return {
-            ok: true,
-            status: res.status,
-            latencyMs,
-            message: `Connected (${latencyMs}ms)`,
-          };
-        }
-
-        let bodyText = "";
-        try {
-          bodyText = await res.text();
-        } catch {
-          /* ignore */
-        }
-        return {
-          ok: false,
-          status: res.status,
-          latencyMs,
-          message: scrubSecrets(formatProviderHttpError(res.status, bodyText)),
-        };
-      } catch (err) {
-        const latencyMs = Math.max(0, Date.now() - t0);
-        if (controller.signal.aborted) {
-          return {
-            ok: false,
-            latencyMs,
-            message: "Speech-to-text connection test timed out after 15s.",
-          };
-        }
-        const msg = scrubSecrets(
-          err instanceof Error ? err.message : String(err),
-        );
-        return {
-          ok: false,
-          latencyMs,
-          message: msg || "Failed to reach speech-to-text provider.",
-        };
-      } finally {
-        clearTimeout(timer);
-      }
+      return probeSttConnection({
+        provider,
+        baseUrl,
+        apiKey,
+        redirect: "error",
+      });
     },
   );
 
@@ -450,6 +436,14 @@ export function registerByokNetworkIpc(): void {
       const requestedBaseUrl = String(args?.baseUrl || "").trim();
       const model = String(args?.model || "").trim();
       const language = args?.language ? String(args.language).trim() : "";
+      const prompt =
+        typeof args?.prompt === "string"
+          ? args.prompt
+              .replace(/[\x00-\x1f\x7f]+/g, " ")
+              .replace(/\s+/g, " ")
+              .trim()
+              .slice(0, 500)
+          : "";
       const mimeType = String(args?.mimeType || "audio/webm").trim();
       const fileName = String(args?.fileName || "audio.webm").trim();
 
@@ -493,6 +487,7 @@ export function registerByokNetworkIpc(): void {
           apiKey,
           model,
           language,
+          ...(prompt ? { prompt } : {}),
           blob,
           fileName: fileName || "audio.webm",
           redirect: "error",

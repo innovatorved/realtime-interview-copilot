@@ -45,7 +45,8 @@ export function useGlobalShortcuts({
   setActiveTab,
 }: UseGlobalShortcutsArgs): void {
   const { isActive, isBusy } = useTranscriptionSession();
-  const { startSession, stopSession } = useTranscriptionActions();
+  const { startSession, stopSession, toggleSystemChannel, toggleMicChannel } =
+    useTranscriptionActions();
 
   const latestRef = useRef({
     compactMode,
@@ -56,6 +57,8 @@ export function useGlobalShortcuts({
     isBusy,
     startSession,
     stopSession,
+    toggleSystemChannel,
+    toggleMicChannel,
   });
   latestRef.current = {
     compactMode,
@@ -66,6 +69,8 @@ export function useGlobalShortcuts({
     isBusy,
     startSession,
     stopSession,
+    toggleSystemChannel,
+    toggleMicChannel,
   };
 
   useEffect(() => {
@@ -106,6 +111,18 @@ export function useGlobalShortcuts({
       }
       if (action === "scroll-down") {
         scrollVisibleOutput("down");
+        return;
+      }
+      if (action === "toggle-system-audio") {
+        state.toggleSystemChannel();
+        return;
+      }
+      if (action === "toggle-mic-audio") {
+        void state.toggleMicChannel();
+        return;
+      }
+      if (action === "toggle-read-aloud") {
+        dispatchDomAction(action, false);
         return;
       }
 

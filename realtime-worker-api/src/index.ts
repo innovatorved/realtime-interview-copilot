@@ -74,7 +74,7 @@ export default {
     const path = url.pathname.replace(/\/$/, "");
 
     if (request.method === "OPTIONS") {
-      return handleOptions(request);
+      return handleOptions(request, env);
     }
 
     // Fast-path drop for internet vulnerability scanners, unknown paths, and
@@ -136,7 +136,7 @@ export default {
       path === "/completion"
     ) {
       const response = await handleCompletion(request, env, ctx);
-      return withCors(response, request);
+      return withCors(response, request, env);
     }
 
     if (isSupportRoute) {
@@ -151,6 +151,7 @@ export default {
           403,
         ),
         request,
+        env,
       );
     }
 
@@ -170,10 +171,11 @@ export default {
           403,
         ),
         request,
+        env,
       );
     }
 
-    const csrfFailure = csrfCheck(request);
+    const csrfFailure = csrfCheck(request, env);
     if (csrfFailure) {
       return withCors(
         jsonResponse(
@@ -186,6 +188,7 @@ export default {
           403,
         ),
         request,
+        env,
       );
     }
 
@@ -311,7 +314,7 @@ export default {
 
     try {
       const response = await dispatch();
-      return withCors(response, request);
+      return withCors(response, request, env);
     } catch (e) {
       console.error(
         "[Worker] Route error:",
@@ -320,6 +323,7 @@ export default {
       return withCors(
         jsonResponse({ error: "Internal server error" }, 500),
         request,
+        env,
       );
     }
   },

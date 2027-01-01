@@ -11,6 +11,10 @@ import {
   DEEPGRAM_RECONNECT_MAX_ATTEMPTS,
   deepgramReconnectDelayMs,
 } from "./deepgramLiveConnection";
+import {
+  getPauseTimingPreset,
+  type PauseTimingPresetId,
+} from "./pauseTimingPresets";
 import { openSttSocket } from "./sttSocket";
 
 function isLiveTranscribeModel(model: string): boolean {
@@ -39,6 +43,9 @@ interface OpenAiRealtimeSttOptions {
   token: string;
   model: string;
   language?: string;
+  /** Pause timing preset controlling server_vad silence_duration_ms and RMS commit chunks. */
+  pauseTimingPreset?: PauseTimingPresetId;
+  prompt?: string;
   /**
    * When true and using `gpt-live-transcribe` (which requires `turn_detection: null`),
    * run lightweight client-side RMS VAD and auto-commit on silence pauses.
@@ -56,6 +63,7 @@ interface OpenAiRealtimeSttOptions {
 export interface OpenAiRealtimeSttHandle {
   appendAudio: (base64Pcm: string, rms?: number) => void;
   commitBuffer: () => void;
+  updatePauseTimingPreset: (preset: PauseTimingPresetId) => void;
   close: () => void;
 }
 
@@ -69,6 +77,8 @@ export function startOpenAiRealtimeStt(
     token,
     model,
     language,
+    pauseTimingPreset,
+    prompt,
     autoCommitOnSilence = false,
     onOpen,
     onInterim,
@@ -78,19 +88,77 @@ export function startOpenAiRealtimeStt(
     onError,
     onClose,
   } = options;
+  const trimmedPrompt =
+    typeof prompt === "string"
+      ? prompt
+          .replace(/[\x00-\x1f\x7f]+/g, " ")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 500)
+      : "";
 
   const isLiveTranscribe = isLiveTranscribeModel(model);
   const interimByItem = new Map<string, string>();
   let closed = false;
+  let activePreset = getPauseTimingPreset(pauseTimingPreset);
 
   // Client-side RMS VAD state for `gpt-live-transcribe`, which does not support
   // `server_vad` / `semantic_vad` and requires explicit `input_audio_buffer.commit`.
   const SPEECH_RMS = 0.012;
-  const SILENCE_CHUNKS_TO_COMMIT = 4; // ~600 ms at 150 ms/chunk
+  let silenceChunksToCommit = activePreset.openaiSilenceChunksToCommit;
   const MAX_SPEECH_CHUNKS = 80; // ~12 s max utterance before forced commit
   let speechActive = false;
   let speechChunks = 0;
   let silenceChunks = 0;
+
+  const buildSessionUpdatePayload = () => {
+    const languages = language
+      ? language
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+    const inputConfig = isLiveTranscribe
+      ? {
+          format: {
+            type: "audio/pcm",
+            rate: 24000,
+          },
+          transcription: {
+            model,
+            delay: "low",
+            ...(languages.length > 0 ? { languages } : {}),
+            ...(trimmedPrompt ? { prompt: trimmedPrompt } : {}),
+          },
+          turn_detection: null,
+        }
+      : {
+          format: {
+            type: "audio/pcm",
+            rate: 24000,
+          },
+          transcription: {
+            model,
+            ...(language ? { language } : {}),
+            ...(trimmedPrompt ? { prompt: trimmedPrompt } : {}),
+          },
+          turn_detection: {
+            type: "server_vad",
+            threshold: 0.5,
+            prefix_padding_ms: 300,
+            silence_duration_ms: activePreset.openaiSilenceDurationMs,
+          },
+        };
+    return JSON.stringify({
+      type: "session.update",
+      session: {
+        type: "transcription",
+        audio: {
+          input: inputConfig,
+        },
+      },
+    });
+  };
 
   const socket = openSttSocket({
     provider: "openai-realtime",
@@ -99,52 +167,7 @@ export function startOpenAiRealtimeStt(
     onOpen() {
       if (closed) return;
       try {
-        const languages = language
-          ? language
-              .split(",")
-              .map((s) => s.trim())
-              .filter(Boolean)
-          : [];
-        const inputConfig = isLiveTranscribe
-          ? {
-              format: {
-                type: "audio/pcm",
-                rate: 24000,
-              },
-              transcription: {
-                model,
-                delay: "low",
-                ...(languages.length > 0 ? { languages } : {}),
-              },
-              turn_detection: null,
-            }
-          : {
-              format: {
-                type: "audio/pcm",
-                rate: 24000,
-              },
-              transcription: {
-                model,
-                ...(language ? { language } : {}),
-              },
-              turn_detection: {
-                type: "server_vad",
-                threshold: 0.5,
-                prefix_padding_ms: 300,
-                silence_duration_ms: 400,
-              },
-            };
-        socket.sendText(
-          JSON.stringify({
-            type: "session.update",
-            session: {
-              type: "transcription",
-              audio: {
-                input: inputConfig,
-              },
-            },
-          }),
-        );
+        socket.sendText(buildSessionUpdatePayload());
         onOpen?.();
       } catch (err) {
         onError(
@@ -277,7 +300,7 @@ export function startOpenAiRealtimeStt(
           }
         } else if (speechActive) {
           silenceChunks++;
-          if (silenceChunks >= SILENCE_CHUNKS_TO_COMMIT) {
+          if (silenceChunks >= silenceChunksToCommit) {
             commitBuffer();
             onSpeechStopped?.();
           }
@@ -285,6 +308,19 @@ export function startOpenAiRealtimeStt(
       }
     },
     commitBuffer,
+    updatePauseTimingPreset(nextPreset: PauseTimingPresetId) {
+      const resolved = getPauseTimingPreset(nextPreset);
+      if (resolved.id === activePreset.id) return;
+      activePreset = resolved;
+      silenceChunksToCommit = resolved.openaiSilenceChunksToCommit;
+      if (!isLiveTranscribe && !closed && socket.isOpen()) {
+        try {
+          socket.sendText(buildSessionUpdatePayload());
+        } catch {
+          /* ignore transient send error on closing socket */
+        }
+      }
+    },
     close() {
       if (closed) return;
       closed = true;
@@ -298,6 +334,7 @@ interface TranscribeAudioBlobArgs {
   apiKey: string;
   model: string;
   language?: string;
+  prompt?: string;
   blob: Blob;
   filename?: string;
   signal?: AbortSignal;
@@ -308,6 +345,7 @@ export async function transcribeAudioBlob({
   apiKey,
   model,
   language,
+  prompt,
   blob,
   filename = "audio.webm",
   signal,
@@ -318,6 +356,14 @@ export async function transcribeAudioBlob({
     safeHost(baseUrl) === "api.openai.com" && isLiveTranscribeModel(model)
       ? "gpt-transcribe"
       : model;
+  const trimmedPrompt =
+    typeof prompt === "string"
+      ? prompt
+          .replace(/[\x00-\x1f\x7f]+/g, " ")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 500)
+      : "";
 
   if (
     typeof window !== "undefined" &&
@@ -335,6 +381,7 @@ export async function transcribeAudioBlob({
       apiKey,
       model: effectiveModel,
       language,
+      ...(trimmedPrompt ? { prompt: trimmedPrompt } : {}),
       audioBytes: new Uint8Array(buf),
       mimeType: blob.type || "audio/webm",
       fileName: filename,
@@ -350,6 +397,7 @@ export async function transcribeAudioBlob({
     apiKey,
     model: effectiveModel,
     language,
+    ...(trimmedPrompt ? { prompt: trimmedPrompt } : {}),
     blob,
     fileName: filename,
     signal,
@@ -475,9 +523,12 @@ interface SlicedAudioTranscriptionOptions {
   apiKey: string;
   model: string;
   language?: string;
+  prompt?: string;
   sliceMs?: number;
   maxConsecutiveFailures?: number;
   retryDelayMs?: (attempt: number) => number;
+  /** Optional shared-analyser RMS reader; skips creating an internal AudioContext and 100ms timer when provided. */
+  getChannelRms?: () => number | null;
   onTranscript: (text: string) => void;
   onError: (err: Error, meta?: SlicedAudioErrorMeta) => void;
   onStateChange?: (state: "live" | "reconnecting") => void;
@@ -501,9 +552,11 @@ export function startSlicedAudioTranscription(
     apiKey,
     model,
     language,
+    prompt,
     sliceMs = 4_000,
     maxConsecutiveFailures = DEEPGRAM_RECONNECT_MAX_ATTEMPTS,
     retryDelayMs = deepgramReconnectDelayMs,
+    getChannelRms,
     onTranscript,
     onError,
     onStateChange,
@@ -529,42 +582,40 @@ export function startSlicedAudioTranscription(
   let peakRmsSinceLastSlice = 0;
   const SILENCE_RMS_THRESHOLD = 0.012;
 
-  try {
-    const AudioCtxCtor =
-      typeof window !== "undefined"
-        ? (window.AudioContext ??
-          (window as unknown as { webkitAudioContext?: typeof AudioContext })
-            .webkitAudioContext)
-        : undefined;
-    if (AudioCtxCtor) {
-      audioCtx = new AudioCtxCtor();
-      if (audioCtx.state === "suspended") {
-        audioCtx.resume().catch(() => {
-          /* best-effort */
-        });
+  if (!getChannelRms) {
+    try {
+      const AudioCtxCtor =
+        typeof window !== "undefined" ? window.AudioContext : undefined;
+      if (AudioCtxCtor) {
+        audioCtx = new AudioCtxCtor();
+        if (audioCtx.state === "suspended") {
+          audioCtx.resume().catch(() => {
+            /* best-effort */
+          });
+        }
+        audioSource = audioCtx.createMediaStreamSource(stream);
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 512;
+        audioSource.connect(analyser);
+        const pcmBuf = new Uint8Array(analyser.fftSize);
+        audioMonitorAvailable = true;
+        rmsTimer = setInterval(() => {
+          if (!analyser || stopped) return;
+          analyser.getByteTimeDomainData(pcmBuf);
+          let sumSq = 0;
+          for (let i = 0; i < pcmBuf.length; i++) {
+            const v = (pcmBuf[i] - 128) / 128;
+            sumSq += v * v;
+          }
+          const rms = Math.sqrt(sumSq / pcmBuf.length);
+          if (rms > peakRmsSinceLastSlice) {
+            peakRmsSinceLastSlice = rms;
+          }
+        }, 100);
       }
-      audioSource = audioCtx.createMediaStreamSource(stream);
-      analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 512;
-      audioSource.connect(analyser);
-      const pcmBuf = new Uint8Array(analyser.fftSize);
-      audioMonitorAvailable = true;
-      rmsTimer = setInterval(() => {
-        if (!analyser || stopped) return;
-        analyser.getByteTimeDomainData(pcmBuf);
-        let sumSq = 0;
-        for (let i = 0; i < pcmBuf.length; i++) {
-          const v = (pcmBuf[i] - 128) / 128;
-          sumSq += v * v;
-        }
-        const rms = Math.sqrt(sumSq / pcmBuf.length);
-        if (rms > peakRmsSinceLastSlice) {
-          peakRmsSinceLastSlice = rms;
-        }
-      }, 100);
+    } catch {
+      audioMonitorAvailable = false;
     }
-  } catch {
-    audioMonitorAvailable = false;
   }
 
   const mimeType =
@@ -628,6 +679,7 @@ export function startSlicedAudioTranscription(
           apiKey,
           model,
           language,
+          prompt,
           blob,
           signal: abortController.signal,
         });
@@ -787,7 +839,16 @@ export function startSlicedAudioTranscription(
         return;
       }
       startNextSlice();
-      if (
+      if (getChannelRms) {
+        const externalRms = getChannelRms();
+        if (
+          externalRms !== null &&
+          Number.isFinite(externalRms) &&
+          externalRms < SILENCE_RMS_THRESHOLD
+        ) {
+          return;
+        }
+      } else if (
         audioMonitorAvailable &&
         audioCtx?.state === "running" &&
         peakRms < SILENCE_RMS_THRESHOLD

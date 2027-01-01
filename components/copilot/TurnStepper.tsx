@@ -10,6 +10,7 @@ interface TurnStepperProps {
   onPrev: () => void;
   onNext: () => void;
   compact?: boolean;
+  isIncomplete?: boolean;
 }
 
 export function TurnStepper({
@@ -20,6 +21,7 @@ export function TurnStepper({
   onPrev,
   onNext,
   compact = false,
+  isIncomplete = false,
 }: TurnStepperProps) {
   if (turnsCount <= 0) return null;
   const displayTurnNum = Math.min(Math.max(activeTurnIndex + 1, 1), turnsCount);
@@ -40,8 +42,15 @@ export function TurnStepper({
         >
           <ChevronLeft className="h-3 w-3" />
         </button>
-        <span className="px-1 font-mono text-[9px] tabular-nums text-text-tertiary">
+        <span className="inline-flex items-center gap-1 px-1 font-mono text-[9px] tabular-nums text-text-tertiary">
           {displayTurnNum}/{turnsCount}
+          {isIncomplete && (
+            <span
+              className="inline-block h-1.5 w-1.5 rounded-full bg-warning"
+              title="Partial answer (stream interrupted)"
+              aria-label="Partial answer"
+            />
+          )}
         </span>
         <button
           type="button"
@@ -73,8 +82,16 @@ export function TurnStepper({
         <ChevronLeft className="h-3 w-3" />
         <span className="hidden sm:inline">Prev</span>
       </button>
-      <span className="px-1.5 font-mono text-[10px] tabular-nums text-text-tertiary">
+      <span className="inline-flex items-center gap-1 px-1.5 font-mono text-[10px] tabular-nums text-text-tertiary">
         {displayTurnNum} / {turnsCount}
+        {isIncomplete && (
+          <span
+            className="rounded border border-warning/35 bg-warning/10 px-1 font-mono text-[9px] font-semibold uppercase tracking-[0.04em] text-warning"
+            title="Partial answer (stream interrupted)"
+          >
+            Partial
+          </span>
+        )}
       </span>
       <button
         type="button"

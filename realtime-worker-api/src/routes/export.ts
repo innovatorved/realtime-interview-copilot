@@ -1,6 +1,6 @@
-/** /api/export — markdown / printable-HTML export of saved notes. */
+/** /api/export — streaming markdown / printable-HTML export of saved notes. */
 
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, or } from "drizzle-orm";
 import { getDb } from "../db";
 import { savedNote } from "../db/schema";
 import type { Env } from "../env";
@@ -15,11 +15,80 @@ import {
   isAuthed,
 } from "../middleware/auth";
 
-const MAX_NOTE_IDS_PER_EXPORT = 500;
+export const MAX_NOTE_IDS_PER_EXPORT = 500;
+export const EXPORT_PAGE_SIZE = 50;
+export const MAX_EXPORT_BYTES = 16 * 1024 * 1024;
+
+const EXPORT_HEADER_DATE_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  dateStyle: "long",
+});
+
+const EXPORT_NOTE_DATE_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
+const TEXT_ENCODER = new TextEncoder();
+const EMPTY_BYTES = new Uint8Array(0);
+
+const EXPORT_HTML_SUFFIX = "\n</body>\n</html>";
+
+const EXPORT_TRUNCATION_NOTICE_MARKDOWN =
+  "\n> **Export truncated:** This export reached the 16 MB size limit. Some older notes were omitted. Export a smaller selection of notes to include the remaining items.\n";
+
+const EXPORT_TRUNCATION_NOTICE_HTML = `\n${renderMarkdownToHtml(
+  EXPORT_TRUNCATION_NOTICE_MARKDOWN,
+)}`;
+
+export interface ExportNote {
+  id: string;
+  content: string;
+  tag: string;
+  createdAt: Date;
+}
+
+export interface ExportCursor {
+  createdAt: Date;
+  id: string;
+}
+
+type ExportDb = ReturnType<typeof getDb>;
 
 interface ExportRequestBody {
   format: "markdown" | "pdf";
   noteIds?: string[];
+}
+
+export async function fetchExportNotesPage(
+  db: ExportDb,
+  userId: string,
+  cursor?: ExportCursor,
+  pageSize: number = EXPORT_PAGE_SIZE,
+): Promise<ExportNote[]> {
+  const whereClause = cursor
+    ? and(
+        eq(savedNote.userId, userId),
+        or(
+          lt(savedNote.createdAt, cursor.createdAt),
+          and(
+            eq(savedNote.createdAt, cursor.createdAt),
+            lt(savedNote.id, cursor.id),
+          ),
+        ),
+      )
+    : eq(savedNote.userId, userId);
+
+  return db
+    .select({
+      id: savedNote.id,
+      content: savedNote.content,
+      tag: savedNote.tag,
+      createdAt: savedNote.createdAt,
+    })
+    .from(savedNote)
+    .where(whereClause)
+    .orderBy(desc(savedNote.createdAt), desc(savedNote.id))
+    .limit(pageSize);
 }
 
 export async function handleExport(
@@ -64,8 +133,9 @@ export async function handleExport(
   }
 
   const db = getDb(env);
+  let firstPage: ExportNote[];
+  let fetchNextPage: () => Promise<ExportNote[]>;
 
-  let notes: Array<typeof savedNote.$inferSelect>;
   if (body.noteIds !== undefined) {
     const uniqueIds = Array.from(new Set(body.noteIds));
     if (uniqueIds.length === 0) {
@@ -75,86 +145,145 @@ export async function handleExport(
     const chunkResults = await Promise.all(
       chunks.map((chunk) =>
         db
-          .select()
+          .select({
+            id: savedNote.id,
+            content: savedNote.content,
+            tag: savedNote.tag,
+            createdAt: savedNote.createdAt,
+          })
           .from(savedNote)
           .where(
             and(eq(savedNote.userId, user.id), inArray(savedNote.id, chunk)),
-          ),
+          )
+          .limit(chunk.length),
       ),
     );
-    notes = chunkResults
+    const selectedNotes = chunkResults
       .flat()
-      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+      .sort(
+        (a, b) =>
+          b.createdAt.getTime() - a.createdAt.getTime() ||
+          (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
+      );
+    firstPage = selectedNotes.slice(0, EXPORT_PAGE_SIZE);
+    let offset = firstPage.length;
+    fetchNextPage = async () => {
+      if (offset >= selectedNotes.length) return [];
+      const slice = selectedNotes.slice(offset, offset + EXPORT_PAGE_SIZE);
+      offset += slice.length;
+      return slice;
+    };
   } else {
-    notes = await db
-      .select()
-      .from(savedNote)
-      .where(eq(savedNote.userId, user.id))
-      .orderBy(desc(savedNote.createdAt));
+    firstPage = await fetchExportNotesPage(
+      db,
+      user.id,
+      undefined,
+      EXPORT_PAGE_SIZE,
+    );
+    let hasMore = firstPage.length === EXPORT_PAGE_SIZE;
+    let cursor: ExportCursor | undefined =
+      firstPage.length > 0
+        ? {
+            createdAt: firstPage[firstPage.length - 1].createdAt,
+            id: firstPage[firstPage.length - 1].id,
+          }
+        : undefined;
+
+    fetchNextPage = async () => {
+      if (!hasMore || !cursor) return [];
+      const next = await fetchExportNotesPage(
+        db,
+        user.id,
+        cursor,
+        EXPORT_PAGE_SIZE,
+      );
+      if (next.length < EXPORT_PAGE_SIZE) {
+        hasMore = false;
+      }
+      if (next.length > 0) {
+        const last = next[next.length - 1];
+        cursor = { createdAt: last.createdAt, id: last.id };
+      }
+      return next;
+    };
   }
 
-  if (notes.length === 0) {
+  if (firstPage.length === 0) {
     return jsonResponse({ error: "No notes found to export" }, 404);
   }
 
-  const markdown = buildExportMarkdown(notes, user.name);
+  const exportedAt = new Date();
+  const stream = createExportStream({
+    firstPage,
+    fetchNextPage,
+    format,
+    userName: user.name,
+    exportedAt,
+    maxBytes: MAX_EXPORT_BYTES,
+  });
 
   if (format === "markdown") {
-    return new Response(markdown, {
+    return new Response(stream, {
       headers: {
         "Content-Type": "text/markdown; charset=utf-8",
-        "Content-Disposition": `attachment; filename="interview-notes-${new Date().toISOString().split("T")[0]}.md"`,
+        "Content-Disposition": `attachment; filename="interview-notes-${exportedAt.toISOString().split("T")[0]}.md"`,
       },
     });
   }
 
-  const html = buildExportHTML(markdown, user.name);
-  return new Response(html, {
+  return new Response(stream, {
     headers: {
       "Content-Type": "text/html; charset=utf-8",
     },
   });
 }
 
-function buildExportMarkdown(
-  notes: Array<{
-    id: string;
-    content: string;
-    tag: string;
-    createdAt: Date;
-  }>,
+export function formatExportMarkdownHeader(
   userName: string,
+  exportedAt: Date = new Date(),
 ): string {
-  const lines: string[] = [
+  return [
     `# Interview Notes — ${userName}`,
-    `_Exported on ${new Date().toLocaleDateString("en-US", { dateStyle: "long" })}_`,
+    `_Exported on ${EXPORT_HEADER_DATE_FORMATTER.format(exportedAt)}_`,
     "",
     "---",
     "",
-  ];
-
-  for (const note of notes) {
-    const date = new Date(note.createdAt).toLocaleString("en-US", {
-      dateStyle: "medium",
-      timeStyle: "short",
-    });
-    lines.push(`## ${note.tag} · ${note.id.slice(0, 8)}`);
-    lines.push(`**${note.tag}** · ${date}`);
-    lines.push("");
-    lines.push(note.content);
-    lines.push("");
-    lines.push("---");
-    lines.push("");
-  }
-
-  return lines.join("\n");
+  ].join("\n");
 }
 
-function buildExportHTML(markdown: string, userName: string): string {
-  // Render markdown server-side so the PDF prints formatted output
-  // (headings, lists, bold, etc.) instead of raw `## My note`. The
-  // renderer escapes input first, so user content can't inject HTML.
-  const renderedBody = renderMarkdownToHtml(markdown);
+export function formatExportNoteMarkdown(note: ExportNote): string {
+  const createdDate =
+    note.createdAt instanceof Date ? note.createdAt : new Date(note.createdAt);
+  const date = EXPORT_NOTE_DATE_FORMATTER.format(createdDate);
+  return [
+    "",
+    `## ${note.tag} · ${note.id.slice(0, 8)}`,
+    `**${note.tag}** · ${date}`,
+    "",
+    note.content,
+    "",
+    "---",
+    "",
+  ].join("\n");
+}
+
+export function buildExportMarkdown(
+  notes: ExportNote[],
+  userName: string,
+  exportedAt: Date = new Date(),
+): string {
+  const parts: string[] = [formatExportMarkdownHeader(userName, exportedAt)];
+  for (const note of notes) {
+    parts.push(formatExportNoteMarkdown(note));
+  }
+  return parts.join("");
+}
+
+export function buildExportHtmlPrefix(
+  userName: string,
+  headerMarkdown: string,
+): string {
+  const renderedHeader = renderMarkdownToHtml(headerMarkdown);
   const escapedName = escapeHtml(userName ?? "");
 
   // Tight script-free CSP: printing is triggered by the host app's sandboxed
@@ -183,7 +312,95 @@ function buildExportHTML(markdown: string, userName: string): string {
   </style>
 </head>
 <body>
-  ${renderedBody}
-</body>
-</html>`;
+  ${renderedHeader}`;
+}
+
+export interface CreateExportStreamOptions {
+  firstPage: ExportNote[];
+  fetchNextPage: () => Promise<ExportNote[]>;
+  format: "markdown" | "pdf";
+  userName: string;
+  exportedAt?: Date;
+  maxBytes?: number;
+}
+
+export function createExportStream({
+  firstPage,
+  fetchNextPage,
+  format,
+  userName,
+  exportedAt = new Date(),
+  maxBytes = MAX_EXPORT_BYTES,
+}: CreateExportStreamOptions): ReadableStream<Uint8Array> {
+  const isPdf = format === "pdf";
+  const headerMarkdown = formatExportMarkdownHeader(userName, exportedAt);
+  const headerBytes = TEXT_ENCODER.encode(
+    isPdf ? buildExportHtmlPrefix(userName, headerMarkdown) : headerMarkdown,
+  );
+  const truncationBytes = TEXT_ENCODER.encode(
+    isPdf ? EXPORT_TRUNCATION_NOTICE_HTML : EXPORT_TRUNCATION_NOTICE_MARKDOWN,
+  );
+  const closingBytes = isPdf
+    ? TEXT_ENCODER.encode(EXPORT_HTML_SUFFIX)
+    : EMPTY_BYTES;
+  const reservedTailBytes =
+    truncationBytes.byteLength + closingBytes.byteLength;
+
+  let headerSent = false;
+  let currentPage: ExportNote[] = firstPage;
+  let pageIndex = 0;
+  let bytesWritten = 0;
+  let finished = false;
+
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (finished) {
+        controller.close();
+        return;
+      }
+
+      if (!headerSent) {
+        headerSent = true;
+        controller.enqueue(headerBytes);
+        bytesWritten += headerBytes.byteLength;
+        return;
+      }
+
+      if (pageIndex >= currentPage.length) {
+        currentPage = [];
+        const nextPage = await fetchNextPage();
+        if (nextPage.length === 0) {
+          if (closingBytes.byteLength > 0) {
+            controller.enqueue(closingBytes);
+          }
+          finished = true;
+          controller.close();
+          return;
+        }
+        currentPage = nextPage;
+        pageIndex = 0;
+      }
+
+      const note = currentPage[pageIndex++];
+      const noteMarkdown = formatExportNoteMarkdown(note);
+      const noteChunk = isPdf
+        ? `\n${renderMarkdownToHtml(noteMarkdown)}`
+        : noteMarkdown;
+      const noteBytes = TEXT_ENCODER.encode(noteChunk);
+
+      if (bytesWritten + noteBytes.byteLength + reservedTailBytes > maxBytes) {
+        controller.enqueue(truncationBytes);
+        if (closingBytes.byteLength > 0) {
+          controller.enqueue(closingBytes);
+        }
+        currentPage = [];
+        finished = true;
+        controller.close();
+        return;
+      }
+
+      controller.enqueue(noteBytes);
+      bytesWritten += noteBytes.byteLength;
+    },
+  });
 }

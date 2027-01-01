@@ -1,12 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useOptionalInterviewContext } from "@/components/InterviewContextProvider";
 import { classifyErrorCode, scrubSecrets } from "@/lib/api-errors";
 import {
   getByok,
   resolveSttConfig,
   type ResolvedSttConfig,
 } from "@/lib/byok-local";
+import {
+  acquireMicStreamWithFallback,
+  loadSelectedMicDeviceId,
+} from "@/lib/transcription/audioDevices";
 import {
   closeDeepgramLive,
   connectDeepgramLiveFromByok,
@@ -30,6 +35,11 @@ import {
   stopMediaRecorderSafe,
   stopMediaStreamSafe,
 } from "@/lib/transcription/sttHelpers";
+import {
+  formatOpenAiSttPrompt,
+  resolveSttVocabulary,
+  type VocabularyProfileInput,
+} from "@/lib/transcription/sttVocabulary";
 import { createLevelMeter, type LevelMeterHandle } from "./mic/levelMeter";
 import { tryStartMediaRecorder } from "./mic/mimePicker";
 
@@ -136,7 +146,19 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
   const recordedMimeRef = useRef<string>("audio/webm");
   const uploadAbortRef = useRef<AbortController | null>(null);
 
+  const interviewCtx = useOptionalInterviewContext();
+  const vocabularyProfileRef = useRef<VocabularyProfileInput | null>(null);
+  vocabularyProfileRef.current = interviewCtx
+    ? {
+        company: interviewCtx.company,
+        interviewNotes: interviewCtx.interviewNotes,
+        jobDescription: interviewCtx.jobDescription,
+        resumeText: interviewCtx.resumeText,
+      }
+    : null;
+
   const activeSttRef = useRef<ResolvedSttConfig | null>(null);
+  const activeOpenAiPromptRef = useRef<string | undefined>(undefined);
   const recordingStartedAtRef = useRef<number | null>(null);
   const telemetryReportedRef = useRef<boolean>(false);
 
@@ -297,15 +319,11 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
 
     setState("fetching-key");
 
+    const savedMicDeviceId = loadSelectedMicDeviceId();
     const mediaPromise =
-      typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia
-        ? navigator.mediaDevices.getUserMedia({
-            audio: {
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true,
-            },
-          })
+      typeof navigator !== "undefined" &&
+      typeof navigator.mediaDevices?.getUserMedia === "function"
+        ? acquireMicStreamWithFallback(savedMicDeviceId).then((r) => r.stream)
         : Promise.reject(
             new Error("Microphone access is not supported in this browser."),
           );
@@ -358,6 +376,13 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
     }
     const stt = sttResult.value;
     activeSttRef.current = stt;
+    const vocabularyTerms = resolveSttVocabulary({
+      customVocabulary: stt.customVocabulary,
+      autoExtractVocabulary: stt.autoExtractVocabulary,
+      profile: vocabularyProfileRef.current,
+    });
+    const openAiPrompt = formatOpenAiSttPrompt(vocabularyTerms);
+    activeOpenAiPromptRef.current = openAiPrompt;
     startLevelMeter(media);
 
     if (isStale()) {
@@ -377,6 +402,7 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
           model: stt.model,
           language: stt.language,
           pipeline: "mic",
+          vocabularyTerms,
         });
       } catch (connectErr) {
         console.error(
@@ -465,6 +491,7 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
         token: stt.token,
         model: stt.model,
         language: stt.language,
+        prompt: openAiPrompt,
         autoCommitOnSilence: true,
         onOpen: () => {
           if (isStale() || openAiRtRef.current !== rt) {
@@ -615,6 +642,7 @@ export function useAskMic(options: UseAskMicOptions = {}): UseAskMicReturn {
               apiKey: stt.token,
               model: stt.model,
               language: stt.language,
+              prompt: activeOpenAiPromptRef.current,
               blob,
               signal: ac.signal,
             });

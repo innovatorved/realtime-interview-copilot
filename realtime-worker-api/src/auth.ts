@@ -9,20 +9,57 @@ import { parseAdminEmails } from "./lib/admin-emails";
 import { selfHostedAdmin } from "./plugins/self-hosted-admin";
 
 /**
- * Canonical list of browser origins we accept. Shared with the worker's CORS
- * layer (see src/index.ts) so Better Auth's origin check and the CORS
- * Access-Control-Allow-Origin response never disagree.
+ * Canonical list of production/desktop origins we always accept. Shared with
+ * the worker's CORS and CSRF layers via `getTrustedOrigins(env)` so Better
+ * Auth's origin check and the CORS Access-Control-Allow-Origin response never
+ * disagree.
  */
 export const TRUSTED_ORIGINS = [
   "file://",
   "realtime-copilot://",
-  "http://localhost:3000",
-  "http://localhost:3001",
   "https://copilot.vedgupta.in",
   "https://admin.copilot.vedgupta.in",
   "https://realtime-worker-api-prod.vedgupta.in",
   "https://sso.vedgupta.in",
 ] as const;
+
+export const LOCAL_DEV_ORIGINS = [
+  "http://localhost:3000",
+  "http://localhost:3001",
+] as const;
+
+const BASE_TRUSTED_ORIGIN_SET: ReadonlySet<string> = new Set<string>(
+  TRUSTED_ORIGINS,
+);
+
+const LOCAL_DEV_TRUSTED_ORIGIN_SET: ReadonlySet<string> = new Set<string>([
+  ...TRUSTED_ORIGINS,
+  ...LOCAL_DEV_ORIGINS,
+]);
+
+export type TrustedOriginEnv = Partial<
+  Pick<Env, "ALLOW_LOCAL_DEV_ORIGINS" | "BETTER_AUTH_URL">
+>;
+
+export function isLoopbackUrl(rawUrl?: string): boolean {
+  if (!rawUrl) return false;
+  try {
+    const { hostname } = new URL(rawUrl);
+    return hostname === "localhost" || hostname === "127.0.0.1";
+  } catch {
+    return false;
+  }
+}
+
+export function getTrustedOrigins(env?: TrustedOriginEnv): ReadonlySet<string> {
+  if (
+    env?.ALLOW_LOCAL_DEV_ORIGINS === "true" ||
+    isLoopbackUrl(env?.BETTER_AUTH_URL)
+  ) {
+    return LOCAL_DEV_TRUSTED_ORIGIN_SET;
+  }
+  return BASE_TRUSTED_ORIGIN_SET;
+}
 
 const PRIVILEGED_USER_FIELDS = [
   "role",
@@ -169,7 +206,7 @@ export const auth = (env: Env, ctx?: Pick<ExecutionContext, "waitUntil">) => {
         },
       },
     },
-    trustedOrigins: [...TRUSTED_ORIGINS],
+    trustedOrigins: [...getTrustedOrigins(env)],
     secret: env.BETTER_AUTH_SECRET,
     advanced: {
       defaultCookieAttributes: {

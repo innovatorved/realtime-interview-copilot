@@ -1,15 +1,35 @@
 "use client";
 
 import type * as React from "react";
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 export interface RovingTabItem<T extends string = string> {
   id: T;
   disabled?: boolean;
 }
 
+export type RovingFocusItem<T extends string = string> = RovingTabItem<T>;
 export type RovingTabOrientation = "horizontal" | "vertical";
+export type RovingFocusOrientation = "horizontal" | "vertical" | "both";
 export type RovingTabDirection = "ltr" | "rtl";
+export type RovingFocusDirection = RovingTabDirection;
+
+export interface UseRovingFocusOptions<T extends string = string> {
+  /** Ordered list of item IDs or descriptors in visual/DOM order. */
+  items: ReadonlyArray<T | RovingFocusItem<T>>;
+  /** Currently active/selected item ID, or null/undefined when none is active. */
+  activeId: T | null | undefined;
+  /** Invoked when keyboard navigation moves selection to an item (when selectOnFocus is true). */
+  onSelect?: (id: T) => void;
+  /** Orientation of the composite widget. Defaults to "horizontal". */
+  orientation?: RovingFocusOrientation;
+  /** Explicit reading direction. Defaults to auto-detected element direction or "ltr". */
+  dir?: RovingFocusDirection;
+  /** Whether arrow navigation wraps from last to first and vice versa. Defaults to true. */
+  loop?: boolean;
+  /** Whether moving focus with arrow/Home/End keys also invokes onSelect. Defaults to true. */
+  selectOnFocus?: boolean;
+}
 
 export interface UseRovingTablistOptions<T extends string = string> {
   /** Ordered list of tab IDs or descriptors in visual/DOM order. */
@@ -26,10 +46,35 @@ export interface UseRovingTablistOptions<T extends string = string> {
   loop?: boolean;
 }
 
+export interface RovingFocusButtonProps {
+  tabIndex: 0 | -1;
+  onKeyDown: (event: React.KeyboardEvent<HTMLButtonElement>) => void;
+  onFocus?: (event: React.FocusEvent<HTMLButtonElement>) => void;
+  ref: (node: HTMLButtonElement | null) => void;
+}
+
 export interface RovingTabButtonProps {
   tabIndex: 0 | -1;
   onKeyDown: (event: React.KeyboardEvent<HTMLButtonElement>) => void;
   ref: (node: HTMLButtonElement | null) => void;
+}
+
+export interface UseRovingFocusResult<T extends string = string> {
+  /** The single item ID that should currently receive tabIndex={0}, or null if none. */
+  tabbableId: T | null;
+  /** Returns 0 for the single tabbable item and -1 for all other items. */
+  getTabIndex: (id: T, disabled?: boolean) => 0 | -1;
+  /** Registers or clears an item button DOM element ref by item ID. */
+  registerItemRef: (id: T, node: HTMLButtonElement | null) => void;
+  /** Tracks focus changes when selectOnFocus is false. */
+  handleFocus: (id: T, disabled?: boolean) => void;
+  /** Keyboard handler for arrow keys, Home, and End. */
+  handleKeyDown: (
+    currentId: T,
+    event: React.KeyboardEvent<HTMLButtonElement>,
+  ) => void;
+  /** Convenience helper returning tabIndex, onKeyDown, onFocus, and ref props for an item button. */
+  getItemProps: (id: T, disabled?: boolean) => RovingFocusButtonProps;
 }
 
 export interface UseRovingTablistResult<T extends string = string> {
@@ -57,10 +102,10 @@ export function normalizeRovingItems<T extends string>(
 }
 
 /**
- * Resolves which tab ID should have `tabIndex={0}`:
- * - The active tab if it exists in `items` and is not disabled.
- * - Otherwise the first enabled tab in `items`.
- * - Otherwise `null` (empty or all tabs disabled).
+ * Resolves which item ID should have `tabIndex={0}`:
+ * - The active item if it exists in `items` and is not disabled.
+ * - Otherwise the first enabled item in `items`.
+ * - Otherwise `null` (empty or all items disabled).
  */
 export function resolveTabbableId<T extends string>(
   items: ReadonlyArray<T | RovingTabItem<T>>,
@@ -77,28 +122,31 @@ export function resolveTabbableId<T extends string>(
   return firstEnabled ? firstEnabled.id : null;
 }
 
-export interface ResolveNextTabIdOptions<T extends string = string> {
-  items: ReadonlyArray<T | RovingTabItem<T>>;
+export interface ResolveNextRovingIdOptions<T extends string = string> {
+  items: ReadonlyArray<T | RovingFocusItem<T>>;
   currentId: T;
   key: string;
-  orientation?: RovingTabOrientation;
-  dir?: RovingTabDirection;
+  orientation?: RovingFocusOrientation;
+  dir?: RovingFocusDirection;
   loop?: boolean;
 }
 
+export type ResolveNextTabIdOptions<T extends string = string> =
+  ResolveNextRovingIdOptions<T>;
+
 /**
- * Pure key-to-next-tab resolver for WAI-ARIA tablist keyboard navigation.
- * Returns the next enabled tab ID, or `null` if the key is not a navigation key
- * or no enabled tabs exist.
+ * Pure key-to-next-item resolver for WAI-ARIA composite widget keyboard navigation.
+ * Supports `horizontal`, `vertical`, and `both` orientations, `Home`/`End`, RTL,
+ * disabled-item skipping, and wrap-around looping.
  */
-export function resolveNextTabId<T extends string>({
+export function resolveNextRovingId<T extends string>({
   items,
   currentId,
   key,
   orientation = "horizontal",
   dir = "ltr",
   loop = true,
-}: ResolveNextTabIdOptions<T>): T | null {
+}: ResolveNextRovingIdOptions<T>): T | null {
   const enabled = normalizeRovingItems(items).filter((item) => !item.disabled);
   if (enabled.length === 0) return null;
 
@@ -110,13 +158,14 @@ export function resolveNextTabId<T extends string>({
   }
 
   let delta: -1 | 1 | 0 = 0;
-  if (orientation === "horizontal") {
+  if (orientation === "horizontal" || orientation === "both") {
     if (key === "ArrowRight") {
       delta = dir === "rtl" ? -1 : 1;
     } else if (key === "ArrowLeft") {
       delta = dir === "rtl" ? 1 : -1;
     }
-  } else {
+  }
+  if (delta === 0 && (orientation === "vertical" || orientation === "both")) {
     if (key === "ArrowDown") {
       delta = 1;
     } else if (key === "ArrowUp") {
@@ -141,10 +190,21 @@ export function resolveNextTabId<T extends string>({
   return enabled[clamped].id;
 }
 
+/**
+ * Pure key-to-next-tab resolver for WAI-ARIA tablist keyboard navigation.
+ * Returns the next enabled tab ID, or `null` if the key is not a navigation key
+ * or no enabled tabs exist.
+ */
+export function resolveNextTabId<T extends string>(
+  options: ResolveNextTabIdOptions<T>,
+): T | null {
+  return resolveNextRovingId(options);
+}
+
 function resolveElementDirection(
-  explicitDir: RovingTabDirection | undefined,
+  explicitDir: RovingFocusDirection | undefined,
   element: HTMLElement | null,
-): RovingTabDirection {
+): RovingFocusDirection {
   if (explicitDir) return explicitDir;
   if (!element) return "ltr";
 
@@ -168,32 +228,47 @@ function resolveElementDirection(
   return "ltr";
 }
 
-export function useRovingTablist<T extends string = string>({
+export function useRovingFocus<T extends string = string>({
   items,
   activeId,
   onSelect,
   orientation = "horizontal",
   dir,
   loop = true,
-}: UseRovingTablistOptions<T>): UseRovingTablistResult<T> {
-  const tabRefs = useRef<Map<T, HTMLButtonElement>>(new Map());
+  selectOnFocus = true,
+}: UseRovingFocusOptions<T>): UseRovingFocusResult<T> {
+  const itemRefs = useRef<Map<T, HTMLButtonElement>>(new Map());
+  const [focusedId, setFocusedId] = useState<T | null>(null);
 
   const normalizedItems = useMemo(() => normalizeRovingItems(items), [items]);
 
   const tabbableId = useMemo(
-    () => resolveTabbableId(normalizedItems, activeId),
-    [normalizedItems, activeId],
+    () =>
+      resolveTabbableId(
+        normalizedItems,
+        selectOnFocus ? activeId : (focusedId ?? activeId),
+      ),
+    [normalizedItems, selectOnFocus, activeId, focusedId],
   );
 
-  const registerTabRef = useCallback(
+  const registerItemRef = useCallback(
     (id: T, node: HTMLButtonElement | null) => {
       if (node) {
-        tabRefs.current.set(id, node);
+        itemRefs.current.set(id, node);
       } else {
-        tabRefs.current.delete(id);
+        itemRefs.current.delete(id);
       }
     },
     [],
+  );
+
+  const handleFocus = useCallback(
+    (id: T, disabled?: boolean) => {
+      if (!selectOnFocus && !disabled) {
+        setFocusedId(id);
+      }
+    },
+    [selectOnFocus],
   );
 
   const getTabIndex = useCallback(
@@ -211,7 +286,7 @@ export function useRovingTablist<T extends string = string>({
       }
 
       const resolvedDir = resolveElementDirection(dir, event.currentTarget);
-      const nextId = resolveNextTabId({
+      const nextId = resolveNextRovingId({
         items: normalizedItems,
         currentId,
         key: event.key,
@@ -223,27 +298,77 @@ export function useRovingTablist<T extends string = string>({
       if (nextId === null) return;
 
       event.preventDefault();
-      tabRefs.current.get(nextId)?.focus();
-      if (nextId !== activeId) {
-        onSelect(nextId);
+      if (!selectOnFocus) {
+        setFocusedId(nextId);
+      }
+      itemRefs.current.get(nextId)?.focus();
+      if (selectOnFocus && nextId !== activeId) {
+        onSelect?.(nextId);
       }
     },
-    [activeId, dir, loop, normalizedItems, onSelect, orientation],
+    [
+      activeId,
+      dir,
+      loop,
+      normalizedItems,
+      onSelect,
+      orientation,
+      selectOnFocus,
+    ],
   );
 
-  const getTabProps = useCallback(
-    (id: T, disabled?: boolean): RovingTabButtonProps => ({
+  const getItemProps = useCallback(
+    (id: T, disabled?: boolean): RovingFocusButtonProps => ({
       tabIndex: getTabIndex(id, disabled),
       onKeyDown: (event) => handleKeyDown(id, event),
-      ref: (node) => registerTabRef(id, node),
+      onFocus: selectOnFocus ? undefined : () => handleFocus(id, disabled),
+      ref: (node) => registerItemRef(id, node),
     }),
-    [getTabIndex, handleKeyDown, registerTabRef],
+    [getTabIndex, handleFocus, handleKeyDown, registerItemRef, selectOnFocus],
   );
 
   return {
     tabbableId,
     getTabIndex,
-    registerTabRef,
+    registerItemRef,
+    handleFocus,
+    handleKeyDown,
+    getItemProps,
+  };
+}
+
+export function useRovingTablist<T extends string = string>({
+  items,
+  activeId,
+  onSelect,
+  orientation = "horizontal",
+  dir,
+  loop = true,
+}: UseRovingTablistOptions<T>): UseRovingTablistResult<T> {
+  const { tabbableId, getTabIndex, registerItemRef, handleKeyDown } =
+    useRovingFocus({
+      items,
+      activeId,
+      onSelect,
+      orientation,
+      dir,
+      loop,
+      selectOnFocus: true,
+    });
+
+  const getTabProps = useCallback(
+    (id: T, disabled?: boolean): RovingTabButtonProps => ({
+      tabIndex: getTabIndex(id, disabled),
+      onKeyDown: (event) => handleKeyDown(id, event),
+      ref: (node) => registerItemRef(id, node),
+    }),
+    [getTabIndex, handleKeyDown, registerItemRef],
+  );
+
+  return {
+    tabbableId,
+    getTabIndex,
+    registerTabRef: registerItemRef,
     handleKeyDown,
     getTabProps,
   };

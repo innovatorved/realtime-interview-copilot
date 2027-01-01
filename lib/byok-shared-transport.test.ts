@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 import {
+  buildMaskedByokStatus,
   clearTokenParamCache,
+  mergeByokPartial,
   SSE_BUFFER_MAX,
   streamOpenAiChatCompletion,
   transcribeOpenAiAudio,
@@ -353,6 +355,97 @@ describe("transcribeOpenAiAudio", () => {
         },
       );
     }
+  });
+
+  it("forwards bounded prompt in multipart FormData when provided and omits it when empty", async () => {
+    const capturedForms: FormData[] = [];
+    const fetchImpl: typeof fetch = (async (
+      _input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      assert.ok(init?.body instanceof FormData);
+      capturedForms.push(init.body);
+      return new Response(JSON.stringify({ text: "Stripe gRPC" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    await transcribeOpenAiAudio({
+      baseUrl: "https://api.openai.com/v1",
+      apiKey: "sk-test-12345678",
+      model: "gpt-transcribe",
+      prompt: "Key terms: Stripe, gRPC, PostgreSQL",
+      blob: new Blob(["audio-bytes"], { type: "audio/webm" }),
+      fetchImpl,
+    });
+
+    await transcribeOpenAiAudio({
+      baseUrl: "https://api.openai.com/v1",
+      apiKey: "sk-test-12345678",
+      model: "gpt-transcribe",
+      prompt: "   ",
+      blob: new Blob(["audio-bytes"], { type: "audio/webm" }),
+      fetchImpl,
+    });
+
+    assert.equal(capturedForms.length, 2);
+    assert.equal(
+      capturedForms[0].get("prompt"),
+      "Key terms: Stripe, gRPC, PostgreSQL",
+    );
+    assert.equal(capturedForms[1].has("prompt"), false);
+  });
+
+  it("persists customVocabulary and autoExtractVocabulary without clearing saved API keys", () => {
+    const initial = mergeByokPartial(
+      {},
+      {
+        sttProvider: "deepgram",
+        deepgram: {
+          token: "dg-secret-key-4a9f",
+          baseUrl: "https://api.deepgram.com",
+          model: "nova-3",
+        },
+        openai: {
+          token: "sk-secret-key-1234",
+          baseUrl: "https://api.openai.com/v1",
+          modelName: "gpt-4o",
+        },
+      },
+    );
+    assert.equal(initial.ok, true);
+    if (!initial.ok) return;
+
+    const defaultStatus = buildMaskedByokStatus(initial.next, true);
+    assert.deepEqual(defaultStatus.customVocabulary, []);
+    assert.equal(defaultStatus.autoExtractVocabulary, true);
+
+    const updated = mergeByokPartial(initial.next, {
+      customVocabulary: ["Snowflake", "snowflake", "GraphQL", "OAuth2\n"],
+      autoExtractVocabulary: false,
+    });
+    assert.equal(updated.ok, true);
+    if (!updated.ok) return;
+
+    assert.equal(updated.next.deepgram?.token, "dg-secret-key-4a9f");
+    assert.equal(updated.next.openai?.token, "sk-secret-key-1234");
+    assert.deepEqual(updated.next.customVocabulary, [
+      "Snowflake",
+      "GraphQL",
+      "OAuth2",
+    ]);
+    assert.equal(updated.next.autoExtractVocabulary, false);
+
+    const status = buildMaskedByokStatus(updated.next, true);
+    assert.deepEqual(status.customVocabulary, [
+      "Snowflake",
+      "GraphQL",
+      "OAuth2",
+    ]);
+    assert.equal(status.autoExtractVocabulary, false);
+    assert.equal(status.deepgram?.tokenLast4, "4a9f");
+    assert.equal(status.openai?.tokenLast4, "1234");
   });
 
   it("scrubs secrets and attaches status on non-auth HTTP errors", async () => {

@@ -19,11 +19,7 @@ export function createLevelMeter(): LevelMeterHandle {
     stop();
     try {
       const AudioCtxCtor: typeof AudioContext | undefined =
-        typeof window === "undefined"
-          ? undefined
-          : (window.AudioContext ??
-            (window as unknown as { webkitAudioContext?: typeof AudioContext })
-              .webkitAudioContext);
+        typeof window === "undefined" ? undefined : window.AudioContext;
       if (!AudioCtxCtor) return;
 
       ctx = new AudioCtxCtor();

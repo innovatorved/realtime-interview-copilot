@@ -1,3 +1,28 @@
+import type { GlobalShortcutAction } from "@/electron";
+
+export const DEFAULT_GLOBAL_SHORTCUT_ACCELERATORS: Readonly<
+  Record<GlobalShortcutAction, string>
+> = {
+  "generate-answer": "CommandOrControl+Shift+G",
+  "generate-summary": "CommandOrControl+Shift+S",
+  "capture-and-ask": "CommandOrControl+Shift+1",
+  "solve-ask": "CommandOrControl+Shift+Enter",
+  "clear-ask-screenshots": "CommandOrControl+Shift+Backspace",
+  "toggle-ask-mic": "CommandOrControl+Shift+M",
+  "toggle-transcription": "CommandOrControl+Shift+L",
+  "toggle-system-audio": "Alt+Shift+S",
+  "toggle-mic-audio": "Alt+Shift+M",
+  "toggle-read-aloud": "CommandOrControl+Shift+K",
+  "toggle-visibility": "CommandOrControl+Shift+H",
+  "toggle-stealth": "CommandOrControl+Shift+E",
+  "scroll-up": "CommandOrControl+Shift+U",
+  "scroll-down": "CommandOrControl+Shift+D",
+  "move-window-up": "CommandOrControl+Shift+Up",
+  "move-window-down": "CommandOrControl+Shift+Down",
+  "move-window-left": "CommandOrControl+Shift+Left",
+  "move-window-right": "CommandOrControl+Shift+Right",
+};
+
 export interface KeyCaptureEventLike {
   key: string;
   code?: string;

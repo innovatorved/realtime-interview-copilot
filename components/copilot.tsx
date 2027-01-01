@@ -2,13 +2,19 @@
 
 import { trackAnalyticsEvent } from "@/lib/analytics";
 import { Sparkles } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSharedAskChat } from "@/components/AskChatProvider";
-import { useCopilotSession } from "@/components/CopilotSessionProvider";
+import {
+  useCopilotReadAloud,
+  useCopilotSession,
+} from "@/components/CopilotSessionProvider";
 import { ContextCard } from "@/components/copilot/ContextCard";
 import { OutputCard } from "@/components/copilot/OutputCard";
 import { TranscriptionCard } from "@/components/copilot/TranscriptionCard";
-import { useInterviewContext } from "@/components/InterviewContextProvider";
+import {
+  useInterviewContextSelector,
+  useInterviewContextStore,
+} from "@/components/InterviewContextProvider";
 import { AlertBanner } from "@/components/shell/AlertBanner";
 import { PageHeading } from "@/components/shell/PageHeading";
 import {
@@ -16,6 +22,7 @@ import {
   type SplitViewPane,
 } from "@/components/shell/ResponsiveSplitView";
 import { useTab } from "@/components/TabContext";
+import { StatusIndicator } from "@/components/ui/status-indicator";
 import {
   useTranscriptionActions,
   useTranscriptionData,
@@ -34,27 +41,37 @@ import { cn } from "@/lib/utils";
 interface CopilotProps {
   addInSavedData: (data: HistoryData) => Promise<boolean> | boolean | void;
   isActive?: boolean;
+  onOpenLlmSettings?: () => void;
 }
 
-export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
+export function Copilot({
+  addInSavedData,
+  isActive = false,
+  onOpenLlmSettings,
+}: CopilotProps) {
   const isClientReady = useClientReady();
   const [narrowPane, setNarrowPane] = useState<SplitViewPane>("secondary");
   const { compactMode, setActiveTab } = useTab();
-  const {
-    interviewNotes,
-    resumeText,
-    jobDescription,
-    isLoading: contextLoading,
-    error: contextError,
-    fetchContext,
-    clearError: clearContextError,
-  } = useInterviewContext();
+  const interviewStore = useInterviewContextStore();
+  const contextLoading = useInterviewContextSelector((s) => s.isLoading);
+  const contextError = useInterviewContextSelector((s) => s.error);
+  const fetchContext = useInterviewContextSelector((s) => s.fetchContext);
+  const clearContextError = useInterviewContextSelector((s) => s.clearError);
 
-  const { transcriptionSegments, hasRestoredTranscript } =
+  const { finalizedSegments, interimSegments, hasRestoredTranscript } =
     useTranscriptionData();
   const { sessionState } = useTranscriptionSession();
-  const { startSession, clearTranscription, getTranscribedText } =
-    useTranscriptionActions();
+  const {
+    startSession,
+    reconnectAudio,
+    clearTranscription,
+    getTranscribedText,
+  } = useTranscriptionActions();
+  const {
+    isSpeaking: isReadAloudSpeaking,
+    speak: speakReadAloud,
+    stop: stopReadAloud,
+  } = useCopilotReadAloud();
   const {
     hasCompletion,
     getCompletion,
@@ -72,26 +89,29 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     archiveActiveSession,
   } = useCopilotSession();
   const { messages: askMessages } = useSharedAskChat();
+  const transcriptScrollTrigger = `${finalizedSegments.length}:${interimSegments.system?.text ?? ""}:${interimSegments.mic?.text ?? ""}`;
   const {
     ref: transcriptionBoxRef,
     showLatest,
     handleScroll: handleTranscriptScroll,
     scrollToLatest,
-  } = useStickToBottom(transcriptionSegments);
+  } = useStickToBottom(transcriptScrollTrigger);
 
-  const effectiveBg = useMemo(
-    () =>
-      buildContextBlock({
-        existingBg: interviewNotes,
-        resumeText,
-        jobDescription,
-      }),
-    [interviewNotes, resumeText, jobDescription],
-  );
+  const getEffectiveBg = useCallback(() => {
+    const { interviewNotes, resumeText, jobDescription, supportingDocs } =
+      interviewStore.getSnapshot();
+    return buildContextBlock({
+      existingBg: interviewNotes,
+      resumeText,
+      jobDescription,
+      supportingDocs,
+    });
+  }, [interviewStore]);
 
   const {
     setCompletion,
     isLoading,
+    isRegenerating,
     activeFlag,
     error,
     errorKind,
@@ -99,12 +119,13 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
     generate,
     submit,
     submitQuestion,
+    refine,
     stop,
     regenerate,
     canRegenerate,
   } = useCopilotSubmit({
     flag: FLAGS.COPILOT,
-    bg: effectiveBg,
+    getBg: getEffectiveBg,
     getTranscribedText,
   });
 
@@ -177,12 +198,35 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
       }
       if (action === "generate-summary") {
         handleSummarize();
+        return;
+      }
+      if (action === "toggle-read-aloud") {
+        if (isReadAloudSpeaking) {
+          stopReadAloud();
+        } else if (isActive) {
+          const text = getCompletion();
+          if (text.trim()) {
+            speakReadAloud(text);
+          }
+        }
       }
     };
     window.addEventListener(GLOBAL_SHORTCUT_DOM_EVENT, onGlobalAction);
     return () =>
       window.removeEventListener(GLOBAL_SHORTCUT_DOM_EVENT, onGlobalAction);
-  }, [activeFlag, compactMode, generate, handleSummarize, isLoading, stop]);
+  }, [
+    activeFlag,
+    compactMode,
+    generate,
+    getCompletion,
+    handleSummarize,
+    isActive,
+    isLoading,
+    isReadAloudSpeaking,
+    speakReadAloud,
+    stop,
+    stopReadAloud,
+  ]);
 
   const handleSave = useCallback(async (): Promise<boolean> => {
     const currentCompletion = getCompletion();
@@ -232,8 +276,13 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
   const isSummaryOutput =
     isSummarizing || (activeTurn?.kind === "summarizer" && hasCompletion);
 
+  const hasTranscript =
+    finalizedSegments.length > 0 ||
+    interimSegments.system !== null ||
+    interimSegments.mic !== null;
+
   const hasSessionData =
-    transcriptionSegments.length > 0 ||
+    hasTranscript ||
     hasCompletion ||
     turns.length > 0 ||
     askMessages.length > 0;
@@ -244,7 +293,8 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
 
   const displayError = error ?? (contextError ? new Error(contextError) : null);
   const isNoInputWarning = Boolean(error && errorKind === "no-input");
-  const isStartListeningDisabled = sessionState !== "idle";
+  const isStartListeningDisabled =
+    sessionState !== "idle" && sessionState !== "paused";
 
   const noInputAction = isNoInputWarning ? (
     <>
@@ -252,14 +302,18 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
         <button
           type="button"
           disabled={isStartListeningDisabled}
-          onClick={() => void startSession()}
+          onClick={() =>
+            void (sessionState === "paused" ? reconnectAudio() : startSession())
+          }
           className="cursor-pointer rounded-full bg-accent px-3 py-1 text-xs font-medium text-accent-foreground transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {sessionState === "reconnecting"
-            ? "Reconnecting…"
-            : sessionState === "connecting" || sessionState === "fetching-key"
-              ? "Starting…"
-              : "Start Listening"}
+          {sessionState === "paused"
+            ? "Reconnect Audio"
+            : sessionState === "reconnecting"
+              ? "Reconnecting…"
+              : sessionState === "connecting" || sessionState === "fetching-key"
+                ? "Starting…"
+                : "Start Listening"}
         </button>
       )}
       <button
@@ -315,8 +369,11 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
         onSubmit={handleSubmit}
         onStop={stop}
         onNewSession={handleNewSession}
+        onOpenLlmSettings={
+          onOpenLlmSettings ?? (() => setActiveTab("settings"))
+        }
         hasSessionData={hasSessionData}
-        hasTranscript={transcriptionSegments.length > 0}
+        hasTranscript={hasTranscript}
       />
 
       <ResponsiveSplitView
@@ -327,14 +384,11 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
         primaryLabel="Live transcript"
         secondaryLabel="Answer"
         primaryTabIcon={
-          <span
-            aria-hidden
-            className={cn(
-              "h-1.5 w-1.5 shrink-0 rounded-full",
-              sessionState === "live"
-                ? "animate-recording-pulse bg-signal-copilot"
-                : "bg-accent",
-            )}
+          <StatusIndicator
+            variant={sessionState === "live" ? "recording" : "off"}
+            size="xs"
+            pulse={sessionState === "live" ? "recording" : "none"}
+            decorative
           />
         }
         secondaryTabIcon={
@@ -346,7 +400,8 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
         primaryPane={
           <TranscriptionCard
             transcriptionBoxRef={transcriptionBoxRef}
-            segments={transcriptionSegments}
+            segments={finalizedSegments}
+            interimSegments={interimSegments}
             isRecording={sessionState === "live"}
             onClear={handleClearTranscription}
             onScroll={handleTranscriptScroll}
@@ -358,6 +413,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
             onSummarize={handleSummarize}
             isSummarizing={isSummarizing}
             summarizeDisabled={isCopilotGenerating}
+            onTryMockInterview={() => setActiveTab("mock")}
           />
         }
         secondaryPane={
@@ -366,12 +422,27 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
             focusedQuestion={focusedQuestion}
             isSummary={isSummaryOutput}
             isLoading={isLoading}
+            isRegenerating={isRegenerating}
+            isInterrupted={
+              Boolean(error && errorKind !== "no-input") && hasCompletion
+            }
+            isIncompleteTurn={!isLoading && Boolean(activeTurn?.incomplete)}
             turnsCount={turns.length}
             activeTurnIndex={activeTurnIndex}
             canGoPrevTurn={canGoPrevTurn}
             canGoNextTurn={canGoNextTurn}
             onPrevTurn={goPrevTurn}
             onNextTurn={goNextTurn}
+            onTryMockInterview={() => setActiveTab("mock")}
+            onRefine={(preset) => {
+              setNarrowPane("secondary");
+              void refine(preset);
+            }}
+            onRegenerate={() => {
+              setNarrowPane("secondary");
+              void regenerate();
+            }}
+            canRegenerate={canRegenerate}
           />
         }
       />

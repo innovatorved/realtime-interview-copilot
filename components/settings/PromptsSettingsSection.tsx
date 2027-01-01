@@ -21,6 +21,7 @@ import {
   COPILOT_SYSTEM_PROMPT_KEY,
   DEFAULT_RESPONSE_PREFERENCES,
   type PromptMode,
+  RESPONSE_PREFERENCES_UPDATED_EVENT,
   RESPONSE_TONE_OPTIONS,
   type ResponsePreferences,
   readPrompt,
@@ -86,6 +87,28 @@ export function PromptsSettingsSection({
       summarizer: readPrompt(SUMMARIZER_SYSTEM_PROMPT_KEY),
       ask: readPrompt(ASK_SYSTEM_PROMPT_KEY),
     });
+
+    const syncPreferences = () => {
+      setPreferences(readResponsePreferences());
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === "rcl-response-preferences") {
+        syncPreferences();
+      }
+    };
+
+    window.addEventListener(
+      RESPONSE_PREFERENCES_UPDATED_EVENT,
+      syncPreferences,
+    );
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(
+        RESPONSE_PREFERENCES_UPDATED_EVENT,
+        syncPreferences,
+      );
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
 
   const currentTab =

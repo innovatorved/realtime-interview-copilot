@@ -12,7 +12,7 @@ import {
 } from "react";
 import { isEditableTarget } from "@/lib/browser-utils";
 
-export type WorkspaceTabType = "copilot" | "ask-ai" | "notes";
+export type WorkspaceTabType = "copilot" | "mock" | "ask-ai" | "notes";
 export type TabType = WorkspaceTabType | "settings";
 
 interface TabContextType {
@@ -64,6 +64,9 @@ export function TabProvider({ children }: { children: ReactNode }) {
       if (e.code === "KeyC") {
         e.preventDefault();
         setActiveTab("copilot");
+      } else if (e.code === "KeyM") {
+        e.preventDefault();
+        setActiveTab("mock");
       } else if (e.code === "KeyA") {
         e.preventDefault();
         setActiveTab("ask-ai");

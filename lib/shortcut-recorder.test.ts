@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { IN_APP_SHORTCUTS } from "../components/settings/ShortcutsSettingsSection";
 import { formatAccessibleShortcut } from "../components/ui/Kbd";
+import { DEFAULT_SHORTCUT_SPECS } from "../electron/ipc/shortcut-specs";
 import {
   sanitizeShortcutOverrides,
   validateAndNormalizeAccelerator,
@@ -9,6 +11,7 @@ import type { GlobalShortcutAction } from "../electron/types";
 import {
   acceleratorToKbdKeys,
   captureShortcutFromKeyEvent,
+  DEFAULT_GLOBAL_SHORTCUT_ACCELERATORS,
 } from "./shortcut-recorder";
 
 describe("captureShortcutFromKeyEvent", () => {
@@ -250,5 +253,91 @@ describe("sanitizeShortcutOverrides", () => {
     assert.deepEqual(sanitized, {
       "generate-answer": "CommandOrControl+Alt+1",
     });
+  });
+});
+
+function normalizeComboToChord(tokens: string[]): string {
+  const translated = tokens.map((token) => {
+    if (token === "Mod") return "CommandOrControl";
+    if (token === "Ctrl") return "Control";
+    if (token === "↵") return "Return";
+    if (token === "Esc") return "Escape";
+    return token;
+  });
+  const validated = validateAndNormalizeAccelerator(translated.join("+"));
+  if (validated.ok) {
+    return validated.accelerator.toLowerCase();
+  }
+  return translated.join("+").toLowerCase();
+}
+
+describe("DEFAULT_SHORTCUT_SPECS and IN_APP_SHORTCUTS collision-freedom", () => {
+  it("validates every default global shortcut and keeps DEFAULT_GLOBAL_SHORTCUT_ACCELERATORS in sync", () => {
+    assert.equal(
+      Object.keys(DEFAULT_GLOBAL_SHORTCUT_ACCELERATORS).length,
+      DEFAULT_SHORTCUT_SPECS.length,
+    );
+
+    for (const spec of DEFAULT_SHORTCUT_SPECS) {
+      const validated = validateAndNormalizeAccelerator(spec.accelerator);
+      assert.equal(
+        validated.ok,
+        true,
+        `Default accelerator for "${spec.action}" (${spec.accelerator}) must be valid`,
+      );
+      assert.equal(
+        DEFAULT_GLOBAL_SHORTCUT_ACCELERATORS[spec.action],
+        spec.accelerator,
+        `Renderer default for "${spec.action}" must match DEFAULT_SHORTCUT_SPECS`,
+      );
+    }
+
+    assert.equal(
+      DEFAULT_GLOBAL_SHORTCUT_ACCELERATORS["toggle-system-audio"],
+      "Alt+Shift+S",
+    );
+    assert.equal(
+      DEFAULT_GLOBAL_SHORTCUT_ACCELERATORS["toggle-mic-audio"],
+      "Alt+Shift+M",
+    );
+    assert.equal(
+      DEFAULT_GLOBAL_SHORTCUT_ACCELERATORS["generate-summary"],
+      "CommandOrControl+Shift+S",
+    );
+    assert.equal(
+      DEFAULT_GLOBAL_SHORTCUT_ACCELERATORS["toggle-ask-mic"],
+      "CommandOrControl+Shift+M",
+    );
+    assert.equal(
+      DEFAULT_GLOBAL_SHORTCUT_ACCELERATORS["solve-ask"],
+      "CommandOrControl+Shift+Enter",
+    );
+  });
+
+  it("has zero duplicate chords within DEFAULT_SHORTCUT_SPECS and zero collisions with IN_APP_SHORTCUTS", () => {
+    const globalChords = new Map<string, string>();
+    for (const spec of DEFAULT_SHORTCUT_SPECS) {
+      const validated = validateAndNormalizeAccelerator(spec.accelerator);
+      assert.equal(validated.ok, true);
+      if (!validated.ok) continue;
+      const chord = validated.accelerator.toLowerCase();
+      assert.equal(
+        globalChords.has(chord),
+        false,
+        `Duplicate global shortcut chord "${spec.accelerator}" between "${globalChords.get(chord)}" and "${spec.action}"`,
+      );
+      globalChords.set(chord, spec.action);
+    }
+
+    for (const item of IN_APP_SHORTCUTS) {
+      for (const combo of item.combos) {
+        const chord = normalizeComboToChord(combo);
+        assert.equal(
+          globalChords.has(chord),
+          false,
+          `In-app shortcut "${item.id}" (${combo.join("+")}) collides with global shortcut "${globalChords.get(chord)}"`,
+        );
+      }
+    }
   });
 });

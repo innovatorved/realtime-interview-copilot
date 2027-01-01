@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  buildCaptureVerificationMetadata,
   buildScreenDisplaysState,
   isValidCaptureDisplayPreference,
   normalizeCaptureDisplayPreference,
+  normalizeScreenCaptureTarget,
+  parseSourceDisplayId,
   resolveCaptureDisplay,
+  selectCaptureSource,
   type DisplayLike,
 } from "../electron/captureDisplay";
 
@@ -155,5 +159,106 @@ describe("buildScreenDisplaysState", () => {
 
     assert.equal(state.preference, "display:2");
     assert.equal(state.effectivePreference, "cursor");
+  });
+});
+
+describe("screen capture target and verification metadata", () => {
+  it("normalizes optional screen capture target options", () => {
+    assert.equal(normalizeScreenCaptureTarget(undefined), "preference");
+    assert.equal(normalizeScreenCaptureTarget(null), "preference");
+    assert.equal(normalizeScreenCaptureTarget({}), "preference");
+    assert.equal(
+      normalizeScreenCaptureTarget({ target: "preference" }),
+      "preference",
+    );
+    assert.equal(
+      normalizeScreenCaptureTarget({ target: "overlay" }),
+      "overlay",
+    );
+    assert.equal(
+      normalizeScreenCaptureTarget({ target: "invalid" }),
+      "preference",
+    );
+  });
+
+  it("parses desktopCapturer source display IDs safely", () => {
+    assert.equal(parseSourceDisplayId("69733248"), 69733248);
+    assert.equal(parseSourceDisplayId(" -1 "), -1);
+    assert.equal(parseSourceDisplayId(""), null);
+    assert.equal(parseSourceDisplayId("   "), null);
+    assert.equal(parseSourceDisplayId("screen:0"), null);
+    assert.equal(parseSourceDisplayId(undefined), null);
+    assert.equal(parseSourceDisplayId(null), null);
+  });
+
+  it("selects matching target source before falling back", () => {
+    const sources = [
+      { id: "s1", display_id: "1" },
+      { id: "s2", display_id: "2" },
+    ];
+    assert.equal(selectCaptureSource(sources, 2)?.id, "s2");
+    assert.equal(selectCaptureSource(sources, 999)?.id, "s1");
+    assert.equal(
+      selectCaptureSource([{ id: "s0", display_id: "" }], 1)?.id,
+      "s0",
+    );
+  });
+
+  it("builds verified metadata only when captured display matches overlay display", () => {
+    assert.deepEqual(
+      buildCaptureVerificationMetadata({
+        sourceDisplayId: "2",
+        overlayDisplayId: 2,
+        contentProtectionEnabled: true,
+      }),
+      {
+        contentProtectionEnabled: true,
+        capturedDisplayId: 2,
+        overlayDisplayId: 2,
+        capturedOverlayDisplay: true,
+      },
+    );
+
+    assert.deepEqual(
+      buildCaptureVerificationMetadata({
+        sourceDisplayId: "1",
+        overlayDisplayId: 2,
+        contentProtectionEnabled: true,
+      }),
+      {
+        contentProtectionEnabled: true,
+        capturedDisplayId: 1,
+        overlayDisplayId: 2,
+        capturedOverlayDisplay: false,
+      },
+    );
+
+    assert.deepEqual(
+      buildCaptureVerificationMetadata({
+        sourceDisplayId: "",
+        overlayDisplayId: 2,
+        contentProtectionEnabled: true,
+      }),
+      {
+        contentProtectionEnabled: true,
+        capturedDisplayId: null,
+        overlayDisplayId: 2,
+        capturedOverlayDisplay: false,
+      },
+    );
+
+    assert.deepEqual(
+      buildCaptureVerificationMetadata({
+        sourceDisplayId: "2",
+        overlayDisplayId: null,
+        contentProtectionEnabled: false,
+      }),
+      {
+        contentProtectionEnabled: false,
+        capturedDisplayId: 2,
+        overlayDisplayId: null,
+        capturedOverlayDisplay: false,
+      },
+    );
   });
 });

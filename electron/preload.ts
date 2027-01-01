@@ -18,6 +18,7 @@ import type {
   GlobalShortcutsStatus,
   GlobalShortcutUpdateResult,
   ScreenAccessStatus,
+  ScreenCaptureOptions,
   ScreenCaptureResult,
   ScreenDisplaysState,
   UpdaterStatusPayload,
@@ -109,8 +110,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
       ipcRenderer.invoke("screen:open-settings"),
     triggerPrompt: (): Promise<ScreenAccessStatus> =>
       ipcRenderer.invoke("screen:trigger-prompt"),
-    capture: (): Promise<ScreenCaptureResult> =>
-      ipcRenderer.invoke("screen:capture"),
+    capture: (options?: ScreenCaptureOptions): Promise<ScreenCaptureResult> =>
+      options
+        ? ipcRenderer.invoke("screen:capture", options)
+        : ipcRenderer.invoke("screen:capture"),
     onCaptureAndAsk: (callback: () => void) => {
       const handler = () => callback();
       ipcRenderer.on("screen:capture-and-ask", handler);

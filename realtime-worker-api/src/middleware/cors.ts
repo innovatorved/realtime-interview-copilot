@@ -1,24 +1,29 @@
 /** CORS layer shared with Better Auth's trusted-origin allowlist. */
 
-import { TRUSTED_ORIGINS as AUTH_TRUSTED_ORIGINS } from "../auth";
+import {
+  TRUSTED_ORIGINS as AUTH_TRUSTED_ORIGINS,
+  getTrustedOrigins,
+  type TrustedOriginEnv,
+} from "../auth";
 
 const ALLOWED_METHODS = "GET,POST,PUT,PATCH,DELETE,OPTIONS";
 const ALLOWED_HEADERS = "Content-Type,Authorization,X-Requested-With";
 const CORS_MAX_AGE = "86400";
 
-/** Single source of truth for allowed origins, re-exported to Better Auth so
- *  CORS and the auth trusted-origin check never drift (previously the prod
- *  copilot domain was missing from Better Auth's allowlist). */
+/** Single source of truth for always-allowed origins, re-exported to callers
+ *  that need the static production/desktop set. Dynamic per-request origin
+ *  checks use `getTrustedOrigins(env)` so CORS and Better Auth never drift. */
 export const TRUSTED_ORIGINS: ReadonlySet<string> = new Set<string>(
   AUTH_TRUSTED_ORIGINS,
 );
 
 const DEFAULT_ALLOW_ORIGIN = "https://copilot.vedgupta.in";
 
-function buildCorsHeaders(request: Request) {
+function buildCorsHeaders(request: Request, env?: TrustedOriginEnv) {
   const origin = request.headers.get("Origin");
+  const trustedOrigins = getTrustedOrigins(env);
   const allowOrigin =
-    origin && origin !== "null" && TRUSTED_ORIGINS.has(origin)
+    origin && origin !== "null" && trustedOrigins.has(origin)
       ? origin
       : DEFAULT_ALLOW_ORIGIN;
 
@@ -32,8 +37,12 @@ function buildCorsHeaders(request: Request) {
   } satisfies Record<string, string>;
 }
 
-export function withCors(response: Response, request: Request): Response {
-  const corsHeaders = buildCorsHeaders(request);
+export function withCors(
+  response: Response,
+  request: Request,
+  env?: TrustedOriginEnv,
+): Response {
+  const corsHeaders = buildCorsHeaders(request, env);
   const headers = new Headers(response.headers);
   for (const [key, value] of Object.entries(corsHeaders)) {
     headers.set(key, value);
@@ -46,8 +55,11 @@ export function withCors(response: Response, request: Request): Response {
   });
 }
 
-export function handleOptions(request: Request): Response {
-  const headers = buildCorsHeaders(request);
+export function handleOptions(
+  request: Request,
+  env?: TrustedOriginEnv,
+): Response {
+  const headers = buildCorsHeaders(request, env);
   return new Response(null, {
     status: 200,
     headers,

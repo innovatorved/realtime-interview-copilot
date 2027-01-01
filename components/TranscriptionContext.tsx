@@ -16,18 +16,53 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { useAppBackdrop } from "@/components/AppBackdropContext";
+import { useOptionalInterviewContext } from "@/components/InterviewContextProvider";
+import { useActiveShortcuts } from "@/hooks/useActiveShortcuts";
 import { useClientReady } from "@/hooks/useClientReady";
 import { scrubSecrets } from "@/lib/api-errors";
 import { isEditableTarget } from "@/lib/browser-utils";
 import {
+  loadSelectedMicDeviceId,
+  normalizeMicDeviceId,
+  saveSelectedMicDeviceId,
+} from "@/lib/transcription/audioDevices";
+import {
+  type AudioLevelStore,
+  createAudioLevelStore,
+  createSharedAudioMonitor,
+  DEFAULT_AUDIO_LEVEL_STORE,
+  type SharedAudioMonitor,
+} from "@/lib/transcription/audioMonitor";
+import {
+  type AudioRecoveryInfo,
   type DeepgramSessionHandle,
   type MicChannelStatus,
   type SessionState,
   startDeepgramSession,
 } from "@/lib/transcription/deepgramSession";
-import { mergeSegments } from "@/lib/transcription/segmentMerger";
+import {
+  DEFAULT_PAUSE_TIMING_PRESET,
+  getPauseTimingPreset,
+  loadPauseTimingPreset,
+  normalizePauseTimingPreset,
+  type PauseTimingPresetConfig,
+  type PauseTimingPresetId,
+  savePauseTimingPreset,
+} from "@/lib/transcription/pauseTimingPresets";
+import {
+  buildSegmentIndexMap,
+  combineSegments,
+  countActiveInterimSegments,
+  EMPTY_INTERIM_SEGMENTS,
+  getActiveInterimSegments,
+  type InterimSegmentsMap,
+  joinTranscriptText,
+  resolveInterimChannel,
+  upsertFinalizedSegment,
+} from "@/lib/transcription/segmentMerger";
 import { isInterviewerSegment } from "@/lib/transcription/speakerRoles";
 import {
   clearPersistedSegments,
@@ -42,6 +77,9 @@ import type { TranscriptionSegment } from "@/lib/types";
 export interface TranscriptionActionsContextValue {
   toggleSystemChannel: () => void;
   toggleMicChannel: () => Promise<void>;
+  setPauseTimingPreset: (preset: PauseTimingPresetId) => void;
+  reconnectAudio: () => Promise<void>;
+  setMicDeviceId: (deviceId: string | null) => Promise<void>;
   markAnsweredUpTo: (segmentCount?: number) => void;
   startSession: () => Promise<void>;
   stopSession: () => void;
@@ -60,6 +98,9 @@ export interface TranscriptionActionsContextValue {
   /** Read-at-submit access to raw transcription segments without subscribing
    *  to per-interim updates. */
   getTranscriptionSegments: () => TranscriptionSegment[];
+  /** Read-on-demand access to the current answer cursor index without
+   *  subscribing to high-frequency transcript updates. */
+  getAnswerCursorIndex: () => number;
 }
 
 export interface TranscriptionSessionContextValue {
@@ -70,10 +111,17 @@ export interface TranscriptionSessionContextValue {
   isActive: boolean;
   isBusy: boolean;
   isReconnecting: boolean;
+  isSystemPaused: boolean;
   systemEnabled: boolean;
   micEnabled: boolean;
   micStatus: MicChannelStatus;
   micError: string | null;
+  pauseTimingPreset: PauseTimingPresetId;
+  selectedMicDeviceId: string | null;
+  activeMicDeviceId: string | null;
+  activeMicLabel: string | null;
+  audioRecoveryNotice: string | null;
+  disconnectedMicLabel: string | null;
 }
 
 export interface TranscriptionSpeakingContextValue {
@@ -81,7 +129,17 @@ export interface TranscriptionSpeakingContextValue {
 }
 
 export interface TranscriptionDataContextValue {
+  /** Immutable finalized transcript segments (append/update only on final STT events). */
+  finalizedSegments: TranscriptionSegment[];
+  /** Bounded per-channel (`"system" | "mic"`) live interim segments. */
+  interimSegments: InterimSegmentsMap;
+  /** Finalized transcript text accumulated across finalized STT events. */
+  finalizedText: string;
+  /** Live interim caption text for the system (Interviewer) channel. */
+  interimSystemText: string;
+  /** Combined finalized + interim system text (lazily computed on property read). */
   transcribedText: string;
+  /** Combined finalized + active interim segments (lazily computed on property read). */
   transcriptionSegments: TranscriptionSegment[];
   utteranceSeq: number;
   answerCursorIndex: number;
@@ -92,7 +150,9 @@ export interface TranscriptionDataContextValue {
 export type TranscriptionContextValue = TranscriptionActionsContextValue &
   TranscriptionSessionContextValue &
   TranscriptionSpeakingContextValue &
-  TranscriptionDataContextValue;
+  TranscriptionDataContextValue & {
+    hasTranscript: boolean;
+  };
 
 const TranscriptionActionsContext =
   createContext<TranscriptionActionsContextValue | null>(null);
@@ -102,12 +162,11 @@ const TranscriptionSpeakingContext =
   createContext<TranscriptionSpeakingContextValue | null>(null);
 const TranscriptionDataContext =
   createContext<TranscriptionDataContextValue | null>(null);
-const AudioLevelContext = createContext<number>(0);
-const MicAudioLevelContext = createContext<number>(0);
-
-const SPEECH_THRESHOLD = 0.045;
-const SILENCE_HANGOVER_MS = 900;
-const UTTERANCE_DEBOUNCE_MS = 650;
+const TranscriptionPresenceContext = createContext<boolean>(false);
+const TranscriptionUtteranceContext = createContext<number>(0);
+const AudioLevelStoreContext = createContext<AudioLevelStore>(
+  DEFAULT_AUDIO_LEVEL_STORE,
+);
 
 export function TranscriptionProvider({ children }: { children: ReactNode }) {
   const isClientReady = useClientReady();
@@ -115,34 +174,69 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
 
   const [sessionState, setSessionState] = useState<SessionState>("idle");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [transcribedText, setTranscribedText] = useState<string>("");
-  const [transcriptionSegments, setTranscriptionSegments] = useState<
+  const [finalizedText, setFinalizedText] = useState<string>("");
+  const [interimSystemText, setInterimSystemText] = useState<string>("");
+  const [finalizedSegments, setFinalizedSegments] = useState<
     TranscriptionSegment[]
   >([]);
+  const [interimSegments, setInterimSegments] = useState<InterimSegmentsMap>(
+    EMPTY_INTERIM_SEGMENTS,
+  );
   const [hasRestoredTranscript, setHasRestoredTranscript] = useState(false);
 
-  const [audioLevel, setAudioLevel] = useState(0);
-  const [micAudioLevel, setMicAudioLevel] = useState(0);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [systemEnabled, setSystemEnabled] = useState(true);
   const [micEnabled, setMicEnabled] = useState(false);
   const [micStatus, setMicStatus] = useState<MicChannelStatus>("off");
   const [micError, setMicError] = useState<string | null>(null);
+  const [pauseTimingPreset, setPauseTimingPresetState] =
+    useState<PauseTimingPresetId>(DEFAULT_PAUSE_TIMING_PRESET);
+  const [selectedMicDeviceId, setSelectedMicDeviceIdState] = useState<
+    string | null
+  >(null);
+  const [activeMicDeviceId, setActiveMicDeviceId] = useState<string | null>(
+    null,
+  );
+  const [activeMicLabel, setActiveMicLabel] = useState<string | null>(null);
+  const [audioRecoveryNotice, setAudioRecoveryNotice] = useState<string | null>(
+    null,
+  );
+  const [disconnectedMicLabel, setDisconnectedMicLabel] = useState<
+    string | null
+  >(null);
   const [utteranceSeq, setUtteranceSeq] = useState(0);
   const [answerCursorIndex, setAnswerCursorIndex] = useState(0);
 
-  const transcribedTextRef = useRef("");
-  transcribedTextRef.current = transcribedText;
-  const getTranscribedText = useCallback(() => transcribedTextRef.current, []);
+  const finalizedTextRef = useRef<string>("");
+  finalizedTextRef.current = finalizedText;
+  const interimSystemTextRef = useRef<string>("");
+  interimSystemTextRef.current = interimSystemText;
+  const getTranscribedText = useCallback(
+    () =>
+      joinTranscriptText(
+        finalizedTextRef.current,
+        interimSystemTextRef.current,
+      ),
+    [],
+  );
 
-  const transcriptionSegmentsRef = useRef(transcriptionSegments);
-  transcriptionSegmentsRef.current = transcriptionSegments;
+  const finalizedSegmentsRef =
+    useRef<TranscriptionSegment[]>(finalizedSegments);
+  finalizedSegmentsRef.current = finalizedSegments;
+  const interimSegmentsRef = useRef<InterimSegmentsMap>(interimSegments);
+  interimSegmentsRef.current = interimSegments;
+  const finalizedIndexByIdRef = useRef<Map<string, number>>(new Map());
   const getTranscriptionSegments = useCallback(
-    () => transcriptionSegmentsRef.current,
+    () =>
+      combineSegments(finalizedSegmentsRef.current, interimSegmentsRef.current),
     [],
   );
   const answerCursorIndexRef = useRef(answerCursorIndex);
   answerCursorIndexRef.current = answerCursorIndex;
+  const getAnswerCursorIndex = useCallback(
+    () => answerCursorIndexRef.current,
+    [],
+  );
 
   const systemEnabledRef = useRef(systemEnabled);
   systemEnabledRef.current = systemEnabled;
@@ -150,6 +244,38 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
   micEnabledRef.current = micEnabled;
   const micStatusRef = useRef(micStatus);
   micStatusRef.current = micStatus;
+  const pauseTimingPresetRef = useRef<PauseTimingPresetId>(pauseTimingPreset);
+  const pauseTimingConfigRef = useRef<PauseTimingPresetConfig>(
+    getPauseTimingPreset(pauseTimingPreset),
+  );
+  pauseTimingPresetRef.current = pauseTimingPreset;
+  pauseTimingConfigRef.current = getPauseTimingPreset(pauseTimingPreset);
+  const selectedMicDeviceIdRef = useRef(selectedMicDeviceId);
+  selectedMicDeviceIdRef.current = selectedMicDeviceId;
+
+  useEffect(() => {
+    const saved = loadSelectedMicDeviceId();
+    if (saved !== selectedMicDeviceIdRef.current) {
+      selectedMicDeviceIdRef.current = saved;
+      setSelectedMicDeviceIdState(saved);
+    }
+  }, []);
+
+  const interviewCtx = useOptionalInterviewContext();
+  const vocabularyProfileRef = useRef<{
+    company?: string | null;
+    interviewNotes?: string | null;
+    jobDescription?: string | null;
+    resumeText?: string | null;
+  } | null>(null);
+  vocabularyProfileRef.current = interviewCtx
+    ? {
+        company: interviewCtx.company,
+        interviewNotes: interviewCtx.interviewNotes,
+        jobDescription: interviewCtx.jobDescription,
+        resumeText: interviewCtx.resumeText,
+      }
+    : null;
 
   const sessionHandleRef = useRef<DeepgramSessionHandle | null>(null);
   const segmentCounterRef = useRef<number>(0);
@@ -159,293 +285,114 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
   const lastSignaledSigRef = useRef<string>("");
   const lastUtteranceBumpAtRef = useRef<number>(0);
 
-  // Native WebAudio bandpass + RMS analyser handles.
-  const audioMonitorCleanupRef = useRef<(() => void) | null>(null);
-  const micMonitorCleanupRef = useRef<(() => void) | null>(null);
+  const audioLevelStoreRef = useRef<AudioLevelStore | null>(null);
+  if (audioLevelStoreRef.current === null) {
+    audioLevelStoreRef.current = createAudioLevelStore();
+  }
+  const audioLevelStore = audioLevelStoreRef.current;
 
-  const stopAudioMonitor = useCallback(() => {
-    if (audioMonitorCleanupRef.current) {
-      audioMonitorCleanupRef.current();
-      audioMonitorCleanupRef.current = null;
-    }
-    setAudioLevel(0);
-    setIsSpeaking(false);
-  }, []);
+  const persistSchedulerRef = useRef<DeferredPersistScheduler | null>(null);
+  if (persistSchedulerRef.current === null) {
+    persistSchedulerRef.current = createDeferredPersistScheduler(() => {
+      persistSegments(finalizedSegmentsRef.current);
+    });
+  }
 
-  const stopMicAudioMonitor = useCallback(() => {
-    if (micMonitorCleanupRef.current) {
-      micMonitorCleanupRef.current();
-      micMonitorCleanupRef.current = null;
-    }
-    setMicAudioLevel(0);
+  const flushTranscriptPersist = useCallback(() => {
+    persistSchedulerRef.current?.flushNow();
   }, []);
 
   const bumpUtteranceSeqIfPending = useCallback(() => {
-    const segs = transcriptionSegmentsRef.current;
+    const finalized = finalizedSegmentsRef.current;
+    const activeInterims = getActiveInterimSegments(interimSegmentsRef.current);
+    const totalLen = finalized.length + activeInterims.length;
     const cursor = Math.max(
       0,
-      Math.min(answerCursorIndexRef.current, segs.length),
+      Math.min(answerCursorIndexRef.current, totalLen),
     );
-    if (segs.length <= cursor) return;
+    if (totalLen <= cursor) return;
 
     let lastInterviewerSeg: TranscriptionSegment | null = null;
-    for (let i = segs.length - 1; i >= cursor; i--) {
-      if (isInterviewerSegment(segs[i]) && segs[i].text.trim()) {
-        lastInterviewerSeg = segs[i];
+    for (
+      let i = activeInterims.length - 1;
+      i >= 0 && finalized.length + i >= cursor;
+      i--
+    ) {
+      if (
+        isInterviewerSegment(activeInterims[i]) &&
+        activeInterims[i].text.trim()
+      ) {
+        lastInterviewerSeg = activeInterims[i];
         break;
+      }
+    }
+    if (!lastInterviewerSeg) {
+      for (let i = finalized.length - 1; i >= cursor; i--) {
+        if (isInterviewerSegment(finalized[i]) && finalized[i].text.trim()) {
+          lastInterviewerSeg = finalized[i];
+          break;
+        }
       }
     }
     if (!lastInterviewerSeg) return;
 
-    const sig = `${segs.length}:${lastInterviewerSeg.id}:${lastInterviewerSeg.text.trim()}`;
+    const sig = `${totalLen}:${lastInterviewerSeg.id}:${lastInterviewerSeg.text.trim()}`;
     if (sig === lastSignaledSigRef.current) return;
 
     const now = Date.now();
-    if (now - lastUtteranceBumpAtRef.current < UTTERANCE_DEBOUNCE_MS) return;
+    if (
+      now - lastUtteranceBumpAtRef.current <
+      pauseTimingConfigRef.current.utteranceDebounceMs
+    ) {
+      return;
+    }
 
     lastSignaledSigRef.current = sig;
     lastUtteranceBumpAtRef.current = now;
     setUtteranceSeq((n) => n + 1);
   }, []);
 
-  const startAudioMonitor = useCallback(
-    (stream: MediaStream | null) => {
-      stopAudioMonitor();
-      if (!stream || typeof window === "undefined") return;
+  // Single shared WebAudio monitor graph for system (bandpass + analyser) and mic (analyser).
+  const audioMonitorRef = useRef<SharedAudioMonitor | null>(null);
+  if (audioMonitorRef.current === null) {
+    audioMonitorRef.current = createSharedAudioMonitor({
+      store: audioLevelStore,
+      isSystemEnabled: () => systemEnabledRef.current,
+      getSilenceHangoverMs: () =>
+        pauseTimingConfigRef.current.silenceHangoverMs,
+      onSpeakingChange: (speaking) => setIsSpeaking(speaking),
+      onSilenceHangover: bumpUtteranceSeqIfPending,
+    });
+  }
 
-      const AudioCtxCtor =
-        window.AudioContext ??
-        (window as unknown as { webkitAudioContext?: typeof AudioContext })
-          .webkitAudioContext;
-      if (!AudioCtxCtor) return;
+  const startAudioMonitor = useCallback((stream: MediaStream | null) => {
+    audioMonitorRef.current?.attachSystem(stream);
+  }, []);
 
-      let ctx: AudioContext | null = null;
-      let source: MediaStreamAudioSourceNode | null = null;
-      let bandpass: BiquadFilterNode | null = null;
-      let analyser: AnalyserNode | null = null;
-      let timer: ReturnType<typeof setInterval> | null = null;
-
-      try {
-        ctx = new AudioCtxCtor();
-        if (ctx.state === "suspended") {
-          ctx.resume().catch(() => {
-            /* best-effort */
-          });
-        }
-
-        source = ctx.createMediaStreamSource(stream);
-        bandpass = ctx.createBiquadFilter();
-        bandpass.type = "bandpass";
-        bandpass.frequency.value = 1100;
-        bandpass.Q.value = 0.7;
-
-        analyser = ctx.createAnalyser();
-        analyser.fftSize = 512;
-        analyser.smoothingTimeConstant = 0.25;
-
-        source.connect(bandpass);
-        bandpass.connect(analyser);
-
-        const buffer = new Uint8Array(analyser.fftSize);
-        let lastLevel = 0;
-        let localSpeaking = false;
-        let lastSpeechMs = 0;
-
-        timer = setInterval(() => {
-          if (!analyser) return;
-          if (!systemEnabledRef.current) {
-            if (lastLevel !== 0) {
-              lastLevel = 0;
-              setAudioLevel(0);
-            }
-            if (localSpeaking) {
-              localSpeaking = false;
-              setIsSpeaking(false);
-            }
-            return;
-          }
-          analyser.getByteTimeDomainData(buffer);
-          let sumSq = 0;
-          for (let i = 0; i < buffer.length; i++) {
-            const v = (buffer[i] - 128) / 128;
-            sumSq += v * v;
-          }
-          const rms = Math.sqrt(sumSq / buffer.length);
-          const display = Math.min(1, rms * 4.5);
-
-          if (
-            Math.abs(display - lastLevel) >= 0.02 ||
-            (display === 0 && lastLevel !== 0)
-          ) {
-            lastLevel = display;
-            setAudioLevel(display);
-          }
-
-          const now = Date.now();
-          if (display >= SPEECH_THRESHOLD) {
-            lastSpeechMs = now;
-            if (!localSpeaking) {
-              localSpeaking = true;
-              setIsSpeaking(true);
-            }
-          } else if (
-            localSpeaking &&
-            now - lastSpeechMs >= SILENCE_HANGOVER_MS
-          ) {
-            localSpeaking = false;
-            setIsSpeaking(false);
-            bumpUtteranceSeqIfPending();
-          }
-        }, 60);
-
-        audioMonitorCleanupRef.current = () => {
-          if (timer !== null) {
-            clearInterval(timer);
-            timer = null;
-          }
-          try {
-            source?.disconnect();
-          } catch {
-            /* ignore */
-          }
-          try {
-            bandpass?.disconnect();
-          } catch {
-            /* ignore */
-          }
-          try {
-            analyser?.disconnect();
-          } catch {
-            /* ignore */
-          }
-          analyser = null;
-          if (ctx) {
-            ctx.close().catch(() => {
-              /* ignore */
-            });
-            ctx = null;
-          }
-        };
-      } catch {
-        if (timer !== null) clearInterval(timer);
-        if (ctx) {
-          ctx.close().catch(() => {
-            /* ignore */
-          });
-        }
-      }
-    },
-    [bumpUtteranceSeqIfPending, stopAudioMonitor],
-  );
-
-  const startMicAudioMonitor = useCallback(
-    (stream: MediaStream | null) => {
-      stopMicAudioMonitor();
-      if (!stream || typeof window === "undefined") return;
-
-      const AudioCtxCtor =
-        window.AudioContext ??
-        (window as unknown as { webkitAudioContext?: typeof AudioContext })
-          .webkitAudioContext;
-      if (!AudioCtxCtor) return;
-
-      let ctx: AudioContext | null = null;
-      let source: MediaStreamAudioSourceNode | null = null;
-      let analyser: AnalyserNode | null = null;
-      let timer: ReturnType<typeof setInterval> | null = null;
-
-      try {
-        ctx = new AudioCtxCtor();
-        if (ctx.state === "suspended") {
-          ctx.resume().catch(() => {
-            /* best-effort */
-          });
-        }
-
-        source = ctx.createMediaStreamSource(stream);
-        analyser = ctx.createAnalyser();
-        analyser.fftSize = 512;
-        analyser.smoothingTimeConstant = 0.25;
-        source.connect(analyser);
-
-        const buffer = new Uint8Array(analyser.fftSize);
-        let lastLevel = 0;
-
-        timer = setInterval(() => {
-          if (!analyser) return;
-          analyser.getByteTimeDomainData(buffer);
-          let sumSq = 0;
-          for (let i = 0; i < buffer.length; i++) {
-            const v = (buffer[i] - 128) / 128;
-            sumSq += v * v;
-          }
-          const rms = Math.sqrt(sumSq / buffer.length);
-          const display = Math.min(1, rms * 4.5);
-
-          if (
-            Math.abs(display - lastLevel) >= 0.02 ||
-            (display === 0 && lastLevel !== 0)
-          ) {
-            lastLevel = display;
-            setMicAudioLevel(display);
-          }
-        }, 60);
-
-        micMonitorCleanupRef.current = () => {
-          if (timer !== null) {
-            clearInterval(timer);
-            timer = null;
-          }
-          try {
-            source?.disconnect();
-          } catch {
-            /* ignore */
-          }
-          try {
-            analyser?.disconnect();
-          } catch {
-            /* ignore */
-          }
-          analyser = null;
-          if (ctx) {
-            ctx.close().catch(() => {
-              /* ignore */
-            });
-            ctx = null;
-          }
-        };
-      } catch {
-        if (timer !== null) clearInterval(timer);
-        if (ctx) {
-          ctx.close().catch(() => {
-            /* ignore */
-          });
-        }
-      }
-    },
-    [stopMicAudioMonitor],
-  );
+  const startMicAudioMonitor = useCallback((stream: MediaStream | null) => {
+    audioMonitorRef.current?.attachMic(stream);
+  }, []);
 
   const stopHandle = useCallback(() => {
-    stopAudioMonitor();
-    stopMicAudioMonitor();
+    audioMonitorRef.current?.stopAll();
     if (sessionHandleRef.current) {
       sessionHandleRef.current.stop();
       sessionHandleRef.current = null;
     }
     setMicStatus("off");
     setMicError(null);
-  }, [stopAudioMonitor, stopMicAudioMonitor]);
+    setActiveMicDeviceId(null);
+    setActiveMicLabel(null);
+    setAudioRecoveryNotice(null);
+    setDisconnectedMicLabel(null);
+  }, []);
 
   const toggleSystemChannel = useCallback(() => {
     const next = !systemEnabledRef.current;
     systemEnabledRef.current = next;
     setSystemEnabled(next);
     sessionHandleRef.current?.setSystemEnabled(next);
-    if (!next) {
-      setAudioLevel(0);
-      setIsSpeaking(false);
-    }
+    audioMonitorRef.current?.setSystemEnabled(next);
   }, []);
 
   const toggleMicChannel = useCallback(async () => {
@@ -468,8 +415,19 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const setPauseTimingPreset = useCallback((next: PauseTimingPresetId) => {
+    const normalized = normalizePauseTimingPreset(next);
+    pauseTimingPresetRef.current = normalized;
+    pauseTimingConfigRef.current = getPauseTimingPreset(normalized);
+    savePauseTimingPreset(normalized);
+    setPauseTimingPresetState(normalized);
+    sessionHandleRef.current?.setPauseTimingPreset?.(normalized);
+  }, []);
+
   const markAnsweredUpTo = useCallback((segmentCount?: number) => {
-    const len = transcriptionSegmentsRef.current.length;
+    const len =
+      finalizedSegmentsRef.current.length +
+      countActiveInterimSegments(interimSegmentsRef.current);
     const target = typeof segmentCount === "number" ? segmentCount : len;
     const clamped = Math.max(0, Math.min(target, len));
     setAnswerCursorIndex((prev) => {
@@ -485,16 +443,24 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     const thisSession = ++sessionIdRef.current;
     setErrorMessage(null);
     setMicError(null);
+    setAudioRecoveryNotice(null);
+    setDisconnectedMicLabel(null);
 
     const handle = await startDeepgramSession({
       isElectron: !!isElectron,
-      initialText: transcribedTextRef.current,
+      initialText: finalizedTextRef.current,
       initialSystemEnabled: systemEnabledRef.current,
       initialMicEnabled: micEnabledRef.current,
+      initialMicDeviceId: selectedMicDeviceIdRef.current,
+      initialPauseTimingPreset: pauseTimingPresetRef.current,
+      vocabularyProfile: vocabularyProfileRef.current,
       nextSegmentId: () => `segment-${segmentCounterRef.current++}`,
       onState: (s) => {
         if (sessionIdRef.current !== thisSession) return;
         setSessionState(s);
+        if (s === "live") {
+          setErrorMessage(null);
+        }
       },
       onError: (msg) => {
         if (sessionIdRef.current !== thisSession) return;
@@ -502,15 +468,61 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       },
       onTranscribedText: (updater) => {
         if (sessionIdRef.current !== thisSession) return;
-        setTranscribedText(updater);
+        setFinalizedText((prev) => {
+          const next = updater(prev);
+          finalizedTextRef.current = next;
+          return next;
+        });
+      },
+      onInterimText: (text) => {
+        if (sessionIdRef.current !== thisSession) return;
+        interimSystemTextRef.current = text;
+        setInterimSystemText(text);
       },
       onSegment: (segment) => {
         if (sessionIdRef.current !== thisSession) return;
-        setTranscriptionSegments((prev) => {
-          const next = mergeSegments(prev, segment);
-          transcriptionSegmentsRef.current = next;
+        const channel = resolveInterimChannel(segment);
+        if (segment.isFinal === false) {
+          setInterimSegments((prev) => {
+            const next: InterimSegmentsMap = { ...prev, [channel]: segment };
+            interimSegmentsRef.current = next;
+            return next;
+          });
+          if (channel === "system") {
+            const trimmed = segment.text.trim();
+            if (interimSystemTextRef.current !== trimmed) {
+              interimSystemTextRef.current = trimmed;
+              setInterimSystemText(trimmed);
+            }
+          }
+          return;
+        }
+
+        if (interimSegmentsRef.current[channel] !== null) {
+          setInterimSegments((prev) => {
+            if (prev[channel] === null) return prev;
+            const next: InterimSegmentsMap = { ...prev, [channel]: null };
+            interimSegmentsRef.current = next;
+            return next;
+          });
+        }
+        if (channel === "system" && interimSystemTextRef.current !== "") {
+          interimSystemTextRef.current = "";
+          setInterimSystemText("");
+        }
+
+        setFinalizedSegments((prev) => {
+          const next = upsertFinalizedSegment(
+            prev,
+            finalizedIndexByIdRef.current,
+            segment,
+          );
+          finalizedSegmentsRef.current = next;
           return next;
         });
+        if (clearedOrStartedRef.current) {
+          persistSchedulerRef.current?.markDirtyAndSchedule();
+        }
       },
       onSpeechActivity: (speaking) => {
         if (sessionIdRef.current !== thisSession) return;
@@ -528,10 +540,25 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
         if (sessionIdRef.current !== thisSession) return;
         startMicAudioMonitor(stream);
       },
+      getChannelRms: (channel) => {
+        if (sessionIdRef.current !== thisSession) return null;
+        return audioMonitorRef.current?.consumeChannelPeakRms(channel) ?? null;
+      },
       onMicStatus: (status, message) => {
         if (sessionIdRef.current !== thisSession) return;
         setMicStatus(status);
         setMicError(message ? scrubSecrets(message) : null);
+      },
+      onAudioRecovery: (info: AudioRecoveryInfo) => {
+        if (sessionIdRef.current !== thisSession) return;
+        setAudioRecoveryNotice(info.notice ? scrubSecrets(info.notice) : null);
+        setDisconnectedMicLabel(info.disconnectedDeviceLabel ?? null);
+        if (info.activeMicDeviceId !== undefined) {
+          setActiveMicDeviceId(info.activeMicDeviceId ?? null);
+        }
+        if (info.activeMicLabel !== undefined) {
+          setActiveMicLabel(info.activeMicLabel ?? null);
+        }
       },
     });
 
@@ -548,23 +575,50 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     stopHandle,
   ]);
 
-  // Dual-channel toggle shortcuts: Ctrl/Cmd + Shift + S (System · Interviewer)
-  // and Ctrl/Cmd + Shift + M (Mic · Me).
+  const reconnectAudio = useCallback(async () => {
+    setErrorMessage(null);
+    setMicError(null);
+    if (sessionHandleRef.current) {
+      await sessionHandleRef.current.reconnectAudio();
+      return;
+    }
+    await startSession();
+  }, [startSession]);
+
+  const setMicDeviceId = useCallback(async (deviceId: string | null) => {
+    const normalized = normalizeMicDeviceId(deviceId);
+    selectedMicDeviceIdRef.current = normalized;
+    setSelectedMicDeviceIdState(normalized);
+    saveSelectedMicDeviceId(normalized);
+    setMicError(null);
+    setDisconnectedMicLabel(null);
+    if (sessionHandleRef.current) {
+      await sessionHandleRef.current.setMicDeviceId(normalized);
+    }
+  }, []);
+
+  const { globalShortcutsActive } = useActiveShortcuts();
+
+  // Dual-channel toggle shortcuts (web-only / fallback when Electron global
+  // shortcuts are disabled): Alt+Shift+S (System · Interviewer) and
+  // Alt+Shift+M (Mic · Me). Match on `e.code` because macOS Option+Shift
+  // combinations emit non-ASCII characters in `e.key`.
   useEffect(() => {
     if (
+      globalShortcutsActive ||
       typeof window === "undefined" ||
       typeof window.addEventListener !== "function"
     ) {
       return;
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.altKey) return;
+      if (e.repeat) return;
+      if (!e.altKey || !e.shiftKey || e.metaKey || e.ctrlKey) return;
       if (isEditableTarget(e.target)) return;
-      const key = e.key.toLowerCase();
-      if (key === "s") {
+      if (e.code === "KeyS") {
         e.preventDefault();
         toggleSystemChannel();
-      } else if (key === "m") {
+      } else if (e.code === "KeyM") {
         e.preventDefault();
         void toggleMicChannel();
       }
@@ -578,43 +632,7 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
         window.removeEventListener("keydown", onKeyDown);
       }
     };
-  }, [toggleMicChannel, toggleSystemChannel]);
-
-  const lastFinalSignatureRef = useRef("");
-  const persistSchedulerRef = useRef<DeferredPersistScheduler | null>(null);
-  if (persistSchedulerRef.current === null) {
-    persistSchedulerRef.current = createDeferredPersistScheduler(() => {
-      persistSegments(transcriptionSegmentsRef.current);
-    });
-  }
-
-  const flushTranscriptPersist = useCallback(() => {
-    persistSchedulerRef.current?.flushNow();
-  }, []);
-
-  useEffect(() => {
-    let finalCount = 0;
-    let lastFinal: TranscriptionSegment | null = null;
-    for (const seg of transcriptionSegments) {
-      if (seg.isFinal !== false) {
-        finalCount++;
-        lastFinal = seg;
-      }
-    }
-    const signature = lastFinal
-      ? `${finalCount}:${lastFinal.id}:${lastFinal.text}`
-      : "";
-    if (!clearedOrStartedRef.current) {
-      lastFinalSignatureRef.current = signature;
-      return;
-    }
-    if (signature && signature !== lastFinalSignatureRef.current) {
-      lastFinalSignatureRef.current = signature;
-      persistSchedulerRef.current?.markDirtyAndSchedule();
-    } else if (!signature) {
-      lastFinalSignatureRef.current = "";
-    }
-  }, [transcriptionSegments]);
+  }, [globalShortcutsActive, toggleMicChannel, toggleSystemChannel]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -659,13 +677,18 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
 
   const clearTranscription = useCallback(() => {
     clearedOrStartedRef.current = true;
-    lastFinalSignatureRef.current = "";
     persistSchedulerRef.current?.cancel();
     lastSignaledSigRef.current = "";
     sessionHandleRef.current?.resetText();
-    setTranscribedText("");
-    setTranscriptionSegments([]);
-    transcriptionSegmentsRef.current = [];
+    finalizedTextRef.current = "";
+    interimSystemTextRef.current = "";
+    finalizedSegmentsRef.current = [];
+    interimSegmentsRef.current = EMPTY_INTERIM_SEGMENTS;
+    finalizedIndexByIdRef.current.clear();
+    setFinalizedText("");
+    setInterimSystemText("");
+    setFinalizedSegments([]);
+    setInterimSegments(EMPTY_INTERIM_SEGMENTS);
     setAnswerCursorIndex(0);
     answerCursorIndexRef.current = 0;
     setHasRestoredTranscript(false);
@@ -681,29 +704,48 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       },
     ) => {
       clearedOrStartedRef.current = true;
+      persistSchedulerRef.current?.cancel();
       lastSignaledSigRef.current = "";
       sessionHandleRef.current?.resetText();
-      const cloned = segments.map((s) => ({
-        ...s,
-        words: Array.isArray(s.words) ? s.words.map((w) => ({ ...w })) : [],
-      }));
-      const joinedText = cloned
+      const finalized: TranscriptionSegment[] = [];
+      const interim: InterimSegmentsMap = { system: null, mic: null };
+      for (const s of segments) {
+        const clonedSeg: TranscriptionSegment = {
+          ...s,
+          words: Array.isArray(s.words) ? s.words.map((w) => ({ ...w })) : [],
+        };
+        if (clonedSeg.isFinal === false) {
+          interim[resolveInterimChannel(clonedSeg)] = clonedSeg;
+        } else {
+          finalized.push(clonedSeg);
+        }
+      }
+      const joinedFinalText = finalized
         .map((s) => s.text.trim())
         .filter(Boolean)
         .join(" ");
+      const restoredInterimSystemText = interim.system?.text.trim() ?? "";
+      const totalLen = finalized.length + countActiveInterimSegments(interim);
       const cursor =
         typeof options?.answerCursorIndex === "number"
-          ? Math.max(0, Math.min(options.answerCursorIndex, cloned.length))
+          ? Math.max(0, Math.min(options.answerCursorIndex, totalLen))
           : 0;
-      transcriptionSegmentsRef.current = cloned;
-      transcribedTextRef.current = joinedText;
+      const nextInterim =
+        interim.system || interim.mic ? interim : EMPTY_INTERIM_SEGMENTS;
+      finalizedIndexByIdRef.current = buildSegmentIndexMap(finalized);
+      finalizedSegmentsRef.current = finalized;
+      interimSegmentsRef.current = nextInterim;
+      finalizedTextRef.current = joinedFinalText;
+      interimSystemTextRef.current = restoredInterimSystemText;
       answerCursorIndexRef.current = cursor;
-      setTranscriptionSegments(cloned);
-      setTranscribedText(joinedText);
+      setFinalizedSegments(finalized);
+      setInterimSegments(nextInterim);
+      setFinalizedText(joinedFinalText);
+      setInterimSystemText(restoredInterimSystemText);
       setAnswerCursorIndex(cursor);
       setHasRestoredTranscript(options?.hasRestoredTranscript ?? false);
-      if (cloned.length > 0) {
-        persistSegments(cloned);
+      if (totalLen > 0) {
+        persistSegments(finalized);
       } else {
         clearPersistedSegments();
       }
@@ -713,32 +755,42 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
 
   const dismissError = useCallback(() => setErrorMessage(null), []);
 
+  // Hydrate persisted pause-timing preset on client mount without SSR mismatch.
+  useEffect(() => {
+    const savedPreset = loadPauseTimingPreset();
+    pauseTimingPresetRef.current = savedPreset;
+    pauseTimingConfigRef.current = getPauseTimingPreset(savedPreset);
+    setPauseTimingPresetState(savedPreset);
+  }, []);
+
   // Hydrate synchronously from localStorage tail, then merge larger IndexedDB history if available.
   useEffect(() => {
     const saved = loadPersistedSegments();
     if (saved.length > 0) {
-      setTranscriptionSegments(saved);
-      transcriptionSegmentsRef.current = saved;
-      setTranscribedText(
-        saved
-          .map((s) => s.text.trim())
-          .filter(Boolean)
-          .join(" "),
-      );
+      const joined = saved
+        .map((s) => s.text.trim())
+        .filter(Boolean)
+        .join(" ");
+      finalizedIndexByIdRef.current = buildSegmentIndexMap(saved);
+      finalizedSegmentsRef.current = saved;
+      finalizedTextRef.current = joined;
+      setFinalizedSegments(saved);
+      setFinalizedText(joined);
       setHasRestoredTranscript(true);
     }
 
     void loadPersistedSegmentsAsync().then((idbSaved) => {
       if (clearedOrStartedRef.current) return;
       if (idbSaved.length > saved.length) {
-        setTranscriptionSegments(idbSaved);
-        transcriptionSegmentsRef.current = idbSaved;
-        setTranscribedText(
-          idbSaved
-            .map((s) => s.text.trim())
-            .filter(Boolean)
-            .join(" "),
-        );
+        const joined = idbSaved
+          .map((s) => s.text.trim())
+          .filter(Boolean)
+          .join(" ");
+        finalizedIndexByIdRef.current = buildSegmentIndexMap(idbSaved);
+        finalizedSegmentsRef.current = idbSaved;
+        finalizedTextRef.current = joined;
+        setFinalizedSegments(idbSaved);
+        setFinalizedText(joined);
         setHasRestoredTranscript(true);
       }
     });
@@ -755,15 +807,28 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
 
   const isActive = sessionState !== "idle";
   const isReconnecting = sessionState === "reconnecting";
+  const isSystemPaused = sessionState === "paused";
   const isBusy =
     sessionState === "fetching-key" ||
     sessionState === "connecting" ||
     isReconnecting;
+  const hasTranscript = useMemo(
+    () =>
+      finalizedText.trim().length > 0 ||
+      interimSystemText.trim().length > 0 ||
+      (interimSegments.system?.text.trim().length ?? 0) > 0 ||
+      (interimSegments.mic?.text.trim().length ?? 0) > 0 ||
+      finalizedSegments.some((segment) => segment.text.trim().length > 0),
+    [finalizedText, interimSystemText, interimSegments, finalizedSegments],
+  );
 
   const actionsValue = useMemo<TranscriptionActionsContextValue>(
     () => ({
       toggleSystemChannel,
       toggleMicChannel,
+      setPauseTimingPreset,
+      reconnectAudio,
+      setMicDeviceId,
       markAnsweredUpTo,
       startSession,
       stopSession,
@@ -772,10 +837,14 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       dismissError,
       getTranscribedText,
       getTranscriptionSegments,
+      getAnswerCursorIndex,
     }),
     [
       toggleSystemChannel,
       toggleMicChannel,
+      setPauseTimingPreset,
+      reconnectAudio,
+      setMicDeviceId,
       markAnsweredUpTo,
       startSession,
       stopSession,
@@ -784,6 +853,7 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       dismissError,
       getTranscribedText,
       getTranscriptionSegments,
+      getAnswerCursorIndex,
     ],
   );
 
@@ -796,10 +866,17 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       isActive,
       isBusy,
       isReconnecting,
+      isSystemPaused,
       systemEnabled,
       micEnabled,
       micStatus,
       micError,
+      pauseTimingPreset,
+      selectedMicDeviceId,
+      activeMicDeviceId,
+      activeMicLabel,
+      audioRecoveryNotice,
+      disconnectedMicLabel,
     }),
     [
       sessionState,
@@ -809,10 +886,17 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       isActive,
       isBusy,
       isReconnecting,
+      isSystemPaused,
       systemEnabled,
       micEnabled,
       micStatus,
       micError,
+      pauseTimingPreset,
+      selectedMicDeviceId,
+      activeMicDeviceId,
+      activeMicLabel,
+      audioRecoveryNotice,
+      disconnectedMicLabel,
     ],
   );
 
@@ -821,34 +905,59 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     [isSpeaking],
   );
 
-  const dataValue = useMemo<TranscriptionDataContextValue>(
-    () => ({
-      transcribedText,
-      transcriptionSegments,
+  const dataValue = useMemo<TranscriptionDataContextValue>(() => {
+    let cachedCombinedText: string | null = null;
+    let cachedCombinedSegments: TranscriptionSegment[] | null = null;
+    return {
+      finalizedSegments,
+      interimSegments,
+      finalizedText,
+      interimSystemText,
       utteranceSeq,
       answerCursorIndex,
       hasRestoredTranscript,
-    }),
-    [
-      transcribedText,
-      transcriptionSegments,
-      utteranceSeq,
-      answerCursorIndex,
-      hasRestoredTranscript,
-    ],
-  );
+      get transcribedText(): string {
+        if (cachedCombinedText === null) {
+          cachedCombinedText = joinTranscriptText(
+            finalizedText,
+            interimSystemText,
+          );
+        }
+        return cachedCombinedText;
+      },
+      get transcriptionSegments(): TranscriptionSegment[] {
+        if (cachedCombinedSegments === null) {
+          cachedCombinedSegments = combineSegments(
+            finalizedSegments,
+            interimSegments,
+          );
+        }
+        return cachedCombinedSegments;
+      },
+    };
+  }, [
+    finalizedSegments,
+    interimSegments,
+    finalizedText,
+    interimSystemText,
+    utteranceSeq,
+    answerCursorIndex,
+    hasRestoredTranscript,
+  ]);
 
   return (
     <TranscriptionActionsContext.Provider value={actionsValue}>
       <TranscriptionSessionContext.Provider value={sessionValue}>
         <TranscriptionSpeakingContext.Provider value={speakingValue}>
-          <TranscriptionDataContext.Provider value={dataValue}>
-            <AudioLevelContext.Provider value={audioLevel}>
-              <MicAudioLevelContext.Provider value={micAudioLevel}>
-                {children}
-              </MicAudioLevelContext.Provider>
-            </AudioLevelContext.Provider>
-          </TranscriptionDataContext.Provider>
+          <TranscriptionPresenceContext.Provider value={hasTranscript}>
+            <TranscriptionUtteranceContext.Provider value={utteranceSeq}>
+              <TranscriptionDataContext.Provider value={dataValue}>
+                <AudioLevelStoreContext.Provider value={audioLevelStore}>
+                  {children}
+                </AudioLevelStoreContext.Provider>
+              </TranscriptionDataContext.Provider>
+            </TranscriptionUtteranceContext.Provider>
+          </TranscriptionPresenceContext.Provider>
         </TranscriptionSpeakingContext.Provider>
       </TranscriptionSessionContext.Provider>
     </TranscriptionActionsContext.Provider>
@@ -856,11 +965,21 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
 }
 
 export function useAudioLevel(): number {
-  return useContext(AudioLevelContext);
+  const store = useContext(AudioLevelStoreContext);
+  return useSyncExternalStore(
+    store.subscribeSystem,
+    store.getSystemLevel,
+    store.getServerSnapshot,
+  );
 }
 
 export function useMicAudioLevel(): number {
-  return useContext(MicAudioLevelContext);
+  const store = useContext(AudioLevelStoreContext);
+  return useSyncExternalStore(
+    store.subscribeMic,
+    store.getMicLevel,
+    store.getServerSnapshot,
+  );
 }
 
 export function useTranscriptionActions(): TranscriptionActionsContextValue {
@@ -893,6 +1012,18 @@ export function useTranscriptionSpeaking(): TranscriptionSpeakingContextValue {
   return ctx;
 }
 
+export function useHasTranscript(): boolean {
+  return useContext(TranscriptionPresenceContext);
+}
+
+export function useTranscriptionUtteranceSeq(): number {
+  return useContext(TranscriptionUtteranceContext);
+}
+
+export function useOptionalTranscriptionData(): TranscriptionDataContextValue | null {
+  return useContext(TranscriptionDataContext);
+}
+
 export function useTranscriptionData(): TranscriptionDataContextValue {
   const ctx = useContext(TranscriptionDataContext);
   if (!ctx) {
@@ -903,10 +1034,43 @@ export function useTranscriptionData(): TranscriptionDataContextValue {
   return ctx;
 }
 
+export function usePauseTimingPreset(): {
+  pauseTimingPreset: PauseTimingPresetId;
+  setPauseTimingPreset: (preset: PauseTimingPresetId) => void;
+} {
+  const session = useContext(TranscriptionSessionContext);
+  const actions = useContext(TranscriptionActionsContext);
+  const [fallbackPreset, setFallbackPreset] = useState<PauseTimingPresetId>(
+    DEFAULT_PAUSE_TIMING_PRESET,
+  );
+
+  useEffect(() => {
+    if (session) return;
+    setFallbackPreset(loadPauseTimingPreset());
+  }, [session]);
+
+  const setFallback = useCallback((next: PauseTimingPresetId) => {
+    const saved = savePauseTimingPreset(next);
+    setFallbackPreset(saved);
+  }, []);
+
+  if (session && actions) {
+    return {
+      pauseTimingPreset: session.pauseTimingPreset,
+      setPauseTimingPreset: actions.setPauseTimingPreset,
+    };
+  }
+  return {
+    pauseTimingPreset: fallbackPreset,
+    setPauseTimingPreset: setFallback,
+  };
+}
+
 export function useTranscription(): TranscriptionContextValue {
   const actions = useTranscriptionActions();
   const session = useTranscriptionSession();
   const speaking = useTranscriptionSpeaking();
+  const hasTranscript = useHasTranscript();
   const data = useTranscriptionData();
   return useMemo(
     () => ({
@@ -914,7 +1078,8 @@ export function useTranscription(): TranscriptionContextValue {
       ...session,
       ...speaking,
       ...actions,
+      hasTranscript,
     }),
-    [data, session, speaking, actions],
+    [data, session, speaking, actions, hasTranscript],
   );
 }

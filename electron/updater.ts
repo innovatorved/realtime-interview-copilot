@@ -1,4 +1,5 @@
-import { app, BrowserWindow, dialog } from "electron";
+import * as electron from "electron";
+import type { BrowserWindow } from "electron";
 import {
   autoUpdater,
   type ProgressInfo,
@@ -7,12 +8,15 @@ import {
 
 import type { UpdaterStatusPayload as UpdaterStatus } from "./types";
 
+type UpdaterWindowTarget = Pick<BrowserWindow, "isDestroyed" | "webContents">;
+
 let status: UpdaterStatus = { type: "idle" };
 let latestKnownVersion: string | undefined;
-let getMainWindow: () => BrowserWindow | null = () => null;
 let errorEmittedForCurrentCheck = false;
 let inflightCheck: Promise<UpdaterStatus> | null = null;
 let installingUpdate = false;
+let getWindows: () => UpdaterWindowTarget[] = () =>
+  electron.BrowserWindow.getAllWindows();
 
 export function isInstallingUpdate(): boolean {
   return installingUpdate;
@@ -26,7 +30,7 @@ const isManualMacUpdates = process.platform === "darwin";
 
 function broadcastStatus(next: UpdaterStatus): void {
   status = next;
-  for (const win of BrowserWindow.getAllWindows()) {
+  for (const win of getWindows()) {
     if (!win.isDestroyed()) {
       win.webContents.send("updater:status", next);
     }
@@ -34,19 +38,21 @@ function broadcastStatus(next: UpdaterStatus): void {
 }
 
 export function getAppVersion(): string {
-  return app.getVersion();
+  return electron.app.getVersion();
 }
 
 export function getUpdaterStatus(): UpdaterStatus {
   return status;
 }
 
-export function initAutoUpdater(
-  mainWindowGetter: () => BrowserWindow | null,
-): void {
-  if (!app.isPackaged) return;
+export function initAutoUpdater(options?: {
+  getWindows?: () => UpdaterWindowTarget[];
+}): void {
+  if (options?.getWindows) {
+    getWindows = options.getWindows;
+  }
+  if (!electron.app.isPackaged) return;
 
-  getMainWindow = mainWindowGetter;
   autoUpdater.autoDownload = !isManualMacUpdates;
   autoUpdater.autoInstallOnAppQuit = !isManualMacUpdates;
 
@@ -82,26 +88,6 @@ export function initAutoUpdater(
   autoUpdater.on("update-downloaded", (info: UpdateInfo) => {
     latestKnownVersion = info.version;
     broadcastStatus({ type: "downloaded", version: info.version });
-    const win = getMainWindow();
-    const dialogOptions = {
-      type: "info" as const,
-      title: "Update ready",
-      message: `Version ${info.version} has been downloaded.`,
-      detail: "Restart the app to apply the update.",
-      buttons: ["Restart now", "Later"],
-      defaultId: 0,
-      cancelId: 1,
-    };
-    const dialogPromise =
-      win && !win.isDestroyed()
-        ? dialog.showMessageBox(win, dialogOptions)
-        : dialog.showMessageBox(dialogOptions);
-    void dialogPromise.then(({ response }) => {
-      if (response === 0) {
-        installingUpdate = true;
-        autoUpdater.quitAndInstall(false, true);
-      }
-    });
   });
 
   autoUpdater.on("error", (err: Error) => {
@@ -126,10 +112,10 @@ export function initAutoUpdater(
 }
 
 export async function checkForUpdates(): Promise<UpdaterStatus> {
-  if (!app.isPackaged) {
+  if (!electron.app.isPackaged) {
     const devStatus: UpdaterStatus = {
       type: "not-available",
-      version: app.getVersion(),
+      version: electron.app.getVersion(),
     };
     broadcastStatus(devStatus);
     return devStatus;
@@ -157,9 +143,9 @@ export async function checkForUpdates(): Promise<UpdaterStatus> {
 }
 
 export function installDownloadedUpdate(): void {
-  if (!app.isPackaged) {
-    app.relaunch();
-    app.exit(0);
+  if (!electron.app.isPackaged) {
+    electron.app.relaunch();
+    electron.app.exit(0);
     return;
   }
   if (isManualMacUpdates || status.type !== "downloaded") {

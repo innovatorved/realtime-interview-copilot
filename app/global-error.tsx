@@ -1,14 +1,9 @@
 "use client";
 
 import posthog from "posthog-js";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
+import { useCrashDiagnostics } from "@/hooks/useCrashDiagnostics";
 import { scrubSecrets } from "@/lib/api-errors";
-import { copyToClipboard, openExternalUrl } from "@/lib/browser-utils";
-import {
-  buildGitHubIssueUrl,
-  collectDiagnostics,
-  formatDiagnosticsReport,
-} from "@/lib/diagnostics";
 
 export default function GlobalError({
   error,
@@ -17,9 +12,8 @@ export default function GlobalError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
-  const [copyState, setCopyState] = useState<"idle" | "copied" | "error">(
-    "idle",
-  );
+  const { copyState, handleCopyDiagnostics, handleReportIssue } =
+    useCrashDiagnostics(error);
 
   useEffect(() => {
     const sanitized = new Error(
@@ -29,32 +23,6 @@ export default function GlobalError({
     if (error.stack) sanitized.stack = scrubSecrets(error.stack);
     posthog.captureException(sanitized);
   }, [error]);
-
-  const handleCopyDiagnostics = async () => {
-    try {
-      const snapshot = await collectDiagnostics({ error });
-      const report = formatDiagnosticsReport(snapshot);
-      const ok = await copyToClipboard(report);
-      if (ok) {
-        setCopyState("copied");
-        window.setTimeout(() => setCopyState("idle"), 2000);
-      } else {
-        setCopyState("error");
-      }
-    } catch {
-      setCopyState("error");
-    }
-  };
-
-  const handleReportIssue = async () => {
-    const snapshot = await collectDiagnostics({ error }).catch(() => null);
-    const url = buildGitHubIssueUrl({
-      title: "App crash report",
-      error,
-      diagnostics: snapshot,
-    });
-    void openExternalUrl(url);
-  };
 
   return (
     <html lang="en">

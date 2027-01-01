@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  AlertTriangle,
   BookmarkPlus,
   Check,
   Copy,
@@ -14,27 +15,43 @@ import {
   overlayPanel,
   overlayTextShadow,
 } from "@/components/compact/compactTextStyles";
-import { useCopilotCompletion } from "@/components/CopilotSessionProvider";
+import {
+  useCopilotCompletion,
+  useCopilotReadAloud,
+} from "@/components/CopilotSessionProvider";
+import {
+  ReadAloudListenButton,
+  ReadAloudSettingsPopover,
+} from "@/components/copilot/ReadAloudControls";
 import { TurnStepper } from "@/components/copilot/TurnStepper";
 import SafeMarkdown from "@/components/SafeMarkdown";
-import { Button } from "@/components/ui/button";
+import { AnswerRefinementBar } from "@/components/ui/AnswerRefinementBar";
+import { ActionButton, Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/Kbd";
 import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import { useStickToBottom } from "@/hooks/useStickToBottom";
 import { copyToClipboard, downloadTextFile } from "@/lib/browser-utils";
 import { resolveOutputCardViewState } from "@/lib/output-view-state";
+import type { RefinementPreset } from "@/lib/refinement-presets";
 
 interface OutputCardProps {
   onSave: () => Promise<boolean> | boolean | void;
   focusedQuestion?: string;
   isSummary?: boolean;
   isLoading?: boolean;
+  isRegenerating?: boolean;
+  isInterrupted?: boolean;
+  isIncompleteTurn?: boolean;
   turnsCount?: number;
   activeTurnIndex?: number;
   canGoPrevTurn?: boolean;
   canGoNextTurn?: boolean;
   onPrevTurn?: () => void;
   onNextTurn?: () => void;
+  onTryMockInterview?: () => void;
+  onRefine?: (preset: RefinementPreset) => void;
+  onRegenerate?: () => void;
+  canRegenerate?: boolean;
 }
 
 export const OutputCard = memo(function OutputCard({
@@ -42,14 +59,22 @@ export const OutputCard = memo(function OutputCard({
   focusedQuestion,
   isSummary = false,
   isLoading = false,
+  isRegenerating = false,
+  isInterrupted = false,
+  isIncompleteTurn = false,
   turnsCount = 0,
   activeTurnIndex = 0,
   canGoPrevTurn = false,
   canGoNextTurn = false,
   onPrevTurn,
   onNextTurn,
+  onTryMockInterview,
+  onRefine,
+  onRegenerate,
+  canRegenerate = false,
 }: OutputCardProps) {
   const completion = useCopilotCompletion();
+  const { isSupported: readAloudSupported } = useCopilotReadAloud();
   const announce = useLiveAnnouncement();
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -120,43 +145,85 @@ export const OutputCard = memo(function OutputCard({
               canGoNext={canGoNextTurn}
               onPrev={onPrevTurn}
               onNext={onNextTurn}
+              isIncomplete={isIncompleteTurn}
             />
+          )}
+
+          {isRegenerating ? (
+            <span
+              role="status"
+              aria-live="polite"
+              className="inline-flex shrink-0 items-center gap-1 rounded border border-accent/30 bg-accent/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] text-accent-text"
+            >
+              <span
+                className="h-1.5 w-1.5 animate-recording-pulse rounded-full bg-accent"
+                aria-hidden
+              />
+              Regenerating…
+            </span>
+          ) : (
+            (isInterrupted || isIncompleteTurn) && (
+              <span className="inline-flex shrink-0 items-center gap-1 rounded border border-warning/35 bg-warning/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] text-warning">
+                <AlertTriangle className="h-2.5 w-2.5" aria-hidden />
+                Interrupted
+              </span>
+            )
           )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          {readAloudSupported && (
+            <>
+              <ReadAloudListenButton text={completion} />
+              <ReadAloudSettingsPopover align="right" />
+              <span
+                className="mx-0.5 h-4 w-px shrink-0 bg-border-subtle"
+                aria-hidden
+              />
+            </>
+          )}
           {completion.trim() && (
             <>
-              <Button
-                type="button"
+              <ActionButton
                 variant="ghost"
                 size="sm"
                 className="h-7 shrink-0 gap-1 px-2 text-[11px] text-text-secondary hover:text-text-primary"
                 onClick={() => void handleCopy()}
-                title="Copy output as Markdown"
-                aria-label="Copy output as Markdown"
-              >
-                {copied ? (
-                  <Check className="h-3.5 w-3.5 shrink-0 text-accent-text" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5 shrink-0" />
-                )}
-                <span className="hidden sm:inline">
-                  {copied ? "Copied" : "Copy"}
-                </span>
-              </Button>
-              <Button
-                type="button"
+                title={
+                  copied
+                    ? "Copied output as Markdown"
+                    : "Copy output as Markdown"
+                }
+                icon={
+                  copied ? (
+                    <Check
+                      className="h-3.5 w-3.5 shrink-0 text-accent-text"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  )
+                }
+                label={copied ? "Copied" : "Copy"}
+                labelContext="output as Markdown"
+                labelVisibility="sm"
+              />
+              <ActionButton
                 variant="ghost"
                 size="sm"
                 className="h-7 shrink-0 gap-1 px-2 text-[11px] text-text-secondary hover:text-text-primary"
                 onClick={handleDownload}
                 title="Export output as Markdown (.md)"
-                aria-label="Export output as Markdown"
-              >
-                <FileDown className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden sm:inline">Export .md</span>
-              </Button>
+                icon={
+                  <FileDown
+                    className="h-3.5 w-3.5 shrink-0"
+                    aria-hidden="true"
+                  />
+                }
+                label="Export .md"
+                labelContext="output as Markdown"
+                labelVisibility="sm"
+              />
             </>
           )}
           <Button
@@ -233,6 +300,18 @@ export const OutputCard = memo(function OutputCard({
               </span>{" "}
               for hands-free replies.
             </p>
+            {onTryMockInterview && (
+              <p className="mt-2.5 text-xs text-text-tertiary">
+                Want to test resume grounding without joining a call?{" "}
+                <button
+                  type="button"
+                  onClick={onTryMockInterview}
+                  className="font-medium text-accent-text underline underline-offset-4 transition-colors hover:text-accent cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
+                >
+                  Try Mock Interview
+                </button>
+              </p>
+            )}
           </div>
         ) : (
           <div
@@ -242,6 +321,15 @@ export const OutputCard = memo(function OutputCard({
           </div>
         )}
       </div>
+
+      {viewState.kind === "content" && !isLoading && !isSummary && (
+        <AnswerRefinementBar
+          onRefine={onRefine}
+          onRegenerate={onRegenerate}
+          canRegenerate={canRegenerate}
+          disabled={isLoading}
+        />
+      )}
     </div>
   );
 });

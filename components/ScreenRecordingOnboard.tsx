@@ -50,8 +50,10 @@ const COMPACT_CHIP_TOOLTIP =
 
 export function ScreenRecordingOnboard({
   suppressed = false,
+  suppressPassive = false,
 }: {
   suppressed?: boolean;
+  suppressPassive?: boolean;
 } = {}) {
   const { compactMode } = useTab();
   const { isElectron } = useAppBackdrop();
@@ -61,6 +63,7 @@ export function ScreenRecordingOnboard({
   const [status, setStatus] = useState<Status | null>(null);
   const prevStatusRef = useRef<Status | null>(null);
   const [dismissedModal, setDismissedModal] = useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
   const [reminderHidden, setReminderHidden] = useState(false);
   const [justGranted, setJustGranted] = useState(false);
   const [showRelaunchHint, setShowRelaunchHint] = useState(false);
@@ -181,6 +184,7 @@ export function ScreenRecordingOnboard({
   }, []);
 
   const dismiss = useCallback(() => {
+    setManualOpen(false);
     setDismissedModal(true);
     try {
       localStorage.setItem(LS_DISMISSED_KEY, "1");
@@ -197,8 +201,21 @@ export function ScreenRecordingOnboard({
   useEffect(() => {
     if (typeof window === "undefined") return;
     const handleOpenSetup = () => {
+      setManualOpen(true);
       setReminderHidden(false);
       setDismissedModal(false);
+      const api = window.electronAPI;
+      if (api && detectPreflightPlatform() === "darwin") {
+        void api.screen
+          .getAccess()
+          .then((next) => {
+            prevStatusRef.current = next;
+            setStatus(next);
+          })
+          .catch(() => {
+            /* ignore */
+          });
+      }
     };
     window.addEventListener(SCREEN_RECORDING_OPEN_SETUP_EVENT, handleOpenSetup);
     return () =>
@@ -208,20 +225,37 @@ export function ScreenRecordingOnboard({
       );
   }, []);
 
+  const passiveAllowed = !suppressPassive;
   const isNonMacGuidanceVisible =
-    isElectron && !suppressed && !isMac && !dismissedModal && !compactMode;
-  const isJustGrantedToastVisible =
-    isElectron && !suppressed && isMac && status === "granted" && justGranted;
-  const isMacNeedsAction =
     isElectron &&
     !suppressed &&
+    (passiveAllowed || manualOpen) &&
+    !isMac &&
+    !dismissedModal &&
+    !compactMode;
+  const isJustGrantedToastVisible =
+    isElectron &&
+    !suppressed &&
+    passiveAllowed &&
+    !manualOpen &&
+    isMac &&
+    status === "granted" &&
+    justGranted;
+  const isMacNeedsActionPassive =
+    isElectron &&
+    !suppressed &&
+    passiveAllowed &&
+    !manualOpen &&
     isMac &&
     status !== null &&
     status !== "granted";
   const isMacCompactChipVisible =
-    isMacNeedsAction && compactMode && !reminderHidden;
+    isMacNeedsActionPassive && compactMode && !reminderHidden;
   const isMacReminderPillVisible =
-    isMacNeedsAction && !compactMode && dismissedModal && !reminderHidden;
+    isMacNeedsActionPassive &&
+    !compactMode &&
+    dismissedModal &&
+    !reminderHidden;
 
   const handleDismissOverlayOnEscape = useCallback(() => {
     if (isNonMacGuidanceVisible) {
@@ -256,7 +290,9 @@ export function ScreenRecordingOnboard({
 
   // Cross-platform OS audio setup guidance for Windows (WASAPI) and Linux (PipeWire/PulseAudio).
   if (!isMac) {
-    if (dismissedModal || compactMode) return null;
+    if ((!passiveAllowed && !manualOpen) || dismissedModal || compactMode) {
+      return null;
+    }
     const guidance = getOsAudioGuidance(platform, true);
     return (
       <div
@@ -332,48 +368,15 @@ export function ScreenRecordingOnboard({
   }
 
   if (status === null) return null;
-  if (status === "granted" && !justGranted) return null;
 
-  const needsAction = status !== "granted";
-
-  if (status === "granted" && justGranted) {
-    return (
-      <div className="fixed top-14 left-1/2 -translate-x-1/2 z-[100] animate-fade-in-scale">
-        <div
-          role="status"
-          aria-live="polite"
-          className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-accent-muted border border-accent/35 backdrop-blur-md shadow-lg text-accent-text text-xs font-medium"
-        >
-          <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-          Screen Recording enabled — you&apos;re all set
-        </div>
-      </div>
-    );
-  }
-
-  if (needsAction && compactMode) {
-    if (reminderHidden) return null;
-    return (
-      <BottomRightOverlayPortal>
-        <CompactScreenAccessChip
-          status={status}
-          showRelaunchHint={showRelaunchHint}
-          onEnable={() => void handleEnable()}
-          onDismiss={dismissReminderForSession}
-          onRelaunch={() => void handleRelaunch()}
-        />
-      </BottomRightOverlayPortal>
-    );
-  }
-
-  if (needsAction) {
-    return (
-      <>
+  if (status === "granted") {
+    if (manualOpen) {
+      return (
         <Dialog.Root
-          open={!dismissedModal}
+          open={true}
           onOpenChange={(nextOpen) => {
             if (!nextOpen) {
-              dismiss();
+              setManualOpen(false);
             }
           }}
         >
@@ -386,22 +389,23 @@ export function ScreenRecordingOnboard({
                 data-clickable
                 onOpenAutoFocus={onOpenAutoFocus}
                 onCloseAutoFocus={onCloseAutoFocus}
-                className="relative w-full max-w-lg rounded-xl border border-border-default bg-surface-raised p-6 shadow-2xl focus:outline-none"
+                className="relative w-full max-w-md rounded-xl border border-border-default bg-surface-raised p-6 shadow-2xl focus:outline-none"
               >
-                <div className="mb-5 flex items-start justify-between gap-3">
+                <div className="mb-4 flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <div className="w-11 h-11 rounded-2xl bg-accent-muted flex items-center justify-center border border-accent/25">
-                      <ShieldCheck
-                        className="w-5 h-5 text-accent-text"
+                    <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-accent/25 bg-accent-muted">
+                      <CheckCircle2
+                        className="h-5 w-5 text-accent-text"
                         aria-hidden="true"
                       />
                     </div>
                     <div>
-                      <Dialog.Title className="text-base font-semibold text-text-primary leading-tight">
-                        Enable system audio capture
+                      <Dialog.Title className="text-base font-semibold leading-tight text-text-primary">
+                        Screen Recording is enabled
                       </Dialog.Title>
-                      <p className="text-[11px] text-text-secondary mt-0.5">
-                        One-time setup • stays invisible on screen share
+                      <p className="mt-0.5 text-[11px] text-text-secondary">
+                        System audio capture and local stealth previews are
+                        ready
                       </p>
                     </div>
                   </div>
@@ -417,165 +421,298 @@ export function ScreenRecordingOnboard({
                 </div>
 
                 <Dialog.Description asChild>
-                  <p className="text-sm text-text-secondary leading-relaxed mb-5">
-                    To hear the interviewer&apos;s voice from your speakers,
-                    macOS needs you to grant{" "}
-                    <span className="text-text-primary font-medium">
-                      Screen Recording
-                    </span>{" "}
-                    permission. We only use it to tap system audio — we never
-                    upload or view your screen.
+                  <p className="mb-5 text-sm leading-relaxed text-text-secondary">
+                    macOS Screen Recording permission is already granted for
+                    this app. You can capture interviewer system audio and run
+                    local stealth verification previews without any extra setup.
                   </p>
                 </Dialog.Description>
-
-                <ol className="space-y-2.5 mb-6">
-                  {[
-                    {
-                      icon: Sparkles,
-                      title: "Click Enable below",
-                      body: "We open System Settings directly to the right page.",
-                    },
-                    {
-                      icon: MonitorSmartphone,
-                      title: "Toggle the switch next to this app",
-                      body: "macOS may ask to quit & reopen — say yes.",
-                    },
-                    {
-                      icon: RefreshCw,
-                      title: "Come back here",
-                      body: "This window auto-detects access and disappears.",
-                    },
-                  ].map((step, i) => {
-                    const Icon = step.icon;
-                    return (
-                      <li
-                        key={i}
-                        className="flex items-start gap-3 px-3 py-2.5 rounded-xl bg-surface-inset/70 border border-border-subtle"
-                      >
-                        <div className="shrink-0 w-7 h-7 rounded-lg bg-accent-muted border border-accent/20 flex items-center justify-center text-accent-text text-[11px] font-semibold">
-                          {i + 1}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 text-sm font-medium text-text-primary">
-                            <Icon
-                              className="w-3.5 h-3.5 text-text-secondary"
-                              aria-hidden="true"
-                            />
-                            {step.title}
-                          </div>
-                          <p className="text-xs text-text-secondary mt-0.5 leading-snug">
-                            {step.body}
-                          </p>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ol>
-
-                <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    onClick={handleEnable}
-                    className="flex-1 h-11 font-medium text-sm rounded-lg"
-                    variant="default"
-                  >
-                    <ExternalLink
-                      className="w-3.5 h-3.5 mr-1.5"
-                      aria-hidden="true"
-                    />
-                    Enable Screen Recording
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    onClick={dismiss}
-                    className="h-11 px-4 text-sm"
-                  >
-                    Later
-                  </Button>
-                </div>
-
-                {showRelaunchHint && (
-                  <div className="mt-4 p-3 rounded-xl bg-info/10 border border-info/25 animate-fade-in-scale">
-                    <p className="text-xs text-text-secondary leading-relaxed">
-                      <span className="font-medium text-info">
-                        Already toggled it on?
-                      </span>{" "}
-                      macOS needs the app to relaunch to pick up the new
-                      permission.
-                    </p>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      onClick={handleRelaunch}
-                      className="mt-2.5 h-9 px-3 border-info/30 bg-info/15 text-info hover:bg-info/25 text-xs rounded-lg"
-                    >
-                      <RotateCcw
-                        className="w-3 h-3 mr-1.5"
-                        aria-hidden="true"
-                      />
-                      Relaunch app
-                    </Button>
-                  </div>
-                )}
 
                 <div
                   role="status"
                   aria-live="polite"
-                  className="mt-4 flex items-center gap-2 text-xs text-text-secondary"
+                  className="mb-5 flex items-center gap-2 rounded-lg border border-accent/25 bg-accent-muted/40 px-3 py-2 text-xs text-text-secondary"
                 >
-                  <StatusDot status={status} />
+                  <StatusDot status="granted" />
                   <span>
                     Current status:{" "}
-                    <span className="font-medium text-text-primary">
-                      {SCREEN_RECORDING_STATUS_LABELS[status]}
+                    <span className="font-medium text-accent-text">
+                      {SCREEN_RECORDING_STATUS_LABELS.granted}
                     </span>
                   </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    onClick={() => setManualOpen(false)}
+                    className="h-10 flex-1 rounded-lg text-sm font-medium"
+                    variant="default"
+                  >
+                    Done
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() =>
+                      void window.electronAPI?.screen.openSettings()
+                    }
+                    className="h-10 px-3.5 text-xs"
+                  >
+                    <ExternalLink
+                      className="mr-1.5 h-3.5 w-3.5"
+                      aria-hidden="true"
+                    />
+                    System Settings
+                  </Button>
                 </div>
               </Dialog.Content>
             </Dialog.Overlay>
           </Dialog.Portal>
         </Dialog.Root>
+      );
+    }
 
-        {dismissedModal && !reminderHidden && (
-          <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[80] animate-fade-in-scale">
-            <div
-              data-clickable
-              className="flex items-center gap-2 rounded-full border border-border-default bg-surface-elevated/90 py-1.5 pl-3.5 pr-2 text-xs text-text-primary shadow-[0_8px_24px_rgba(0,0,0,0.4)] backdrop-blur-md"
-            >
-              <button
-                type="button"
-                onClick={() => setDismissedModal(false)}
-                className="flex cursor-pointer items-center gap-2 text-text-primary transition-colors hover:text-accent-text"
-              >
-                <ShieldCheck
-                  className="h-3.5 w-3.5 shrink-0 text-accent-text"
-                  aria-hidden="true"
-                />
-                <span>Screen Recording not enabled — click to fix</span>
-              </button>
-              <div
-                className="mx-0.5 h-4 w-px bg-border-default"
-                aria-hidden="true"
-              />
-              <button
-                type="button"
-                onClick={dismissReminderForSession}
-                aria-label="Dismiss reminder"
-                title="Dismiss reminder"
-                className="cursor-pointer rounded-full p-1 text-text-tertiary transition-colors hover:bg-surface-overlay hover:text-text-primary"
-              >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            </div>
+    if (justGranted && passiveAllowed) {
+      return (
+        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-[100] animate-fade-in-scale">
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-accent-muted border border-accent/35 backdrop-blur-md shadow-lg text-accent-text text-xs font-medium"
+          >
+            <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+            Screen Recording enabled — you&apos;re all set
           </div>
-        )}
-      </>
+        </div>
+      );
+    }
+
+    return null;
+  }
+
+  if (!manualOpen && !passiveAllowed) {
+    return null;
+  }
+
+  if (compactMode && !manualOpen) {
+    if (reminderHidden) return null;
+    return (
+      <BottomRightOverlayPortal>
+        <CompactScreenAccessChip
+          status={status}
+          showRelaunchHint={showRelaunchHint}
+          onEnable={() => void handleEnable()}
+          onDismiss={dismissReminderForSession}
+          onRelaunch={() => void handleRelaunch()}
+        />
+      </BottomRightOverlayPortal>
     );
   }
 
-  return null;
+  return (
+    <>
+      <Dialog.Root
+        open={manualOpen || !dismissedModal}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) {
+            dismiss();
+          }
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay
+            data-clickable
+            className="fixed inset-0 z-[90] flex items-center justify-center bg-surface-base/80 p-4 backdrop-blur-sm animate-fade-in-scale"
+          >
+            <Dialog.Content
+              data-clickable
+              onOpenAutoFocus={onOpenAutoFocus}
+              onCloseAutoFocus={onCloseAutoFocus}
+              className="relative w-full max-w-lg rounded-xl border border-border-default bg-surface-raised p-6 shadow-2xl focus:outline-none"
+            >
+              <div className="mb-5 flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-2xl bg-accent-muted flex items-center justify-center border border-accent/25">
+                    <ShieldCheck
+                      className="w-5 h-5 text-accent-text"
+                      aria-hidden="true"
+                    />
+                  </div>
+                  <div>
+                    <Dialog.Title className="text-base font-semibold text-text-primary leading-tight">
+                      Enable system audio capture
+                    </Dialog.Title>
+                    <p className="text-[11px] text-text-secondary mt-0.5">
+                      One-time setup • stays invisible on screen share
+                    </p>
+                  </div>
+                </div>
+                <Dialog.Close asChild>
+                  <button
+                    type="button"
+                    aria-label="Close"
+                    className="ml-auto -mr-1.5 -mt-1.5 inline-flex h-7 w-7 items-center justify-center rounded-md text-text-tertiary transition-colors hover:bg-surface-overlay hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </Dialog.Close>
+              </div>
+
+              <Dialog.Description asChild>
+                <p className="text-sm text-text-secondary leading-relaxed mb-5">
+                  To hear the interviewer&apos;s voice from your speakers, macOS
+                  needs you to grant{" "}
+                  <span className="text-text-primary font-medium">
+                    Screen Recording
+                  </span>{" "}
+                  permission. We only use it to tap system audio — we never
+                  upload or view your screen.
+                </p>
+              </Dialog.Description>
+
+              <ol className="space-y-2.5 mb-6">
+                {[
+                  {
+                    icon: Sparkles,
+                    title: "Click Enable below",
+                    body: "We open System Settings directly to the right page.",
+                  },
+                  {
+                    icon: MonitorSmartphone,
+                    title: "Toggle the switch next to this app",
+                    body: "macOS may ask to quit & reopen — say yes.",
+                  },
+                  {
+                    icon: RefreshCw,
+                    title: "Come back here",
+                    body: "This window auto-detects access and disappears.",
+                  },
+                ].map((step, i) => {
+                  const Icon = step.icon;
+                  return (
+                    <li
+                      key={i}
+                      className="flex items-start gap-3 px-3 py-2.5 rounded-xl bg-surface-inset/70 border border-border-subtle"
+                    >
+                      <div className="shrink-0 w-7 h-7 rounded-lg bg-accent-muted border border-accent/20 flex items-center justify-center text-accent-text text-[11px] font-semibold">
+                        {i + 1}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 text-sm font-medium text-text-primary">
+                          <Icon
+                            className="w-3.5 h-3.5 text-text-secondary"
+                            aria-hidden="true"
+                          />
+                          {step.title}
+                        </div>
+                        <p className="text-xs text-text-secondary mt-0.5 leading-snug">
+                          {step.body}
+                        </p>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  onClick={handleEnable}
+                  className="flex-1 h-11 font-medium text-sm rounded-lg"
+                  variant="default"
+                >
+                  <ExternalLink
+                    className="w-3.5 h-3.5 mr-1.5"
+                    aria-hidden="true"
+                  />
+                  Enable Screen Recording
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={dismiss}
+                  className="h-11 px-4 text-sm"
+                >
+                  Later
+                </Button>
+              </div>
+
+              {showRelaunchHint && (
+                <div className="mt-4 p-3 rounded-xl bg-info/10 border border-info/25 animate-fade-in-scale">
+                  <p className="text-xs text-text-secondary leading-relaxed">
+                    <span className="font-medium text-info">
+                      Already toggled it on?
+                    </span>{" "}
+                    macOS needs the app to relaunch to pick up the new
+                    permission.
+                  </p>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={handleRelaunch}
+                    className="mt-2.5 h-9 px-3 border-info/30 bg-info/15 text-info hover:bg-info/25 text-xs rounded-lg"
+                  >
+                    <RotateCcw className="w-3 h-3 mr-1.5" aria-hidden="true" />
+                    Relaunch app
+                  </Button>
+                </div>
+              )}
+
+              <div
+                role="status"
+                aria-live="polite"
+                className="mt-4 flex items-center gap-2 text-xs text-text-secondary"
+              >
+                <StatusDot status={status} />
+                <span>
+                  Current status:{" "}
+                  <span className="font-medium text-text-primary">
+                    {SCREEN_RECORDING_STATUS_LABELS[status]}
+                  </span>
+                </span>
+              </div>
+            </Dialog.Content>
+          </Dialog.Overlay>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      {passiveAllowed && dismissedModal && !reminderHidden && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[80] animate-fade-in-scale">
+          <div
+            data-clickable
+            className="flex items-center gap-2 rounded-full border border-border-default bg-surface-elevated/90 py-1.5 pl-3.5 pr-2 text-xs text-text-primary shadow-[0_8px_24px_rgba(0,0,0,0.4)] backdrop-blur-md"
+          >
+            <button
+              type="button"
+              onClick={() => setDismissedModal(false)}
+              className="flex cursor-pointer items-center gap-2 text-text-primary transition-colors hover:text-accent-text"
+            >
+              <ShieldCheck
+                className="h-3.5 w-3.5 shrink-0 text-accent-text"
+                aria-hidden="true"
+              />
+              <span>Screen Recording not enabled — click to fix</span>
+            </button>
+            <div
+              className="mx-0.5 h-4 w-px bg-border-default"
+              aria-hidden="true"
+            />
+            <button
+              type="button"
+              onClick={dismissReminderForSession}
+              aria-label="Dismiss reminder"
+              title="Dismiss reminder"
+              className="cursor-pointer rounded-full p-1 text-text-tertiary transition-colors hover:bg-surface-overlay hover:text-text-primary"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  );
 }
 
 function CompactScreenAccessChip({

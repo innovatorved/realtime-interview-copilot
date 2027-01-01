@@ -89,6 +89,26 @@ function createSqliteD1(): { sqlite: DatabaseSync; d1: D1Database } {
       metadata TEXT,
       createdAt INTEGER NOT NULL
     );
+    CREATE INDEX usage_event_user_created_idx ON usage_event(userId, createdAt);
+    CREATE INDEX usage_event_action_idx ON usage_event(action);
+    CREATE INDEX usage_event_created_idx ON usage_event(createdAt);
+    CREATE INDEX usage_event_status_idx ON usage_event(status);
+    CREATE INDEX usage_event_action_created_idx ON usage_event(action, createdAt);
+    CREATE INDEX usage_event_status_created_idx ON usage_event(status, createdAt);
+    CREATE TABLE usage_event_rollup (
+      bucketStart INTEGER NOT NULL,
+      action TEXT NOT NULL,
+      model TEXT NOT NULL DEFAULT '',
+      provider TEXT NOT NULL DEFAULT '',
+      host TEXT NOT NULL DEFAULT '',
+      events INTEGER NOT NULL DEFAULT 0,
+      errors INTEGER NOT NULL DEFAULT 0,
+      promptChars INTEGER NOT NULL DEFAULT 0,
+      responseChars INTEGER NOT NULL DEFAULT 0,
+      durationMs INTEGER NOT NULL DEFAULT 0,
+      audioSeconds INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(bucketStart, action, model, provider, host)
+    );
     CREATE TABLE live_session (
       id TEXT PRIMARY KEY,
       userId TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,
@@ -529,8 +549,223 @@ describe("POST /api/usage/report & GET /api/usage/me (quota-free)", () => {
       assert.equal(body.window, "30d");
       assert.equal("quota" in body, false);
       assert.ok(body.totals);
+      assert.equal(body.audioSeconds, 45);
+      assert.equal((body.totals as Record<string, unknown>).audioSeconds, 45);
+      assert.equal((body.totals as Record<string, unknown>).completions, 1);
+      assert.equal((body.totals as Record<string, unknown>).sttSessions, 1);
       assert.ok(Array.isArray(body.perAction));
+      assert.deepEqual(body.providerSplit, {
+        llm: { openai: 1, openaiCompatible: 0 },
+        stt: { openai: 0, deepgram: 1 },
+      });
+      assert.ok(Array.isArray(body.perModel));
+      assert.equal((body.perModel as unknown[]).length, 2);
       assert.ok(Array.isArray(body.timeseries));
+    }
+  });
+
+  it("aggregates audioSeconds, providerSplit, perModel, and timeseries per user while preserving auth & approval gates", async () => {
+    const { sqlite, d1 } = createSqliteD1();
+    const env = createTestEnv(d1);
+
+    const approvedToken = "tok_usage_approved_123456";
+    seedUserAndSession(sqlite, {
+      userId: "user-usage-approved",
+      email: "approved@example.com",
+      name: "Approved User",
+      role: "user",
+      isApproved: true,
+      token: approvedToken,
+      sessionId: "sess-usage-approved",
+    });
+
+    const pendingToken = "tok_usage_pending_123456";
+    seedUserAndSession(sqlite, {
+      userId: "user-usage-pending",
+      email: "pending@example.com",
+      name: "Pending User",
+      role: "user",
+      isApproved: false,
+      token: pendingToken,
+      sessionId: "sess-usage-pending",
+    });
+
+    const otherToken = "tok_usage_other_123456";
+    seedUserAndSession(sqlite, {
+      userId: "user-usage-other",
+      email: "other@example.com",
+      name: "Other User",
+      role: "user",
+      isApproved: true,
+      token: otherToken,
+      sessionId: "sess-usage-other",
+    });
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    sqlite
+      .prepare(
+        `INSERT INTO usage_event
+          (id, userId, userEmail, action, model, promptChars, responseChars, durationMs, status, metadata, createdAt)
+         VALUES
+          ('u1', 'user-usage-approved', 'approved@example.com', 'completion', 'gpt-6-luna', 1200, 600, 900, 'ok', ?, ?),
+          ('u2', 'user-usage-approved', 'approved@example.com', 'completion', 'gpt-6-luna', 800, 0, 400, 'error', ?, ?),
+          ('u3', 'user-usage-approved', 'approved@example.com', 'completion', 'qwen2.5-coder', 500, 300, 350, 'ok', ?, ?),
+          ('u4', 'user-usage-approved', 'approved@example.com', 'stt_session', 'nova-3', 0, 0, 120000, 'ok', ?, ?),
+          ('u5', 'user-usage-approved', 'approved@example.com', 'ask_mic', 'gpt-live-transcribe', 0, 0, 30000, 'ok', ?, ?),
+          ('u6', 'user-usage-other', 'other@example.com', 'completion', 'gpt-6-luna', 9999, 9999, 1000, 'ok', ?, ?)`,
+      )
+      .run(
+        JSON.stringify({ provider: "openai", host: "api.openai.com" }),
+        nowSec - 120,
+        JSON.stringify({ provider: "openai", host: "api.openai.com" }),
+        nowSec - 90,
+        JSON.stringify({
+          provider: "openai_compatible",
+          host: "localhost:11434",
+        }),
+        nowSec - 60,
+        JSON.stringify({
+          provider: "deepgram",
+          host: "api.deepgram.com",
+          audioSeconds: 120,
+        }),
+        nowSec - 45,
+        JSON.stringify({
+          provider: "openai",
+          host: "api.openai.com",
+          audioSeconds: 30,
+        }),
+        nowSec - 30,
+        JSON.stringify({ provider: "openai", host: "api.openai.com" }),
+        nowSec - 15,
+      );
+
+    // 1. Unauthenticated caller is rejected with 401
+    {
+      const { ctx } = createExecCtx();
+      const res = await worker.fetch(
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/usage/me?window=24h",
+          { method: "GET" },
+        ),
+        env,
+        ctx,
+      );
+      assert.equal(res.status, 401);
+    }
+
+    // 2. Unapproved caller is rejected with 403 PENDING_APPROVAL
+    {
+      const { ctx } = createExecCtx();
+      const res = await worker.fetch(
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/usage/me?window=24h",
+          {
+            method: "GET",
+            headers: { Authorization: `Bearer ${pendingToken}` },
+          },
+        ),
+        env,
+        ctx,
+      );
+      assert.equal(res.status, 403);
+      const errBody = (await res.json()) as { code?: string };
+      assert.equal(errBody.code, "PENDING_APPROVAL");
+    }
+
+    // 3. Approved caller receives accurate user-scoped audioSeconds, providerSplit, perModel, and timeseries
+    {
+      const { ctx } = createExecCtx();
+      const res = await worker.fetch(
+        new Request(
+          "https://realtime-worker-api-prod.vedgupta.in/api/usage/me?window=24h",
+          {
+            method: "GET",
+            headers: { Authorization: `Bearer ${approvedToken}` },
+          },
+        ),
+        env,
+        ctx,
+      );
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as {
+        window: string;
+        audioSeconds: number;
+        totals: {
+          events: number;
+          completions: number;
+          sttSessions: number;
+          audioSeconds: number;
+          errors: number;
+        };
+        providerSplit: {
+          llm: { openai: number; openaiCompatible: number };
+          stt: { openai: number; deepgram: number };
+        };
+        perModel: Array<{
+          model: string;
+          action: string;
+          provider: string;
+          host: string | null;
+          events: number;
+          promptChars: number;
+          responseChars: number;
+          audioSeconds: number;
+          errors: number;
+        }>;
+        timeseries: Array<{
+          bucket: number;
+          events: number;
+          completions: number;
+          audioSeconds: number;
+        }>;
+      };
+
+      assert.equal(body.window, "24h");
+      assert.equal(body.audioSeconds, 150);
+      assert.equal(body.totals.events, 5);
+      assert.equal(body.totals.completions, 3);
+      assert.equal(body.totals.sttSessions, 2);
+      assert.equal(body.totals.audioSeconds, 150);
+      assert.equal(body.totals.errors, 1);
+
+      assert.deepEqual(body.providerSplit, {
+        llm: { openai: 2, openaiCompatible: 1 },
+        stt: { openai: 1, deepgram: 1 },
+      });
+
+      assert.equal(body.perModel.length, 4);
+      const gptRow = body.perModel.find((r) => r.model === "gpt-6-luna");
+      assert.ok(gptRow);
+      assert.equal(gptRow.provider, "openai");
+      assert.equal(gptRow.host, "api.openai.com");
+      assert.equal(gptRow.events, 2);
+      assert.equal(gptRow.promptChars, 2000);
+      assert.equal(gptRow.responseChars, 600);
+      assert.equal(gptRow.audioSeconds, 0);
+      assert.equal(gptRow.errors, 1);
+
+      const ollamaRow = body.perModel.find((r) => r.model === "qwen2.5-coder");
+      assert.ok(ollamaRow);
+      assert.equal(ollamaRow.provider, "openai_compatible");
+      assert.equal(ollamaRow.host, "localhost:11434");
+      assert.equal(ollamaRow.events, 1);
+
+      const dgRow = body.perModel.find((r) => r.model === "nova-3");
+      assert.ok(dgRow);
+      assert.equal(dgRow.provider, "deepgram");
+      assert.equal(dgRow.audioSeconds, 120);
+
+      const totalSeriesCompletions = body.timeseries.reduce(
+        (sum, p) => sum + Number(p.completions ?? 0),
+        0,
+      );
+      const totalSeriesAudio = body.timeseries.reduce(
+        (sum, p) => sum + Number(p.audioSeconds ?? 0),
+        0,
+      );
+      assert.equal(totalSeriesCompletions, 3);
+      assert.equal(totalSeriesAudio, 150);
     }
   });
 });
@@ -613,6 +848,26 @@ describe("self-hosted-admin BYOK control plane", () => {
         }),
         nowSec - 2,
       );
+    sqlite.exec(`
+      INSERT INTO usage_event_rollup (
+        bucketStart, action, model, provider, host,
+        events, errors, promptChars, responseChars, durationMs, audioSeconds
+      )
+      SELECT
+        (createdAt / 3600) * 3600,
+        action,
+        COALESCE(model, ''),
+        CASE WHEN json_valid(metadata) AND json_type(metadata, '$.provider') = 'text' THEN TRIM(json_extract(metadata, '$.provider')) ELSE '' END,
+        CASE WHEN json_valid(metadata) AND json_type(metadata, '$.host') = 'text' THEN LOWER(TRIM(json_extract(metadata, '$.host'))) ELSE '' END,
+        COUNT(*),
+        COALESCE(SUM(CASE WHEN status != 'ok' THEN 1 ELSE 0 END), 0),
+        COALESCE(SUM(COALESCE(promptChars, 0)), 0),
+        COALESCE(SUM(COALESCE(responseChars, 0)), 0),
+        COALESCE(SUM(COALESCE(durationMs, 0)), 0),
+        COALESCE(SUM(CASE WHEN json_valid(metadata) AND CAST(COALESCE(json_extract(metadata, '$.audioSeconds'), 0) AS INTEGER) > 0 THEN CAST(json_extract(metadata, '$.audioSeconds') AS INTEGER) ELSE 0 END), 0)
+      FROM usage_event
+      GROUP BY 1, 2, 3, 4, 5
+    `);
 
     const liveSessId = "live-sess-byok-null-dg";
     const liveMeta = JSON.stringify({

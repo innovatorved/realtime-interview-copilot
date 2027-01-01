@@ -2,6 +2,37 @@ import type { ByokStatus } from "@/electron";
 
 export type PreflightPlatform = "darwin" | "win32" | "linux" | "web";
 
+export type ConnectionCheckStatus = "idle" | "testing" | "passed" | "failed";
+
+export type PreflightSelfTestStatus =
+  | "idle"
+  | "running"
+  | "passed"
+  | "warning"
+  | "error";
+
+export interface PreflightChecksReadinessInput {
+  llmConfigured: boolean;
+  llmCheckState: ConnectionCheckStatus;
+  sttConfigured: boolean;
+  sttCheckState: ConnectionCheckStatus;
+  osAudioReady: boolean;
+  selfTestStatus: PreflightSelfTestStatus;
+}
+
+export function areAllPreflightChecksPassed(
+  input: PreflightChecksReadinessInput,
+): boolean {
+  return (
+    input.llmConfigured &&
+    input.llmCheckState === "passed" &&
+    input.sttConfigured &&
+    input.sttCheckState === "passed" &&
+    input.osAudioReady &&
+    input.selfTestStatus === "passed"
+  );
+}
+
 export interface PreflightVerificationRecord {
   verifiedAt: number;
   platform: PreflightPlatform;

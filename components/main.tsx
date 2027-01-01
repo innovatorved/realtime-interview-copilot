@@ -12,7 +12,7 @@ import {
 import { Copilot } from "@/components/copilot";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
 import History from "@/components/History";
-import { useInterviewContext } from "@/components/InterviewContextProvider";
+import { useInterviewContextSelector } from "@/components/InterviewContextProvider";
 import {
   CURRENT_TERMS_VERSION,
   hasAcceptedCurrentTerms,
@@ -20,6 +20,7 @@ import {
   markCurrentTermsTracked,
 } from "@/components/legal/TermsPrivacyModal";
 import { PreflightDrawer } from "@/components/PreflightDrawer";
+import { MockInterviewWorkspace } from "@/components/MockInterviewWorkspace";
 import { QuestionAssistant } from "@/components/QuestionAssistant";
 import { ScreenRecordingOnboard } from "@/components/ScreenRecordingOnboard";
 import { SessionUndoToast } from "@/components/SessionUndoToast";
@@ -48,6 +49,7 @@ import { useNotes } from "@/hooks/useNotes";
 import { authClient, signOutAndTrack } from "@/lib/auth-client";
 import { type ByokStatus, getByokStatus, isByokReady } from "@/lib/byok-local";
 import { APP_DISPLAY_NAME } from "@/lib/constant";
+import type { ArchivedSessionSnapshot } from "@/lib/interview-memory";
 import {
   detectPreflightPlatform,
   isPreflightDismissed,
@@ -77,8 +79,8 @@ export default function MainPage() {
   const preflightDismissedRef = useRef(false);
   const activeTabRef = useRef(activeTab);
   activeTabRef.current = activeTab;
-  const { isElectron } = useAppBackdrop();
-  const { saveContext } = useInterviewContext();
+  const { isElectron, compactWidthPreset } = useAppBackdrop();
+  const saveContext = useInterviewContextSelector((s) => s.saveContext);
   const { errorMessage: sttError, isActive: isTranscribing } =
     useTranscriptionSession();
   const {
@@ -88,6 +90,9 @@ export default function MainPage() {
   } = useTranscriptionActions();
   const {
     archivedSessions,
+    archivedSessionDetails,
+    ensureArchiveIndexLoaded,
+    loadArchivedSessionDetail,
     restoreSessionSnapshot,
     updateSessionDebrief,
     deleteSessionArchive,
@@ -111,6 +116,7 @@ export default function MainPage() {
     error: exportError,
     clearError: clearExportError,
     exportNotes,
+    exportSessions,
   } = useExport();
   const [saveNoteError, setSaveNoteError] = useState<string | null>(null);
   const [captureError, setCaptureError] = useState<string | null>(null);
@@ -151,7 +157,7 @@ export default function MainPage() {
     activeTab,
     setActiveTab,
   });
-  useCompactWindowSize(compactMode, compactHeight);
+  useCompactWindowSize(compactMode, compactHeight, compactWidthPreset);
 
   useEffect(() => {
     if (!compactMode) setCompactHeight(COMPACT_HEIGHT_IDLE);
@@ -169,8 +175,14 @@ export default function MainPage() {
 
   const handleOpenSettingsFromCompact = useCallback(() => {
     setCompactModePersisted(false);
+    setSettingsSection("llm");
     setActiveTab("settings");
   }, [setActiveTab, setCompactModePersisted]);
+
+  const handleOpenLlmSettings = useCallback(() => {
+    setSettingsSection("llm");
+    setActiveTab("settings");
+  }, [setActiveTab]);
 
   useEffect(() => {
     const onExitCompactHotkey = (e: KeyboardEvent) => {
@@ -187,6 +199,12 @@ export default function MainPage() {
   useEffect(() => {
     fetchNotes(1);
   }, [fetchNotes]);
+
+  useEffect(() => {
+    if (activeTab === "notes" && !compactMode) {
+      void ensureArchiveIndexLoaded();
+    }
+  }, [activeTab, compactMode, ensureArchiveIndexLoaded]);
 
   useEffect(() => {
     let cancelled = false;
@@ -260,8 +278,15 @@ export default function MainPage() {
   const handleLogout = useCallback(() => signOutAndTrack(), []);
 
   const handleResumeSession = useCallback(
-    (snapshot: (typeof archivedSessions)[number]) => {
-      restoreSessionSnapshot(snapshot);
+    (snapshot: ArchivedSessionSnapshot) => {
+      if (
+        snapshot.sessionKind === "practice" ||
+        snapshot.reason === "mock-complete"
+      ) {
+        setActiveTab("mock");
+        return;
+      }
+      void restoreSessionSnapshot(snapshot);
       setActiveTab("copilot");
     },
     [restoreSessionSnapshot, setActiveTab],
@@ -407,6 +432,29 @@ export default function MainPage() {
                 <Copilot
                   addInSavedData={addInSavedData}
                   isActive={activeTab === "copilot" && !compactMode}
+                  onOpenLlmSettings={handleOpenLlmSettings}
+                />
+              </div>
+
+              <div
+                id="panel-mock"
+                role="tabpanel"
+                aria-labelledby="tab-mock"
+                className={cn(
+                  "min-h-0 flex-1 transition-opacity duration-150 md:h-full md:overflow-hidden",
+                  activeTab === "mock"
+                    ? "flex flex-col opacity-100"
+                    : "hidden opacity-0",
+                )}
+              >
+                <MockInterviewWorkspace
+                  addInSavedData={addInSavedData}
+                  isActive={activeTab === "mock" && !compactMode}
+                  onOpenNotes={() => setActiveTab("notes")}
+                  onOpenSettings={() => {
+                    setSettingsSection("llm");
+                    setActiveTab("settings");
+                  }}
                 />
               </div>
 
@@ -442,15 +490,19 @@ export default function MainPage() {
                   <History
                     notes={notes}
                     archivedSessions={archivedSessions}
+                    archivedSessionDetails={archivedSessionDetails}
+                    isActive={activeTab === "notes" && !compactMode}
                     pagination={pagination}
                     isLoading={notesLoading}
                     onPageChange={(page) => fetchNotes(page)}
                     onSearch={(q, tag) => fetchNotes(1, q, tag)}
                     onDelete={deleteNote}
                     onDeleteSession={deleteSessionArchive}
+                    onLoadSessionDetail={loadArchivedSessionDetail}
                     onResumeSession={handleResumeSession}
                     onUpdateSessionDebrief={updateSessionDebrief}
                     onExport={exportNotes}
+                    onExportSessions={exportSessions}
                     isExporting={isExporting}
                   />
                 </div>
@@ -515,11 +567,19 @@ export default function MainPage() {
           await startSession();
         }}
         onStopLiveCopilot={stopSession}
+        onTryMockInterview={() => {
+          preflightDismissedRef.current = true;
+          setPreflightOpen(false);
+          setActiveTab("mock");
+        }}
         onVerified={() => setPreflightVerified(true)}
       />
 
-      {byokReady === true && activeTab !== "settings" && (
-        <ScreenRecordingOnboard suppressed={preflightOpen} />
+      {byokReady === true && (
+        <ScreenRecordingOnboard
+          suppressed={preflightOpen}
+          suppressPassive={activeTab === "settings"}
+        />
       )}
       <SessionUndoToast />
     </div>

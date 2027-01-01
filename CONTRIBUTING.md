@@ -26,6 +26,7 @@ Thank you for your interest in contributing to Realtime Interview Copilot! We we
   - ESLint on staged root JS/TS files (excluding `realtime-worker-api/**` and `electron/**/*.js`).
   - Electron TypeScript check (`bun run build:electron`) when `electron/**/*.ts` files are staged.
   - Worker TypeScript check (`bun x tsc -p tsconfig.json --noEmit` in `realtime-worker-api/`) when `realtime-worker-api/**/*.ts` files are staged.
+  - Worker Biome lint and format check (`bun x @biomejs/biome check --no-errors-on-unmatched` in `realtime-worker-api/`) on staged `realtime-worker-api/` files.
 - **Manual check commands**:
   - Format check (root): `bun run format:check`
   - Auto-format (root): `bun run fix`

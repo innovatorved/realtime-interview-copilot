@@ -3,11 +3,13 @@ import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { Window } from "happy-dom";
 import React, { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import type { ByokStatus } from "@/electron";
 import type { AppAnnouncement } from "@/lib/types";
 
 let AppBackdropProvider: typeof import("@/components/AppBackdropContext").AppBackdropProvider;
 let PopupQueue: typeof import("@/components/announcements/AppAnnouncements").PopupQueue;
 let TermsPrivacyModal: typeof import("@/components/legal/TermsPrivacyModal").TermsPrivacyModal;
+let ChecklistStatusIcon: typeof import("@/components/PreflightDrawer").ChecklistStatusIcon;
 let PreflightDrawer: typeof import("@/components/PreflightDrawer").PreflightDrawer;
 let SCREEN_RECORDING_OPEN_SETUP_EVENT: typeof import("@/components/ScreenRecordingOnboard").SCREEN_RECORDING_OPEN_SETUP_EVENT;
 let ScreenRecordingOnboard: typeof import("@/components/ScreenRecordingOnboard").ScreenRecordingOnboard;
@@ -26,7 +28,9 @@ async function loadComponents() {
   ({ TermsPrivacyModal } = await import(
     "@/components/legal/TermsPrivacyModal"
   ));
-  ({ PreflightDrawer } = await import("@/components/PreflightDrawer"));
+  ({ ChecklistStatusIcon, PreflightDrawer } = await import(
+    "@/components/PreflightDrawer"
+  ));
   ({ SCREEN_RECORDING_OPEN_SETUP_EVENT, ScreenRecordingOnboard } = await import(
     "@/components/ScreenRecordingOnboard"
   ));
@@ -674,6 +678,121 @@ describe("Radix Dialog modal accessibility across all dialog surfaces", () => {
     assert.ok(region, "Windows should render non-modal role='region'");
   });
 
+  it("ScreenRecordingOnboard suppresses passive prompts on Settings but opens on SCREEN_RECORDING_OPEN_SETUP_EVENT", async () => {
+    const win = domWindow as unknown as Window & {
+      electronAPI?: Record<string, unknown>;
+    };
+    win.electronAPI = {
+      platform: "darwin",
+      screen: {
+        getAccess: async () => "denied",
+        triggerPrompt: async () => {},
+        openSettings: async () => {},
+      },
+      appRelaunch: async () => {},
+    };
+
+    await act(async () => {
+      root?.render(
+        <AppBackdropProvider>
+          <TabProvider>
+            <ScreenRecordingOnboard suppressPassive={true} />
+          </TabProvider>
+        </AppBackdropProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    // Neither unsolicited dialog nor passive reminder pill should appear
+    assert.equal(domDoc.querySelector('[role="dialog"]'), null);
+    assert.equal(
+      domDoc.body.textContent?.includes("Screen Recording not enabled"),
+      false,
+    );
+
+    // Explicit Open Setup event opens the guided modal on the first click
+    await act(async () => {
+      domWindow.dispatchEvent(
+        new domWindow.CustomEvent(SCREEN_RECORDING_OPEN_SETUP_EVENT),
+      );
+    });
+    await flushMicrotasks();
+
+    const dialog = domDoc.querySelector<HTMLElement>('[role="dialog"]');
+    assert.ok(dialog, "Open Setup should open guided dialog on Settings");
+    assert.ok(
+      dialog.textContent?.includes("Enable system audio capture"),
+      "Guided setup title should be shown when permission is denied",
+    );
+
+    // Closing the dialog keeps passive reminder pill suppressed on Settings
+    const laterBtn = Array.from(dialog.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Later",
+    );
+    assert.ok(laterBtn);
+    await act(async () => {
+      laterBtn.click();
+    });
+    await flushMicrotasks();
+
+    assert.equal(domDoc.querySelector('[role="dialog"]'), null);
+    assert.equal(
+      domDoc.body.textContent?.includes("Screen Recording not enabled"),
+      false,
+    );
+  });
+
+  it("ScreenRecordingOnboard shows already-enabled confirmation when permission is granted and Open Setup is triggered", async () => {
+    const win = domWindow as unknown as Window & {
+      electronAPI?: Record<string, unknown>;
+    };
+    win.electronAPI = {
+      platform: "darwin",
+      screen: {
+        getAccess: async () => "granted",
+        triggerPrompt: async () => {},
+        openSettings: async () => {},
+      },
+      appRelaunch: async () => {},
+    };
+
+    await act(async () => {
+      root?.render(
+        <AppBackdropProvider>
+          <TabProvider>
+            <ScreenRecordingOnboard suppressPassive={true} />
+          </TabProvider>
+        </AppBackdropProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    assert.equal(domDoc.querySelector('[role="dialog"]'), null);
+
+    await act(async () => {
+      domWindow.dispatchEvent(
+        new domWindow.CustomEvent(SCREEN_RECORDING_OPEN_SETUP_EVENT),
+      );
+    });
+    await flushMicrotasks();
+
+    const dialog = domDoc.querySelector<HTMLElement>('[role="dialog"]');
+    assert.ok(dialog, "Confirmation dialog should open when already granted");
+    assert.ok(dialog.textContent?.includes("Screen Recording is enabled"));
+    assert.ok(dialog.textContent?.includes("Allowed"));
+
+    const doneBtn = Array.from(dialog.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Done",
+    );
+    assert.ok(doneBtn);
+    await act(async () => {
+      doneBtn.click();
+    });
+    await flushMicrotasks();
+
+    assert.equal(domDoc.querySelector('[role="dialog"]'), null);
+  });
+
   it("PreflightDrawer traps focus, uses z-[70] and data-clickable, calls stopSelfTest on Escape/scrim/close, and restores focus", async () => {
     let trackStopCount = 0;
     let audioCloseCount = 0;
@@ -876,5 +995,379 @@ describe("Radix Dialog modal accessibility across all dialog surfaces", () => {
       "Close button must stop audio self-test tracks",
     );
     assert.equal(domDoc.activeElement, trigger);
+  });
+
+  it("ChecklistStatusIcon renders neutral non-green icon for idle status rather than CheckCircle2", async () => {
+    await act(async () => {
+      root?.render(
+        <div>
+          <ChecklistStatusIcon status="idle" />
+          <ChecklistStatusIcon status="passed" />
+        </div>,
+      );
+    });
+
+    const idleIcon = container.querySelector('[data-checklist-status="idle"]');
+    const passedIcon = container.querySelector(
+      '[data-checklist-status="passed"]',
+    );
+    assert.ok(idleIcon, "Idle status should render an icon");
+    assert.ok(passedIcon, "Passed status should render an icon");
+
+    const idleClass = idleIcon.getAttribute("class") ?? "";
+    const passedClass = passedIcon.getAttribute("class") ?? "";
+    assert.ok(
+      !idleClass.includes("text-accent-text"),
+      "Idle icon must not use green accent text",
+    );
+    assert.ok(
+      !idleClass.includes("lucide-circle-check"),
+      "Idle icon must not render CheckCircle2",
+    );
+    assert.ok(
+      idleClass.includes("text-text-tertiary"),
+      "Idle icon should use muted text-text-tertiary color",
+    );
+    assert.ok(
+      passedClass.includes("text-accent-text"),
+      "Passed icon should use green accent text",
+    );
+  });
+
+  it("PreflightDrawer auto-runs AI and STT checks in parallel, gates verification on passed states, exposes Run all checks, and always shows STT Edit when configured", async () => {
+    const makeDeferred = <T,>() => {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((res) => {
+        resolve = res;
+      });
+      return { promise, resolve };
+    };
+
+    type TestResult = { ok: boolean; latencyMs?: number; message: string };
+    let llmDeferred = makeDeferred<TestResult>();
+    let sttDeferred = makeDeferred<TestResult>();
+    let llmCallCount = 0;
+    let sttCallCount = 0;
+    let audioStartCount = 0;
+
+    const audioTrackListeners: Array<() => void> = [];
+    Object.defineProperty(domWindow.navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getDisplayMedia: async () => {
+          audioStartCount += 1;
+          return {
+            getVideoTracks: () => [],
+            getTracks: () => [{ stop: () => {}, addEventListener: () => {} }],
+            getAudioTracks: () => [
+              {
+                stop: () => {},
+                addEventListener: (event: string, cb: () => void) => {
+                  if (event === "ended") audioTrackListeners.push(cb);
+                },
+              },
+            ],
+          };
+        },
+      },
+    });
+
+    class LoudAudioContext {
+      createMediaStreamSource() {
+        return { connect: () => {}, disconnect: () => {} };
+      }
+      createBiquadFilter() {
+        return {
+          type: "bandpass",
+          frequency: { value: 0 },
+          Q: { value: 0 },
+          connect: () => {},
+          disconnect: () => {},
+        };
+      }
+      createAnalyser() {
+        return {
+          fftSize: 512,
+          smoothingTimeConstant: 0,
+          getByteTimeDomainData: (buf: Uint8Array) => {
+            for (let i = 0; i < buf.length; i++) {
+              buf[i] = i % 2 === 0 ? 160 : 96;
+            }
+          },
+          disconnect: () => {},
+        };
+      }
+      close() {
+        return Promise.resolve();
+      }
+    }
+    Object.defineProperty(globalThis, "AudioContext", {
+      configurable: true,
+      writable: true,
+      value: LoudAudioContext,
+    });
+    Object.defineProperty(domWindow, "AudioContext", {
+      configurable: true,
+      writable: true,
+      value: LoudAudioContext,
+    });
+
+    const configuredStatus: ByokStatus = {
+      sttProvider: "deepgram",
+      deepgram: {
+        tokenLast4: "9876",
+        baseUrl: "https://api.deepgram.com",
+        host: "api.deepgram.com",
+        model: "nova-3",
+      },
+      openai: {
+        tokenLast4: "1234",
+        baseUrl: "https://api.openai.com/v1",
+        host: "api.openai.com",
+        modelName: "gpt-4.1-mini",
+      },
+      llmProviders: [
+        {
+          id: "default",
+          name: "OpenAI",
+          tokenLast4: "1234",
+          baseUrl: "https://api.openai.com/v1",
+          host: "api.openai.com",
+          modelName: "gpt-4.1-mini",
+        },
+      ],
+      activeLlmProviderId: "default",
+      openaiStt: null,
+      encryptionAvailable: true,
+    };
+
+    const win = domWindow as unknown as Window & {
+      electronAPI?: Record<string, unknown>;
+    };
+    win.electronAPI = {
+      platform: "win32",
+      byok: {
+        getStatus: async () => configuredStatus,
+        testLlm: () => {
+          llmCallCount += 1;
+          return llmDeferred.promise;
+        },
+        testStt: () => {
+          sttCallCount += 1;
+          return sttDeferred.promise;
+        },
+      },
+    };
+
+    let verifiedCount = 0;
+    const editedSections: string[] = [];
+
+    function Harness({ initialOpen = true }: { initialOpen?: boolean }) {
+      const [open, setOpen] = useState(initialOpen);
+      return (
+        <div>
+          <button
+            type="button"
+            data-testid="reopen-preflight"
+            onClick={() => setOpen(true)}
+          >
+            Open
+          </button>
+          <PreflightDrawer
+            open={open}
+            status={configuredStatus}
+            isElectron={false}
+            isTranscribing={false}
+            onClose={() => setOpen(false)}
+            onEditSettings={(section) => editedSections.push(section)}
+            onStartLiveCopilot={() => {}}
+            onVerified={() => {
+              verifiedCount += 1;
+            }}
+          />
+        </div>
+      );
+    }
+
+    await act(async () => {
+      root?.render(<Harness />);
+    });
+    await flushMicrotasks();
+
+    // Both AI and STT checks started in parallel on open
+    assert.equal(llmCallCount, 1, "AI check should auto-run on drawer open");
+    assert.equal(sttCallCount, 1, "STT check should auto-run on drawer open");
+
+    const dialog = domDoc.querySelector<HTMLElement>('[role="dialog"]');
+    assert.ok(dialog, "PreflightDrawer dialog should render");
+
+    // While testing, neither Card 1 nor Card 2 shows a green passed checkmark
+    const testingIcons = dialog.querySelectorAll(
+      '[data-checklist-status="testing"]',
+    );
+    assert.equal(
+      testingIcons.length,
+      2,
+      "Both AI and STT cards should show testing spinners while in-flight",
+    );
+
+    // Card 2 Edit button is visible even while testing
+    const editButtonsWhileTesting = Array.from(
+      dialog.querySelectorAll("button"),
+    ).filter((b) => b.textContent?.trim() === "Edit");
+    assert.equal(
+      editButtonsWhileTesting.length,
+      2,
+      "Both Card 1 and Card 2 should show Edit buttons when configured (testing state)",
+    );
+
+    // Complete 5s audio self-test while AI & STT are still testing -> must NOT persist verification
+    const runAudioBtn = Array.from(dialog.querySelectorAll("button")).find(
+      (b) => b.textContent?.includes("Run 5s Audio Check"),
+    );
+    assert.ok(runAudioBtn);
+    await act(async () => {
+      runAudioBtn.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 90));
+    });
+    const stopAudioBtn = Array.from(dialog.querySelectorAll("button")).find(
+      (b) => b.textContent?.includes("Stop Check"),
+    );
+    assert.ok(stopAudioBtn);
+    await act(async () => {
+      stopAudioBtn.click();
+    });
+    await flushMicrotasks();
+
+    assert.equal(
+      verifiedCount,
+      0,
+      "Completing audio self-test while AI/STT checks are testing must not call onVerified",
+    );
+    assert.equal(
+      domWindow.localStorage.getItem("preflight.verified.v1"),
+      null,
+      "Completing audio self-test while AI/STT checks are testing must not persist verification",
+    );
+
+    // Fail AI check and pass STT check -> still must NOT persist verification, and Edit stays visible
+    await act(async () => {
+      llmDeferred.resolve({
+        ok: false,
+        message: "401 Unauthorized Bearer sk-topsecretvalue123456",
+      });
+      sttDeferred.resolve({ ok: true, latencyMs: 42, message: "Connected" });
+    });
+    await flushMicrotasks();
+
+    assert.equal(
+      verifiedCount,
+      0,
+      "Failed AI check must block verification persistence",
+    );
+    assert.equal(domWindow.localStorage.getItem("preflight.verified.v1"), null);
+    assert.ok(
+      !dialog.textContent?.includes("sk-topsecretvalue123456"),
+      "Provider error message must be scrubbed of API keys",
+    );
+
+    // Card 2 Edit button remains visible when sttCheck is passed
+    const editButtonsWhenPassed = Array.from(
+      dialog.querySelectorAll("button"),
+    ).filter((b) => b.textContent?.trim() === "Edit");
+    assert.equal(
+      editButtonsWhenPassed.length,
+      2,
+      "Card 2 Edit button must remain visible when sttCheck.state is passed",
+    );
+
+    // Close via "Skip for now" and reopen with same status -> autoTestedKeyRef prevents duplicate auto-runs
+    const skipBtn = Array.from(dialog.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Skip for now",
+    );
+    assert.ok(skipBtn, "Skip for now button should be preserved");
+    await act(async () => {
+      skipBtn.click();
+    });
+    await flushMicrotasks();
+    assert.equal(domWindow.localStorage.getItem("preflight.verified.v1"), null);
+
+    const reopenBtn = domDoc.querySelector<HTMLButtonElement>(
+      '[data-testid="reopen-preflight"]',
+    );
+    assert.ok(reopenBtn);
+    await act(async () => {
+      reopenBtn.click();
+    });
+    await flushMicrotasks();
+    assert.equal(
+      llmCallCount,
+      1,
+      "Reopening with same statusSignature must not duplicate automatic AI check",
+    );
+    assert.equal(
+      sttCallCount,
+      1,
+      "Reopening with same statusSignature must not duplicate automatic STT check",
+    );
+
+    // Click "Run all checks" -> re-runs AI, STT, and audio self-test
+    llmDeferred = makeDeferred<TestResult>();
+    sttDeferred = makeDeferred<TestResult>();
+    const dialog2 = domDoc.querySelector<HTMLElement>('[role="dialog"]');
+    assert.ok(dialog2);
+    const runAllBtn = Array.from(dialog2.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Run all checks"),
+    );
+    assert.ok(runAllBtn, "Run all checks button should be rendered");
+    const audioStartsBefore = audioStartCount;
+    await act(async () => {
+      runAllBtn.click();
+    });
+    await flushMicrotasks();
+    assert.equal(llmCallCount, 2, "Run all checks should re-run AI check");
+    assert.equal(sttCallCount, 2, "Run all checks should re-run STT check");
+    assert.equal(
+      audioStartCount,
+      audioStartsBefore + 1,
+      "Run all checks should start the 5s audio self-test",
+    );
+
+    // Let audio detect signal, stop to pass, and resolve AI + STT as passed -> persists verification
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 90));
+    });
+    const stopAudioBtn2 = Array.from(dialog2.querySelectorAll("button")).find(
+      (b) => b.textContent?.includes("Stop Check"),
+    );
+    assert.ok(stopAudioBtn2);
+    await act(async () => {
+      stopAudioBtn2.click();
+      llmDeferred.resolve({ ok: true, latencyMs: 88, message: "Connected" });
+      sttDeferred.resolve({ ok: true, latencyMs: 35, message: "Connected" });
+    });
+    await flushMicrotasks();
+
+    assert.ok(
+      verifiedCount >= 1,
+      "Passing all four checks should call onVerified",
+    );
+    assert.ok(
+      domWindow.localStorage.getItem("preflight.verified.v1"),
+      "Passing all four checks should persist preflight.verified.v1",
+    );
+
+    // Clicking Card 2 Edit button routes to STT settings
+    const card2EditBtns = Array.from(dialog2.querySelectorAll("button")).filter(
+      (b) => b.textContent?.trim() === "Edit",
+    );
+    assert.equal(card2EditBtns.length, 2);
+    await act(async () => {
+      card2EditBtns[1].click();
+    });
+    await flushMicrotasks();
+    assert.deepEqual(editedSections, ["stt"]);
   });
 });

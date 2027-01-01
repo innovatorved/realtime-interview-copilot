@@ -12,6 +12,7 @@ import {
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { formatAccessibleShortcut, Kbd, useIsMac } from "@/components/ui/Kbd";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import type {
   CaptureDisplayPreference,
   GlobalShortcutAction,
@@ -38,7 +39,7 @@ interface InAppShortcutItem {
   combos: string[][];
 }
 
-const IN_APP_SHORTCUTS: InAppShortcutItem[] = [
+export const IN_APP_SHORTCUTS: InAppShortcutItem[] = [
   {
     id: "tabs",
     label: "Switch Workspace Tabs",
@@ -480,8 +481,13 @@ export function ShortcutsSettingsSection({
               )}
             </div>
 
-            <div
-              role="radiogroup"
+            <RadioGroup
+              value={effectiveDisplayPref}
+              onValueChange={(value) =>
+                void handleSelectCaptureDisplay(
+                  value as CaptureDisplayPreference,
+                )
+              }
               aria-label="Capture Display"
               className="divide-y divide-border-subtle"
             >
@@ -510,17 +516,12 @@ export function ShortcutsSettingsSection({
               ).map((option) => {
                 const selected = effectiveDisplayPref === option.value;
                 return (
-                  <button
+                  <RadioGroupItem
                     key={option.value}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
+                    value={option.value}
                     disabled={savingDisplay}
-                    onClick={() =>
-                      void handleSelectCaptureDisplay(option.value)
-                    }
                     className={cn(
-                      "flex w-full items-start gap-3 px-4 py-3 text-left transition-colors cursor-pointer disabled:opacity-60",
+                      "flex w-full items-start gap-3 px-4 py-3 text-left transition-colors cursor-pointer disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                       selected
                         ? "bg-accent-muted/40"
                         : "hover:bg-surface-overlay/50",
@@ -550,10 +551,10 @@ export function ShortcutsSettingsSection({
                         {option.subtitle}
                       </span>
                     </span>
-                  </button>
+                  </RadioGroupItem>
                 );
               })}
-            </div>
+            </RadioGroup>
           </div>
         </div>
       )}
@@ -768,7 +769,7 @@ export function ShortcutsSettingsSection({
                                       ? captureErrorId
                                       : captureHintId
                                   }
-                                  className="inline-flex min-w-[116px] items-center justify-center rounded border border-accent bg-surface-inset px-2.5 py-1 font-mono text-xs text-accent-text ring-2 ring-accent/20 focus:outline-none"
+                                  className="inline-flex min-w-[116px] items-center justify-center rounded border border-accent bg-surface-inset px-2.5 py-1 font-mono text-xs text-accent-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-surface-base"
                                 >
                                   {previewKeys && previewKeys.length > 0 ? (
                                     <Kbd

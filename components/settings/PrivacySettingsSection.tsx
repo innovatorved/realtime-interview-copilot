@@ -18,10 +18,58 @@ import { useEffect, useState } from "react";
 import { CURRENT_TERMS_VERSION } from "@/components/legal/TermsPrivacyModal";
 import { SCREEN_RECORDING_OPEN_SETUP_EVENT } from "@/components/ScreenRecordingOnboard";
 import { Button } from "@/components/ui/button";
-import { Kbd } from "@/components/ui/Kbd";
-import type { WindowStealthStatus } from "@/electron";
+import { formatShortcut, Kbd } from "@/components/ui/Kbd";
+import type { GlobalShortcutsStatus, WindowStealthStatus } from "@/electron";
 import { type ByokStatus, clearByok } from "@/lib/byok-local";
+import { acceleratorToKbdKeys } from "@/lib/shortcut-recorder";
 import { cn } from "@/lib/utils";
+
+const DEFAULT_TOGGLE_VISIBILITY_ACCELERATOR = "CommandOrControl+Shift+H";
+
+interface StealthCapturePreview {
+  dataUrl: string;
+  contentProtectionEnabled: boolean;
+  capturedDisplayId: number | null;
+  overlayDisplayId: number | null;
+  capturedOverlayDisplay: boolean;
+}
+
+type StealthPreviewStatusTone = "verified" | "warning" | "inactive";
+
+interface StealthPreviewStatus {
+  tone: StealthPreviewStatusTone;
+  message: string;
+}
+
+export function resolveStealthPreviewStatus(
+  preview: StealthCapturePreview,
+): StealthPreviewStatus {
+  if (!preview.contentProtectionEnabled) {
+    return {
+      tone: "inactive",
+      message:
+        "Content protection is inactive — overlay may be visible in screen shares · 100% local preview",
+    };
+  }
+
+  if (!preview.capturedOverlayDisplay) {
+    const capturedDifferentDisplay =
+      preview.capturedDisplayId !== null &&
+      preview.overlayDisplayId !== null &&
+      preview.capturedDisplayId !== preview.overlayDisplayId;
+    return {
+      tone: "warning",
+      message: capturedDifferentDisplay
+        ? "Captured a different display — move window or retest to verify overlay monitor · 100% local preview"
+        : "Could not verify overlay monitor — confirm this preview shows the overlay display · 100% local preview",
+    };
+  }
+
+  return {
+    tone: "verified",
+    message: "Overlay absent from captured frame · 100% local preview",
+  };
+}
 
 interface PrivacySettingsSectionProps {
   status: ByokStatus | null;
@@ -50,9 +98,12 @@ export function PrivacySettingsSection({
   };
   const [stealthStatus, setStealthStatus] =
     useState<WindowStealthStatus | null>(null);
+  const [shortcutsStatus, setShortcutsStatus] =
+    useState<GlobalShortcutsStatus | null>(null);
   const [taskbarBusy, setTaskbarBusy] = useState(false);
   const [testingCapture, setTestingCapture] = useState(false);
-  const [captureDataUrl, setCaptureDataUrl] = useState<string | null>(null);
+  const [capturePreview, setCapturePreview] =
+    useState<StealthCapturePreview | null>(null);
   const [captureError, setCaptureError] = useState<string | null>(null);
   const [needsMacPermission, setNeedsMacPermission] = useState(false);
 
@@ -78,6 +129,35 @@ export function PrivacySettingsSection({
     };
   }, [isElectron]);
 
+  useEffect(() => {
+    if (!isElectron || typeof window === "undefined") return;
+    const shortcutsApi = window.electronAPI?.shortcuts;
+    if (!shortcutsApi) return;
+
+    let cancelled = false;
+    void shortcutsApi
+      .getStatus()
+      .then((next) => {
+        if (!cancelled) {
+          setShortcutsStatus(next);
+        }
+      })
+      .catch(() => {
+        /* ignore if unavailable */
+      });
+
+    const unsubscribe = shortcutsApi.onStatusChanged?.((next) => {
+      if (!cancelled) {
+        setShortcutsStatus(next);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, [isElectron]);
+
   const effectivePlatform =
     stealthStatus?.platform ??
     (typeof window !== "undefined" ? window.electronAPI?.platform : undefined);
@@ -87,6 +167,21 @@ export function PrivacySettingsSection({
     isElectron && stealthStatus?.contentProtectionEnabled,
   );
   const skipTaskbar = stealthStatus?.skipTaskbar ?? isWindows;
+  const toggleVisibilityEntry = shortcutsStatus?.shortcuts.find(
+    (entry) => entry.action === "toggle-visibility",
+  );
+  const toggleVisibilityAccelerator =
+    toggleVisibilityEntry?.accelerator || DEFAULT_TOGGLE_VISIBILITY_ACCELERATOR;
+  const toggleVisibilityKeys = acceleratorToKbdKeys(
+    toggleVisibilityAccelerator,
+  );
+  const toggleVisibilityLabel = formatShortcut(toggleVisibilityKeys, {
+    isMac,
+  });
+  const globalShortcutsPaused = shortcutsStatus?.enabled === false;
+  const previewStatus = capturePreview
+    ? resolveStealthPreviewStatus(capturePreview)
+    : null;
 
   const handleToggleSkipTaskbar = async () => {
     const api = window.electronAPI;
@@ -107,7 +202,9 @@ export function PrivacySettingsSection({
       );
       onInfo(
         next
-          ? "Hidden from Windows taskbar. Press Ctrl+Shift+H anytime to show or hide the window."
+          ? globalShortcutsPaused
+            ? `Hidden from Windows taskbar. Global shortcuts are paused — re-enable them in Shortcuts Settings to use ${toggleVisibilityLabel} to show or hide the window.`
+            : `Hidden from Windows taskbar. Press ${toggleVisibilityLabel} anytime to show or hide the window.`
           : "App icon will appear in the Windows taskbar.",
       );
     } catch (err) {
@@ -129,6 +226,7 @@ export function PrivacySettingsSection({
       if (isMac && screenApi.getAccess) {
         const access = await screenApi.getAccess();
         if (access === "denied" || access === "restricted") {
+          setCapturePreview(null);
           setNeedsMacPermission(true);
           setCaptureError(
             "Screen Recording permission is required on macOS to capture a local stealth preview.",
@@ -137,12 +235,34 @@ export function PrivacySettingsSection({
         }
       }
 
-      const result = await screenApi.capture();
+      const result = await screenApi.capture({ target: "overlay" });
       if (result.success) {
-        setCaptureDataUrl(result.dataUrl);
+        const nextProtectionEnabled =
+          typeof result.contentProtectionEnabled === "boolean"
+            ? result.contentProtectionEnabled
+            : contentProtectionActive;
+        setCapturePreview({
+          dataUrl: result.dataUrl,
+          contentProtectionEnabled: nextProtectionEnabled,
+          capturedDisplayId:
+            typeof result.capturedDisplayId === "number"
+              ? result.capturedDisplayId
+              : null,
+          overlayDisplayId:
+            typeof result.overlayDisplayId === "number"
+              ? result.overlayDisplayId
+              : null,
+          capturedOverlayDisplay: Boolean(result.capturedOverlayDisplay),
+        });
+        setStealthStatus((prev) =>
+          prev
+            ? { ...prev, contentProtectionEnabled: nextProtectionEnabled }
+            : prev,
+        );
         return;
       }
 
+      setCapturePreview(null);
       if (isMac && screenApi.getAccess) {
         const access = await screenApi.getAccess();
         if (access !== "granted") {
@@ -153,6 +273,7 @@ export function PrivacySettingsSection({
         result.error || "Unable to capture a local display preview.",
       );
     } catch (err) {
+      setCapturePreview(null);
       if (isMac && screenApi.getAccess) {
         try {
           const access = await screenApi.getAccess();
@@ -174,7 +295,7 @@ export function PrivacySettingsSection({
   };
 
   const handleDismissPreview = () => {
-    setCaptureDataUrl(null);
+    setCapturePreview(null);
     setCaptureError(null);
     setNeedsMacPermission(false);
   };
@@ -316,23 +437,32 @@ export function PrivacySettingsSection({
                         />
                       </button>
                     </div>
-                    <p className="flex flex-wrap items-center gap-1 text-[11px] text-text-secondary">
-                      <span>Use</span>
-                      <Kbd
-                        keys="Ctrl"
-                        size="xs"
-                        className="text-text-primary"
-                      />
-                      <span>+</span>
-                      <Kbd
-                        keys="Shift"
-                        size="xs"
-                        className="text-text-primary"
-                      />
-                      <span>+</span>
-                      <Kbd keys="H" size="xs" className="text-text-primary" />
-                      <span>to show or hide window</span>
-                    </p>
+                    {globalShortcutsPaused ? (
+                      <p className="flex flex-wrap items-center gap-1 text-[11px] text-warning">
+                        <span>
+                          Global shortcuts are paused — re-enable them in
+                          Shortcuts Settings to use
+                        </span>
+                        <Kbd
+                          keys={toggleVisibilityKeys}
+                          size="xs"
+                          accessible
+                          className="text-text-primary"
+                        />
+                        <span>to show or hide window</span>
+                      </p>
+                    ) : (
+                      <p className="flex flex-wrap items-center gap-1 text-[11px] text-text-secondary">
+                        <span>Use</span>
+                        <Kbd
+                          keys={toggleVisibilityKeys}
+                          size="xs"
+                          accessible
+                          className="text-text-primary"
+                        />
+                        <span>to show or hide window</span>
+                      </p>
+                    )}
                   </div>
                 )}
               </div>
@@ -349,7 +479,7 @@ export function PrivacySettingsSection({
                       <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
                       Testing...
                     </>
-                  ) : captureDataUrl ? (
+                  ) : capturePreview ? (
                     <>
                       <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
                       Retest Capture
@@ -362,7 +492,7 @@ export function PrivacySettingsSection({
                   )}
                 </Button>
 
-                {(captureDataUrl || captureError) && (
+                {(capturePreview || captureError) && (
                   <Button
                     type="button"
                     size="sm"
@@ -384,11 +514,11 @@ export function PrivacySettingsSection({
               </div>
 
               <div className="relative flex aspect-video w-full flex-col items-center justify-center overflow-hidden rounded-md border border-border-default bg-surface-inset">
-                {captureDataUrl ? (
+                {capturePreview ? (
                   // biome-ignore lint/performance/noImgElement: local base64 JPEG data URL from Electron desktopCapturer
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
-                    src={captureDataUrl}
+                    src={capturePreview.dataUrl}
                     alt="Local display capture preview"
                     className="h-full w-full object-contain"
                   />
@@ -425,15 +555,31 @@ export function PrivacySettingsSection({
                 )}
               </div>
 
-              {captureDataUrl ? (
-                <div className="flex items-center gap-1.5 pt-0.5 font-mono text-[10px] text-accent-text">
+              {previewStatus ? (
+                <div
+                  role={previewStatus.tone === "verified" ? "status" : "alert"}
+                  data-stealth-preview-status={previewStatus.tone}
+                  className={cn(
+                    "flex items-center gap-1.5 pt-0.5 font-mono text-[10px]",
+                    previewStatus.tone === "verified"
+                      ? "text-accent-text"
+                      : previewStatus.tone === "inactive"
+                        ? "text-destructive"
+                        : "text-warning",
+                  )}
+                >
                   <span
                     aria-hidden
-                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
+                    className={cn(
+                      "h-1.5 w-1.5 shrink-0 rounded-full",
+                      previewStatus.tone === "verified"
+                        ? "bg-accent"
+                        : previewStatus.tone === "inactive"
+                          ? "bg-destructive"
+                          : "bg-warning",
+                    )}
                   />
-                  <span>
-                    Overlay absent from captured frame · 100% local preview
-                  </span>
+                  <span>{previewStatus.message}</span>
                 </div>
               ) : (
                 <p className="text-[10px] text-text-tertiary">

@@ -12,12 +12,11 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useMemo,
   useRef,
   type ReactNode,
 } from "react";
 import { useCopilotSession } from "@/components/CopilotSessionProvider";
-import { useInterviewContext } from "@/components/InterviewContextProvider";
+import { useOptionalInterviewContextStore } from "@/components/InterviewContextProvider";
 import { useTranscriptionActions } from "@/components/TranscriptionContext";
 import { useAskChat, type UseAskChatHandle } from "@/hooks/useAskChat";
 import { APP_SESSION_KEYS } from "@/lib/app-session-storage";
@@ -30,24 +29,28 @@ const ASK_AI_BACKGROUND =
 const AskChatContext = createContext<UseAskChatHandle | null>(null);
 
 export function AskChatProvider({ children }: { children: ReactNode }) {
-  const { interviewNotes, resumeText, jobDescription } = useInterviewContext();
+  const interviewStore = useOptionalInterviewContextStore();
   const { getTranscriptionSegments } = useTranscriptionActions();
   const { turns, registerAskChatBridge } = useCopilotSession();
 
   const turnsRef = useRef(turns);
   turnsRef.current = turns;
 
-  const background = useMemo(
-    () =>
-      buildContextBlock({
-        existingBg: [ASK_AI_BACKGROUND, interviewNotes.trim()]
-          .filter(Boolean)
-          .join("\n\n"),
-        resumeText,
-        jobDescription,
-      }),
-    [interviewNotes, resumeText, jobDescription],
-  );
+  const getBackground = useCallback(() => {
+    const snap = interviewStore?.getSnapshot();
+    const interviewNotes = snap?.interviewNotes ?? "";
+    const resumeText = snap?.resumeText ?? null;
+    const jobDescription = snap?.jobDescription ?? "";
+    const supportingDocs = snap?.supportingDocs ?? [];
+    return buildContextBlock({
+      existingBg: [ASK_AI_BACKGROUND, interviewNotes.trim()]
+        .filter(Boolean)
+        .join("\n\n"),
+      resumeText,
+      jobDescription,
+      supportingDocs,
+    });
+  }, [interviewStore]);
 
   const getLiveContext = useCallback(
     (maxTokens?: number) =>
@@ -61,7 +64,7 @@ export function AskChatProvider({ children }: { children: ReactNode }) {
 
   const chat = useAskChat({
     storageKey: APP_SESSION_KEYS.askChat,
-    background,
+    getBackground,
     getLiveContext,
     sendCap: 16,
   });

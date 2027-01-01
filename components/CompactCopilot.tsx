@@ -12,16 +12,29 @@ import {
 } from "react";
 import { useAppBackdrop } from "@/components/AppBackdropContext";
 import { useSharedAskChat } from "@/components/AskChatProvider";
+import {
+  NO_SCREENSHOTS_QUEUED_MESSAGE,
+  ScreenshotClearNotice,
+  useScreenshotClearNotice,
+} from "@/components/ask/ScreenshotClearNotice";
 import { useAskAttachments } from "@/components/ask/useAskAttachments";
 import { useAskKeyboard } from "@/components/ask/useAskKeyboard";
-import { useCopilotSession } from "@/components/CopilotSessionProvider";
-import { useInterviewContext } from "@/components/InterviewContextProvider";
+import {
+  useCopilotReadAloud,
+  useCopilotSession,
+} from "@/components/CopilotSessionProvider";
+import { ModelStyleTray } from "@/components/copilot/ModelStyleTray";
+import {
+  useInterviewContextSelector,
+  useInterviewContextStore,
+} from "@/components/InterviewContextProvider";
 import { AlertBanner } from "@/components/shell/AlertBanner";
 import { PageHeading } from "@/components/shell/PageHeading";
 import { useTab } from "@/components/TabContext";
+import { useLiveAnnouncement } from "@/components/ui/LiveAnnouncer";
 import {
+  useHasTranscript,
   useTranscriptionActions,
-  useTranscriptionData,
   useTranscriptionSession,
 } from "@/components/TranscriptionContext";
 import { useAskMic } from "@/hooks/useAskMic";
@@ -33,6 +46,7 @@ import {
   type CompactLayoutState,
   resolveCompactHeight,
 } from "@/hooks/useCompactWindowSize";
+import { useLiveModelStyle } from "@/hooks/useLiveModelStyle";
 import { useMicPushToTalk } from "@/hooks/useMicPushToTalk";
 import { isSettingsRelatedError } from "@/lib/api-errors";
 import {
@@ -43,9 +57,14 @@ import { authClient } from "@/lib/auth-client";
 import { isEditableTarget } from "@/lib/browser-utils";
 import { MAX_IMAGES } from "@/lib/constant";
 import { buildContextBlock, hasAttachedContext } from "@/lib/prompt-context";
+import type { RefinementPreset } from "@/lib/refinement-presets";
 import { sessionDisplayName } from "@/lib/session-display";
 import { FLAGS, type HistoryData } from "@/lib/types";
-import { VISION_FALLBACK_PROMPT } from "@/lib/vision-screenshot";
+import {
+  DEFAULT_SCREENSHOT_INTENT_ID,
+  getScreenshotIntentPreset,
+  type ScreenshotIntentId,
+} from "@/lib/vision-screenshot";
 import { overlayErrorBlock } from "./compact/compactTextStyles";
 import { CompactAskComposer } from "./compact/CompactAskComposer";
 import { CompactContextDrawer } from "./compact/CompactContextDrawer";
@@ -83,16 +102,34 @@ export function CompactCopilot({
   const { compactMode, setActiveTab } = useTab();
   const { isElectron } = useAppBackdrop();
   const { isStealth, isStealthRef } = useStealthLock();
-  const { profileName, interviewNotes, resumeText, jobDescription } =
-    useInterviewContext();
-  const { transcribedText, transcriptionSegments } = useTranscriptionData();
+  const announce = useLiveAnnouncement();
+  const {
+    notice: screenshotClearNotice,
+    showNotice: showScreenshotClearNotice,
+    clearNotice: clearScreenshotClearNotice,
+  } = useScreenshotClearNotice();
+  const interviewStore = useInterviewContextStore();
+  const profileName = useInterviewContextSelector((s) => s.profileName);
+  const contextAttached = useInterviewContextSelector((s) =>
+    hasAttachedContext({
+      resumeText: s.resumeText,
+      jobDescription: s.jobDescription,
+      supportingDocs: s.supportingDocs,
+    }),
+  );
   const { sessionState, errorMessage: sttError } = useTranscriptionSession();
+  const hasTranscript = useHasTranscript();
   const {
     startSession,
+    reconnectAudio,
     dismissError: dismissSttError,
     getTranscribedText,
-    clearTranscription,
   } = useTranscriptionActions();
+  const {
+    isSpeaking: isReadAloudSpeaking,
+    speak: speakReadAloud,
+    stop: stopReadAloud,
+  } = useCopilotReadAloud();
   const {
     hasCompletion,
     getCompletion,
@@ -113,12 +150,27 @@ export function CompactCopilot({
     goPrevTurn,
     goNextTurn,
     archiveActiveSession,
+    pendingUndo,
   } = useCopilotSession();
   const [askMode, setAskMode] = useState<boolean>(false);
   const [askInput, setAskInput] = useState<string>("");
+  const [screenshotIntent, setScreenshotIntent] = useState<ScreenshotIntentId>(
+    DEFAULT_SCREENSHOT_INTENT_ID,
+  );
   const [captureError, setCaptureError] = useState<string | null>(null);
   const [showContext, setShowContext] = useState<boolean>(false);
+  const [showStyleTray, setShowStyleTray] = useState<boolean>(false);
   const [outputCollapsed, setOutputCollapsed] = useState<boolean>(false);
+  const {
+    savedProviders,
+    activeProviderId,
+    activeModelLabel,
+    preferences,
+    switchingProviderId,
+    providerError,
+    selectProvider,
+    updatePreferences,
+  } = useLiveModelStyle();
   const [transcriptCollapsed, setTranscriptCollapsed] =
     useState<boolean>(false);
   const [expandedAlertMessage, setExpandedAlertMessage] = useState<
@@ -127,20 +179,16 @@ export function CompactCopilot({
   const { data: session } = authClient.useSession();
   const askInputRef = useRef<HTMLInputElement | null>(null);
 
-  const effectiveBg = useMemo(
-    () =>
-      buildContextBlock({
-        existingBg: interviewNotes,
-        resumeText,
-        jobDescription,
-      }),
-    [interviewNotes, resumeText, jobDescription],
-  );
-
-  const contextAttached = hasAttachedContext({
-    resumeText,
-    jobDescription,
-  });
+  const getEffectiveBg = useCallback(() => {
+    const { interviewNotes, resumeText, jobDescription, supportingDocs } =
+      interviewStore.getSnapshot();
+    return buildContextBlock({
+      existingBg: interviewNotes,
+      resumeText,
+      jobDescription,
+      supportingDocs,
+    });
+  }, [interviewStore]);
 
   // Captured prefix for mic dictation — see QuestionAssistant for rationale.
   const micPrefixRef = useRef<string>("");
@@ -181,18 +229,20 @@ export function CompactCopilot({
 
   const {
     isLoading,
+    isRegenerating,
     activeFlag,
     error: generateError,
     errorKind: generateErrorKind,
     setError: setGenerateError,
     generate,
     submitQuestion,
+    refine: generateRefine,
     stop: abortGeneration,
     regenerate: generateRegenerate,
     canRegenerate: generateCanRegenerate,
   } = useCopilotSubmit({
     flag: sessionFlag,
-    bg: effectiveBg,
+    getBg: getEffectiveBg,
     getTranscribedText,
     surface: "compact",
     onStart: (runFlag) => {
@@ -249,7 +299,8 @@ export function CompactCopilot({
       const raw = textOverride ?? askInput;
       if (!raw.trim() && attachedImages.length === 0) return;
 
-      const text = raw.trim() || VISION_FALLBACK_PROMPT;
+      const text =
+        raw.trim() || getScreenshotIntentPreset(screenshotIntent).prompt;
       const imagesSnapshot =
         attachedImages.length > 0 ? [...attachedImages] : undefined;
 
@@ -275,10 +326,28 @@ export function CompactCopilot({
       chatMessages.length,
       clearAttachedImages,
       isLoading,
+      screenshotIntent,
       send,
       setOutputMode,
     ],
   );
+
+  const handleRefineChat = useCallback(
+    (preset: RefinementPreset) => {
+      if (isLoading || chatIsStreaming) return;
+      setOutputMode("chat");
+      setOutputCollapsed(false);
+      void send({ text: preset.askPrompt });
+    },
+    [chatIsStreaming, isLoading, send, setOutputMode],
+  );
+
+  const handleRegenerateChat = useCallback(() => {
+    if (isLoading || chatIsStreaming) return;
+    setOutputMode("chat");
+    setOutputCollapsed(false);
+    void chatRegenerate();
+  }, [chatIsStreaming, chatRegenerate, isLoading, setOutputMode]);
 
   // Mic dictation for the compact Ask AI drawer. Mirrors QuestionAssistant:
   // interim transcripts live-fill the input, stop auto-submits, cancel
@@ -348,6 +417,10 @@ export function CompactCopilot({
     onEscapeFallback: () => {
       if (isLoading) {
         abortGeneration();
+        return true;
+      }
+      if (showStyleTray && !isEditableTarget(document.activeElement)) {
+        setShowStyleTray(false);
         return true;
       }
       if (askMode && !isEditableTarget(document.activeElement)) {
@@ -438,11 +511,11 @@ export function CompactCopilot({
       if (action === "clear-ask-screenshots") {
         setCaptureError(null);
         if (attachedImages.length > 0) {
+          clearScreenshotClearNotice();
           clearAttachedImages();
         } else {
-          chatReset();
-          setAskInput("");
-          micPrefixRef.current = "";
+          showScreenshotClearNotice(NO_SCREENSHOTS_QUEUED_MESSAGE);
+          announce(NO_SCREENSHOTS_QUEUED_MESSAGE, "polite");
         }
         return;
       }
@@ -453,6 +526,24 @@ export function CompactCopilot({
           onMicArm();
           void askMic.start();
         }
+        return;
+      }
+      if (action === "toggle-read-aloud") {
+        if (isReadAloudSpeaking) {
+          stopReadAloud();
+        } else if (outputMode === "chat") {
+          const latestAssistant = [...chatMessages]
+            .reverse()
+            .find((m) => m.role === "assistant" && m.text.trim());
+          if (latestAssistant) {
+            speakReadAloud(latestAssistant.text);
+          }
+        } else {
+          const text = getCompletion();
+          if (text.trim()) {
+            speakReadAloud(text);
+          }
+        }
       }
     };
     window.addEventListener(GLOBAL_SHORTCUT_DOM_EVENT, onGlobalAction);
@@ -461,18 +552,26 @@ export function CompactCopilot({
   }, [
     abortGeneration,
     activeFlag,
+    announce,
     askInput,
     askMic,
     attachedImages.length,
     chatAbort,
     chatIsStreaming,
-    chatReset,
+    chatMessages,
     clearAttachedImages,
+    clearScreenshotClearNotice,
     compactMode,
+    getCompletion,
     handleGenerate,
     isAnyStreaming,
     isLoading,
+    isReadAloudSpeaking,
     onMicArm,
+    outputMode,
+    showScreenshotClearNotice,
+    speakReadAloud,
+    stopReadAloud,
     submitAskInput,
   ]);
 
@@ -535,12 +634,36 @@ export function CompactCopilot({
   }, [handleCaptureScreen]);
 
   const handleToggleContext = useCallback(() => {
-    setShowContext((s) => !s);
+    setShowContext((s) => {
+      const next = !s;
+      if (next) setShowStyleTray(false);
+      return next;
+    });
+  }, []);
+
+  const handleToggleStyleTray = useCallback(() => {
+    setShowStyleTray((s) => {
+      const next = !s;
+      if (next) setShowContext(false);
+      return next;
+    });
   }, []);
 
   const handleToggleOutputCollapsed = useCallback(() => {
     setOutputCollapsed((c) => !c);
   }, []);
+
+  const handleExpandTranscript = useCallback(() => {
+    setTranscriptCollapsed(false);
+  }, []);
+
+  const handleToggleTranscriptCollapsed = useCallback(() => {
+    setTranscriptCollapsed((c) => !c);
+  }, []);
+
+  const handleStartSession = useCallback(() => {
+    void startSession();
+  }, [startSession]);
 
   const handleDismissError = useCallback(() => {
     setError(null);
@@ -582,9 +705,7 @@ export function CompactCopilot({
     chatError !== null;
   const hasVisibleOutput = hasOutput && !outputCollapsed;
 
-  const showLiveTranscript = transcriptionSegments.some(
-    (segment) => segment.text.trim().length > 0,
-  );
+  const showLiveTranscript = hasTranscript;
 
   const handleRetryOutputError = useMemo(() => {
     if (outputMode === "chat") {
@@ -661,6 +782,7 @@ export function CompactCopilot({
 
   const compactLayout: CompactLayoutState = {
     showContext,
+    showStyleTray,
     askMode,
     hasVisibleOutput,
     hasTranscript: showLiveTranscript,
@@ -668,6 +790,7 @@ export function CompactCopilot({
     hasAttachedImages: attachedImages.length > 0,
     hasAlert: Boolean(activeTopError),
     alertExpanded,
+    hasPendingUndo: Boolean(pendingUndo),
   };
   const compactHeight = resolveCompactHeight(compactLayout);
 
@@ -677,38 +800,57 @@ export function CompactCopilot({
 
   const isNoInputWarning =
     !captureError && !chatError && generateErrorKind === "no-input";
-  const isStartListeningDisabled = sessionState !== "idle";
+  const isStartListeningDisabled =
+    sessionState !== "idle" && sessionState !== "paused";
 
   const handleCheckAudio = useCallback(() => {
     onExitCompact?.();
     setActiveTab("settings");
   }, [onExitCompact, setActiveTab]);
 
-  const noInputErrorAction = isNoInputWarning ? (
-    <>
-      {sessionState !== "live" && (
-        <button
-          type="button"
-          disabled={isStartListeningDisabled}
-          onClick={() => void startSession()}
-          className="cursor-pointer rounded-md bg-accent px-2 py-0.5 text-[10px] font-medium text-accent-foreground transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {sessionState === "reconnecting"
-            ? "Reconnecting…"
-            : sessionState === "connecting" || sessionState === "fetching-key"
-              ? "Starting…"
-              : "Start Listening"}
-        </button>
-      )}
-      <button
-        type="button"
-        onClick={handleCheckAudio}
-        className="cursor-pointer text-[10px] text-text-secondary underline underline-offset-2 transition-colors hover:text-text-primary"
-      >
-        Check Audio
-      </button>
-    </>
-  ) : undefined;
+  const noInputErrorAction = useMemo(
+    () =>
+      isNoInputWarning ? (
+        <>
+          {sessionState !== "live" && (
+            <button
+              type="button"
+              disabled={isStartListeningDisabled}
+              onClick={() =>
+                void (sessionState === "paused"
+                  ? reconnectAudio()
+                  : handleStartSession())
+              }
+              className="cursor-pointer rounded-md bg-accent px-2 py-0.5 text-[10px] font-medium text-accent-foreground transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {sessionState === "paused"
+                ? "Reconnect Audio"
+                : sessionState === "reconnecting"
+                  ? "Reconnecting…"
+                  : sessionState === "connecting" ||
+                      sessionState === "fetching-key"
+                    ? "Starting…"
+                    : "Start Listening"}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleCheckAudio}
+            className="cursor-pointer text-[10px] text-text-secondary underline underline-offset-2 transition-colors hover:text-text-primary"
+          >
+            Check Audio
+          </button>
+        </>
+      ) : undefined,
+    [
+      handleCheckAudio,
+      handleStartSession,
+      isNoInputWarning,
+      isStartListeningDisabled,
+      reconnectAudio,
+      sessionState,
+    ],
+  );
 
   const canSave =
     outputMode === "chat"
@@ -724,13 +866,17 @@ export function CompactCopilot({
         isLoading={isLoading}
         isAskBusy={isAnyStreaming}
         activeFlag={activeFlag}
-        transcribedText={transcribedText}
+        hasTranscript={hasTranscript}
         attachedImages={attachedImages}
         maxImages={MAX_IMAGES}
         isElectron={isElectron}
         isCapturing={isCapturing}
         askMode={askMode}
         showContext={showContext}
+        showStyleTray={showStyleTray}
+        styleTrayId="compact-model-style-tray"
+        activeModelLabel={activeModelLabel}
+        activeAnswerLength={preferences.answerLength}
         hasContextAttached={contextAttached}
         activeProfileName={profileName}
         hasOutput={hasOutput}
@@ -738,7 +884,7 @@ export function CompactCopilot({
         showTranscriptPreview={transcriptCollapsed || !showLiveTranscript}
         onExpandTranscript={
           showLiveTranscript && transcriptCollapsed
-            ? () => setTranscriptCollapsed(false)
+            ? handleExpandTranscript
             : undefined
         }
         outputMode={outputMode}
@@ -751,12 +897,28 @@ export function CompactCopilot({
         onCaptureScreen={handleCaptureScreenClick}
         onToggleAskMode={toggleAskComposer}
         onToggleContext={handleToggleContext}
+        onToggleStyleTray={handleToggleStyleTray}
         onToggleOutputCollapsed={handleToggleOutputCollapsed}
         onSave={handleSave}
         onClearTranscription={handleClearTranscription}
         onClearAll={clearAll}
         onExitCompact={onExitCompact}
       />
+
+      {showStyleTray && (
+        <ModelStyleTray
+          id="compact-model-style-tray"
+          variant="compact"
+          savedProviders={savedProviders}
+          activeProviderId={activeProviderId}
+          switchingProviderId={switchingProviderId}
+          providerError={providerError}
+          preferences={preferences}
+          onSelectProvider={(id) => void selectProvider(id)}
+          onUpdatePreferences={updatePreferences}
+          onOpenSettings={onOpenSettings}
+        />
+      )}
 
       {activeTopError && (
         <AlertBanner
@@ -799,10 +961,9 @@ export function CompactCopilot({
 
       {showLiveTranscript && (
         <CompactLiveTranscript
-          segments={transcriptionSegments}
           mode={hasVisibleOutput ? "ticker" : "list"}
           collapsed={transcriptCollapsed}
-          onToggleCollapsed={() => setTranscriptCollapsed((c) => !c)}
+          onToggleCollapsed={handleToggleTranscriptCollapsed}
           focusedQuestion={focusedQuestion}
           onAnswerLine={handleAnswerLine}
           isAnswerBusy={isLoading}
@@ -820,6 +981,8 @@ export function CompactCopilot({
           removeImageAt={removeImageAt}
           clearAttachedImages={clearAttachedImages}
           maxImages={MAX_IMAGES}
+          screenshotIntent={screenshotIntent}
+          onSelectScreenshotIntent={setScreenshotIntent}
           chat={chat}
           askMic={askMic}
           ptt={ptt}
@@ -842,6 +1005,12 @@ export function CompactCopilot({
           errorAction={noInputErrorAction}
           activeFlag={activeFlag}
           isLoading={isLoading}
+          isRegenerating={isRegenerating}
+          isIncompleteTurn={
+            !isLoading &&
+            activeTurnIndex >= 0 &&
+            Boolean(turns[activeTurnIndex]?.incomplete)
+          }
           focusedQuestion={focusedQuestion}
           isSummary={
             (isLoading && activeFlag === FLAGS.SUMMARIZER) ||
@@ -859,9 +1028,25 @@ export function CompactCopilot({
           }
           onDismissError={handleDismissError}
           onRetry={handleRetryOutputError}
+          onRefine={(preset) => {
+            setAskMode(false);
+            setOutputCollapsed(false);
+            void generateRefine(preset);
+          }}
+          onRegenerate={() => {
+            setAskMode(false);
+            setOutputCollapsed(false);
+            void generateRegenerate();
+          }}
+          canRegenerate={generateCanRegenerate}
+          onChatRefine={handleRefineChat}
+          onChatRegenerate={handleRegenerateChat}
+          chatCanRegenerate={chatCanRegenerate}
           onOpenSettings={onOpenSettings}
         />
       )}
+
+      <ScreenshotClearNotice message={screenshotClearNotice} />
     </div>
   );
 }

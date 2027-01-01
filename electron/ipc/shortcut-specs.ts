@@ -42,7 +42,7 @@ export const DEFAULT_SHORTCUT_SPECS: readonly DefaultShortcutSpec[] = [
     accelerator: "CommandOrControl+Shift+Backspace",
     label: "Clear Screenshots",
     description:
-      "Clear queued screenshots, or reset the Ask AI thread when no screenshots are queued.",
+      "Clear queued screenshots from Ask AI while keeping your conversation intact.",
   },
   {
     action: "toggle-ask-mic",
@@ -57,6 +57,27 @@ export const DEFAULT_SHORTCUT_SPECS: readonly DefaultShortcutSpec[] = [
     label: "Live Listen (Start / Stop)",
     description:
       "Start or stop live interview audio transcription from anywhere.",
+  },
+  {
+    action: "toggle-system-audio",
+    accelerator: "Alt+Shift+S",
+    label: "System Audio (Mute / Unmute)",
+    description:
+      "Pause or resume interviewer system audio capture without focusing the copilot.",
+  },
+  {
+    action: "toggle-mic-audio",
+    accelerator: "Alt+Shift+M",
+    label: "Microphone (Mute / Unmute)",
+    description:
+      "Mute or unmute your microphone channel without focusing the copilot.",
+  },
+  {
+    action: "toggle-read-aloud",
+    accelerator: "CommandOrControl+Shift+K",
+    label: "Read Aloud (Speak / Mute)",
+    description:
+      "Read the current answer aloud or stop active speech playback immediately.",
   },
   {
     action: "toggle-visibility",
@@ -85,5 +106,33 @@ export const DEFAULT_SHORTCUT_SPECS: readonly DefaultShortcutSpec[] = [
     label: "Scroll Answer Down",
     description:
       "Scroll the current answer or Ask AI thread down without clicking the overlay.",
+  },
+  {
+    action: "move-window-up",
+    accelerator: "CommandOrControl+Shift+Up",
+    label: "Move Overlay Up",
+    description:
+      "Nudge the overlay window up without stealing focus from your browser.",
+  },
+  {
+    action: "move-window-down",
+    accelerator: "CommandOrControl+Shift+Down",
+    label: "Move Overlay Down",
+    description:
+      "Nudge the overlay window down without stealing focus from your browser.",
+  },
+  {
+    action: "move-window-left",
+    accelerator: "CommandOrControl+Shift+Left",
+    label: "Move Overlay Left",
+    description:
+      "Nudge the overlay window left without stealing focus from your browser.",
+  },
+  {
+    action: "move-window-right",
+    accelerator: "CommandOrControl+Shift+Right",
+    label: "Move Overlay Right",
+    description:
+      "Nudge the overlay window right without stealing focus from your browser.",
   },
 ];

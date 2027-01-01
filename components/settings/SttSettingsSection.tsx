@@ -10,22 +10,33 @@ import {
   XCircle,
 } from "lucide-react";
 import { trackAnalyticsEvent } from "@/lib/analytics";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useOptionalInterviewContext } from "@/components/InterviewContextProvider";
+import { usePauseTimingPreset } from "@/components/TranscriptionContext";
 import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { scrubSecrets } from "@/lib/api-errors";
 import {
+  type ByokRuntime,
   type ByokStatus,
   ELECTRON_STORED_TOKEN,
   getByok,
   type SttProvider,
   setByok,
 } from "@/lib/byok-local";
-import { sanitizeApiKey } from "@/lib/byok-shared";
+import { normalizeCustomVocabulary, sanitizeApiKey } from "@/lib/byok-shared";
 import { testSttConnection } from "@/lib/byok-stt-test";
+import { PAUSE_TIMING_PRESETS } from "@/lib/transcription/pauseTimingPresets";
+import {
+  extractProfileVocabulary,
+  MAX_STT_VOCABULARY_TERMS,
+  resolveSttVocabulary,
+  sanitizeVocabularyTerm,
+} from "@/lib/transcription/sttVocabulary";
 import { cn } from "@/lib/utils";
+import { CustomVocabularyPanel } from "./CustomVocabularyPanel";
 import {
   DG_DEFAULT_BASE,
   DG_DEFAULT_LANGUAGE,
@@ -46,6 +57,212 @@ type SttFieldErrorKey =
   | "dgKey";
 type SttFieldErrors = Partial<Record<SttFieldErrorKey, string>>;
 
+interface SttTestResult {
+  ok: boolean;
+  message: string;
+}
+
+interface RunSttConnectionTestParams {
+  provider: SttProvider;
+  baseUrl: string;
+  resolveToken: (runtime: ByokRuntime) => string;
+  missingKeyMessage: string;
+  model: string | undefined;
+  analyticsModelFallback?: string;
+  useLlmKey?: boolean;
+  onError: (message: string | null) => void;
+  onInfo: (message: string | null) => void;
+  setTestResult: (result: SttTestResult | null) => void;
+  setTesting: (testing: boolean) => void;
+}
+
+async function runSttConnectionTest({
+  provider,
+  baseUrl,
+  resolveToken,
+  missingKeyMessage,
+  model,
+  analyticsModelFallback,
+  useLlmKey,
+  onError,
+  onInfo,
+  setTestResult,
+  setTesting,
+}: RunSttConnectionTestParams): Promise<void> {
+  onError(null);
+  onInfo(null);
+  setTestResult(null);
+
+  setTesting(true);
+  try {
+    const runtime = await getByok();
+    const token = resolveToken(runtime);
+
+    if (!token) {
+      setTestResult({
+        ok: false,
+        message: missingKeyMessage,
+      });
+      return;
+    }
+
+    const res = await testSttConnection({
+      provider,
+      baseUrl,
+      apiKey: token,
+      model,
+      ...(useLlmKey !== undefined ? { useLlmKey } : {}),
+    });
+    trackAnalyticsEvent("byok_connection_tested", {
+      category: "stt",
+      provider,
+      model: model || analyticsModelFallback,
+      ok: res.ok,
+      latency_ms: typeof res.latencyMs === "number" ? res.latencyMs : undefined,
+    });
+    setTestResult({
+      ok: res.ok,
+      message: res.ok
+        ? `Connected · ${typeof res.latencyMs === "number" ? `${res.latencyMs}ms` : "OK"}`
+        : scrubSecrets(res.message),
+    });
+  } catch (err) {
+    setTestResult({
+      ok: false,
+      message: scrubSecrets(err instanceof Error ? err.message : String(err)),
+    });
+  } finally {
+    setTesting(false);
+  }
+}
+
+interface SttProviderActionBarProps {
+  saving: boolean;
+  testing: boolean;
+  canSetActive: boolean;
+  isSwitching: boolean;
+  canRemove: boolean;
+  confirmingRemove: boolean;
+  removeLabel: string;
+  testResult: SttTestResult | null;
+  onTest: () => void;
+  onSetActive: () => void;
+  onStartRemove: () => void;
+  onConfirmRemove: () => void;
+  onCancelRemove: () => void;
+}
+
+function SttProviderActionBar({
+  saving,
+  testing,
+  canSetActive,
+  isSwitching,
+  canRemove,
+  confirmingRemove,
+  removeLabel,
+  testResult,
+  onTest,
+  onSetActive,
+  onStartRemove,
+  onConfirmRemove,
+  onCancelRemove,
+}: SttProviderActionBarProps) {
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-4">
+        <Button type="submit" size="sm" disabled={saving}>
+          {saving ? (
+            <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Save className="mr-1.5 h-3.5 w-3.5" />
+          )}
+          Save
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={testing || saving}
+          onClick={onTest}
+        >
+          {testing ? (
+            <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <PlugZap className="mr-1.5 h-3.5 w-3.5" />
+          )}
+          Test Connection
+        </Button>
+        {canSetActive && (
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={isSwitching}
+            onClick={onSetActive}
+          >
+            {isSwitching ? (
+              <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Check className="mr-1.5 h-3.5 w-3.5" />
+            )}
+            Set Active
+          </Button>
+        )}
+        {canRemove &&
+          (!confirmingRemove ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="ml-auto"
+              onClick={onStartRemove}
+            >
+              <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+              {removeLabel}
+            </Button>
+          ) : (
+            <div className="ml-auto flex items-center gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="destructive"
+                onClick={onConfirmRemove}
+              >
+                Confirm remove
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={onCancelRemove}
+              >
+                Cancel
+              </Button>
+            </div>
+          ))}
+      </div>
+      {testResult && (
+        <div
+          role={testResult.ok ? "status" : "alert"}
+          className={cn(
+            "flex items-center gap-2 rounded-lg border px-3 py-2 text-xs",
+            testResult.ok
+              ? "border-accent/30 bg-accent-muted text-accent-text"
+              : "border-destructive/30 bg-destructive-muted text-destructive",
+          )}
+        >
+          {testResult.ok ? (
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+          ) : (
+            <XCircle className="h-3.5 w-3.5 shrink-0" />
+          )}
+          <span>{testResult.message}</span>
+        </div>
+      )}
+    </>
+  );
+}
+
 interface SttSettingsSectionProps {
   status: ByokStatus | null;
   onStatusChange: (status: ByokStatus) => void;
@@ -59,6 +276,7 @@ export function SttSettingsSection({
   onError,
   onInfo,
 }: SttSettingsSectionProps) {
+  const { pauseTimingPreset, setPauseTimingPreset } = usePauseTimingPreset();
   const [providerTab, setProviderTab] = useState<SttProvider>("openai");
   const [useLlmKey, setUseLlmKey] = useState(true);
   const [oaiSttBase, setOaiSttBase] = useState(OAI_DEFAULT_BASE);
@@ -72,18 +290,108 @@ export function SttSettingsSection({
   const [dgModelSelect, setDgModelSelect] = useState(DG_DEFAULT_MODEL);
   const [dgModelCustom, setDgModelCustom] = useState("");
   const [dgLanguage, setDgLanguage] = useState(DG_DEFAULT_LANGUAGE);
+  const [manualVocabulary, setManualVocabulary] = useState<string[]>([]);
+  const [pendingVocabInput, setPendingVocabInput] = useState("");
+  const [autoExtractVocabulary, setAutoExtractVocabulary] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{
-    ok: boolean;
-    message: string;
-  } | null>(null);
+  const [testResult, setTestResult] = useState<SttTestResult | null>(null);
   const [switchingProvider, setSwitchingProvider] =
     useState<SttProvider | null>(null);
   const [confirmRemoveOpenAi, setConfirmRemoveOpenAi] = useState(false);
   const [confirmRemoveDeepgram, setConfirmRemoveDeepgram] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<SttFieldErrors>({});
   const hasInitializedTabRef = useRef(false);
+  const interviewCtx = useOptionalInterviewContext();
+  const hasInterviewCtx = Boolean(interviewCtx);
+  const interviewCompany = interviewCtx?.company ?? null;
+  const interviewNotes = interviewCtx?.interviewNotes ?? null;
+  const interviewJobDescription = interviewCtx?.jobDescription ?? null;
+  const interviewResumeText = interviewCtx?.resumeText ?? null;
+  const interviewProfileName = interviewCtx?.profileName ?? null;
+
+  const activeProfileForVocab = useMemo(
+    () =>
+      hasInterviewCtx
+        ? {
+            company: interviewCompany,
+            interviewNotes,
+            jobDescription: interviewJobDescription,
+            resumeText: interviewResumeText,
+          }
+        : null,
+    [
+      hasInterviewCtx,
+      interviewCompany,
+      interviewNotes,
+      interviewJobDescription,
+      interviewResumeText,
+    ],
+  );
+
+  const activeProfileLabel = useMemo(() => {
+    if (!hasInterviewCtx) return null;
+    const name = interviewProfileName?.trim();
+    if (name && name !== "Default Profile" && name !== "Untitled Profile") {
+      return name;
+    }
+    const company = interviewCompany?.trim();
+    if (company) return company;
+    return name || null;
+  }, [hasInterviewCtx, interviewProfileName, interviewCompany]);
+
+  const autoExtractedTerms = useMemo(
+    () => extractProfileVocabulary(activeProfileForVocab),
+    [activeProfileForVocab],
+  );
+
+  const resolvedEffectiveVocabulary = useMemo(
+    () =>
+      resolveSttVocabulary({
+        customVocabulary: manualVocabulary,
+        autoExtractVocabulary,
+        profile: activeProfileForVocab,
+      }),
+    [manualVocabulary, autoExtractVocabulary, activeProfileForVocab],
+  );
+
+  const parseAndMergeManualTerms = (
+    current: string[],
+    raw: string,
+  ): string[] => {
+    const parts = raw
+      .split(/[,\n\r]+/)
+      .map((part) => sanitizeVocabularyTerm(part, { allowStopWords: true }))
+      .filter((term): term is string => Boolean(term));
+    if (parts.length === 0) return current;
+    return normalizeCustomVocabulary([...current, ...parts]).slice(
+      0,
+      MAX_STT_VOCABULARY_TERMS,
+    );
+  };
+
+  const handleCommitManualTerms = (raw: string) => {
+    setManualVocabulary((prev) => parseAndMergeManualTerms(prev, raw));
+    setPendingVocabInput("");
+  };
+
+  const handleRemoveManualTerm = (termToRemove: string) => {
+    const lower = termToRemove.toLowerCase();
+    setManualVocabulary((prev) =>
+      prev.filter((item) => item.toLowerCase() !== lower),
+    );
+  };
+
+  const getFlushedManualVocabulary = (): string[] => {
+    if (!pendingVocabInput.trim()) return manualVocabulary;
+    const flushed = parseAndMergeManualTerms(
+      manualVocabulary,
+      pendingVocabInput,
+    );
+    setManualVocabulary(flushed);
+    setPendingVocabInput("");
+    return flushed;
+  };
 
   const clearFieldError = (field: SttFieldErrorKey) => {
     setFieldErrors((prev) => {
@@ -161,6 +469,9 @@ export function SttSettingsSection({
       setDgModelCustom("");
       setDgLanguage(DG_DEFAULT_LANGUAGE);
     }
+
+    setManualVocabulary(normalizeCustomVocabulary(status.customVocabulary));
+    setAutoExtractVocabulary(status.autoExtractVocabulary !== false);
   }, [status]);
 
   const hasSavedSeparateSttKey = Boolean(
@@ -217,6 +528,7 @@ export function SttSettingsSection({
     setSaving(true);
     setConfirmRemoveOpenAi(false);
     try {
+      const nextCustomVocabulary = getFlushedManualVocabulary();
       const shouldActivate =
         !hasActiveSttProvider || status?.sttProvider === "openai";
       const res = await setByok({
@@ -230,6 +542,8 @@ export function SttSettingsSection({
           model: resolvedOaiModel(),
           language: oaiLanguage.trim() || undefined,
         },
+        customVocabulary: nextCustomVocabulary,
+        autoExtractVocabulary,
       });
       if (!res.ok) {
         onError(res.error);
@@ -255,128 +569,60 @@ export function SttSettingsSection({
     }
   };
 
-  const handleTestOpenAiStt = async () => {
-    onError(null);
-    onInfo(null);
-    setTestResult(null);
-
-    const baseUrl = useLlmKey
-      ? status?.openai?.baseUrl || OAI_DEFAULT_BASE
-      : oaiSttBase.trim() || OAI_DEFAULT_BASE;
-
-    setTesting(true);
-    try {
-      const runtime = await getByok();
-      const cleanedInput = sanitizeApiKey(oaiSttToken);
-      let token = "";
-      if (useLlmKey) {
-        token = window.electronAPI?.byok?.testStt
-          ? status?.openai
-            ? ELECTRON_STORED_TOKEN
-            : ""
-          : runtime.openai?.token || "";
-      } else {
-        token =
+  const handleTestOpenAiStt = () =>
+    runSttConnectionTest({
+      provider: "openai",
+      baseUrl: useLlmKey
+        ? status?.openai?.baseUrl || OAI_DEFAULT_BASE
+        : oaiSttBase.trim() || OAI_DEFAULT_BASE,
+      resolveToken: (runtime) => {
+        const cleanedInput = sanitizeApiKey(oaiSttToken);
+        if (useLlmKey) {
+          return window.electronAPI?.byok?.testStt
+            ? status?.openai
+              ? ELECTRON_STORED_TOKEN
+              : ""
+            : runtime.openai?.token || "";
+        }
+        return (
           cleanedInput ||
           (window.electronAPI?.byok?.testStt && hasSavedSeparateSttKey
             ? ELECTRON_STORED_TOKEN
-            : runtime.openaiStt?.token || "");
-      }
+            : runtime.openaiStt?.token || "")
+        );
+      },
+      missingKeyMessage: useLlmKey
+        ? "Save an AI Provider key first, or enter a separate OpenAI STT key."
+        : "Enter or save an OpenAI STT API key before testing.",
+      model: resolvedOaiModel(),
+      useLlmKey,
+      onError,
+      onInfo,
+      setTestResult,
+      setTesting,
+    });
 
-      if (!token) {
-        setTestResult({
-          ok: false,
-          message: useLlmKey
-            ? "Save an AI Provider key first, or enter a separate OpenAI STT key."
-            : "Enter or save an OpenAI STT API key before testing.",
-        });
-        return;
-      }
-
-      const res = await testSttConnection({
-        provider: "openai",
-        baseUrl,
-        apiKey: token,
-        model: resolvedOaiModel(),
-        useLlmKey,
-      });
-      trackAnalyticsEvent("byok_connection_tested", {
-        category: "stt",
-        provider: "openai",
-        model: resolvedOaiModel(),
-        ok: res.ok,
-        latency_ms:
-          typeof res.latencyMs === "number" ? res.latencyMs : undefined,
-      });
-      setTestResult({
-        ok: res.ok,
-        message: res.ok
-          ? `Connected · ${typeof res.latencyMs === "number" ? `${res.latencyMs}ms` : "OK"}`
-          : scrubSecrets(res.message),
-      });
-    } catch (err) {
-      setTestResult({
-        ok: false,
-        message: scrubSecrets(err instanceof Error ? err.message : String(err)),
-      });
-    } finally {
-      setTesting(false);
-    }
-  };
-
-  const handleTestDeepgram = async () => {
-    onError(null);
-    onInfo(null);
-    setTestResult(null);
-
-    const baseUrl = dgBase.trim() || DG_DEFAULT_BASE;
-    setTesting(true);
-    try {
-      const runtime = await getByok();
-      const cleanedInput = sanitizeApiKey(dgToken);
-      const token =
-        cleanedInput ||
-        (window.electronAPI?.byok?.testStt && status?.deepgram
-          ? ELECTRON_STORED_TOKEN
-          : runtime.deepgram?.token || "");
-
-      if (!token) {
-        setTestResult({
-          ok: false,
-          message: "Enter or save a Deepgram API key before testing.",
-        });
-        return;
-      }
-
-      const res = await testSttConnection({
-        provider: "deepgram",
-        baseUrl,
-        apiKey: token,
-        model: resolvedDgModel(),
-      });
-      trackAnalyticsEvent("byok_connection_tested", {
-        category: "stt",
-        provider: "deepgram",
-        model: resolvedDgModel() || DG_DEFAULT_MODEL,
-        ok: res.ok,
-        latency_ms:
-          typeof res.latencyMs === "number" ? res.latencyMs : undefined,
-      });
-      setTestResult({
-        ok: res.ok,
-        message: res.ok
-          ? `Connected · ${typeof res.latencyMs === "number" ? `${res.latencyMs}ms` : "OK"}`
-          : scrubSecrets(res.message),
-      });
-    } catch (err) {
-      setTestResult({
-        ok: false,
-        message: scrubSecrets(err instanceof Error ? err.message : String(err)),
-      });
-    } finally {
-      setTesting(false);
-    }
-  };
+  const handleTestDeepgram = () =>
+    runSttConnectionTest({
+      provider: "deepgram",
+      baseUrl: dgBase.trim() || DG_DEFAULT_BASE,
+      resolveToken: (runtime) => {
+        const cleanedInput = sanitizeApiKey(dgToken);
+        return (
+          cleanedInput ||
+          (window.electronAPI?.byok?.testStt && status?.deepgram
+            ? ELECTRON_STORED_TOKEN
+            : runtime.deepgram?.token || "")
+        );
+      },
+      missingKeyMessage: "Enter or save a Deepgram API key before testing.",
+      model: resolvedDgModel(),
+      analyticsModelFallback: DG_DEFAULT_MODEL,
+      onError,
+      onInfo,
+      setTestResult,
+      setTesting,
+    });
 
   const handleRemoveOpenAiStt = async () => {
     onError(null);
@@ -425,6 +671,7 @@ export function SttSettingsSection({
     setSaving(true);
     setConfirmRemoveDeepgram(false);
     try {
+      const nextCustomVocabulary = getFlushedManualVocabulary();
       const shouldActivate =
         !hasActiveSttProvider || status?.sttProvider === "deepgram";
       const res = await setByok({
@@ -435,6 +682,8 @@ export function SttSettingsSection({
           model: resolvedDgModel(),
           language: dgLanguage.trim() || DG_DEFAULT_LANGUAGE,
         },
+        customVocabulary: nextCustomVocabulary,
+        autoExtractVocabulary,
       });
       if (!res.ok) {
         onError(res.error);
@@ -524,6 +773,66 @@ export function SttSettingsSection({
           <span className="eco-pill eco-pill--amber">Not configured</span>
         )}
       </header>
+
+      <div className="mb-5 rounded-lg border border-border-default bg-surface-inset/70 p-3.5">
+        <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-semibold text-text-primary">
+              Pause Timing
+            </h3>
+            <p className="mt-0.5 text-[11px] text-text-secondary">
+              Controls how long Auto-Answer waits during pauses before
+              answering. Applies to both OpenAI Realtime and Deepgram.
+            </p>
+          </div>
+        </div>
+        <div
+          role="radiogroup"
+          aria-label="Pause timing"
+          className="grid grid-cols-1 gap-2 sm:grid-cols-3"
+        >
+          {PAUSE_TIMING_PRESETS.map((preset) => {
+            const isSelected = preset.id === pauseTimingPreset;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                role="radio"
+                aria-checked={isSelected}
+                onClick={() => setPauseTimingPreset(preset.id)}
+                className={cn(
+                  "flex flex-col items-start gap-1 rounded-md border px-3 py-2 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  isSelected
+                    ? "border-accent/40 bg-accent-muted text-accent-text"
+                    : "border-border-default bg-surface-elevated/80 text-text-primary hover:bg-surface-overlay",
+                )}
+              >
+                <div className="flex w-full items-center justify-between gap-2">
+                  <span
+                    className={cn(
+                      "text-xs font-semibold",
+                      isSelected ? "text-accent-text" : "text-text-primary",
+                    )}
+                  >
+                    {preset.label}
+                  </span>
+                  <span
+                    className={cn(
+                      "font-mono text-[10px]",
+                      isSelected ? "text-accent-text/90" : "text-text-tertiary",
+                    )}
+                  >
+                    {preset.pauseHint}
+                  </span>
+                </div>
+                <span className="text-[11px] text-text-secondary">
+                  {preset.description}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       <Tabs
         value={providerTab}
@@ -720,97 +1029,39 @@ export function SttSettingsSection({
                   </FormField>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-4">
-                  <Button type="submit" size="sm" disabled={saving}>
-                    {saving ? (
-                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Save className="mr-1.5 h-3.5 w-3.5" />
-                    )}
-                    Save
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={testing || saving}
-                    onClick={() => void handleTestOpenAiStt()}
-                  >
-                    {testing ? (
-                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <PlugZap className="mr-1.5 h-3.5 w-3.5" />
-                    )}
-                    Test Connection
-                  </Button>
-                  {isOpenAiConfigured && status?.sttProvider !== "openai" && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      disabled={switchingProvider === "openai"}
-                      onClick={() => void handleSetActiveStt("openai")}
-                    >
-                      {switchingProvider === "openai" ? (
-                        <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Check className="mr-1.5 h-3.5 w-3.5" />
-                      )}
-                      Set Active
-                    </Button>
+                <CustomVocabularyPanel
+                  idPrefix="oai-stt"
+                  autoExtractVocabulary={autoExtractVocabulary}
+                  onAutoExtractChange={setAutoExtractVocabulary}
+                  autoExtractedTerms={autoExtractedTerms}
+                  profileLabel={activeProfileLabel}
+                  manualTerms={manualVocabulary}
+                  pendingInput={pendingVocabInput}
+                  onPendingInputChange={setPendingVocabInput}
+                  onCommitTerms={handleCommitManualTerms}
+                  onRemoveTerm={handleRemoveManualTerm}
+                  totalTermCount={resolvedEffectiveVocabulary.length}
+                />
+
+                <SttProviderActionBar
+                  saving={saving}
+                  testing={testing}
+                  canSetActive={
+                    isOpenAiConfigured && status?.sttProvider !== "openai"
+                  }
+                  isSwitching={switchingProvider === "openai"}
+                  canRemove={Boolean(
+                    status?.openaiStt && !status.openaiStt.useLlmKey,
                   )}
-                  {status?.openaiStt &&
-                    !status.openaiStt.useLlmKey &&
-                    (!confirmRemoveOpenAi ? (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="ml-auto"
-                        onClick={() => setConfirmRemoveOpenAi(true)}
-                      >
-                        <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-                        Remove separate key
-                      </Button>
-                    ) : (
-                      <div className="ml-auto flex items-center gap-1.5">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="destructive"
-                          onClick={() => void handleRemoveOpenAiStt()}
-                        >
-                          Confirm remove
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => setConfirmRemoveOpenAi(false)}
-                        >
-                          Cancel
-                        </Button>
-                      </div>
-                    ))}
-                </div>
-                {testResult && (
-                  <div
-                    role={testResult.ok ? "status" : "alert"}
-                    className={cn(
-                      "flex items-center gap-2 rounded-lg border px-3 py-2 text-xs",
-                      testResult.ok
-                        ? "border-accent/30 bg-accent-muted text-accent-text"
-                        : "border-destructive/30 bg-destructive-muted text-destructive",
-                    )}
-                  >
-                    {testResult.ok ? (
-                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                    ) : (
-                      <XCircle className="h-3.5 w-3.5 shrink-0" />
-                    )}
-                    <span>{testResult.message}</span>
-                  </div>
-                )}
+                  confirmingRemove={confirmRemoveOpenAi}
+                  removeLabel="Remove separate key"
+                  testResult={testResult}
+                  onTest={() => void handleTestOpenAiStt()}
+                  onSetActive={() => void handleSetActiveStt("openai")}
+                  onStartRemove={() => setConfirmRemoveOpenAi(true)}
+                  onConfirmRemove={() => void handleRemoveOpenAiStt()}
+                  onCancelRemove={() => setConfirmRemoveOpenAi(false)}
+                />
               </form>
             )}
           </TabsContent>
@@ -940,97 +1191,37 @@ export function SttSettingsSection({
                   )}
                 </FormField>
 
-                <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-4">
-                  <Button type="submit" size="sm" disabled={saving}>
-                    {saving ? (
-                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Save className="mr-1.5 h-3.5 w-3.5" />
-                    )}
-                    Save
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={testing || saving}
-                    onClick={() => void handleTestDeepgram()}
-                  >
-                    {testing ? (
-                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <PlugZap className="mr-1.5 h-3.5 w-3.5" />
-                    )}
-                    Test Connection
-                  </Button>
-                  {isDeepgramConfigured &&
-                    status?.sttProvider !== "deepgram" && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="secondary"
-                        disabled={switchingProvider === "deepgram"}
-                        onClick={() => void handleSetActiveStt("deepgram")}
-                      >
-                        {switchingProvider === "deepgram" ? (
-                          <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Check className="mr-1.5 h-3.5 w-3.5" />
-                        )}
-                        Set Active
-                      </Button>
-                    )}
-                  {status?.deepgram &&
-                    (!confirmRemoveDeepgram ? (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="ml-auto"
-                        onClick={() => setConfirmRemoveDeepgram(true)}
-                      >
-                        <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-                        Remove
-                      </Button>
-                    ) : (
-                      <div className="ml-auto flex items-center gap-1.5">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="destructive"
-                          onClick={() => void handleRemoveDeepgram()}
-                        >
-                          Confirm remove
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => setConfirmRemoveDeepgram(false)}
-                        >
-                          Cancel
-                        </Button>
-                      </div>
-                    ))}
-                </div>
-                {testResult && (
-                  <div
-                    role={testResult.ok ? "status" : "alert"}
-                    className={cn(
-                      "flex items-center gap-2 rounded-lg border px-3 py-2 text-xs",
-                      testResult.ok
-                        ? "border-accent/30 bg-accent-muted text-accent-text"
-                        : "border-destructive/30 bg-destructive-muted text-destructive",
-                    )}
-                  >
-                    {testResult.ok ? (
-                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                    ) : (
-                      <XCircle className="h-3.5 w-3.5 shrink-0" />
-                    )}
-                    <span>{testResult.message}</span>
-                  </div>
-                )}
+                <CustomVocabularyPanel
+                  idPrefix="dg-stt"
+                  autoExtractVocabulary={autoExtractVocabulary}
+                  onAutoExtractChange={setAutoExtractVocabulary}
+                  autoExtractedTerms={autoExtractedTerms}
+                  profileLabel={activeProfileLabel}
+                  manualTerms={manualVocabulary}
+                  pendingInput={pendingVocabInput}
+                  onPendingInputChange={setPendingVocabInput}
+                  onCommitTerms={handleCommitManualTerms}
+                  onRemoveTerm={handleRemoveManualTerm}
+                  totalTermCount={resolvedEffectiveVocabulary.length}
+                />
+
+                <SttProviderActionBar
+                  saving={saving}
+                  testing={testing}
+                  canSetActive={
+                    isDeepgramConfigured && status?.sttProvider !== "deepgram"
+                  }
+                  isSwitching={switchingProvider === "deepgram"}
+                  canRemove={Boolean(status?.deepgram)}
+                  confirmingRemove={confirmRemoveDeepgram}
+                  removeLabel="Remove"
+                  testResult={testResult}
+                  onTest={() => void handleTestDeepgram()}
+                  onSetActive={() => void handleSetActiveStt("deepgram")}
+                  onStartRemove={() => setConfirmRemoveDeepgram(true)}
+                  onConfirmRemove={() => void handleRemoveDeepgram()}
+                  onCancelRemove={() => setConfirmRemoveDeepgram(false)}
+                />
               </form>
             )}
           </TabsContent>

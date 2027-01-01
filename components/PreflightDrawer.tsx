@@ -4,6 +4,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import {
   AlertTriangle,
   CheckCircle2,
+  Circle,
   ExternalLink,
   Loader2,
   RotateCcw,
@@ -28,6 +29,9 @@ import {
 import { DEFAULT_OPENAI_BASE_URL, inferProviderName } from "@/lib/byok-shared";
 import { testLlmConnection, testSttConnection } from "@/lib/byok-stt-test";
 import {
+  areAllPreflightChecksPassed,
+  type ConnectionCheckStatus,
+  computeByokFingerprint,
   detectPreflightPlatform,
   getOsAudioGuidance,
   levelToSegmentCount,
@@ -45,11 +49,12 @@ interface PreflightDrawerProps {
   onEditSettings: (section: SettingsSection) => void;
   onStartLiveCopilot: () => Promise<void> | void;
   onStopLiveCopilot?: () => void;
+  onTryMockInterview?: () => void;
   onVerified?: () => void;
 }
 
 interface ConnectionCheckState {
-  state: "idle" | "testing" | "passed" | "failed";
+  state: ConnectionCheckStatus;
   latencyMs?: number;
   message?: string;
 }
@@ -65,6 +70,7 @@ export function PreflightDrawer({
   onEditSettings,
   onStartLiveCopilot,
   onStopLiveCopilot,
+  onTryMockInterview,
   onVerified,
 }: PreflightDrawerProps) {
   const [platform, setPlatform] = useState<PreflightPlatform>("web");
@@ -93,7 +99,16 @@ export function PreflightDrawer({
   } = selfTest;
 
   const autoTestedKeyRef = useRef<string>("");
+  const llmCheckRunIdRef = useRef(0);
+  const sttCheckRunIdRef = useRef(0);
   const { onOpenAutoFocus, onCloseAutoFocus } = useDialogFocusRestore();
+
+  useEffect(() => {
+    return () => {
+      llmCheckRunIdRef.current += 1;
+      sttCheckRunIdRef.current += 1;
+    };
+  }, []);
 
   useEffect(() => {
     setPlatform(detectPreflightPlatform());
@@ -177,6 +192,7 @@ export function PreflightDrawer({
   }, [status, sttConfigured]);
 
   const runLlmCheck = useCallback(async () => {
+    const runId = ++llmCheckRunIdRef.current;
     if (!status?.openai) {
       setLlmCheck({
         state: "failed",
@@ -187,6 +203,7 @@ export function PreflightDrawer({
     setLlmCheck({ state: "testing" });
     try {
       const runtime = await getByok();
+      if (runId !== llmCheckRunIdRef.current) return;
       const token = window.electronAPI?.byok?.testLlm
         ? ELECTRON_STORED_TOKEN
         : runtime.openai?.token || "";
@@ -203,12 +220,14 @@ export function PreflightDrawer({
         model: status.openai.modelName,
         providerId: status.activeLlmProviderId ?? undefined,
       });
+      if (runId !== llmCheckRunIdRef.current) return;
       setLlmCheck({
         state: res.ok ? "passed" : "failed",
         latencyMs: res.latencyMs,
         message: scrubSecrets(res.message),
       });
     } catch (err) {
+      if (runId !== llmCheckRunIdRef.current) return;
       setLlmCheck({
         state: "failed",
         message: scrubSecrets(err instanceof Error ? err.message : String(err)),
@@ -217,6 +236,7 @@ export function PreflightDrawer({
   }, [status]);
 
   const runSttCheck = useCallback(async () => {
+    const runId = ++sttCheckRunIdRef.current;
     if (!status || !sttConfigured) {
       setSttCheck({
         state: "failed",
@@ -227,6 +247,7 @@ export function PreflightDrawer({
     setSttCheck({ state: "testing" });
     try {
       const runtime = await getByok();
+      if (runId !== sttCheckRunIdRef.current) return;
       const resolved = resolveSttConfig(runtime);
       const res = await testSttConnection({
         provider: resolved.provider,
@@ -240,6 +261,7 @@ export function PreflightDrawer({
             ? (status.openaiStt?.useLlmKey ?? true)
             : undefined,
       });
+      if (runId !== sttCheckRunIdRef.current) return;
       trackAnalyticsEvent("byok_connection_tested", {
         category: "stt",
         provider: resolved.provider,
@@ -254,6 +276,7 @@ export function PreflightDrawer({
         message: scrubSecrets(res.message),
       });
     } catch (err) {
+      if (runId !== sttCheckRunIdRef.current) return;
       setSttCheck({
         state: "failed",
         message: scrubSecrets(err instanceof Error ? err.message : String(err)),
@@ -264,28 +287,41 @@ export function PreflightDrawer({
   // Reset check states if status changes while drawer is open.
   const statusSignature = useMemo(() => {
     if (!status) return "none";
-    return `${status.activeLlmProviderId || ""}:${status.openai?.tokenLast4 || ""}:${status.sttProvider}:${status.deepgram?.tokenLast4 || ""}:${status.openaiStt?.tokenLast4 || ""}:${status.openaiStt?.useLlmKey ? "1" : "0"}`;
+    return `${status.activeLlmProviderId || ""}:${computeByokFingerprint(status)}`;
   }, [status]);
 
   useEffect(() => {
     if (!open) return;
     if (autoTestedKeyRef.current === statusSignature) return;
     autoTestedKeyRef.current = statusSignature;
+    llmCheckRunIdRef.current += 1;
+    sttCheckRunIdRef.current += 1;
     setLlmCheck({ state: "idle" });
     setSttCheck({ state: "idle" });
+    if (llmConfigured) {
+      void runLlmCheck();
+    }
     if (sttConfigured) {
       void runSttCheck();
     }
-  }, [open, statusSignature, sttConfigured, runSttCheck]);
+  }, [
+    open,
+    statusSignature,
+    llmConfigured,
+    sttConfigured,
+    runLlmCheck,
+    runSttCheck,
+  ]);
 
   // Persist verification record once all four checks pass.
-  const allChecksPassed =
-    llmConfigured &&
-    llmCheck.state !== "failed" &&
-    sttConfigured &&
-    sttCheck.state !== "failed" &&
-    osAudioReady &&
-    selfTestStatus === "passed";
+  const allChecksPassed = areAllPreflightChecksPassed({
+    llmConfigured,
+    llmCheckState: llmCheck.state,
+    sttConfigured,
+    sttCheckState: sttCheck.state,
+    osAudioReady,
+    selfTestStatus,
+  });
 
   useEffect(() => {
     if (!open || !allChecksPassed || !status) return;
@@ -322,6 +358,26 @@ export function PreflightDrawer({
     void startSelfTest();
   };
 
+  const isAnyCheckRunning =
+    llmCheck.state === "testing" ||
+    sttCheck.state === "testing" ||
+    selfTestStatus === "running";
+
+  const handleRunAllChecks = () => {
+    if (llmConfigured) {
+      void runLlmCheck();
+    }
+    if (sttConfigured) {
+      void runSttCheck();
+    }
+    if (selfTestStatus !== "running") {
+      if (isTranscribing) {
+        onStopLiveCopilot?.();
+      }
+      void startSelfTest();
+    }
+  };
+
   const handleSkip = () => {
     stopSelfTest();
     onClose();
@@ -342,6 +398,12 @@ export function PreflightDrawer({
     stopSelfTest();
     onClose();
     onEditSettings(section);
+  };
+
+  const handleTryMock = () => {
+    stopSelfTest();
+    onClose();
+    onTryMockInterview?.();
   };
 
   const activeSegments = levelToSegmentCount(
@@ -425,6 +487,23 @@ export function PreflightDrawer({
 
             {/* Body: Four sequential checklist cards */}
             <div className="flex-1 space-y-2.5 overflow-y-auto px-6 py-4 custom-scrollbar">
+              <div className="flex items-center justify-between gap-2 pb-0.5">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-text-tertiary">
+                  Readiness checklist
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={isAnyCheckRunning}
+                  onClick={handleRunAllChecks}
+                  className="h-7 gap-1.5 px-2 text-xs text-text-secondary hover:text-text-primary"
+                >
+                  <RotateCcw className="h-3 w-3" aria-hidden />
+                  Run all checks
+                </Button>
+              </div>
+
               {/* Card 1: AI Provider */}
               <div
                 className={cn(
@@ -443,7 +522,9 @@ export function PreflightDrawer({
                           ? "warning"
                           : llmCheck.state === "failed"
                             ? "failed"
-                            : "passed"
+                            : llmCheck.state === "passed"
+                              ? "passed"
+                              : "idle"
                     }
                   />
                   <div className="min-w-0">
@@ -474,8 +555,8 @@ export function PreflightDrawer({
                           )}
                         </>
                       ) : (
-                        <span className="text-accent-text">
-                          Configured ({status?.openai?.modelName})
+                        <span className="text-text-secondary">
+                          Configured · Not tested
                         </span>
                       )}
                     </div>
@@ -526,7 +607,7 @@ export function PreflightDrawer({
                             ? "failed"
                             : sttCheck.state === "passed"
                               ? "passed"
-                              : "passed"
+                              : "idle"
                     }
                   />
                   <div className="min-w-0">
@@ -565,43 +646,31 @@ export function PreflightDrawer({
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
-                  {sttConfigured ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      disabled={sttCheck.state === "testing"}
-                      onClick={() => void runSttCheck()}
-                      className="h-7 px-2.5 text-xs"
-                    >
-                      {sttCheck.state === "testing"
-                        ? "Testing..."
-                        : sttCheck.state === "passed"
-                          ? "Retest"
-                          : "Test"}
-                    </Button>
-                  ) : (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => handleEdit("stt")}
-                      className="h-7 px-2.5 text-xs"
-                    >
-                      Configure
-                    </Button>
-                  )}
-                  {sttConfigured && sttCheck.state === "failed" && (
+                  {sttConfigured && (
                     <Button
                       type="button"
                       size="sm"
                       variant="ghost"
-                      onClick={() => handleEdit("stt")}
+                      disabled={sttCheck.state === "testing"}
+                      onClick={() => void runSttCheck()}
                       className="h-7 px-2 text-xs"
                     >
-                      Edit
+                      {sttCheck.state === "testing"
+                        ? "..."
+                        : sttCheck.state === "passed"
+                          ? "Retest"
+                          : "Test"}
                     </Button>
                   )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => handleEdit("stt")}
+                    className="h-7 px-2.5 text-xs"
+                  >
+                    {sttConfigured ? "Edit" : "Configure"}
+                  </Button>
                 </div>
               </div>
 
@@ -798,7 +867,7 @@ export function PreflightDrawer({
             </div>
 
             {/* Sticky Footer */}
-            <div className="flex shrink-0 items-center justify-between border-t border-border-subtle bg-surface-raised px-6 py-3.5">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border-subtle bg-surface-raised px-6 py-3.5">
               <Button
                 type="button"
                 variant="secondary"
@@ -807,15 +876,27 @@ export function PreflightDrawer({
               >
                 Skip for now
               </Button>
-              <Button
-                type="button"
-                variant="default"
-                size="sm"
-                disabled={!canStartCopilot}
-                onClick={() => void handleStartCopilot()}
-              >
-                Start Live Copilot
-              </Button>
+              <div className="flex items-center gap-2">
+                {onTryMockInterview && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={handleTryMock}
+                  >
+                    Try Mock Interview
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="default"
+                  size="sm"
+                  disabled={!canStartCopilot}
+                  onClick={() => void handleStartCopilot()}
+                >
+                  Start Live Copilot
+                </Button>
+              </div>
             </div>
           </aside>
         </Dialog.Content>
@@ -824,23 +905,47 @@ export function PreflightDrawer({
   );
 }
 
-function ChecklistStatusIcon({
+export function ChecklistStatusIcon({
   status,
 }: {
-  status: "passed" | "warning" | "failed" | "testing";
+  status: "idle" | "passed" | "warning" | "failed" | "testing";
 }) {
+  if (status === "idle") {
+    return (
+      <Circle
+        data-checklist-status="idle"
+        className="mt-0.5 h-4 w-4 shrink-0 text-text-tertiary"
+      />
+    );
+  }
   if (status === "testing") {
     return (
-      <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-text-secondary" />
+      <Loader2
+        data-checklist-status="testing"
+        className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-text-secondary"
+      />
     );
   }
   if (status === "passed") {
     return (
-      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-accent-text" />
+      <CheckCircle2
+        data-checklist-status="passed"
+        className="mt-0.5 h-4 w-4 shrink-0 text-accent-text"
+      />
     );
   }
   if (status === "failed") {
-    return <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />;
+    return (
+      <XCircle
+        data-checklist-status="failed"
+        className="mt-0.5 h-4 w-4 shrink-0 text-destructive"
+      />
+    );
   }
-  return <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />;
+  return (
+    <AlertTriangle
+      data-checklist-status="warning"
+      className="mt-0.5 h-4 w-4 shrink-0 text-warning"
+    />
+  );
 }

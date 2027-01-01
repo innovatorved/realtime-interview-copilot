@@ -8,8 +8,18 @@
 
 import { useEffect, useRef } from "react";
 
-const COMPACT_WINDOW_WIDTH = 980;
+export const COMPACT_WINDOW_WIDTH_PRESETS = [760, 980, 1180] as const;
+export type CompactWindowWidthPreset =
+  (typeof COMPACT_WINDOW_WIDTH_PRESETS)[number];
+export const COMPACT_WINDOW_WIDTH_DEFAULT: CompactWindowWidthPreset = 980;
 const FULL_WINDOW = { width: 1180, height: 640 } as const;
+
+export function resolveCompactWidth(width?: number): CompactWindowWidthPreset {
+  if (width === 760 || width === 980 || width === 1180) {
+    return width;
+  }
+  return COMPACT_WINDOW_WIDTH_DEFAULT;
+}
 
 /** Toolbar-only idle height (TitleBar 32px + CompactToolbar 41px). */
 export const COMPACT_HEIGHT_IDLE = 76;
@@ -23,34 +33,38 @@ const COMPACT_HEIGHT_OUTPUT_COMPOSER = 460;
 const COMPACT_HEIGHT_COMPOSER_EXTRA = 72;
 const COMPACT_HEIGHT_COMPOSER_IMAGES_EXTRA = 120;
 export const COMPACT_HEIGHT_CONTEXT_EXTRA = 244;
+export const COMPACT_HEIGHT_STYLE_TRAY_EXTRA = 128;
 export const COMPACT_HEIGHT_ALERT_EXTRA = 56;
 export const COMPACT_HEIGHT_ALERT_EXPANDED_EXTRA = 104;
+/** Extra height for the floating SessionUndoToast (~46px card + 20px bottom-5 offset + 10px gap). */
+export const COMPACT_HEIGHT_UNDO_EXTRA = 76;
 
 export type CompactLayoutState = {
   showContext: boolean;
+  showStyleTray?: boolean;
   askMode: boolean;
   hasVisibleOutput: boolean;
   hasTranscript: boolean;
   transcriptCollapsed?: boolean;
   hasAttachedImages: boolean;
   hasAlert?: boolean;
-  /** @deprecated Use `hasAlert`. Preserved for backward compatibility. */
-  hasTopError?: boolean;
   alertExpanded?: boolean;
+  hasPendingUndo?: boolean;
 };
 
 /** Derive pixel height from which compact panels are open. */
 export function resolveCompactHeight(state: CompactLayoutState): number {
   const {
     showContext,
+    showStyleTray = false,
     askMode,
     hasVisibleOutput,
     hasTranscript,
     transcriptCollapsed = false,
     hasAttachedImages,
     hasAlert = false,
-    hasTopError = false,
     alertExpanded = false,
+    hasPendingUndo = false,
   } = state;
 
   let height = COMPACT_HEIGHT_IDLE;
@@ -86,10 +100,18 @@ export function resolveCompactHeight(state: CompactLayoutState): number {
     height += COMPACT_HEIGHT_CONTEXT_EXTRA;
   }
 
-  if (hasAlert || hasTopError) {
+  if (showStyleTray) {
+    height += COMPACT_HEIGHT_STYLE_TRAY_EXTRA;
+  }
+
+  if (hasAlert) {
     height += alertExpanded
       ? COMPACT_HEIGHT_ALERT_EXPANDED_EXTRA
       : COMPACT_HEIGHT_ALERT_EXTRA;
+  }
+
+  if (hasPendingUndo) {
+    height += COMPACT_HEIGHT_UNDO_EXTRA;
   }
 
   return height;
@@ -98,6 +120,7 @@ export function resolveCompactHeight(state: CompactLayoutState): number {
 export function useCompactWindowSize(
   compactMode: boolean,
   compactHeight: number,
+  compactWidth: number = COMPACT_WINDOW_WIDTH_DEFAULT,
 ) {
   const wasCompactRef = useRef(false);
   const restoredBoundsRef = useRef<{ width: number; height: number }>({
@@ -124,16 +147,15 @@ export function useCompactWindowSize(
         }
         void api.windowSetResizable?.(false)?.catch(() => {});
       }
-      void api
-        .windowSetSize(COMPACT_WINDOW_WIDTH, compactHeight)
-        .catch(() => {});
+      const targetWidth = resolveCompactWidth(compactWidth);
+      void api.windowSetSize(targetWidth, compactHeight).catch(() => {});
     } else if (wasCompactRef.current) {
       wasCompactRef.current = false;
       const { width, height } = restoredBoundsRef.current;
       void api.windowSetSize(width, height).catch(() => {});
       void api.windowSetResizable?.(true)?.catch(() => {});
     }
-  }, [compactMode, compactHeight]);
+  }, [compactMode, compactHeight, compactWidth]);
 
   useEffect(() => {
     return () => {
