@@ -8,6 +8,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - _No unreleased changes yet._
 
+## [v0.32.1] - 2027-01-01
+
+### Bug Fixes & Safeguards
+
+- **Desktop SSO PKCE Retry Preservation**: Preserved PKCE parameters in retry and switch-account links during desktop SSO flows (`realtime-worker-api/src/routes/sso-desktop.ts`).
+- **Admin Users & Sessions Accuracy**: Excluded banned users from approved counts/filters and filtered expired sessions from admin list and user endpoints (`realtime-worker-api/src/plugins/self-hosted-admin/endpoints/`).
+- **Electron Billing Host Allowlist**: Added provider billing hostname allowlist checks in `openSafeExternalUrl` (`electron/ipc/app.ts`).
+- **Transcription Channel Isolation**: Guarded sliced STT `onStateChange` callbacks to the system channel only so transient mic errors or recoveries never overwrite global session state (`lib/transcription/deepgramSession.ts`).
+- **Copilot Refinement Fallback**: Used `resolveBg()` in refine and regenerate fallback paths (`hooks/useCopilotSubmit.ts`).
+- **Test Reliability**: Aligned dual-channel STT tests with the `initialMicEnabled = false` default and stabilized the context benchmark assertion.
+
 ## [v0.32.0] - 2027-01-01
 
 ### Features

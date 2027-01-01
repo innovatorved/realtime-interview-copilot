@@ -510,6 +510,7 @@ describe("openOpenAiSlicedTransport permanent error teardown", () => {
 
       const handle = await startDeepgramSession({
         isElectron: false,
+        initialMicEnabled: true,
         nextSegmentId: () => "seg-mic-500",
         onState: (s) => states.push(s),
         onError: (msg) => errors.push(msg),
@@ -569,6 +570,7 @@ describe("openOpenAiSlicedTransport permanent error teardown", () => {
 
       const handle = await startDeepgramSession({
         isElectron: false,
+        initialMicEnabled: true,
         nextSegmentId: () => `seg-paused-${segments.length + 1}`,
         onState: (s) => states.push(s),
         onError: () => {},
@@ -634,6 +636,7 @@ describe("openOpenAiSlicedTransport permanent error teardown", () => {
 
       const handle = await startDeepgramSession({
         isElectron: false,
+        initialMicEnabled: true,
         nextSegmentId: () => "seg-reconnecting",
         onState: (s) => states.push(s),
         onError: () => {},
