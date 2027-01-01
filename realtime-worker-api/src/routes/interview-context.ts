@@ -91,6 +91,102 @@ function sortByUpdatedDesc(rows: InterviewProfileRow[]): InterviewProfileRow[] {
   });
 }
 
+async function migrateLegacyContextRow(
+  db: WorkerDb,
+  userId: string,
+  legacy: typeof userInterviewContext.$inferSelect,
+): Promise<InterviewProfileRow | null> {
+  const legacyTimestamp = legacy.updatedAt ?? new Date();
+  const [inserted] = await db
+    .insert(interviewProfile)
+    .values({
+      id: `legacy-${userId}`,
+      userId,
+      name: DEFAULT_PROFILE_NAME,
+      company: null,
+      stage: null,
+      interviewNotes: legacy.interviewNotes,
+      resumeText: legacy.resumeText,
+      resumeFileName: legacy.resumeFileName,
+      jobDescription: legacy.jobDescription,
+      isActive: true,
+      createdAt: legacyTimestamp,
+      updatedAt: legacyTimestamp,
+    })
+    .onConflictDoNothing()
+    .returning();
+
+  if (inserted) return inserted;
+
+  const [existing] = await db
+    .select()
+    .from(interviewProfile)
+    .where(
+      and(
+        eq(interviewProfile.id, `legacy-${userId}`),
+        eq(interviewProfile.userId, userId),
+      ),
+    )
+    .limit(1);
+
+  return existing ?? null;
+}
+
+/**
+ * Loads only the active interview profile row for a user via the
+ * `(userId, isActive)` index, falling back to promoting the most recently
+ * updated profile or lazily migrating legacy `user_interview_context` only
+ * when no active row exists.
+ */
+export async function getActiveProfileRow(
+  db: WorkerDb,
+  userId: string,
+): Promise<InterviewProfileRow | null> {
+  const [active] = await db
+    .select()
+    .from(interviewProfile)
+    .where(
+      and(
+        eq(interviewProfile.userId, userId),
+        eq(interviewProfile.isActive, true),
+      ),
+    )
+    .limit(1);
+
+  if (active) return active;
+
+  const [mostRecent] = await db
+    .select()
+    .from(interviewProfile)
+    .where(eq(interviewProfile.userId, userId))
+    .orderBy(desc(interviewProfile.updatedAt))
+    .limit(1);
+
+  if (mostRecent) {
+    const [promoted] = await db
+      .update(interviewProfile)
+      .set({ isActive: true })
+      .where(
+        and(
+          eq(interviewProfile.id, mostRecent.id),
+          eq(interviewProfile.userId, userId),
+        ),
+      )
+      .returning();
+    return promoted ?? { ...mostRecent, isActive: true };
+  }
+
+  const [legacy] = await db
+    .select()
+    .from(userInterviewContext)
+    .where(eq(userInterviewContext.userId, userId))
+    .limit(1);
+
+  if (!legacy) return null;
+
+  return migrateLegacyContextRow(db, userId, legacy);
+}
+
 /**
  * Loads all interview profiles for a user, lazily migrating any legacy
  * `user_interview_context` row into an active default profile on first read.
@@ -112,27 +208,11 @@ export async function ensureUserProfiles(
     const [legacy] = await db
       .select()
       .from(userInterviewContext)
-      .where(eq(userInterviewContext.userId, userId));
+      .where(eq(userInterviewContext.userId, userId))
+      .limit(1);
 
     if (legacy) {
-      const legacyTimestamp = legacy.updatedAt ?? new Date();
-      await db
-        .insert(interviewProfile)
-        .values({
-          id: `legacy-${userId}`,
-          userId,
-          name: DEFAULT_PROFILE_NAME,
-          company: null,
-          stage: null,
-          interviewNotes: legacy.interviewNotes,
-          resumeText: legacy.resumeText,
-          resumeFileName: legacy.resumeFileName,
-          jobDescription: legacy.jobDescription,
-          isActive: true,
-          createdAt: legacyTimestamp,
-          updatedAt: legacyTimestamp,
-        })
-        .onConflictDoNothing();
+      await migrateLegacyContextRow(db, userId, legacy);
 
       rows = await db
         .select()
@@ -170,7 +250,7 @@ export async function ensureUserProfiles(
 }
 
 export async function getActiveUserContext(db: WorkerDb, userId: string) {
-  const { activeProfile } = await ensureUserProfiles(db, userId);
+  const activeProfile = await getActiveProfileRow(db, userId);
   return toLegacyContext(activeProfile);
 }
 
@@ -184,7 +264,7 @@ export async function patchActiveUserContext(
     jobDescription?: string | null;
   },
 ) {
-  const { activeProfile } = await ensureUserProfiles(db, userId);
+  const activeProfile = await getActiveProfileRow(db, userId);
   const now = new Date();
 
   if (activeProfile) {
@@ -256,8 +336,35 @@ export async function createUserProfile(
   | { ok: true; profile: InterviewProfileRow; activeProfileId: string }
   | { ok: false; status: number; error: string }
 > {
-  const { profiles, activeProfile } = await ensureUserProfiles(db, userId);
-  if (profiles.length >= MAX_PROFILES_PER_USER) {
+  const existingMeta = await db
+    .select({
+      id: interviewProfile.id,
+      isActive: interviewProfile.isActive,
+    })
+    .from(interviewProfile)
+    .where(eq(interviewProfile.userId, userId));
+
+  let profileCount = existingMeta.length;
+  let existingActiveId =
+    existingMeta.find((r) => Boolean(r.isActive))?.id ?? null;
+
+  if (profileCount === 0) {
+    const [legacy] = await db
+      .select()
+      .from(userInterviewContext)
+      .where(eq(userInterviewContext.userId, userId))
+      .limit(1);
+
+    if (legacy) {
+      const migrated = await migrateLegacyContextRow(db, userId, legacy);
+      if (migrated) {
+        profileCount = 1;
+        existingActiveId = migrated.id;
+      }
+    }
+  }
+
+  if (profileCount >= MAX_PROFILES_PER_USER) {
     return {
       ok: false,
       status: 400,
@@ -266,37 +373,50 @@ export async function createUserProfile(
   }
 
   const shouldActivate = input.isActive ?? true;
-  const effectiveActive = shouldActivate || profiles.length === 0;
+  const effectiveActive =
+    shouldActivate || profileCount === 0 || !existingActiveId;
   const now = new Date();
+  const newProfileValues = {
+    id: crypto.randomUUID(),
+    userId,
+    name: input.name?.trim() || UNTITLED_PROFILE_NAME,
+    company: normalizeOptionalText(input.company) ?? null,
+    stage: normalizeOptionalText(input.stage) ?? null,
+    interviewNotes: input.interviewNotes ?? null,
+    resumeText: input.resumeText ?? null,
+    resumeFileName: input.resumeFileName ?? null,
+    jobDescription: input.jobDescription ?? null,
+    isActive: effectiveActive,
+    createdAt: now,
+    updatedAt: now,
+  };
 
-  if (effectiveActive && profiles.length > 0) {
-    await db
-      .update(interviewProfile)
-      .set({ isActive: false })
-      .where(eq(interviewProfile.userId, userId));
+  let created: InterviewProfileRow;
+  if (effectiveActive && profileCount > 0) {
+    const [, [inserted]] = await db.batch([
+      db
+        .update(interviewProfile)
+        .set({ isActive: false })
+        .where(
+          and(
+            eq(interviewProfile.userId, userId),
+            eq(interviewProfile.isActive, true),
+          ),
+        ),
+      db.insert(interviewProfile).values(newProfileValues).returning(),
+    ]);
+    created = inserted;
+  } else {
+    const [inserted] = await db
+      .insert(interviewProfile)
+      .values(newProfileValues)
+      .returning();
+    created = inserted;
   }
-
-  const [created] = await db
-    .insert(interviewProfile)
-    .values({
-      id: crypto.randomUUID(),
-      userId,
-      name: input.name?.trim() || UNTITLED_PROFILE_NAME,
-      company: normalizeOptionalText(input.company) ?? null,
-      stage: normalizeOptionalText(input.stage) ?? null,
-      interviewNotes: input.interviewNotes ?? null,
-      resumeText: input.resumeText ?? null,
-      resumeFileName: input.resumeFileName ?? null,
-      jobDescription: input.jobDescription ?? null,
-      isActive: effectiveActive,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .returning();
 
   const activeProfileId = effectiveActive
     ? created.id
-    : (activeProfile?.id ?? created.id);
+    : (existingActiveId ?? created.id);
 
   return { ok: true, profile: created, activeProfileId };
 }
@@ -362,34 +482,41 @@ export async function activateUserProfile(
   profileId: string,
 ): Promise<InterviewProfileRow | null> {
   const [target] = await db
-    .select()
+    .select({ id: interviewProfile.id })
     .from(interviewProfile)
     .where(
       and(
         eq(interviewProfile.id, profileId),
         eq(interviewProfile.userId, userId),
       ),
-    );
+    )
+    .limit(1);
 
   if (!target) return null;
 
-  await db
-    .update(interviewProfile)
-    .set({ isActive: false })
-    .where(eq(interviewProfile.userId, userId));
-
-  const [activated] = await db
-    .update(interviewProfile)
-    .set({ isActive: true })
-    .where(
-      and(
-        eq(interviewProfile.id, profileId),
-        eq(interviewProfile.userId, userId),
+  const [, [activated]] = await db.batch([
+    db
+      .update(interviewProfile)
+      .set({ isActive: false })
+      .where(
+        and(
+          eq(interviewProfile.userId, userId),
+          eq(interviewProfile.isActive, true),
+        ),
       ),
-    )
-    .returning();
+    db
+      .update(interviewProfile)
+      .set({ isActive: true })
+      .where(
+        and(
+          eq(interviewProfile.id, profileId),
+          eq(interviewProfile.userId, userId),
+        ),
+      )
+      .returning(),
+  ]);
 
-  return activated ?? { ...target, isActive: true };
+  return activated ?? null;
 }
 
 export async function deleteUserProfile(
@@ -401,26 +528,20 @@ export async function deleteUserProfile(
   activeProfileId: string;
   profiles: InterviewProfileRow[];
 } | null> {
-  const [target] = await db
-    .select()
-    .from(interviewProfile)
-    .where(
-      and(
-        eq(interviewProfile.id, profileId),
-        eq(interviewProfile.userId, userId),
-      ),
-    );
-
-  if (!target) return null;
-
-  await db
+  const [deleted] = await db
     .delete(interviewProfile)
     .where(
       and(
         eq(interviewProfile.id, profileId),
         eq(interviewProfile.userId, userId),
       ),
-    );
+    )
+    .returning({
+      id: interviewProfile.id,
+      isActive: interviewProfile.isActive,
+    });
+
+  if (!deleted) return null;
 
   const remaining = await db
     .select()
@@ -458,21 +579,28 @@ export async function deleteUserProfile(
   let nextProfiles = remaining;
   let active = remaining.find((r) => Boolean(r.isActive)) ?? null;
 
-  if (target.isActive || !active) {
+  if (deleted.isActive || !active) {
     const mostRecent = sortByUpdatedDesc(remaining)[0];
-    await db
-      .update(interviewProfile)
-      .set({ isActive: false })
-      .where(eq(interviewProfile.userId, userId));
-    await db
-      .update(interviewProfile)
-      .set({ isActive: true })
-      .where(
-        and(
-          eq(interviewProfile.id, mostRecent.id),
-          eq(interviewProfile.userId, userId),
+    await db.batch([
+      db
+        .update(interviewProfile)
+        .set({ isActive: false })
+        .where(
+          and(
+            eq(interviewProfile.userId, userId),
+            eq(interviewProfile.isActive, true),
+          ),
         ),
-      );
+      db
+        .update(interviewProfile)
+        .set({ isActive: true })
+        .where(
+          and(
+            eq(interviewProfile.id, mostRecent.id),
+            eq(interviewProfile.userId, userId),
+          ),
+        ),
+    ]);
     nextProfiles = remaining.map((r) => ({
       ...r,
       isActive: r.id === mostRecent.id,
