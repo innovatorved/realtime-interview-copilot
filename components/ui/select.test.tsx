@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, afterEach, before, describe, it } from "node:test";
+import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { Window } from "happy-dom";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -147,12 +147,7 @@ describe("ContextCard and RecorderTranscriber focus & contrast tokens", () => {
   let TranscriptionProvider: typeof import("@/components/TranscriptionContext").TranscriptionProvider;
   let RecorderTranscriber: typeof import("@/components/recorder").default;
 
-  before(async () => {
-    for (const key of globalKeys) {
-      savedGlobals[key] = (globalThis as Record<string, unknown>)[key];
-    }
-
-    happyWin = new Window({ url: "http://localhost:3000" });
+  const installDomGlobals = () => {
     Object.assign(globalThis, {
       window: happyWin,
       document: happyWin.document,
@@ -169,6 +164,15 @@ describe("ContextCard and RecorderTranscriber focus & contrast tokens", () => {
       location: happyWin.location,
       IS_REACT_ACT_ENVIRONMENT: true,
     });
+  };
+
+  before(async () => {
+    for (const key of globalKeys) {
+      savedGlobals[key] = (globalThis as Record<string, unknown>)[key];
+    }
+
+    happyWin = new Window({ url: "http://localhost:3000" });
+    installDomGlobals();
 
     ({ AppBackdropProvider } = await import("@/components/AppBackdropContext"));
     ({ ContextCard } = await import("@/components/copilot/ContextCard"));
@@ -179,6 +183,10 @@ describe("ContextCard and RecorderTranscriber focus & contrast tokens", () => {
       "@/components/TranscriptionContext"
     ));
     ({ default: RecorderTranscriber } = await import("@/components/recorder"));
+  });
+
+  beforeEach(() => {
+    installDomGlobals();
   });
 
   afterEach(async () => {

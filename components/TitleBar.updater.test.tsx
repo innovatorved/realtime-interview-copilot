@@ -246,8 +246,12 @@ describe("TitleBar updater banner and compact mode", () => {
     );
 
     // Exit compact mode -> toast appears.
-    const exitCompactBtn = happyWin.document.querySelector(
-      'button[aria-label="Exit compact mode"]',
+    const exitCompactBtn = Array.from(
+      happyWin.document.querySelectorAll("button"),
+    ).find(
+      (btn) =>
+        btn.getAttribute("aria-label") === "Exit compact mode" ||
+        btn.getAttribute("title")?.includes("Exit compact mode"),
     ) as HTMLButtonElement | null;
     assert.ok(exitCompactBtn, "expected Exit compact mode button");
 
