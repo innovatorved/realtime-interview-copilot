@@ -82,6 +82,10 @@ export const interviewProfile = sqliteTable(
   (table) => [
     index("interview_profile_user_idx").on(table.userId),
     index("interview_profile_user_active_idx").on(table.userId, table.isActive),
+    index("interview_profile_user_created_idx").on(
+      table.userId,
+      table.createdAt,
+    ),
     index("interview_profile_user_updated_idx").on(
       table.userId,
       table.updatedAt,
