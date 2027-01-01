@@ -53,6 +53,8 @@ import {
   useTranscriptionActions,
   useTranscriptionSpeaking,
 } from "@/components/TranscriptionContext";
+import { type ReadAloudHandle, useReadAloud } from "@/hooks/useReadAloud";
+import { DEFAULT_READ_ALOUD_SETTINGS } from "@/lib/read-aloud";
 
 export type AutoAnswerStatus = "off" | "listening" | "speaking" | "thinking";
 
@@ -119,8 +121,26 @@ type CopilotSessionValue = {
   registerAskChatBridge: (bridge: AskChatBridge | null) => void;
 };
 
+const DEFAULT_READ_ALOUD_HANDLE: ReadAloudHandle = {
+  isSupported: false,
+  isSpeaking: false,
+  voices: [],
+  autoReadAloud: DEFAULT_READ_ALOUD_SETTINGS.autoReadAloud,
+  setAutoReadAloud: () => {},
+  rate: DEFAULT_READ_ALOUD_SETTINGS.rate,
+  setRate: () => {},
+  voiceURI: DEFAULT_READ_ALOUD_SETTINGS.voiceURI,
+  setVoiceURI: () => {},
+  speak: () => false,
+  stop: () => {},
+  toggleSpeak: () => {},
+};
+
 const CopilotSessionContext = createContext<CopilotSessionValue | null>(null);
 const CopilotCompletionContext = createContext<string>("");
+const CopilotReadAloudContext = createContext<ReadAloudHandle>(
+  DEFAULT_READ_ALOUD_HANDLE,
+);
 
 function readFlag(): FLAGS {
   const stored = readAppSession(APP_SESSION_KEYS.flag);
@@ -159,6 +179,10 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
     null,
   );
   const [ready, setReady] = useState(false);
+
+  const readAloud = useReadAloud();
+  const readAloudRef = useRef(readAloud);
+  readAloudRef.current = readAloud;
 
   const { isSpeaking } = useTranscriptionSpeaking();
   const {
@@ -279,6 +303,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const goPrevTurn = useCallback(() => {
+    readAloudRef.current.stop();
     const list = turnsRef.current;
     if (list.length === 0) {
       activeTurnIndexRef.current = -1;
@@ -297,6 +322,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const goNextTurn = useCallback(() => {
+    readAloudRef.current.stop();
     const list = turnsRef.current;
     if (list.length === 0) {
       activeTurnIndexRef.current = -1;
@@ -314,6 +340,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const goLatestTurn = useCallback(() => {
+    readAloudRef.current.stop();
     const list = turnsRef.current;
     if (list.length === 0) {
       activeTurnIndexRef.current = -1;
@@ -341,9 +368,17 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
     setTurns(next);
     setActiveTurnIndex(next.length - 1);
     void persistTurns(TURN_SESSION_ID, next);
+    if (
+      readAloudRef.current.autoReadAloud &&
+      readAloudRef.current.isSupported &&
+      normalized.answer.trim()
+    ) {
+      readAloudRef.current.speak(normalized.answer);
+    }
   }, []);
 
   const clearTurns = useCallback(() => {
+    readAloudRef.current.stop();
     clearedBeforeHydrateRef.current = true;
     turnsRef.current = [];
     setTurns([]);
@@ -408,6 +443,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
 
   const applySessionSnapshot = useCallback(
     (snapshot: ArchivedSessionSnapshot) => {
+      readAloudRef.current.stop();
       clearedBeforeHydrateRef.current = true;
       restoreSegments(snapshot.segments, {
         answerCursorIndex:
@@ -776,15 +812,21 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
 
   return (
     <CopilotSessionContext.Provider value={value}>
-      <CopilotCompletionContext.Provider value={completion}>
-        {children}
-      </CopilotCompletionContext.Provider>
+      <CopilotReadAloudContext.Provider value={readAloud}>
+        <CopilotCompletionContext.Provider value={completion}>
+          {children}
+        </CopilotCompletionContext.Provider>
+      </CopilotReadAloudContext.Provider>
     </CopilotSessionContext.Provider>
   );
 }
 
 export function useCopilotCompletion(): string {
   return useContext(CopilotCompletionContext);
+}
+
+export function useCopilotReadAloud(): ReadAloudHandle {
+  return useContext(CopilotReadAloudContext);
 }
 
 export function useCopilotSession() {

@@ -73,6 +73,13 @@ export const DEFAULT_SHORTCUT_SPECS: readonly DefaultShortcutSpec[] = [
       "Mute or unmute your microphone channel without focusing the copilot.",
   },
   {
+    action: "toggle-read-aloud",
+    accelerator: "CommandOrControl+Shift+K",
+    label: "Read Aloud (Speak / Mute)",
+    description:
+      "Read the current answer aloud or stop active speech playback immediately.",
+  },
+  {
     action: "toggle-visibility",
     accelerator: "CommandOrControl+Shift+H",
     label: "Show / Hide Overlay",

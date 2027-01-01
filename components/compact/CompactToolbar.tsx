@@ -24,6 +24,7 @@ import { CompactToolbarTranscriptPreview } from "@/components/compact/CompactToo
 import { AutoAnswerToggle } from "@/components/copilot/AutoAnswerToggle";
 import { InlineConfirmReset } from "@/components/copilot/InlineConfirmReset";
 import { ModelStyleTrigger } from "@/components/copilot/ModelStyleTray";
+import { ReadAloudSettingsPopover } from "@/components/copilot/ReadAloudControls";
 import { Button } from "@/components/ui/button";
 import { formatShortcut, useIsMac } from "@/components/ui/Kbd";
 import { LevelMeter } from "@/components/ui/LevelMeter";
@@ -158,7 +159,7 @@ export const CompactToolbar = memo(function CompactToolbar({
     <div
       data-clickable
       data-window-chrome
-      className="app-toolbar flex items-center gap-1.5 px-2.5 py-1.5"
+      className="app-toolbar relative z-20 flex items-center gap-1.5 px-2.5 py-1.5"
     >
       {!isElectron && <LogoMark size="xs" className="mr-0.5" />}
       <RecorderTranscriber compact />
@@ -169,6 +170,8 @@ export const CompactToolbar = memo(function CompactToolbar({
         status={autoAnswerStatus}
         onToggle={onToggleAutoAnswer}
       />
+
+      <ReadAloudSettingsPopover compact align="left" />
 
       <span className="h-4 w-px shrink-0 bg-border-subtle" aria-hidden />
 

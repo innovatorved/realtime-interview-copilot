@@ -268,6 +268,7 @@ export type GlobalShortcutAction =
   | "toggle-transcription"
   | "toggle-system-audio"
   | "toggle-mic-audio"
+  | "toggle-read-aloud"
   | "toggle-visibility"
   | "toggle-stealth"
   | "scroll-up"

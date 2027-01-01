@@ -7,7 +7,10 @@
 import { createAiObservabilityId } from "@/lib/ai-observability";
 import { trackAnalyticsEvent } from "@/lib/analytics";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useCopilotSession } from "@/components/CopilotSessionProvider";
+import {
+  useCopilotReadAloud,
+  useCopilotSession,
+} from "@/components/CopilotSessionProvider";
 import {
   useHasTranscript,
   useTranscriptionActions,
@@ -87,6 +90,7 @@ export function useCopilotSubmit({
   surface = "full",
   onStart,
 }: UseCopilotSubmitArgs): CopilotSubmitHandle {
+  const { stop: stopReadAloud } = useCopilotReadAloud();
   const {
     getCompletion,
     setCompletion,
@@ -247,6 +251,7 @@ export function useCopilotSubmit({
           getCompletion().trim().length > 0,
       );
 
+      stopReadAloud();
       setError(null);
       if (deferClear) {
         setIsRegenerating(true);
@@ -400,6 +405,7 @@ export function useCopilotSubmit({
       setCompletion,
       setError,
       setFocusedQuestion,
+      stopReadAloud,
       surface,
       aiSessionId,
     ],

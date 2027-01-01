@@ -31,7 +31,11 @@ import {
   overlayErrorBlock,
   overlayTextShadow,
 } from "@/components/compact/compactTextStyles";
-import { useCopilotCompletion } from "@/components/CopilotSessionProvider";
+import {
+  useCopilotCompletion,
+  useCopilotReadAloud,
+} from "@/components/CopilotSessionProvider";
+import { ReadAloudListenButton } from "@/components/copilot/ReadAloudControls";
 import { TurnStepper } from "@/components/copilot/TurnStepper";
 import SafeMarkdown from "@/components/SafeMarkdown";
 import { ChatThread } from "@/components/ui/ChatThread";
@@ -181,6 +185,8 @@ export const OutputPanel = memo(function OutputPanel({
   chatUserLabel,
 }: OutputPanelProps) {
   const completion = useCopilotCompletion();
+  const { isSupported: readAloudSupported, isSpeaking: isReadAloudSpeaking } =
+    useCopilotReadAloud();
   const announce = useLiveAnnouncement();
   const [copied, setCopied] = useState(false);
   const isMac = useIsMac();
@@ -366,7 +372,9 @@ export const OutputPanel = memo(function OutputPanel({
               {(showCompletionHeader ||
                 isRegenerating ||
                 (Boolean(viewState.inlineError) && errorVariant !== "warning") ||
-                isIncompleteTurn) && (
+                isIncompleteTurn ||
+                (readAloudSupported &&
+                  (completion.trim() || isReadAloudSpeaking))) && (
                 <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-border-subtle/50 pb-1 text-[10px] text-text-secondary">
                   <div className="flex min-w-0 items-center gap-1.5">
                     {isSummary ? (
@@ -414,6 +422,9 @@ export const OutputPanel = memo(function OutputPanel({
                     )}
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
+                    {readAloudSupported && (
+                      <ReadAloudListenButton compact text={completion} />
+                    )}
                     {turnsCount > 0 && onPrevTurn && onNextTurn && (
                       <TurnStepper
                         compact

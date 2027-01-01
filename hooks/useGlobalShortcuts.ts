@@ -121,6 +121,10 @@ export function useGlobalShortcuts({
         void state.toggleMicChannel();
         return;
       }
+      if (action === "toggle-read-aloud") {
+        dispatchDomAction(action, false);
+        return;
+      }
 
       if (!state.byokReady) return;
 
