@@ -45,6 +45,7 @@ interface PreflightDrawerProps {
   onEditSettings: (section: SettingsSection) => void;
   onStartLiveCopilot: () => Promise<void> | void;
   onStopLiveCopilot?: () => void;
+  onTryMockInterview?: () => void;
   onVerified?: () => void;
 }
 
@@ -65,6 +66,7 @@ export function PreflightDrawer({
   onEditSettings,
   onStartLiveCopilot,
   onStopLiveCopilot,
+  onTryMockInterview,
   onVerified,
 }: PreflightDrawerProps) {
   const [platform, setPlatform] = useState<PreflightPlatform>("web");
@@ -342,6 +344,12 @@ export function PreflightDrawer({
     stopSelfTest();
     onClose();
     onEditSettings(section);
+  };
+
+  const handleTryMock = () => {
+    stopSelfTest();
+    onClose();
+    onTryMockInterview?.();
   };
 
   const activeSegments = levelToSegmentCount(
@@ -798,7 +806,7 @@ export function PreflightDrawer({
             </div>
 
             {/* Sticky Footer */}
-            <div className="flex shrink-0 items-center justify-between border-t border-border-subtle bg-surface-raised px-6 py-3.5">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border-subtle bg-surface-raised px-6 py-3.5">
               <Button
                 type="button"
                 variant="secondary"
@@ -807,15 +815,27 @@ export function PreflightDrawer({
               >
                 Skip for now
               </Button>
-              <Button
-                type="button"
-                variant="default"
-                size="sm"
-                disabled={!canStartCopilot}
-                onClick={() => void handleStartCopilot()}
-              >
-                Start Live Copilot
-              </Button>
+              <div className="flex items-center gap-2">
+                {onTryMockInterview && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={handleTryMock}
+                  >
+                    Try Mock Interview
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="default"
+                  size="sm"
+                  disabled={!canStartCopilot}
+                  onClick={() => void handleStartCopilot()}
+                >
+                  Start Live Copilot
+                </Button>
+              </div>
             </div>
           </aside>
         </Dialog.Content>

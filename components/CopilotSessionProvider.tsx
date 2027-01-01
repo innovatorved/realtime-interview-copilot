@@ -99,6 +99,9 @@ type CopilotSessionValue = {
   archiveActiveSession: (
     options?: ArchiveActiveSessionOptions,
   ) => Promise<ArchivedSessionSnapshot | null>;
+  savePracticeSessionArchive: (
+    snapshot: ArchivedSessionSnapshot,
+  ) => Promise<ArchivedSessionSnapshot | null>;
   restoreSessionSnapshot: (snapshot: ArchivedSessionSnapshot) => void;
   undoLastReset: () => Promise<boolean>;
   dismissUndo: () => void;
@@ -449,6 +452,24 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
     [clearTranscription, clearTurns, getTranscriptionSegments, getUndoManager],
   );
 
+  const savePracticeSessionArchive = useCallback(
+    async (
+      snapshot: ArchivedSessionSnapshot,
+    ): Promise<ArchivedSessionSnapshot | null> => {
+      const saveResult = await saveArchivedSession(snapshot);
+      if (saveResult.ok) {
+        setArchivedSessions(saveResult.sessions);
+      } else {
+        setArchivedSessions((prev) => [
+          snapshot,
+          ...prev.filter((item) => item.id !== snapshot.id),
+        ]);
+      }
+      return snapshot;
+    },
+    [],
+  );
+
   const undoLastReset = useCallback(async (): Promise<boolean> => {
     const record = getUndoManager().undo();
     setPendingUndo(null);
@@ -538,6 +559,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
       archivedSessions,
       pendingUndo,
       archiveActiveSession,
+      savePracticeSessionArchive,
       restoreSessionSnapshot,
       undoLastReset,
       dismissUndo,
@@ -567,6 +589,7 @@ export function CopilotSessionProvider({ children }: { children: ReactNode }) {
       archivedSessions,
       pendingUndo,
       archiveActiveSession,
+      savePracticeSessionArchive,
       restoreSessionSnapshot,
       undoLastReset,
       dismissUndo,

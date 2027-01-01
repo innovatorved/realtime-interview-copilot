@@ -358,6 +358,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
             onSummarize={handleSummarize}
             isSummarizing={isSummarizing}
             summarizeDisabled={isCopilotGenerating}
+            onTryMockInterview={() => setActiveTab("mock")}
           />
         }
         secondaryPane={
@@ -372,6 +373,7 @@ export function Copilot({ addInSavedData, isActive = false }: CopilotProps) {
             canGoNextTurn={canGoNextTurn}
             onPrevTurn={goPrevTurn}
             onNextTurn={goNextTurn}
+            onTryMockInterview={() => setActiveTab("mock")}
           />
         }
       />

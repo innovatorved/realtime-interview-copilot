@@ -35,6 +35,7 @@ interface TranscriptionCardProps {
   onSummarize?: () => void;
   isSummarizing?: boolean;
   summarizeDisabled?: boolean;
+  onTryMockInterview?: () => void;
 }
 
 export const TranscriptionCard = memo(function TranscriptionCard({
@@ -51,6 +52,7 @@ export const TranscriptionCard = memo(function TranscriptionCard({
   onSummarize,
   isSummarizing = false,
   summarizeDisabled = false,
+  onTryMockInterview,
 }: TranscriptionCardProps) {
   const announce = useLiveAnnouncement();
   const [copied, setCopied] = useState(false);
@@ -243,6 +245,15 @@ export const TranscriptionCard = memo(function TranscriptionCard({
                   ? "Audio from your meeting will appear here live."
                   : "Click Start Listening above to capture live audio."}
               </p>
+              {!isRecording && onTryMockInterview && (
+                <button
+                  type="button"
+                  onClick={onTryMockInterview}
+                  className="mt-2.5 inline-flex items-center gap-1 text-xs font-medium text-accent-text underline underline-offset-4 transition-colors hover:text-accent cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
+                >
+                  Or rehearse first in Mock Interview →
+                </button>
+              )}
             </div>
           ) : visibleSegments.length === 0 ? (
             <div

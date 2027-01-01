@@ -20,6 +20,7 @@ import {
   markCurrentTermsTracked,
 } from "@/components/legal/TermsPrivacyModal";
 import { PreflightDrawer } from "@/components/PreflightDrawer";
+import { MockInterviewWorkspace } from "@/components/MockInterviewWorkspace";
 import { QuestionAssistant } from "@/components/QuestionAssistant";
 import { ScreenRecordingOnboard } from "@/components/ScreenRecordingOnboard";
 import { SessionUndoToast } from "@/components/SessionUndoToast";
@@ -258,6 +259,13 @@ export default function MainPage() {
 
   const handleResumeSession = useCallback(
     (snapshot: (typeof archivedSessions)[number]) => {
+      if (
+        snapshot.sessionKind === "practice" ||
+        snapshot.reason === "mock-complete"
+      ) {
+        setActiveTab("mock");
+        return;
+      }
       restoreSessionSnapshot(snapshot);
       setActiveTab("copilot");
     },
@@ -408,6 +416,28 @@ export default function MainPage() {
               </div>
 
               <div
+                id="panel-mock"
+                role="tabpanel"
+                aria-labelledby="tab-mock"
+                className={cn(
+                  "min-h-0 flex-1 transition-opacity duration-150 md:h-full md:overflow-hidden",
+                  activeTab === "mock"
+                    ? "flex flex-col opacity-100"
+                    : "hidden opacity-0",
+                )}
+              >
+                <MockInterviewWorkspace
+                  addInSavedData={addInSavedData}
+                  isActive={activeTab === "mock" && !compactMode}
+                  onOpenNotes={() => setActiveTab("notes")}
+                  onOpenSettings={() => {
+                    setSettingsSection("llm");
+                    setActiveTab("settings");
+                  }}
+                />
+              </div>
+
+              <div
                 id="panel-ask-ai"
                 role="tabpanel"
                 aria-labelledby="tab-ask-ai"
@@ -511,6 +541,11 @@ export default function MainPage() {
           await startSession();
         }}
         onStopLiveCopilot={stopSession}
+        onTryMockInterview={() => {
+          preflightDismissedRef.current = true;
+          setPreflightOpen(false);
+          setActiveTab("mock");
+        }}
         onVerified={() => setPreflightVerified(true)}
       />
 
