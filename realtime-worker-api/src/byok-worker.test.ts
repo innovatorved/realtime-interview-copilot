@@ -89,6 +89,26 @@ function createSqliteD1(): { sqlite: DatabaseSync; d1: D1Database } {
       metadata TEXT,
       createdAt INTEGER NOT NULL
     );
+    CREATE INDEX usage_event_user_created_idx ON usage_event(userId, createdAt);
+    CREATE INDEX usage_event_action_idx ON usage_event(action);
+    CREATE INDEX usage_event_created_idx ON usage_event(createdAt);
+    CREATE INDEX usage_event_status_idx ON usage_event(status);
+    CREATE INDEX usage_event_action_created_idx ON usage_event(action, createdAt);
+    CREATE INDEX usage_event_status_created_idx ON usage_event(status, createdAt);
+    CREATE TABLE usage_event_rollup (
+      bucketStart INTEGER NOT NULL,
+      action TEXT NOT NULL,
+      model TEXT NOT NULL DEFAULT '',
+      provider TEXT NOT NULL DEFAULT '',
+      host TEXT NOT NULL DEFAULT '',
+      events INTEGER NOT NULL DEFAULT 0,
+      errors INTEGER NOT NULL DEFAULT 0,
+      promptChars INTEGER NOT NULL DEFAULT 0,
+      responseChars INTEGER NOT NULL DEFAULT 0,
+      durationMs INTEGER NOT NULL DEFAULT 0,
+      audioSeconds INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(bucketStart, action, model, provider, host)
+    );
     CREATE TABLE live_session (
       id TEXT PRIMARY KEY,
       userId TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,
@@ -613,6 +633,26 @@ describe("self-hosted-admin BYOK control plane", () => {
         }),
         nowSec - 2,
       );
+    sqlite.exec(`
+      INSERT INTO usage_event_rollup (
+        bucketStart, action, model, provider, host,
+        events, errors, promptChars, responseChars, durationMs, audioSeconds
+      )
+      SELECT
+        (createdAt / 3600) * 3600,
+        action,
+        COALESCE(model, ''),
+        CASE WHEN json_valid(metadata) AND json_type(metadata, '$.provider') = 'text' THEN TRIM(json_extract(metadata, '$.provider')) ELSE '' END,
+        CASE WHEN json_valid(metadata) AND json_type(metadata, '$.host') = 'text' THEN LOWER(TRIM(json_extract(metadata, '$.host'))) ELSE '' END,
+        COUNT(*),
+        COALESCE(SUM(CASE WHEN status != 'ok' THEN 1 ELSE 0 END), 0),
+        COALESCE(SUM(COALESCE(promptChars, 0)), 0),
+        COALESCE(SUM(COALESCE(responseChars, 0)), 0),
+        COALESCE(SUM(COALESCE(durationMs, 0)), 0),
+        COALESCE(SUM(CASE WHEN json_valid(metadata) AND CAST(COALESCE(json_extract(metadata, '$.audioSeconds'), 0) AS INTEGER) > 0 THEN CAST(json_extract(metadata, '$.audioSeconds') AS INTEGER) ELSE 0 END), 0)
+      FROM usage_event
+      GROUP BY 1, 2, 3, 4, 5
+    `);
 
     const liveSessId = "live-sess-byok-null-dg";
     const liveMeta = JSON.stringify({

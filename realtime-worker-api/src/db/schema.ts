@@ -207,6 +207,42 @@ export const usageEvent = sqliteTable(
     index("usage_event_action_idx").on(table.action),
     index("usage_event_created_idx").on(table.createdAt),
     index("usage_event_status_idx").on(table.status),
+    index("usage_event_action_created_idx").on(table.action, table.createdAt),
+    index("usage_event_status_created_idx").on(table.status, table.createdAt),
+  ],
+);
+
+/**
+ * Hourly pre-aggregated usage rollup for system-wide admin summaries.
+ * Empty `model`, `provider`, and `host` values are normalized to `""` so
+ * SQLite's composite primary key enforces uniqueness (NULLs are distinct).
+ */
+export const usageEventRollup = sqliteTable(
+  "usage_event_rollup",
+  {
+    bucketStart: integer("bucketStart", { mode: "timestamp" }).notNull(),
+    action: text("action").notNull(),
+    model: text("model").notNull().default(""),
+    provider: text("provider").notNull().default(""),
+    host: text("host").notNull().default(""),
+    events: integer("events").notNull().default(0),
+    errors: integer("errors").notNull().default(0),
+    promptChars: integer("promptChars").notNull().default(0),
+    responseChars: integer("responseChars").notNull().default(0),
+    durationMs: integer("durationMs").notNull().default(0),
+    audioSeconds: integer("audioSeconds").notNull().default(0),
+  },
+  (table) => [
+    primaryKey({
+      name: "usage_event_rollup_pk",
+      columns: [
+        table.bucketStart,
+        table.action,
+        table.model,
+        table.provider,
+        table.host,
+      ],
+    }),
   ],
 );
 

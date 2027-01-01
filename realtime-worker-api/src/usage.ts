@@ -32,7 +32,7 @@ import {
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { getDb } from "./db";
 import type * as schemaTypes from "./db/schema";
-import { usageEvent, user as userTable } from "./db/schema";
+import { usageEvent, usageEventRollup, user as userTable } from "./db/schema";
 import type { Env } from "./env";
 import { getClientIpFromHeaders } from "./lib/ip";
 
@@ -60,9 +60,36 @@ function uaOf(request: Request): string | null {
   return ua.slice(0, 500);
 }
 
+const HOUR_MS = 3_600_000;
+
+export function toHourBucketStart(date: Date): Date {
+  return new Date(Math.floor(date.getTime() / HOUR_MS) * HOUR_MS);
+}
+
+function extractMetadataString(
+  meta: Record<string, unknown> | undefined,
+  key: string,
+): string {
+  const value = meta?.[key];
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function extractMetadataAudioSeconds(
+  meta: Record<string, unknown> | undefined,
+): number {
+  const value = meta?.audioSeconds;
+  if (typeof value === "number") return clampInt(value);
+  if (typeof value === "string" && value.trim().length > 0) {
+    return clampInt(Number(value));
+  }
+  return 0;
+}
+
 /**
- * Record a single completed usage event in `usage_event` via `ctx.waitUntil`.
- * Failures are logged but swallowed so analytics never break a user request.
+ * Record a single completed usage event in `usage_event` and update its hourly
+ * aggregate in `usage_event_rollup` atomically via `db.batch` inside
+ * `ctx.waitUntil`. Failures are logged but swallowed so analytics never break
+ * a user request.
  */
 export function recordUsage(
   env: MinimalEnv,
@@ -80,29 +107,72 @@ export function recordUsage(
     extra.durationMsOverride !== undefined
       ? clampInt(extra.durationMsOverride)
       : 0;
+  const promptChars = clampInt(extra.promptChars ?? 0);
+  const responseChars = clampInt(extra.responseChars ?? 0);
+  const status = extra.status ?? "ok";
+  const isError = status !== "ok" ? 1 : 0;
+  const modelKey = extra.model ?? "";
+  const providerKey = extractMetadataString(meta, "provider");
+  const hostKey = extractMetadataString(meta, "host").toLowerCase();
+  const audioSeconds = extractMetadataAudioSeconds(meta);
 
   ctx.waitUntil(
     (async () => {
       try {
-        await getDb(env as Env)
-          .insert(usageEvent)
-          .values({
+        const db = getDb(env as Env);
+        const now = new Date();
+        const bucketStart = toHourBucketStart(now);
+        await db.batch([
+          db.insert(usageEvent).values({
             id: crypto.randomUUID(),
             userId: user?.id ?? null,
             userEmail: user?.email ?? null,
             action,
             flag: extra.flag ?? null,
             model: extra.model ?? null,
-            promptChars: clampInt(extra.promptChars ?? 0),
-            responseChars: clampInt(extra.responseChars ?? 0),
+            promptChars,
+            responseChars,
             durationMs,
-            status: extra.status ?? "ok",
+            status,
             errorCode: extra.errorCode ?? null,
             ipAddress,
             userAgent,
             metadata: hasMeta ? JSON.stringify(meta) : null,
-            createdAt: new Date(),
-          });
+            createdAt: now,
+          }),
+          db
+            .insert(usageEventRollup)
+            .values({
+              bucketStart,
+              action,
+              model: modelKey,
+              provider: providerKey,
+              host: hostKey,
+              events: 1,
+              errors: isError,
+              promptChars,
+              responseChars,
+              durationMs,
+              audioSeconds,
+            })
+            .onConflictDoUpdate({
+              target: [
+                usageEventRollup.bucketStart,
+                usageEventRollup.action,
+                usageEventRollup.model,
+                usageEventRollup.provider,
+                usageEventRollup.host,
+              ],
+              set: {
+                events: sql`${usageEventRollup.events} + 1`,
+                errors: sql`${usageEventRollup.errors} + ${isError}`,
+                promptChars: sql`${usageEventRollup.promptChars} + ${promptChars}`,
+                responseChars: sql`${usageEventRollup.responseChars} + ${responseChars}`,
+                durationMs: sql`${usageEventRollup.durationMs} + ${durationMs}`,
+                audioSeconds: sql`${usageEventRollup.audioSeconds} + ${audioSeconds}`,
+              },
+            }),
+        ]);
       } catch (e) {
         // Never let analytics failures affect the request. Log only.
         console.warn("[usage] insert failed:", e);
@@ -212,14 +282,41 @@ export async function getTopUsersByUsage(
 
 /** System-wide totals and per-action split across all users. */
 export async function getSystemUsageSummary(db: Db, since: Date) {
+  const sinceBucket = toHourBucketStart(since);
   const [[userRow], perAction] = await Promise.all([
     db
       .select({
-        uniqueUsers: sql<number>`COUNT(DISTINCT ${usageEvent.userId})`,
+        uniqueUsers: sql<number>`COUNT(DISTINCT ${usageEvent.userId})`.as(
+          "uniqueUsers",
+        ),
       })
       .from(usageEvent)
       .where(gte(usageEvent.createdAt, since)),
-    queryPerActionUsage(db, gte(usageEvent.createdAt, since)),
+    db
+      .select({
+        action: usageEventRollup.action,
+        events: sql<number>`COALESCE(SUM(${usageEventRollup.events}), 0)`.as(
+          "events",
+        ),
+        promptChars:
+          sql<number>`COALESCE(SUM(${usageEventRollup.promptChars}), 0)`.as(
+            "promptChars",
+          ),
+        responseChars:
+          sql<number>`COALESCE(SUM(${usageEventRollup.responseChars}), 0)`.as(
+            "responseChars",
+          ),
+        durationMs:
+          sql<number>`COALESCE(SUM(${usageEventRollup.durationMs}), 0)`.as(
+            "durationMs",
+          ),
+        errors: sql<number>`COALESCE(SUM(${usageEventRollup.errors}), 0)`.as(
+          "errors",
+        ),
+      })
+      .from(usageEventRollup)
+      .where(gte(usageEventRollup.bucketStart, sinceBucket))
+      .groupBy(usageEventRollup.action),
   ]);
 
   return {
@@ -235,6 +332,8 @@ export async function getSystemUsageSummary(db: Db, since: Date) {
  * Bucketed timeseries of event counts for the given window.
  * `bucketSeconds` is the bucket width; returned rows are sparse (no
  * zero-filling — the caller densifies if needed).
+ * System-wide queries read from `usage_event_rollup`; per-user queries read
+ * from `usage_event` directly via `usage_event_user_created_idx`.
  */
 export async function getUsageTimeseries(
   d1: D1Database,
@@ -243,12 +342,33 @@ export async function getUsageTimeseries(
   userId?: string | null,
 ) {
   const startEpoch = Math.floor(since.getTime() / 1000);
-  const args: unknown[] = [startEpoch, bucketSeconds, startEpoch];
-  let userClause = "";
-  if (userId) {
-    userClause = " AND userId = ?4";
-    args.push(userId);
+  if (!userId) {
+    const sinceBucketEpoch = Math.floor(startEpoch / 3600) * 3600;
+    const stmt = d1.prepare(
+      `SELECT MAX(0, (bucketStart - ?1) / ?2) AS bucket,
+              COALESCE(SUM(events), 0) AS events,
+              COALESCE(SUM(promptChars), 0) AS promptChars,
+              COALESCE(SUM(responseChars), 0) AS responseChars,
+              COALESCE(SUM(durationMs), 0) AS durationMs,
+              COALESCE(SUM(errors), 0) AS errors
+       FROM usage_event_rollup
+       WHERE bucketStart >= ?3
+       GROUP BY bucket
+       ORDER BY bucket`,
+    );
+    const { results } = await stmt
+      .bind(startEpoch, bucketSeconds, sinceBucketEpoch)
+      .all<{
+        bucket: number;
+        events: number;
+        promptChars: number;
+        responseChars: number;
+        durationMs: number;
+        errors: number;
+      }>();
+    return results;
   }
+
   const stmt = d1.prepare(
     `SELECT ((createdAt - ?1) / ?2) AS bucket, COUNT(*) AS events,
             COALESCE(SUM(promptChars), 0) AS promptChars,
@@ -256,24 +376,27 @@ export async function getUsageTimeseries(
             COALESCE(SUM(durationMs), 0) AS durationMs,
             COALESCE(SUM(CASE WHEN status != 'ok' THEN 1 ELSE 0 END), 0) AS errors
      FROM usage_event
-     WHERE createdAt >= ?3${userClause}
+     WHERE createdAt >= ?3 AND userId = ?4
      GROUP BY bucket
      ORDER BY bucket`,
   );
-  const bound = stmt.bind(...args);
-  const { results } = await bound.all<{
-    bucket: number;
-    events: number;
-    promptChars: number;
-    responseChars: number;
-    durationMs: number;
-    errors: number;
-  }>();
+  const { results } = await stmt
+    .bind(startEpoch, bucketSeconds, startEpoch, userId)
+    .all<{
+      bucket: number;
+      events: number;
+      promptChars: number;
+      responseChars: number;
+      durationMs: number;
+      errors: number;
+    }>();
   return results;
 }
 
 /**
  * Per-(action, model) usage breakdown ordered by event count descending.
+ * System-wide queries read from `usage_event_rollup`; per-user queries read
+ * from `usage_event` directly via `usage_event_user_created_idx`.
  */
 export async function getUsagePerModel(
   db: Db,
@@ -288,24 +411,57 @@ export async function getUsagePerModel(
     errors: number;
   }>
 > {
-  const baseConditions = [
-    gte(usageEvent.createdAt, since),
-    isNotNull(usageEvent.model),
-    ne(usageEvent.model, ""),
-  ];
-  const where = userId
-    ? and(eq(usageEvent.userId, userId), ...baseConditions)
-    : and(...baseConditions);
+  if (!userId) {
+    const sinceBucket = toHourBucketStart(since);
+    const totalEventsExpr =
+      sql<number>`COALESCE(SUM(${usageEventRollup.events}), 0)`.as("events");
+    const rows = await db
+      .select({
+        action: usageEventRollup.action,
+        model: usageEventRollup.model,
+        events: totalEventsExpr,
+        errors: sql<number>`COALESCE(SUM(${usageEventRollup.errors}), 0)`.as(
+          "errors",
+        ),
+      })
+      .from(usageEventRollup)
+      .where(
+        and(
+          gte(usageEventRollup.bucketStart, sinceBucket),
+          ne(usageEventRollup.model, ""),
+        ),
+      )
+      .groupBy(usageEventRollup.action, usageEventRollup.model)
+      .orderBy(desc(sql`SUM(${usageEventRollup.events})`))
+      .limit(limit);
+
+    return rows.map((r) => ({
+      action: r.action,
+      model: r.model || null,
+      events: Number(r.events ?? 0),
+      errors: Number(r.errors ?? 0),
+    }));
+  }
 
   const rows = await db
     .select({
       action: usageEvent.action,
       model: usageEvent.model,
       events: count(),
-      errors: sql<number>`COALESCE(SUM(CASE WHEN ${usageEvent.status} != 'ok' THEN 1 ELSE 0 END), 0)`,
+      errors:
+        sql<number>`COALESCE(SUM(CASE WHEN ${usageEvent.status} != 'ok' THEN 1 ELSE 0 END), 0)`.as(
+          "errors",
+        ),
     })
     .from(usageEvent)
-    .where(where)
+    .where(
+      and(
+        eq(usageEvent.userId, userId),
+        gte(usageEvent.createdAt, since),
+        isNotNull(usageEvent.model),
+        ne(usageEvent.model, ""),
+      ),
+    )
     .groupBy(usageEvent.action, usageEvent.model)
     .orderBy(desc(count()))
     .limit(limit);
@@ -381,34 +537,32 @@ export interface ByokUsage30d {
 /**
  * 30-day BYOK telemetry summary (completions, STT sessions, audio seconds,
  * error count, LLM/STT provider splits, top models, and top hosts) for the
- * admin control plane. Aggregated in SQL so Worker memory stays bounded.
+ * admin control plane. Reads pre-aggregated hourly rows from
+ * `usage_event_rollup` so D1 reads scale with time buckets rather than raw
+ * event count.
  */
 export async function getByokUsage30d(
   db: Db,
   since: Date,
 ): Promise<ByokUsage30d> {
-  const providerExpr = sql<
-    string | null
-  >`CASE WHEN json_valid(${usageEvent.metadata}) THEN json_extract(${usageEvent.metadata}, '$.provider') ELSE NULL END`;
-  const hostExpr = sql<
-    string | null
-  >`CASE WHEN json_valid(${usageEvent.metadata}) THEN json_extract(${usageEvent.metadata}, '$.host') ELSE NULL END`;
-  const audioExpr = sql<number>`CASE WHEN json_valid(${usageEvent.metadata}) AND CAST(COALESCE(json_extract(${usageEvent.metadata}, '$.audioSeconds'), 0) AS INTEGER) > 0 THEN CAST(json_extract(${usageEvent.metadata}, '$.audioSeconds') AS INTEGER) ELSE 0 END`;
+  const sinceBucket = toHourBucketStart(since);
 
   const [groupedRows, [totalsRow], modelRows] = await Promise.all([
     db
       .select({
-        action: usageEvent.action,
-        model: usageEvent.model,
-        provider: providerExpr,
-        host: hostExpr,
-        events: count(),
+        action: usageEventRollup.action,
+        model: usageEventRollup.model,
+        provider: usageEventRollup.provider,
+        host: usageEventRollup.host,
+        events: sql<number>`COALESCE(SUM(${usageEventRollup.events}), 0)`.as(
+          "events",
+        ),
       })
-      .from(usageEvent)
+      .from(usageEventRollup)
       .where(
         and(
-          gte(usageEvent.createdAt, since),
-          inArray(usageEvent.action, [
+          gte(usageEventRollup.bucketStart, sinceBucket),
+          inArray(usageEventRollup.action, [
             "completion",
             "stt_session",
             "ask_mic",
@@ -416,34 +570,52 @@ export async function getByokUsage30d(
           ]),
         ),
       )
-      .groupBy(usageEvent.action, usageEvent.model, providerExpr, hostExpr)
-      .orderBy(desc(count()))
+      .groupBy(
+        usageEventRollup.action,
+        usageEventRollup.model,
+        usageEventRollup.provider,
+        usageEventRollup.host,
+      )
+      .orderBy(desc(sql`SUM(${usageEventRollup.events})`))
       .limit(500),
     db
       .select({
-        completions30d: sql<number>`COALESCE(SUM(CASE WHEN ${usageEvent.action} = 'completion' THEN 1 ELSE 0 END), 0)`,
-        sttSessions30d: sql<number>`COALESCE(SUM(CASE WHEN ${usageEvent.action} IN ('stt_session', 'ask_mic', 'deepgram_key') THEN 1 ELSE 0 END), 0)`,
-        audioSeconds30d: sql<number>`COALESCE(SUM(CASE WHEN ${usageEvent.action} IN ('stt_session', 'ask_mic', 'deepgram_key') THEN ${audioExpr} ELSE 0 END), 0)`,
-        errorEvents30d: sql<number>`COALESCE(SUM(CASE WHEN ${ne(usageEvent.status, "ok")} THEN 1 ELSE 0 END), 0)`,
+        completions30d:
+          sql<number>`COALESCE(SUM(CASE WHEN ${usageEventRollup.action} = 'completion' THEN ${usageEventRollup.events} ELSE 0 END), 0)`.as(
+            "completions30d",
+          ),
+        sttSessions30d:
+          sql<number>`COALESCE(SUM(CASE WHEN ${usageEventRollup.action} IN ('stt_session', 'ask_mic', 'deepgram_key') THEN ${usageEventRollup.events} ELSE 0 END), 0)`.as(
+            "sttSessions30d",
+          ),
+        audioSeconds30d:
+          sql<number>`COALESCE(SUM(CASE WHEN ${usageEventRollup.action} IN ('stt_session', 'ask_mic', 'deepgram_key') THEN ${usageEventRollup.audioSeconds} ELSE 0 END), 0)`.as(
+            "audioSeconds30d",
+          ),
+        errorEvents30d:
+          sql<number>`COALESCE(SUM(${usageEventRollup.errors}), 0)`.as(
+            "errorEvents30d",
+          ),
       })
-      .from(usageEvent)
-      .where(gte(usageEvent.createdAt, since)),
+      .from(usageEventRollup)
+      .where(gte(usageEventRollup.bucketStart, sinceBucket)),
     db
       .select({
-        model: usageEvent.model,
-        action: usageEvent.action,
-        events: count(),
+        model: usageEventRollup.model,
+        action: usageEventRollup.action,
+        events: sql<number>`COALESCE(SUM(${usageEventRollup.events}), 0)`.as(
+          "events",
+        ),
       })
-      .from(usageEvent)
+      .from(usageEventRollup)
       .where(
         and(
-          gte(usageEvent.createdAt, since),
-          isNotNull(usageEvent.model),
-          ne(usageEvent.model, ""),
+          gte(usageEventRollup.bucketStart, sinceBucket),
+          ne(usageEventRollup.model, ""),
         ),
       )
-      .groupBy(usageEvent.model, usageEvent.action)
-      .orderBy(desc(count()))
+      .groupBy(usageEventRollup.model, usageEventRollup.action)
+      .orderBy(desc(sql`SUM(${usageEventRollup.events})`))
       .limit(15),
   ]);
 

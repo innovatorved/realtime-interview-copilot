@@ -109,7 +109,7 @@ export function importantEventsEndpoints(deps: AdminDeps) {
           metadata: usageEvent.metadata,
         };
 
-        const [rows, totalRows, perActionRows] = await Promise.all([
+        const [rows, perActionRows] = await Promise.all([
           db
             .select(baseSelect)
             .from(usageEvent)
@@ -117,21 +117,28 @@ export function importantEventsEndpoints(deps: AdminDeps) {
             .orderBy(orderClause)
             .limit(limit)
             .offset(offset),
-          db.select({ total: count() }).from(usageEvent).where(where),
           db
             .select({
               action: usageEvent.action,
               events: count(),
-              errors: sql<number>`COALESCE(SUM(CASE WHEN ${usageEvent.status} != 'ok' THEN 1 ELSE 0 END), 0)`,
+              errors:
+                sql<number>`COALESCE(SUM(CASE WHEN ${usageEvent.status} != 'ok' THEN 1 ELSE 0 END), 0)`.as(
+                  "errors",
+                ),
             })
             .from(usageEvent)
             .where(where)
             .groupBy(usageEvent.action),
         ]);
 
+        const total = perActionRows.reduce(
+          (sum, row) => sum + Number(row.events ?? 0),
+          0,
+        );
+
         return ctx.json({
           events: rows,
-          total: totalRows[0]?.total ?? 0,
+          total,
           perAction: perActionRows,
           allowedActions: IMPORTANT_EVENT_ACTIONS,
           filters: {
