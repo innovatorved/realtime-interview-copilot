@@ -11,7 +11,7 @@
  */
 
 import { AlertTriangle, CornerDownRight, FileText, X } from "lucide-react";
-import { type ReactNode, useEffect, useRef } from "react";
+import { memo, type ReactNode, useEffect, useRef } from "react";
 import {
   compactTextSurface,
   overlayErrorBlock,
@@ -136,7 +136,7 @@ function InlineError({
   );
 }
 
-export function OutputPanel({
+export const OutputPanel = memo(function OutputPanel({
   outputMode,
   chatMessages,
   chatError,
@@ -346,4 +346,4 @@ export function OutputPanel({
       ) : null}
     </div>
   );
-}
+});

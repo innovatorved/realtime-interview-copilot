@@ -68,6 +68,9 @@ export interface TranscriptionActionsContextValue {
   /** Read-at-submit access to raw transcription segments without subscribing
    *  to per-interim updates. */
   getTranscriptionSegments: () => TranscriptionSegment[];
+  /** Read-on-demand access to the current answer cursor index without
+   *  subscribing to high-frequency transcript updates. */
+  getAnswerCursorIndex: () => number;
 }
 
 export interface TranscriptionSessionContextValue {
@@ -100,7 +103,9 @@ export interface TranscriptionDataContextValue {
 export type TranscriptionContextValue = TranscriptionActionsContextValue &
   TranscriptionSessionContextValue &
   TranscriptionSpeakingContextValue &
-  TranscriptionDataContextValue;
+  TranscriptionDataContextValue & {
+    hasTranscript: boolean;
+  };
 
 const TranscriptionActionsContext =
   createContext<TranscriptionActionsContextValue | null>(null);
@@ -110,6 +115,8 @@ const TranscriptionSpeakingContext =
   createContext<TranscriptionSpeakingContextValue | null>(null);
 const TranscriptionDataContext =
   createContext<TranscriptionDataContextValue | null>(null);
+const TranscriptionPresenceContext = createContext<boolean>(false);
+const TranscriptionUtteranceContext = createContext<number>(0);
 const AudioLevelStoreContext = createContext<AudioLevelStore>(
   DEFAULT_AUDIO_LEVEL_STORE,
 );
@@ -149,6 +156,10 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
   );
   const answerCursorIndexRef = useRef(answerCursorIndex);
   answerCursorIndexRef.current = answerCursorIndex;
+  const getAnswerCursorIndex = useCallback(
+    () => answerCursorIndexRef.current,
+    [],
+  );
 
   const systemEnabledRef = useRef(systemEnabled);
   systemEnabledRef.current = systemEnabled;
@@ -551,6 +562,12 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     sessionState === "fetching-key" ||
     sessionState === "connecting" ||
     isReconnecting;
+  const hasTranscript = useMemo(
+    () =>
+      transcribedText.trim().length > 0 ||
+      transcriptionSegments.some((segment) => segment.text.trim().length > 0),
+    [transcribedText, transcriptionSegments],
+  );
 
   const actionsValue = useMemo<TranscriptionActionsContextValue>(
     () => ({
@@ -564,6 +581,7 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       dismissError,
       getTranscribedText,
       getTranscriptionSegments,
+      getAnswerCursorIndex,
     }),
     [
       toggleSystemChannel,
@@ -576,6 +594,7 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       dismissError,
       getTranscribedText,
       getTranscriptionSegments,
+      getAnswerCursorIndex,
     ],
   );
 
@@ -634,11 +653,15 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     <TranscriptionActionsContext.Provider value={actionsValue}>
       <TranscriptionSessionContext.Provider value={sessionValue}>
         <TranscriptionSpeakingContext.Provider value={speakingValue}>
-          <TranscriptionDataContext.Provider value={dataValue}>
-            <AudioLevelStoreContext.Provider value={audioLevelStore}>
-              {children}
-            </AudioLevelStoreContext.Provider>
-          </TranscriptionDataContext.Provider>
+          <TranscriptionPresenceContext.Provider value={hasTranscript}>
+            <TranscriptionUtteranceContext.Provider value={utteranceSeq}>
+              <TranscriptionDataContext.Provider value={dataValue}>
+                <AudioLevelStoreContext.Provider value={audioLevelStore}>
+                  {children}
+                </AudioLevelStoreContext.Provider>
+              </TranscriptionDataContext.Provider>
+            </TranscriptionUtteranceContext.Provider>
+          </TranscriptionPresenceContext.Provider>
         </TranscriptionSpeakingContext.Provider>
       </TranscriptionSessionContext.Provider>
     </TranscriptionActionsContext.Provider>
@@ -693,6 +716,18 @@ export function useTranscriptionSpeaking(): TranscriptionSpeakingContextValue {
   return ctx;
 }
 
+export function useHasTranscript(): boolean {
+  return useContext(TranscriptionPresenceContext);
+}
+
+export function useTranscriptionUtteranceSeq(): number {
+  return useContext(TranscriptionUtteranceContext);
+}
+
+export function useOptionalTranscriptionData(): TranscriptionDataContextValue | null {
+  return useContext(TranscriptionDataContext);
+}
+
 export function useTranscriptionData(): TranscriptionDataContextValue {
   const ctx = useContext(TranscriptionDataContext);
   if (!ctx) {
@@ -707,6 +742,7 @@ export function useTranscription(): TranscriptionContextValue {
   const actions = useTranscriptionActions();
   const session = useTranscriptionSession();
   const speaking = useTranscriptionSpeaking();
+  const hasTranscript = useHasTranscript();
   const data = useTranscriptionData();
   return useMemo(
     () => ({
@@ -714,7 +750,8 @@ export function useTranscription(): TranscriptionContextValue {
       ...session,
       ...speaking,
       ...actions,
+      hasTranscript,
     }),
-    [data, session, speaking, actions],
+    [data, session, speaking, actions, hasTranscript],
   );
 }

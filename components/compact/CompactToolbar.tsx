@@ -18,11 +18,11 @@ import {
   PanelTopOpen,
 } from "lucide-react";
 import dynamic from "next/dynamic";
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useState } from "react";
 import { LogoMark } from "@/components/brand/v-logo";
+import { CompactToolbarTranscriptPreview } from "@/components/compact/CompactToolbarTranscriptPreview";
 import { AutoAnswerToggle } from "@/components/copilot/AutoAnswerToggle";
 import { InlineConfirmReset } from "@/components/copilot/InlineConfirmReset";
-import { overlayTextShadow } from "@/components/compact/compactTextStyles";
 import { Button } from "@/components/ui/button";
 import { formatShortcut } from "@/components/ui/Kbd";
 import { LevelMeter } from "@/components/ui/LevelMeter";
@@ -46,7 +46,10 @@ interface CompactToolbarProps {
   isLoading: boolean;
   isAskBusy?: boolean;
   activeFlag: FLAGS | null;
-  transcribedText: string;
+  /** Low-frequency presence flag; avoids re-rendering toolbar on interim tokens. */
+  hasTranscript?: boolean;
+  /** Optional fallback text for isolated tests without TranscriptionProvider. */
+  transcribedText?: string;
   attachedImages: string[];
   maxImages: number;
   isElectron: boolean;
@@ -82,6 +85,7 @@ export const CompactToolbar = memo(function CompactToolbar({
   isLoading,
   isAskBusy = isLoading,
   activeFlag,
+  hasTranscript,
   transcribedText,
   attachedImages,
   maxImages,
@@ -127,10 +131,8 @@ export const CompactToolbar = memo(function CompactToolbar({
       ? "Save Ask AI chat to notes"
       : "Save answer to notes";
 
-  const collapsedTranscript = useMemo(
-    () => transcribedText.replace(/\s+/g, " ").trim(),
-    [transcribedText],
-  );
+  const effectiveHasTranscript =
+    hasTranscript ?? Boolean(transcribedText?.trim());
 
   return (
     <div
@@ -158,13 +160,13 @@ export const CompactToolbar = memo(function CompactToolbar({
             : onGenerate(FLAGS.COPILOT)
         }
         disabled={
-          (!isLoading && !transcribedText.trim()) ||
+          (!isLoading && !effectiveHasTranscript) ||
           (isLoading && activeFlag !== FLAGS.COPILOT)
         }
         title={
           isLoading && activeFlag === FLAGS.COPILOT
             ? `Stop generating (${formatShortcut(["Mod", "Shift", "G"])})`
-            : transcribedText.trim()
+            : effectiveHasTranscript
               ? `Answer the latest question (${formatShortcut(["Mod", "Shift", "G"])} global · ${formatShortcut(["Mod", "Enter"])})`
               : `Start transcription first (${formatShortcut(["Mod", "Shift", "L"])})`
         }
@@ -198,13 +200,13 @@ export const CompactToolbar = memo(function CompactToolbar({
             : onGenerate(FLAGS.SUMMARIZER)
         }
         disabled={
-          (!isLoading && !transcribedText.trim()) ||
+          (!isLoading && !effectiveHasTranscript) ||
           (isLoading && activeFlag !== FLAGS.SUMMARIZER)
         }
         title={
           isLoading && activeFlag === FLAGS.SUMMARIZER
             ? `Stop summarizing (${formatShortcut(["Mod", "Shift", "S"])})`
-            : transcribedText.trim()
+            : effectiveHasTranscript
               ? `Summarize full transcript into notes (${formatShortcut(["Mod", "Shift", "S"])} global · ${formatShortcut(["Mod", "Shift", "Enter"])})`
               : `Start transcription first to summarize (${formatShortcut(["Mod", "Shift", "L"])})`
         }
@@ -217,7 +219,7 @@ export const CompactToolbar = memo(function CompactToolbar({
           "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           isLoading && activeFlag === FLAGS.SUMMARIZER
             ? "border-info/30 bg-info/15 text-info hover:bg-info/20 cursor-pointer"
-            : transcribedText.trim() && !isLoading
+            : effectiveHasTranscript && !isLoading
               ? "border-border-default bg-surface-overlay/60 text-text-secondary hover:bg-surface-overlay hover:text-text-primary cursor-pointer"
               : "border-border-subtle bg-surface-overlay/45 text-text-tertiary cursor-not-allowed",
         )}
@@ -380,32 +382,14 @@ export const CompactToolbar = memo(function CompactToolbar({
 
       <div className="flex-1" />
 
-      {collapsedTranscript &&
-        (showTranscriptPreview ?? !hasOutput) &&
-        (onExpandTranscript ? (
-          <button
-            type="button"
-            onClick={onExpandTranscript}
-            className={`hidden max-w-[32ch] truncate text-[10px] italic text-text-tertiary transition-colors hover:text-text-secondary sm:inline cursor-pointer ${overlayTextShadow}`}
-            title={`${transcribedText}\n\nClick to expand live transcript`}
-            aria-label="Expand live transcript"
-          >
-            {collapsedTranscript.length > 40
-              ? `${collapsedTranscript.slice(0, 40)}…`
-              : collapsedTranscript}
-          </button>
-        ) : (
-          <span
-            className={`hidden max-w-[32ch] truncate text-[10px] italic text-text-tertiary sm:inline ${overlayTextShadow}`}
-            title={transcribedText}
-          >
-            {collapsedTranscript.length > 40
-              ? `${collapsedTranscript.slice(0, 40)}…`
-              : collapsedTranscript}
-          </span>
-        ))}
+      {effectiveHasTranscript && (showTranscriptPreview ?? !hasOutput) && (
+        <CompactToolbarTranscriptPreview
+          transcribedText={transcribedText}
+          onExpandTranscript={onExpandTranscript}
+        />
+      )}
 
-      {transcribedText.trim() && (
+      {effectiveHasTranscript && (
         <Button
           type="button"
           variant="ghost"
@@ -438,7 +422,7 @@ export const CompactToolbar = memo(function CompactToolbar({
         </Button>
       )}
 
-      {(hasOutput || transcribedText) && (
+      {(hasOutput || effectiveHasTranscript) && (
         <InlineConfirmReset
           size="compact"
           onConfirm={onClearAll}

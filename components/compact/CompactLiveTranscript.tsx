@@ -1,20 +1,26 @@
 "use client";
 
 import { ChevronDown, ChevronUp, Sparkles } from "lucide-react";
-import { useEffect, useMemo, useRef } from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
 import {
   compactTextSurface,
   overlayTextBlock,
   overlayTextShadow,
 } from "@/components/compact/compactTextStyles";
+import { useOptionalTranscriptionData } from "@/components/TranscriptionContext";
 import { TranscriptionLine } from "@/components/TranscriptionLine";
 import type { TranscriptionSegment } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
+const MAX_TICKER_RENDERED = 10;
 const MAX_LIST_RENDERED = 300;
+const EMPTY_SEGMENTS: TranscriptionSegment[] = [];
+
+const MemoizedTranscriptionLine = memo(TranscriptionLine);
 
 interface CompactLiveTranscriptProps {
-  segments: TranscriptionSegment[];
+  /** Optional override for isolated unit tests without TranscriptionProvider. */
+  segments?: TranscriptionSegment[];
   mode: "ticker" | "list";
   collapsed: boolean;
   onToggleCollapsed: () => void;
@@ -24,8 +30,8 @@ interface CompactLiveTranscriptProps {
 }
 
 /** Live transcript strip for compact overlay — transparent shell, text halo. */
-export function CompactLiveTranscript({
-  segments,
+export const CompactLiveTranscript = memo(function CompactLiveTranscript({
+  segments: segmentsProp,
   mode,
   collapsed,
   onToggleCollapsed,
@@ -34,29 +40,48 @@ export function CompactLiveTranscript({
   isAnswerBusy = false,
 }: CompactLiveTranscriptProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const contextData = useOptionalTranscriptionData();
+  const segments =
+    segmentsProp ?? contextData?.transcriptionSegments ?? EMPTY_SEGMENTS;
 
   const visibleSegments = useMemo(
     () => segments.filter((segment) => segment.text.trim().length > 0),
     [segments],
   );
 
+  const maxRendered =
+    mode === "ticker" ? MAX_TICKER_RENDERED : MAX_LIST_RENDERED;
   const renderedSegments = useMemo(() => {
-    if (visibleSegments.length > MAX_LIST_RENDERED) {
-      return visibleSegments.slice(-MAX_LIST_RENDERED);
+    if (visibleSegments.length > maxRendered) {
+      return visibleSegments.slice(-maxRendered);
     }
     return visibleSegments;
-  }, [visibleSegments]);
+  }, [maxRendered, visibleSegments]);
 
   const lastSegment = renderedSegments[renderedSegments.length - 1];
   const scrollTrigger = lastSegment
-    ? `${renderedSegments.length}:${lastSegment.id}:${lastSegment.text}:${lastSegment.isFinal}`
+    ? `${visibleSegments.length}:${lastSegment.id}:${lastSegment.text}:${lastSegment.isFinal}`
     : "";
 
   useEffect(() => {
     if (collapsed) return;
     const el = scrollRef.current;
     if (!el || !scrollTrigger) return;
-    el.scrollTop = el.scrollHeight;
+    if (typeof requestAnimationFrame !== "function") {
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
+    const frameId = requestAnimationFrame(() => {
+      const currentEl = scrollRef.current;
+      if (currentEl) {
+        currentEl.scrollTop = currentEl.scrollHeight;
+      }
+    });
+    return () => {
+      if (typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(frameId);
+      }
+    };
   }, [collapsed, mode, scrollTrigger]);
 
   if (renderedSegments.length === 0) return null;
@@ -207,7 +232,7 @@ export function CompactLiveTranscript({
           className="custom-scrollbar min-h-0 flex-1 space-y-1 overflow-y-auto pt-0.5"
         >
           {renderedSegments.map((segment) => (
-            <TranscriptionLine
+            <MemoizedTranscriptionLine
               key={segment.id}
               segment={segment}
               isFocused={
@@ -221,4 +246,4 @@ export function CompactLiveTranscript({
       )}
     </section>
   );
-}
+});
