@@ -247,6 +247,8 @@ class MiniDocument extends MiniNode {
   head: MiniElement;
   activeElement: MiniElement | null = null;
   defaultView: unknown = null;
+  hidden = false;
+  visibilityState: "visible" | "hidden" = "visible";
   private listeners = new Map<string, Set<(e: unknown) => void>>();
 
   constructor() {
@@ -287,6 +289,14 @@ class MiniDocument extends MiniNode {
 
   removeEventListener(type: string, fn: (e: unknown) => void): void {
     this.listeners.get(type)?.delete(fn);
+  }
+
+  dispatchEvent(event: { type: string }): boolean {
+    const set = this.listeners.get(event.type);
+    if (set) {
+      for (const fn of set) fn(event);
+    }
+    return true;
   }
 
   querySelectorAll() {
@@ -1021,6 +1031,270 @@ describe("TranscriptionContext split & callback memoization", () => {
       }
     }
   });
+
+  it("renders TranscriptionProvider 0 times across 100 audio level changes while RecorderTranscriber receives every update, shares 1 AudioContext, and runs hidden VAD", async () => {
+    installMiniDomGlobals();
+    suiteMocksActive = true;
+    memoryStorage.clear();
+    miniDocument.hidden = false;
+    miniDocument.visibilityState = "visible";
+
+    class FakeAnalyser {
+      fftSize = 512;
+      smoothingTimeConstant = 0;
+      amplitude = 0;
+      disconnected = false;
+      connect() {}
+      disconnect() {
+        this.disconnected = true;
+      }
+      getByteTimeDomainData(buf: Uint8Array) {
+        const delta = Math.round(this.amplitude * 128);
+        buf.fill(Math.max(0, Math.min(255, 128 + delta)));
+      }
+    }
+
+    class FakeAudioContext {
+      static instances: FakeAudioContext[] = [];
+      state: AudioContextState = "running";
+      closed = false;
+      analysers: FakeAnalyser[] = [];
+
+      constructor() {
+        FakeAudioContext.instances.push(this);
+      }
+      async resume() {
+        this.state = "running";
+      }
+      async close() {
+        this.closed = true;
+        this.state = "closed";
+      }
+      createMediaStreamSource() {
+        return { connect() {}, disconnect() {} };
+      }
+      createBiquadFilter() {
+        return {
+          type: "bandpass",
+          frequency: { value: 0 },
+          Q: { value: 0 },
+          connect() {},
+          disconnect() {},
+        };
+      }
+      createAnalyser() {
+        const a = new FakeAnalyser();
+        this.analysers.push(a);
+        return a;
+      }
+    }
+
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    const origWinAudioCtx = (miniWindow as Record<string, unknown>)
+      .AudioContext;
+
+    const rafQueue = new Map<number, FrameRequestCallback>();
+    let nextRafId = 1;
+    const fakeRaf = (cb: FrameRequestCallback) => {
+      const id = nextRafId++;
+      rafQueue.set(id, cb);
+      return id;
+    };
+    const fakeCancelRaf = (id: number) => {
+      rafQueue.delete(id);
+    };
+    const flushRaf = (ts: number) => {
+      const entries = Array.from(rafQueue.entries());
+      rafQueue.clear();
+      for (const [, cb] of entries) cb(ts);
+    };
+
+    (miniWindow as Record<string, unknown>).AudioContext = FakeAudioContext;
+    (globalThis as Record<string, unknown>).requestAnimationFrame = fakeRaf;
+    (globalThis as Record<string, unknown>).cancelAnimationFrame =
+      fakeCancelRaf;
+
+    const container = miniDocument.createElement("div");
+    miniDocument.body.appendChild(container);
+    const root: Root = createRoot(container as unknown as Element);
+
+    let providerRenders = 0;
+    let recorderRenders = 0;
+    let latestSystemLevel = 0;
+    let latestMicLevel = 0;
+    let latestUtteranceSeq = 0;
+    let actionsRef: ReturnType<typeof useTranscriptionActions> | null = null;
+
+    const InstrumentedRecorder = instrumentMemoComponent<{ compact?: boolean }>(
+      RecorderTranscriber,
+      () => {
+        recorderRenders += 1;
+      },
+      "RecorderTranscriber",
+    );
+
+    function Harness() {
+      actionsRef = useTranscriptionActions();
+      const { utteranceSeq } = useTranscriptionData();
+      latestUtteranceSeq = utteranceSeq;
+      return React.createElement(InstrumentedRecorder);
+    }
+
+    function LevelSpy() {
+      latestSystemLevel = useAudioLevel();
+      latestMicLevel = useMicAudioLevel();
+      return null;
+    }
+
+    function SpiedTranscriptionProvider({
+      children,
+    }: {
+      children: React.ReactNode;
+    }) {
+      providerRenders += 1;
+      return TranscriptionProvider({ children });
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          React.createElement(
+            SpiedTranscriptionProvider,
+            null,
+            React.createElement(Harness),
+            React.createElement(LevelSpy),
+          ),
+        );
+      });
+
+      const actions = actionsRef!;
+      await act(async () => {
+        await actions.startSession();
+      });
+
+      const dgCallbacks = activeDeepgramCallbacks!;
+      await act(async () => {
+        dgCallbacks.onMediaStream?.({ id: "sys" } as unknown as MediaStream);
+        dgCallbacks.onMicMediaStream?.({ id: "mic" } as unknown as MediaStream);
+      });
+
+      // Only 1 shared monitor AudioContext for system + mic combined.
+      assert.equal(FakeAudioContext.instances.length, 1);
+      const sharedCtx = FakeAudioContext.instances[0];
+      assert.equal(sharedCtx.analysers.length, 2);
+
+      // Prime speech state once so isSpeaking becomes true before the 100 level changes.
+      sharedCtx.analysers[0].amplitude = 0.05;
+      sharedCtx.analysers[1].amplitude = 0.05;
+      await act(async () => {
+        flushRaf(66);
+      });
+
+      const providerBefore = providerRenders;
+      const recorderBefore = recorderRenders;
+
+      // Drive 100 threshold-crossing audio level changes over 6+ seconds (66ms cadence).
+      for (let i = 1; i <= 100; i++) {
+        // Alternate well above SPEECH_THRESHOLD and AUDIO_LEVEL_CHANGE_THRESHOLD (0.02).
+        const amp = i % 2 === 0 ? 0.06 : 0.16;
+        sharedCtx.analysers[0].amplitude = amp;
+        sharedCtx.analysers[1].amplitude = amp;
+        await act(async () => {
+          flushRaf(66 * (i + 1));
+        });
+      }
+
+      assert.equal(
+        providerRenders - providerBefore,
+        0,
+        "TranscriptionProvider must render 0 times across 100 audio level updates",
+      );
+      assert.equal(
+        recorderRenders - recorderBefore,
+        100,
+        "RecorderTranscriber must receive every threshold-crossing update",
+      );
+      assert.ok(latestSystemLevel > 0);
+      assert.ok(latestMicLevel > 0);
+
+      // Add a pending interviewer segment so hidden silence hangover bumps utteranceSeq.
+      await act(async () => {
+        dgCallbacks.onSegment({
+          id: "seg-1",
+          text: "Can you explain how consistent hashing works?",
+          words: [],
+          startTime: 0,
+          endTime: 1,
+          isFinal: true,
+          speaker: 0,
+          audioChannel: "system",
+          speakerRole: "interviewer",
+          timestamp: "2026-01-01T00:00:00.000Z",
+        });
+      });
+
+      const utteranceBeforeHide = latestUtteranceSeq;
+      const recorderBeforeHide = recorderRenders;
+
+      // Hide document: rAF must pause, and hidden VAD fallback must trigger utteranceSeq bump after 900ms silence.
+      miniDocument.hidden = true;
+      miniDocument.visibilityState = "hidden";
+      miniDocument.dispatchEvent({ type: "visibilitychange" });
+      assert.equal(rafQueue.size, 0, "rAF loop must stop when document.hidden");
+
+      sharedCtx.analysers[0].amplitude = 0;
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 1_200));
+      });
+
+      assert.equal(
+        latestUtteranceSeq,
+        utteranceBeforeHide + 1,
+        "hidden system VAD must trigger bumpUtteranceSeqIfPending after silence hangover",
+      );
+
+      // Resume visibility: rAF resumes and delivers level updates without re-rendering TranscriptionProvider.
+      const providerBeforeResume = providerRenders;
+      miniDocument.hidden = false;
+      miniDocument.visibilityState = "visible";
+      miniDocument.dispatchEvent({ type: "visibilitychange" });
+      assert.equal(rafQueue.size, 1, "rAF loop must resume when visible");
+
+      sharedCtx.analysers[1].amplitude = 0.2;
+      await act(async () => {
+        flushRaf(10_000);
+      });
+      assert.ok(recorderRenders > recorderBeforeHide);
+      assert.equal(
+        providerRenders - providerBeforeResume,
+        0,
+        "resumed level updates must not re-render TranscriptionProvider",
+      );
+
+      // Stopping session closes the shared AudioContext.
+      await act(async () => {
+        actions.stopSession();
+      });
+      assert.equal(sharedCtx.closed, true);
+    } finally {
+      (miniWindow as Record<string, unknown>).AudioContext = origWinAudioCtx;
+      (globalThis as Record<string, unknown>).requestAnimationFrame = origRaf;
+      (globalThis as Record<string, unknown>).cancelAnimationFrame =
+        origCancelRaf;
+      miniDocument.hidden = false;
+      miniDocument.visibilityState = "visible";
+      try {
+        await act(async () => {
+          root.unmount();
+        });
+      } finally {
+        activeDeepgramCallbacks = null;
+        suiteMocksActive = false;
+        restoreMiniDomGlobals();
+      }
+    }
+  });
 });
 
 interface MockAudioNode {
@@ -1053,539 +1327,3 @@ interface MockAudioContextInstance {
   analyser: MockAnalyserNode | null;
 }
 
-function createMockAudioContextHarness(options?: {
-  initialState?: AudioContextState;
-  throwOnCreateAnalyser?: boolean;
-  throwOnConstruct?: boolean;
-}) {
-  const contexts: MockAudioContextInstance[] = [];
-
-  class FakeAudioContext {
-    state: AudioContextState = options?.initialState ?? "suspended";
-    resumeCalls = 0;
-    closeCalls = 0;
-    source: (MockAudioNode & { stream: MediaStream }) | null = null;
-    bandpass: MockBandpassNode | null = null;
-    analyser: MockAnalyserNode | null = null;
-
-    constructor() {
-      if (options?.throwOnConstruct) {
-        throw new Error("AudioContext construction failed");
-      }
-      contexts.push(this);
-    }
-
-    resume() {
-      this.resumeCalls++;
-      this.state = "running";
-      return Promise.resolve();
-    }
-
-    close() {
-      this.closeCalls++;
-      this.state = "closed";
-      return Promise.resolve();
-    }
-
-    createMediaStreamSource(stream: MediaStream) {
-      const node: MockAudioNode & { stream: MediaStream } = {
-        stream,
-        connectedTo: [],
-        disconnectCalls: 0,
-        throwOnDisconnect: false,
-        connect(dest: unknown) {
-          this.connectedTo.push(dest);
-        },
-        disconnect() {
-          this.disconnectCalls++;
-          if (this.throwOnDisconnect) {
-            throw new Error("source disconnect error");
-          }
-        },
-      };
-      this.source = node;
-      return node as unknown as MediaStreamAudioSourceNode;
-    }
-
-    createBiquadFilter() {
-      const node: MockBandpassNode = {
-        type: "",
-        frequency: { value: 0 },
-        Q: { value: 0 },
-        connectedTo: [],
-        disconnectCalls: 0,
-        throwOnDisconnect: false,
-        connect(dest: unknown) {
-          this.connectedTo.push(dest);
-        },
-        disconnect() {
-          this.disconnectCalls++;
-          if (this.throwOnDisconnect) {
-            throw new Error("bandpass disconnect error");
-          }
-        },
-      };
-      this.bandpass = node;
-      return node as unknown as BiquadFilterNode;
-    }
-
-    createAnalyser() {
-      if (options?.throwOnCreateAnalyser) {
-        throw new Error("createAnalyser failed");
-      }
-      const node: MockAnalyserNode = {
-        fftSize: 2048,
-        smoothingTimeConstant: 0.8,
-        connectedTo: [],
-        disconnectCalls: 0,
-        throwOnDisconnect: false,
-        fillBuffer: (buf: Uint8Array) => {
-          buf.fill(128);
-        },
-        connect(dest: unknown) {
-          this.connectedTo.push(dest);
-        },
-        disconnect() {
-          this.disconnectCalls++;
-          if (this.throwOnDisconnect) {
-            throw new Error("analyser disconnect error");
-          }
-        },
-        getByteTimeDomainData(buf: Uint8Array) {
-          this.fillBuffer(buf);
-        },
-      };
-      this.analyser = node;
-      return node as unknown as AnalyserNode;
-    }
-  }
-
-  return { FakeAudioContext, contexts };
-}
-
-function installFakeIntervals() {
-  const realSetInterval = globalThis.setInterval;
-  const realClearInterval = globalThis.clearInterval;
-  let nextId = 1;
-  const intervals = new Map<number, { cb: () => void; ms: number }>();
-
-  globalThis.setInterval = ((cb: () => void, ms?: number) => {
-    const id = nextId++;
-    intervals.set(id, { cb, ms: ms ?? 0 });
-    return id as unknown as ReturnType<typeof setInterval>;
-  }) as typeof setInterval;
-
-  globalThis.clearInterval = ((id: ReturnType<typeof setInterval>) => {
-    intervals.delete(id as unknown as number);
-  }) as typeof clearInterval;
-
-  return {
-    intervals,
-    tickAll: () => {
-      for (const entry of Array.from(intervals.values())) {
-        entry.cb();
-      }
-    },
-    restore: () => {
-      globalThis.setInterval = realSetInterval;
-      globalThis.clearInterval = realClearInterval;
-    },
-  };
-}
-
-describe("TranscriptionContext Web Audio level monitors", () => {
-  it("monitors system and mic levels with 0.02 delta gating, mute reset, 900ms silence hangover, and full cleanup", async () => {
-    installMiniDomGlobals();
-    suiteMocksActive = true;
-    activeDeepgramCallbacks = null;
-    memoryStorage.clear();
-
-    const { FakeAudioContext, contexts } = createMockAudioContextHarness({
-      initialState: "suspended",
-    });
-    const fakeIntervals = installFakeIntervals();
-    const realDateNow = Date.now;
-    let fakeNow = 1_000_000;
-    Date.now = () => fakeNow;
-
-    const win = miniWindow as unknown as Record<string, unknown>;
-    const prevAudioContext = win.AudioContext;
-    win.AudioContext = FakeAudioContext;
-
-    const container = miniDocument.createElement("div");
-    miniDocument.body.appendChild(container);
-    const root: Root = createRoot(container as unknown as HTMLElement);
-
-    let actionsRef: ReturnType<typeof useTranscriptionActions> | null = null;
-    let latestAudioLevel = 0;
-    let audioLevelRenderCount = 0;
-    let latestMicAudioLevel = 0;
-    let micLevelRenderCount = 0;
-    let latestSpeaking = false;
-    let latestUtteranceSeq = 0;
-
-    function SystemLevelReader() {
-      latestAudioLevel = useAudioLevel();
-      audioLevelRenderCount++;
-      return null;
-    }
-
-    function MicLevelReader() {
-      latestMicAudioLevel = useMicAudioLevel();
-      micLevelRenderCount++;
-      return null;
-    }
-
-    function SpeakingAndDataReader() {
-      latestSpeaking = useTranscriptionSpeaking().isSpeaking;
-      latestUtteranceSeq = useTranscriptionData().utteranceSeq;
-      return null;
-    }
-
-    function ActionsCapture() {
-      actionsRef = useTranscriptionActions();
-      return null;
-    }
-
-    try {
-      await act(async () => {
-        root.render(
-          <TranscriptionProvider>
-            <ActionsCapture />
-            <SystemLevelReader />
-            <MicLevelReader />
-            <SpeakingAndDataReader />
-          </TranscriptionProvider>,
-        );
-      });
-
-      assert.ok(actionsRef);
-      const actions = actionsRef as ReturnType<typeof useTranscriptionActions>;
-
-      await act(async () => {
-        await actions.startSession();
-      });
-
-      assert.ok(activeDeepgramCallbacks);
-      const dg = activeDeepgramCallbacks as DeepgramSessionCallbacks;
-
-      // Seed a pending interviewer segment so silence hangover can bump utteranceSeq.
-      await act(async () => {
-        dg.onSegment({
-          id: "seg-1",
-          text: "Walk me through your architecture",
-          words: [],
-          startTime: 0,
-          endTime: 1,
-          isFinal: true,
-          speaker: 0,
-          timestamp: "2026-01-01T00:00:00.000Z",
-        });
-      });
-
-      const systemStream = { id: "sys-stream" } as unknown as MediaStream;
-      const micStream = { id: "mic-stream" } as unknown as MediaStream;
-
-      await act(async () => {
-        dg.onMediaStream?.(systemStream);
-        dg.onMicMediaStream?.(micStream);
-      });
-
-      // Verify both AudioContexts were created, resumed, and wired properly.
-      assert.equal(contexts.length, 2);
-      const [sysCtx, micCtx] = contexts;
-
-      assert.equal(sysCtx.resumeCalls, 1);
-      assert.equal(sysCtx.source?.stream, systemStream);
-      assert.ok(
-        sysCtx.bandpass,
-        "system monitor should create bandpass filter",
-      );
-      assert.equal(sysCtx.bandpass.type, "bandpass");
-      assert.equal(sysCtx.bandpass.frequency.value, 1100);
-      assert.equal(sysCtx.bandpass.Q.value, 0.7);
-      assert.ok(sysCtx.analyser);
-      assert.equal(sysCtx.analyser.fftSize, 512);
-      assert.equal(sysCtx.analyser.smoothingTimeConstant, 0.25);
-      assert.deepEqual(sysCtx.source?.connectedTo, [sysCtx.bandpass]);
-      assert.deepEqual(sysCtx.bandpass.connectedTo, [sysCtx.analyser]);
-
-      assert.equal(micCtx.resumeCalls, 1);
-      assert.equal(micCtx.source?.stream, micStream);
-      assert.equal(micCtx.bandpass, null, "mic monitor should omit bandpass");
-      assert.ok(micCtx.analyser);
-      assert.equal(micCtx.analyser.fftSize, 512);
-      assert.equal(micCtx.analyser.smoothingTimeConstant, 0.25);
-      assert.deepEqual(micCtx.source?.connectedTo, [micCtx.analyser]);
-
-      // Both monitors poll on 60ms intervals.
-      assert.equal(fakeIntervals.intervals.size, 2);
-      for (const entry of fakeIntervals.intervals.values()) {
-        assert.equal(entry.ms, 60);
-      }
-
-      // Loud speech on system (byte 138 => rms 10/128, display = 45/128 = 0.3515625)
-      // and moderate signal on mic (byte 134 => rms 6/128, display = 27/128 = 0.2109375).
-      sysCtx.analyser.fillBuffer = (buf) => buf.fill(138);
-      micCtx.analyser.fillBuffer = (buf) => buf.fill(134);
-
-      await act(async () => {
-        fakeIntervals.tickAll();
-      });
-
-      assert.ok(Math.abs(latestAudioLevel - 45 / 128) < 1e-6);
-      assert.ok(Math.abs(latestMicAudioLevel - 27 / 128) < 1e-6);
-      assert.equal(latestSpeaking, true);
-      assert.equal(latestUtteranceSeq, 0);
-
-      // 0.02 delta gate: small change (< 0.02) on both channels must NOT trigger updates.
-      const sysRendersBeforeSmallDelta = audioLevelRenderCount;
-      const micRendersBeforeSmallDelta = micLevelRenderCount;
-      sysCtx.analyser.fillBuffer = (buf) => {
-        buf.fill(138);
-        for (let i = 0; i < 12; i++) buf[i] = 137;
-      };
-      micCtx.analyser.fillBuffer = (buf) => {
-        buf.fill(134);
-        for (let i = 0; i < 12; i++) buf[i] = 133;
-      };
-
-      fakeNow += 60;
-      await act(async () => {
-        fakeIntervals.tickAll();
-      });
-
-      assert.equal(audioLevelRenderCount, sysRendersBeforeSmallDelta);
-      assert.equal(micLevelRenderCount, micRendersBeforeSmallDelta);
-
-      // Drop system level below SPEECH_THRESHOLD (0.045) to 4.5/128 ≈ 0.03515625.
-      // Delta from 0.3515625 is > 0.02 so audioLevel updates, but < 900ms elapsed so still speaking.
-      sysCtx.analyser.fillBuffer = (buf) => buf.fill(129);
-      fakeNow += 60;
-      await act(async () => {
-        fakeIntervals.tickAll();
-      });
-
-      assert.ok(Math.abs(latestAudioLevel - 4.5 / 128) < 1e-6);
-      assert.equal(latestSpeaking, true);
-      assert.equal(latestUtteranceSeq, 0);
-
-      // Advance 899ms (total 899ms since last speech): still in silence hangover.
-      const sysRendersBeforeHangover = audioLevelRenderCount;
-      fakeNow += 839; // 60 + 839 = 899ms since last speech tick
-      await act(async () => {
-        fakeIntervals.tickAll();
-      });
-      assert.equal(latestSpeaking, true);
-      assert.equal(latestUtteranceSeq, 0);
-      assert.equal(
-        audioLevelRenderCount,
-        sysRendersBeforeHangover,
-        "0.02 delta gate should skip level updates when level is steady",
-      );
-
-      // Advance 1 more ms (900ms total): delta gate STILL skips onLevel,
-      // but onSample MUST still run and expire the 900ms silence hangover.
-      fakeNow += 1;
-      await act(async () => {
-        fakeIntervals.tickAll();
-      });
-      assert.equal(audioLevelRenderCount, sysRendersBeforeHangover);
-      assert.equal(latestSpeaking, false);
-      assert.equal(latestUtteranceSeq, 1);
-
-      // Exact zero drop bypasses the 0.02 delta gate when previous level is non-zero (< 0.02).
-      // Set mic level to 129 (~0.035) then drop to silence (128 => 0).
-      micCtx.analyser.fillBuffer = (buf) => buf.fill(129);
-      await act(async () => {
-        fakeIntervals.tickAll();
-      });
-      assert.ok(Math.abs(latestMicAudioLevel - 4.5 / 128) < 1e-6);
-      micCtx.analyser.fillBuffer = (buf) => buf.fill(128);
-      await act(async () => {
-        fakeIntervals.tickAll();
-      });
-      assert.equal(latestMicAudioLevel, 0);
-
-      // Resume speech on system, then mute via toggleSystemChannel:
-      // level and isSpeaking must reset to 0 / false and stay 0 on subsequent ticks.
-      sysCtx.analyser.fillBuffer = (buf) => buf.fill(138);
-      fakeNow += 60;
-      await act(async () => {
-        fakeIntervals.tickAll();
-      });
-      assert.equal(latestSpeaking, true);
-      assert.ok(latestAudioLevel > 0.3);
-
-      await act(async () => {
-        actions.toggleSystemChannel();
-      });
-      assert.equal(latestAudioLevel, 0);
-      assert.equal(latestSpeaking, false);
-
-      // Tick while muted: analyser still has loud data, but level/speaking remain reset.
-      fakeNow += 60;
-      await act(async () => {
-        fakeIntervals.tickAll();
-      });
-      assert.equal(latestAudioLevel, 0);
-      assert.equal(latestSpeaking, false);
-
-      // Unmute and confirm speech resumes immediately because internal state reset while muted.
-      await act(async () => {
-        actions.toggleSystemChannel();
-      });
-      fakeNow += 60;
-      await act(async () => {
-        fakeIntervals.tickAll();
-      });
-      assert.ok(Math.abs(latestAudioLevel - 45 / 128) < 1e-6);
-      assert.equal(latestSpeaking, true);
-
-      // Verify separate try blocks on disconnect: even if source.disconnect throws,
-      // bandpass, analyser, and ctx.close() still run.
-      sysCtx.source.throwOnDisconnect = true;
-      await act(async () => {
-        actions.stopSession();
-      });
-
-      assert.equal(fakeIntervals.intervals.size, 0);
-      assert.equal(sysCtx.source.disconnectCalls, 1);
-      assert.equal(sysCtx.bandpass.disconnectCalls, 1);
-      assert.equal(sysCtx.analyser.disconnectCalls, 1);
-      assert.equal(sysCtx.closeCalls, 1);
-      assert.equal(micCtx.source.disconnectCalls, 1);
-      assert.equal(micCtx.analyser.disconnectCalls, 1);
-      assert.equal(micCtx.closeCalls, 1);
-      assert.equal(latestAudioLevel, 0);
-      assert.equal(latestMicAudioLevel, 0);
-      assert.equal(latestSpeaking, false);
-    } finally {
-      try {
-        await act(async () => {
-          root.unmount();
-        });
-      } finally {
-        Date.now = realDateNow;
-        fakeIntervals.restore();
-        if (prevAudioContext === undefined) {
-          delete win.AudioContext;
-        } else {
-          win.AudioContext = prevAudioContext;
-        }
-        activeDeepgramCallbacks = null;
-        suiteMocksActive = false;
-        restoreMiniDomGlobals();
-      }
-    }
-  });
-
-  it("handles missing AudioContext, cleans up partial contexts on setup errors, and monitors with standard AudioContext", async () => {
-    installMiniDomGlobals();
-    suiteMocksActive = true;
-    activeDeepgramCallbacks = null;
-    memoryStorage.clear();
-
-    const fakeIntervals = installFakeIntervals();
-    const win = miniWindow as unknown as Record<string, unknown>;
-    const prevAudioContext = win.AudioContext;
-
-    const container = miniDocument.createElement("div");
-    miniDocument.body.appendChild(container);
-    const root: Root = createRoot(container as unknown as HTMLElement);
-
-    let actionsRef: ReturnType<typeof useTranscriptionActions> | null = null;
-    let latestMicLevel = 0;
-
-    function MicReader() {
-      latestMicLevel = useMicAudioLevel();
-      return null;
-    }
-
-    function ActionsCapture() {
-      actionsRef = useTranscriptionActions();
-      return null;
-    }
-
-    try {
-      await act(async () => {
-        root.render(
-          <TranscriptionProvider>
-            <ActionsCapture />
-            <MicReader />
-          </TranscriptionProvider>,
-        );
-      });
-
-      assert.ok(actionsRef);
-      const actions = actionsRef as ReturnType<typeof useTranscriptionActions>;
-      await act(async () => {
-        await actions.startSession();
-      });
-
-      assert.ok(activeDeepgramCallbacks);
-      const dg = activeDeepgramCallbacks as DeepgramSessionCallbacks;
-
-      // 1. Missing AudioContext & null stream gracefully no-op.
-      delete win.AudioContext;
-      await act(async () => {
-        dg.onMediaStream?.(null);
-        dg.onMicMediaStream?.({ id: "mic-1" } as unknown as MediaStream);
-      });
-      assert.equal(fakeIntervals.intervals.size, 0);
-
-      // 2. Setup error after creating AudioContext closes partial context and leaves no timer.
-      const failingHarness = createMockAudioContextHarness({
-        throwOnCreateAnalyser: true,
-      });
-      win.AudioContext = failingHarness.FakeAudioContext;
-      await act(async () => {
-        dg.onMediaStream?.({ id: "sys-fail" } as unknown as MediaStream);
-      });
-      assert.equal(failingHarness.contexts.length, 1);
-      assert.equal(failingHarness.contexts[0].source?.disconnectCalls, 1);
-      assert.equal(failingHarness.contexts[0].bandpass?.disconnectCalls, 1);
-      assert.equal(failingHarness.contexts[0].closeCalls, 1);
-      assert.equal(fakeIntervals.intervals.size, 0);
-
-      // 3. Standard AudioContext in running state skips resume and cleans up on stopSession.
-      const runningHarness = createMockAudioContextHarness({
-        initialState: "running",
-      });
-      win.AudioContext = runningHarness.FakeAudioContext;
-      await act(async () => {
-        dg.onMicMediaStream?.({ id: "mic-running" } as unknown as MediaStream);
-      });
-      assert.equal(runningHarness.contexts.length, 1);
-      assert.equal(runningHarness.contexts[0].resumeCalls, 0);
-      assert.ok(runningHarness.contexts[0].analyser);
-      runningHarness.contexts[0].analyser.fillBuffer = (buf) => buf.fill(138);
-      await act(async () => {
-        fakeIntervals.tickAll();
-      });
-      assert.ok(Math.abs(latestMicLevel - 45 / 128) < 1e-6);
-
-      await act(async () => {
-        actions.stopSession();
-      });
-      assert.equal(runningHarness.contexts[0].closeCalls, 1);
-      assert.equal(fakeIntervals.intervals.size, 0);
-    } finally {
-      try {
-        await act(async () => {
-          root.unmount();
-        });
-      } finally {
-        fakeIntervals.restore();
-        if (prevAudioContext === undefined) {
-          delete win.AudioContext;
-        } else {
-          win.AudioContext = prevAudioContext;
-        }
-        activeDeepgramCallbacks = null;
-        suiteMocksActive = false;
-        restoreMiniDomGlobals();
-      }
-    }
-  });
-});

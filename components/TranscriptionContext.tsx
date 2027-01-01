@@ -16,11 +16,19 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { useAppBackdrop } from "@/components/AppBackdropContext";
 import { useClientReady } from "@/hooks/useClientReady";
 import { scrubSecrets } from "@/lib/api-errors";
 import { isEditableTarget } from "@/lib/browser-utils";
+import {
+  type AudioLevelStore,
+  createAudioLevelStore,
+  createSharedAudioMonitor,
+  DEFAULT_AUDIO_LEVEL_STORE,
+  type SharedAudioMonitor,
+} from "@/lib/transcription/audioMonitor";
 import {
   type DeepgramSessionHandle,
   type MicChannelStatus,
@@ -102,139 +110,12 @@ const TranscriptionSpeakingContext =
   createContext<TranscriptionSpeakingContextValue | null>(null);
 const TranscriptionDataContext =
   createContext<TranscriptionDataContextValue | null>(null);
-const AudioLevelContext = createContext<number>(0);
-const MicAudioLevelContext = createContext<number>(0);
+const AudioLevelStoreContext = createContext<AudioLevelStore>(
+  DEFAULT_AUDIO_LEVEL_STORE,
+);
 
-const SPEECH_THRESHOLD = 0.045;
-const SILENCE_HANGOVER_MS = 900;
 const UTTERANCE_DEBOUNCE_MS = 650;
 
-interface AudioLevelMonitorOptions {
-  stream: MediaStream | null;
-  onLevel: (level: number) => void;
-  bandpass?: {
-    frequency: number;
-    q: number;
-  };
-  isEnabled?: () => boolean;
-  onDisabled?: () => void;
-  onSample?: (level: number) => void;
-}
-
-function createAudioLevelMonitor({
-  stream,
-  onLevel,
-  bandpass: bandpassConfig,
-  isEnabled,
-  onDisabled,
-  onSample,
-}: AudioLevelMonitorOptions): (() => void) | null {
-  if (!stream || typeof window === "undefined") return null;
-
-  const AudioCtxCtor = window.AudioContext;
-  if (!AudioCtxCtor) return null;
-
-  let ctx: AudioContext | null = null;
-  let source: MediaStreamAudioSourceNode | null = null;
-  let bandpass: BiquadFilterNode | null = null;
-  let analyser: AnalyserNode | null = null;
-  let timer: ReturnType<typeof setInterval> | null = null;
-
-  const cleanup = () => {
-    if (timer !== null) {
-      clearInterval(timer);
-      timer = null;
-    }
-    try {
-      source?.disconnect();
-    } catch {
-      /* ignore */
-    }
-    try {
-      bandpass?.disconnect();
-    } catch {
-      /* ignore */
-    }
-    try {
-      analyser?.disconnect();
-    } catch {
-      /* ignore */
-    }
-    analyser = null;
-    if (ctx) {
-      ctx.close().catch(() => {
-        /* ignore */
-      });
-      ctx = null;
-    }
-  };
-
-  try {
-    ctx = new AudioCtxCtor();
-    if (ctx.state === "suspended") {
-      ctx.resume().catch(() => {
-        /* best-effort */
-      });
-    }
-
-    source = ctx.createMediaStreamSource(stream);
-    if (bandpassConfig) {
-      bandpass = ctx.createBiquadFilter();
-      bandpass.type = "bandpass";
-      bandpass.frequency.value = bandpassConfig.frequency;
-      bandpass.Q.value = bandpassConfig.q;
-    }
-
-    analyser = ctx.createAnalyser();
-    analyser.fftSize = 512;
-    analyser.smoothingTimeConstant = 0.25;
-
-    if (bandpass) {
-      source.connect(bandpass);
-      bandpass.connect(analyser);
-    } else {
-      source.connect(analyser);
-    }
-
-    const buffer = new Uint8Array(analyser.fftSize);
-    let lastLevel = 0;
-
-    timer = setInterval(() => {
-      if (!analyser) return;
-      if (isEnabled && !isEnabled()) {
-        if (lastLevel !== 0) {
-          lastLevel = 0;
-          onLevel(0);
-        }
-        onDisabled?.();
-        return;
-      }
-      analyser.getByteTimeDomainData(buffer);
-      let sumSq = 0;
-      for (let i = 0; i < buffer.length; i++) {
-        const v = (buffer[i] - 128) / 128;
-        sumSq += v * v;
-      }
-      const rms = Math.sqrt(sumSq / buffer.length);
-      const display = Math.min(1, rms * 4.5);
-
-      if (
-        Math.abs(display - lastLevel) >= 0.02 ||
-        (display === 0 && lastLevel !== 0)
-      ) {
-        lastLevel = display;
-        onLevel(display);
-      }
-
-      onSample?.(display);
-    }, 60);
-
-    return cleanup;
-  } catch {
-    cleanup();
-    return null;
-  }
-}
 
 export function TranscriptionProvider({ children }: { children: ReactNode }) {
   const isClientReady = useClientReady();
@@ -248,8 +129,6 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
   >([]);
   const [hasRestoredTranscript, setHasRestoredTranscript] = useState(false);
 
-  const [audioLevel, setAudioLevel] = useState(0);
-  const [micAudioLevel, setMicAudioLevel] = useState(0);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [systemEnabled, setSystemEnabled] = useState(true);
   const [micEnabled, setMicEnabled] = useState(true);
@@ -286,26 +165,11 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
   const lastSignaledSigRef = useRef<string>("");
   const lastUtteranceBumpAtRef = useRef<number>(0);
 
-  // Native WebAudio bandpass + RMS analyser handles.
-  const audioMonitorCleanupRef = useRef<(() => void) | null>(null);
-  const micMonitorCleanupRef = useRef<(() => void) | null>(null);
-
-  const stopAudioMonitor = useCallback(() => {
-    if (audioMonitorCleanupRef.current) {
-      audioMonitorCleanupRef.current();
-      audioMonitorCleanupRef.current = null;
-    }
-    setAudioLevel(0);
-    setIsSpeaking(false);
-  }, []);
-
-  const stopMicAudioMonitor = useCallback(() => {
-    if (micMonitorCleanupRef.current) {
-      micMonitorCleanupRef.current();
-      micMonitorCleanupRef.current = null;
-    }
-    setMicAudioLevel(0);
-  }, []);
+  const audioLevelStoreRef = useRef<AudioLevelStore | null>(null);
+  if (audioLevelStoreRef.current === null) {
+    audioLevelStoreRef.current = createAudioLevelStore();
+  }
+  const audioLevelStore = audioLevelStoreRef.current;
 
   const bumpUtteranceSeqIfPending = useCallback(() => {
     const segs = transcriptionSegmentsRef.current;
@@ -335,76 +199,41 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
     setUtteranceSeq((n) => n + 1);
   }, []);
 
-  const startAudioMonitor = useCallback(
-    (stream: MediaStream | null) => {
-      stopAudioMonitor();
-      let localSpeaking = false;
-      let lastSpeechMs = 0;
+  // Single shared WebAudio monitor graph for system (bandpass + analyser) and mic (analyser).
+  const audioMonitorRef = useRef<SharedAudioMonitor | null>(null);
+  if (audioMonitorRef.current === null) {
+    audioMonitorRef.current = createSharedAudioMonitor({
+      store: audioLevelStore,
+      isSystemEnabled: () => systemEnabledRef.current,
+      onSpeakingChange: (speaking) => setIsSpeaking(speaking),
+      onSilenceHangover: bumpUtteranceSeqIfPending,
+    });
+  }
 
-      audioMonitorCleanupRef.current = createAudioLevelMonitor({
-        stream,
-        onLevel: setAudioLevel,
-        bandpass: { frequency: 1100, q: 0.7 },
-        isEnabled: () => systemEnabledRef.current,
-        onDisabled: () => {
-          if (localSpeaking) {
-            localSpeaking = false;
-            setIsSpeaking(false);
-          }
-        },
-        onSample: (display) => {
-          const now = Date.now();
-          if (display >= SPEECH_THRESHOLD) {
-            lastSpeechMs = now;
-            if (!localSpeaking) {
-              localSpeaking = true;
-              setIsSpeaking(true);
-            }
-          } else if (
-            localSpeaking &&
-            now - lastSpeechMs >= SILENCE_HANGOVER_MS
-          ) {
-            localSpeaking = false;
-            setIsSpeaking(false);
-            bumpUtteranceSeqIfPending();
-          }
-        },
-      });
-    },
-    [bumpUtteranceSeqIfPending, stopAudioMonitor],
-  );
+  const startAudioMonitor = useCallback((stream: MediaStream | null) => {
+    audioMonitorRef.current?.attachSystem(stream);
+  }, []);
 
-  const startMicAudioMonitor = useCallback(
-    (stream: MediaStream | null) => {
-      stopMicAudioMonitor();
-      micMonitorCleanupRef.current = createAudioLevelMonitor({
-        stream,
-        onLevel: setMicAudioLevel,
-      });
-    },
-    [stopMicAudioMonitor],
-  );
+  const startMicAudioMonitor = useCallback((stream: MediaStream | null) => {
+    audioMonitorRef.current?.attachMic(stream);
+  }, []);
 
   const stopHandle = useCallback(() => {
-    stopAudioMonitor();
-    stopMicAudioMonitor();
+    audioMonitorRef.current?.stopAll();
     if (sessionHandleRef.current) {
       sessionHandleRef.current.stop();
       sessionHandleRef.current = null;
     }
     setMicStatus("off");
     setMicError(null);
-  }, [stopAudioMonitor, stopMicAudioMonitor]);
+  }, []);
 
   const toggleSystemChannel = useCallback(() => {
     const next = !systemEnabledRef.current;
     systemEnabledRef.current = next;
     setSystemEnabled(next);
     sessionHandleRef.current?.setSystemEnabled(next);
-    if (!next) {
-      setAudioLevel(0);
-      setIsSpeaking(false);
-    }
+    audioMonitorRef.current?.setSystemEnabled(next);
   }, []);
 
   const toggleMicChannel = useCallback(async () => {
@@ -486,6 +315,10 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       onMicMediaStream: (stream) => {
         if (sessionIdRef.current !== thisSession) return;
         startMicAudioMonitor(stream);
+      },
+      getChannelRms: (channel) => {
+        if (sessionIdRef.current !== thisSession) return null;
+        return audioMonitorRef.current?.consumeChannelPeakRms(channel) ?? null;
       },
       onMicStatus: (status, message) => {
         if (sessionIdRef.current !== thisSession) return;
@@ -802,11 +635,9 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
       <TranscriptionSessionContext.Provider value={sessionValue}>
         <TranscriptionSpeakingContext.Provider value={speakingValue}>
           <TranscriptionDataContext.Provider value={dataValue}>
-            <AudioLevelContext.Provider value={audioLevel}>
-              <MicAudioLevelContext.Provider value={micAudioLevel}>
-                {children}
-              </MicAudioLevelContext.Provider>
-            </AudioLevelContext.Provider>
+            <AudioLevelStoreContext.Provider value={audioLevelStore}>
+              {children}
+            </AudioLevelStoreContext.Provider>
           </TranscriptionDataContext.Provider>
         </TranscriptionSpeakingContext.Provider>
       </TranscriptionSessionContext.Provider>
@@ -815,11 +646,21 @@ export function TranscriptionProvider({ children }: { children: ReactNode }) {
 }
 
 export function useAudioLevel(): number {
-  return useContext(AudioLevelContext);
+  const store = useContext(AudioLevelStoreContext);
+  return useSyncExternalStore(
+    store.subscribeSystem,
+    store.getSystemLevel,
+    store.getServerSnapshot,
+  );
 }
 
 export function useMicAudioLevel(): number {
-  return useContext(MicAudioLevelContext);
+  const store = useContext(AudioLevelStoreContext);
+  return useSyncExternalStore(
+    store.subscribeMic,
+    store.getMicLevel,
+    store.getServerSnapshot,
+  );
 }
 
 export function useTranscriptionActions(): TranscriptionActionsContextValue {

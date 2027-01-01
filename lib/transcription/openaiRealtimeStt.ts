@@ -478,6 +478,8 @@ interface SlicedAudioTranscriptionOptions {
   sliceMs?: number;
   maxConsecutiveFailures?: number;
   retryDelayMs?: (attempt: number) => number;
+  /** Optional shared-analyser RMS reader; skips creating an internal AudioContext and 100ms timer when provided. */
+  getChannelRms?: () => number | null;
   onTranscript: (text: string) => void;
   onError: (err: Error, meta?: SlicedAudioErrorMeta) => void;
   onStateChange?: (state: "live" | "reconnecting") => void;
@@ -504,6 +506,7 @@ export function startSlicedAudioTranscription(
     sliceMs = 4_000,
     maxConsecutiveFailures = DEEPGRAM_RECONNECT_MAX_ATTEMPTS,
     retryDelayMs = deepgramReconnectDelayMs,
+    getChannelRms,
     onTranscript,
     onError,
     onStateChange,
@@ -529,38 +532,42 @@ export function startSlicedAudioTranscription(
   let peakRmsSinceLastSlice = 0;
   const SILENCE_RMS_THRESHOLD = 0.012;
 
-  try {
-    const AudioCtxCtor =
-      typeof window !== "undefined" ? window.AudioContext : undefined;
-    if (AudioCtxCtor) {
-      audioCtx = new AudioCtxCtor();
-      if (audioCtx.state === "suspended") {
-        audioCtx.resume().catch(() => {
-          /* best-effort */
-        });
+  if (!getChannelRms) {
+    try {
+      const AudioCtxCtor =
+        typeof window !== "undefined"
+          ? window.AudioContext
+          : undefined;
+      if (AudioCtxCtor) {
+        audioCtx = new AudioCtxCtor();
+        if (audioCtx.state === "suspended") {
+          audioCtx.resume().catch(() => {
+            /* best-effort */
+          });
+        }
+        audioSource = audioCtx.createMediaStreamSource(stream);
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 512;
+        audioSource.connect(analyser);
+        const pcmBuf = new Uint8Array(analyser.fftSize);
+        audioMonitorAvailable = true;
+        rmsTimer = setInterval(() => {
+          if (!analyser || stopped) return;
+          analyser.getByteTimeDomainData(pcmBuf);
+          let sumSq = 0;
+          for (let i = 0; i < pcmBuf.length; i++) {
+            const v = (pcmBuf[i] - 128) / 128;
+            sumSq += v * v;
+          }
+          const rms = Math.sqrt(sumSq / pcmBuf.length);
+          if (rms > peakRmsSinceLastSlice) {
+            peakRmsSinceLastSlice = rms;
+          }
+        }, 100);
       }
-      audioSource = audioCtx.createMediaStreamSource(stream);
-      analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 512;
-      audioSource.connect(analyser);
-      const pcmBuf = new Uint8Array(analyser.fftSize);
-      audioMonitorAvailable = true;
-      rmsTimer = setInterval(() => {
-        if (!analyser || stopped) return;
-        analyser.getByteTimeDomainData(pcmBuf);
-        let sumSq = 0;
-        for (let i = 0; i < pcmBuf.length; i++) {
-          const v = (pcmBuf[i] - 128) / 128;
-          sumSq += v * v;
-        }
-        const rms = Math.sqrt(sumSq / pcmBuf.length);
-        if (rms > peakRmsSinceLastSlice) {
-          peakRmsSinceLastSlice = rms;
-        }
-      }, 100);
+    } catch {
+      audioMonitorAvailable = false;
     }
-  } catch {
-    audioMonitorAvailable = false;
   }
 
   const mimeType =
@@ -783,7 +790,16 @@ export function startSlicedAudioTranscription(
         return;
       }
       startNextSlice();
-      if (
+      if (getChannelRms) {
+        const externalRms = getChannelRms();
+        if (
+          externalRms !== null &&
+          Number.isFinite(externalRms) &&
+          externalRms < SILENCE_RMS_THRESHOLD
+        ) {
+          return;
+        }
+      } else if (
         audioMonitorAvailable &&
         audioCtx?.state === "running" &&
         peakRms < SILENCE_RMS_THRESHOLD
