@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
+import { getTrustedOrigins } from "./auth";
 import type { Env } from "./env";
 import worker from "./index";
 import { renderMarkdownToHtml } from "./lib/markdown-to-html";
 import { authErrorResponse } from "./middleware/auth";
-import { withCors } from "./middleware/cors";
+import { handleOptions, withCors } from "./middleware/cors";
 import { csrfCheck } from "./middleware/csrf";
 import {
   CLIENT_TRACKED_ACTIONS,
@@ -167,6 +168,157 @@ describe("csrfCheck & withCors", () => {
       "https://copilot.vedgupta.in",
     );
   });
+
+  it("excludes localhost origins in production and preserves desktop origins", async () => {
+    const prodBaseUrl = "https://realtime-worker-api-prod.vedgupta.in";
+    const prodEnv = {
+      BETTER_AUTH_URL: prodBaseUrl,
+      BETTER_AUTH_SECRET: "test-secret",
+    } as Env;
+    const ctx = {
+      waitUntil() {},
+      passThroughOnException() {},
+    } as unknown as ExecutionContext;
+
+    const prodOrigins = getTrustedOrigins(prodEnv);
+    assert.equal(prodOrigins.has("http://localhost:3000"), false);
+    assert.equal(prodOrigins.has("http://localhost:3001"), false);
+    assert.equal(prodOrigins.has("file://"), true);
+    assert.equal(prodOrigins.has("realtime-copilot://"), true);
+    assert.equal(prodOrigins.has("https://copilot.vedgupta.in"), true);
+
+    // Non-true flag values and spoofed/malformed URLs must stay fail-closed
+    for (const nonDevEnv of [
+      { BETTER_AUTH_URL: prodBaseUrl, ALLOW_LOCAL_DEV_ORIGINS: "false" },
+      { BETTER_AUTH_URL: prodBaseUrl, ALLOW_LOCAL_DEV_ORIGINS: "1" },
+      { BETTER_AUTH_URL: "https://localhost.evil.com" },
+      { BETTER_AUTH_URL: "not-a-valid-url" },
+    ]) {
+      const origins = getTrustedOrigins(nonDevEnv);
+      assert.equal(origins.has("http://localhost:3000"), false);
+      assert.equal(origins.has("http://localhost:3001"), false);
+    }
+
+    for (const localOrigin of [
+      "http://localhost:3000",
+      "http://localhost:3001",
+    ]) {
+      const optRes = await worker.fetch(
+        new Request(`${prodBaseUrl}/api/auth/self-hosted-admin/update-user`, {
+          method: "OPTIONS",
+          headers: {
+            Origin: localOrigin,
+            "Access-Control-Request-Method": "POST",
+          },
+        }),
+        prodEnv,
+        ctx,
+      );
+      assert.equal(
+        optRes.headers.get("Access-Control-Allow-Origin"),
+        "https://copilot.vedgupta.in",
+      );
+
+      const getRes = await worker.fetch(
+        new Request(`${prodBaseUrl}/api/health`, {
+          method: "GET",
+          headers: { Origin: localOrigin },
+        }),
+        prodEnv,
+        ctx,
+      );
+      assert.equal(
+        getRes.headers.get("Access-Control-Allow-Origin"),
+        "https://copilot.vedgupta.in",
+      );
+
+      const postRes = await worker.fetch(
+        new Request(`${prodBaseUrl}/api/auth/self-hosted-admin/update-user`, {
+          method: "POST",
+          headers: {
+            Origin: localOrigin,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ userId: "probe", isApproved: true }),
+        }),
+        prodEnv,
+        ctx,
+      );
+      assert.equal(postRes.status, 403);
+      assert.equal(
+        postRes.headers.get("Access-Control-Allow-Origin"),
+        "https://copilot.vedgupta.in",
+      );
+      const body = (await postRes.json()) as { error: string };
+      assert.equal(body.error, "Forbidden origin");
+    }
+  });
+
+  it("allows localhost:3000 and localhost:3001 when ALLOW_LOCAL_DEV_ORIGINS is true or BETTER_AUTH_URL is loopback", () => {
+    const devEnvs = [
+      {
+        BETTER_AUTH_URL: "https://realtime-worker-api-prod.vedgupta.in",
+        ALLOW_LOCAL_DEV_ORIGINS: "true",
+      },
+      { BETTER_AUTH_URL: "http://localhost:8787" },
+      { BETTER_AUTH_URL: "http://127.0.0.1:8787" },
+    ];
+
+    for (const devEnv of devEnvs) {
+      const origins = getTrustedOrigins(devEnv);
+      assert.equal(origins.has("http://localhost:3000"), true);
+      assert.equal(origins.has("http://localhost:3001"), true);
+      assert.equal(origins.has("http://localhost:3002"), false);
+
+      for (const localOrigin of [
+        "http://localhost:3000",
+        "http://localhost:3001",
+      ]) {
+        const optReq = new Request("http://localhost:8787/api/health", {
+          method: "OPTIONS",
+          headers: { Origin: localOrigin },
+        });
+        assert.equal(
+          handleOptions(optReq, devEnv).headers.get(
+            "Access-Control-Allow-Origin",
+          ),
+          localOrigin,
+        );
+
+        const getReq = new Request("http://localhost:8787/api/health", {
+          method: "GET",
+          headers: { Origin: localOrigin },
+        });
+        assert.equal(
+          withCors(new Response("ok"), getReq, devEnv).headers.get(
+            "Access-Control-Allow-Origin",
+          ),
+          localOrigin,
+        );
+
+        const adminPostReq = new Request(
+          "http://localhost:8787/api/auth/self-hosted-admin/update-user",
+          {
+            method: "POST",
+            headers: { Origin: localOrigin },
+          },
+        );
+        assert.equal(csrfCheck(adminPostReq, devEnv), null);
+      }
+
+      const untrustedLocalPortReq = new Request(
+        "http://localhost:8787/api/auth/self-hosted-admin/update-user",
+        {
+          method: "POST",
+          headers: { Origin: "http://localhost:3002" },
+        },
+      );
+      assert.equal(
+        csrfCheck(untrustedLocalPortReq, devEnv),
+        "forbidden_origin",
+      );
+    }
+  });
 });
 
 describe("CLIENT_TRACKED_ACTIONS & IMPORTANT_EVENT_ACTIONS", () => {
@@ -241,6 +393,64 @@ describe("sso-desktop security hardening & banned user handling", () => {
         baseURL,
       ),
       `${baseURL}/api/sso/desktop/complete`,
+    );
+
+    // Localhost web callbacks are rejected in production by default
+    assert.equal(
+      resolveDesktopSsoCallbackUrl(
+        "web",
+        "http://localhost:3000/callback",
+        baseURL,
+      ),
+      `${baseURL}/api/sso/desktop/complete`,
+    );
+    assert.equal(
+      resolveDesktopSsoCallbackUrl(
+        "web",
+        "http://localhost:3001/callback",
+        baseURL,
+      ),
+      `${baseURL}/api/sso/desktop/complete`,
+    );
+
+    // Localhost web callbacks are allowed when ALLOW_LOCAL_DEV_ORIGINS="true"
+    assert.equal(
+      resolveDesktopSsoCallbackUrl(
+        "web",
+        "http://localhost:3000/callback",
+        baseURL,
+        null,
+        { ALLOW_LOCAL_DEV_ORIGINS: "true" },
+      ),
+      "http://localhost:3000/callback",
+    );
+    assert.equal(
+      resolveDesktopSsoCallbackUrl(
+        "web",
+        "http://localhost:3001/callback",
+        baseURL,
+        null,
+        { ALLOW_LOCAL_DEV_ORIGINS: "true" },
+      ),
+      "http://localhost:3001/callback",
+    );
+
+    // Localhost web callbacks are allowed when baseURL is loopback
+    assert.equal(
+      resolveDesktopSsoCallbackUrl(
+        "web",
+        "http://localhost:3000/callback",
+        "http://localhost:8787",
+      ),
+      "http://localhost:3000/callback",
+    );
+    assert.equal(
+      resolveDesktopSsoCallbackUrl(
+        "web",
+        "http://localhost:3001/callback",
+        "http://127.0.0.1:8787",
+      ),
+      "http://localhost:3001/callback",
     );
   });
 

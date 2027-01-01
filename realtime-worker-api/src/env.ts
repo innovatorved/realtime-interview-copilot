@@ -4,6 +4,8 @@
 export interface Env {
   BETTER_AUTH_SECRET: string;
   BETTER_AUTH_URL: string;
+  /** Optional non-production flag ("true") allowing http://localhost:3000 and http://localhost:3001 origins. Must remain unset in production. */
+  ALLOW_LOCAL_DEV_ORIGINS?: string;
   /** Comma-separated emails allowed to use /api/auth/self-hosted-admin/* (self-hosted dashboard). */
   ADMIN_EMAILS?: string;
   /** VedGupta SSO base URL (defaults to https://sso.vedgupta.in). */

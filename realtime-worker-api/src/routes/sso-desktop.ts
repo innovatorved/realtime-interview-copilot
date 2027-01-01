@@ -1,5 +1,10 @@
 import { eq } from "drizzle-orm";
-import { auth } from "../auth";
+import {
+  auth,
+  isLoopbackUrl,
+  LOCAL_DEV_ORIGINS,
+  type TrustedOriginEnv,
+} from "../auth";
 import { getDb } from "../db";
 import { user, verification } from "../db/schema";
 import type { Env } from "../env";
@@ -45,11 +50,14 @@ function timingSafeEqualString(a: string, b: string): boolean {
   return diff === 0;
 }
 
-const ALLOWED_WEB_CALLBACK_ORIGINS = new Set([
+const ALLOWED_WEB_CALLBACK_ORIGINS: ReadonlySet<string> = new Set([
   "https://admin.copilot.vedgupta.in",
   "https://copilot.vedgupta.in",
-  "http://localhost:3000",
-  "http://localhost:3001",
+]);
+
+const LOCAL_DEV_WEB_CALLBACK_ORIGINS: ReadonlySet<string> = new Set([
+  ...ALLOWED_WEB_CALLBACK_ORIGINS,
+  ...LOCAL_DEV_ORIGINS,
 ]);
 
 export function resolveDesktopSsoCallbackUrl(
@@ -57,6 +65,7 @@ export function resolveDesktopSsoCallbackUrl(
   webCallback: string | null,
   baseURL: string,
   state?: string | null,
+  env?: TrustedOriginEnv,
 ): string {
   const defaultCallback = state
     ? `${baseURL}/api/sso/desktop/complete?state=${encodeURIComponent(state)}`
@@ -70,10 +79,11 @@ export function resolveDesktopSsoCallbackUrl(
       return defaultCallback;
     }
     const baseOrigin = new URL(baseURL).origin;
-    if (
-      ALLOWED_WEB_CALLBACK_ORIGINS.has(parsed.origin) ||
-      parsed.origin === baseOrigin
-    ) {
+    const allowedOrigins =
+      env?.ALLOW_LOCAL_DEV_ORIGINS === "true" || isLoopbackUrl(baseURL)
+        ? LOCAL_DEV_WEB_CALLBACK_ORIGINS
+        : ALLOWED_WEB_CALLBACK_ORIGINS;
+    if (allowedOrigins.has(parsed.origin) || parsed.origin === baseOrigin) {
       return parsed.toString();
     }
   } catch {
@@ -587,6 +597,7 @@ export async function handleDesktopSsoStart(
     webCallback,
     baseURL,
     desktopState,
+    env,
   );
 
   const internalReq = new Request(`${baseURL}/api/auth/sign-in/social`, {
