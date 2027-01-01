@@ -37,7 +37,7 @@ export type OutputPanelViewState =
       body: OutputPanelChatBodyState;
     }
   | { kind: "error"; message: string }
-  | { kind: "completion" }
+  | { kind: "completion"; inlineError: string | null }
   | { kind: "loading"; label: "Generating summary…" | "Generating answer…" }
   | { kind: "chat-thread" }
   | { kind: "empty" };
@@ -76,12 +76,12 @@ export function resolveOutputPanelViewState({
     };
   }
 
-  if (error) {
-    return { kind: "error", message: error };
+  if (completion.trim()) {
+    return { kind: "completion", inlineError: error };
   }
 
-  if (completion) {
-    return { kind: "completion" };
+  if (error) {
+    return { kind: "error", message: error };
   }
 
   if (isLoading) {

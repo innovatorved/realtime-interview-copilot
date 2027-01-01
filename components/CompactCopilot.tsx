@@ -198,6 +198,7 @@ export function CompactCopilot({
 
   const {
     isLoading,
+    isRegenerating,
     activeFlag,
     error: generateError,
     errorKind: generateErrorKind,
@@ -890,6 +891,12 @@ export function CompactCopilot({
           errorAction={noInputErrorAction}
           activeFlag={activeFlag}
           isLoading={isLoading}
+          isRegenerating={isRegenerating}
+          isIncompleteTurn={
+            !isLoading &&
+            activeTurnIndex >= 0 &&
+            Boolean(turns[activeTurnIndex]?.incomplete)
+          }
           focusedQuestion={focusedQuestion}
           isSummary={
             (isLoading && activeFlag === FLAGS.SUMMARIZER) ||

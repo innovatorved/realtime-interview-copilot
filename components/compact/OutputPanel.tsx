@@ -39,6 +39,8 @@ interface OutputPanelProps {
   errorAction?: ReactNode;
   activeFlag: FLAGS | null;
   isLoading?: boolean;
+  isRegenerating?: boolean;
+  isIncompleteTurn?: boolean;
   focusedQuestion?: string;
   isSummary?: boolean;
   turnsCount?: number;
@@ -146,6 +148,8 @@ export const OutputPanel = memo(function OutputPanel({
   errorAction,
   activeFlag,
   isLoading = false,
+  isRegenerating = false,
+  isIncompleteTurn = false,
   focusedQuestion,
   isSummary = false,
   turnsCount = 0,
@@ -184,10 +188,16 @@ export const OutputPanel = memo(function OutputPanel({
       !isLoading &&
       completion.trim()
     ) {
-      announce(isSummary ? "Call summary ready" : "Answer ready");
+      announce(
+        error
+          ? "Answer interrupted"
+          : isSummary
+            ? "Call summary ready"
+            : "Answer ready",
+      );
     }
     wasLoadingRef.current = isLoading;
-  }, [announce, completion, isLoading, isSummary, outputMode]);
+  }, [announce, completion, error, isLoading, isSummary, outputMode]);
 
   return (
     <div
@@ -279,50 +289,90 @@ export const OutputPanel = memo(function OutputPanel({
           />
         </div>
       ) : viewState.kind === "completion" ? (
-        <div
-          data-clickable
-          className={`rounded-lg px-2.5 py-1.5 text-xs leading-relaxed text-text-primary ${compactTextSurface} ${overlayTextShadow}`}
-        >
-          {(isSummary || focusedQuestion?.trim() || turnsCount > 0) && (
-            <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-border-subtle/50 pb-1 text-[10px] text-text-secondary">
-              <div className="flex min-w-0 items-center gap-1.5">
-                {isSummary ? (
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded border border-info/30 bg-info/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] text-info">
-                    <FileText className="h-2.5 w-2.5" aria-hidden />
-                    Call summary
-                  </span>
-                ) : (
-                  focusedQuestion?.trim() && (
-                    <>
-                      <CornerDownRight
-                        className="h-2.5 w-2.5 shrink-0 text-accent-text"
+        <div data-clickable className="flex flex-col gap-2">
+          {viewState.inlineError && (
+            <InlineError
+              message={viewState.inlineError}
+              variant={errorVariant}
+              action={errorAction}
+              onDismiss={onDismissError}
+              onRetry={onRetry}
+              onOpenSettings={onOpenSettings}
+            />
+          )}
+          <div
+            data-clickable
+            className={`rounded-lg px-2.5 py-1.5 text-xs leading-relaxed text-text-primary ${compactTextSurface} ${overlayTextShadow}`}
+          >
+            {(isSummary ||
+              focusedQuestion?.trim() ||
+              turnsCount > 0 ||
+              isRegenerating ||
+              (Boolean(viewState.inlineError) && errorVariant !== "warning") ||
+              isIncompleteTurn) && (
+              <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-border-subtle/50 pb-1 text-[10px] text-text-secondary">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  {isSummary ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded border border-info/30 bg-info/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] text-info">
+                      <FileText className="h-2.5 w-2.5" aria-hidden />
+                      Call summary
+                    </span>
+                  ) : (
+                    focusedQuestion?.trim() && (
+                      <>
+                        <CornerDownRight
+                          className="h-2.5 w-2.5 shrink-0 text-accent-text"
+                          aria-hidden
+                        />
+                        <span
+                          className="min-w-0 truncate"
+                          title={focusedQuestion}
+                        >
+                          {focusedQuestion}
+                        </span>
+                      </>
+                    )
+                  )}
+                  {isRegenerating ? (
+                    <span
+                      role="status"
+                      aria-live="polite"
+                      className="inline-flex shrink-0 items-center gap-1 rounded border border-accent/30 bg-accent/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] text-accent-text"
+                    >
+                      <span
+                        className="h-1.5 w-1.5 animate-recording-pulse rounded-full bg-accent"
                         aria-hidden
                       />
-                      <span
-                        className="min-w-0 truncate"
-                        title={focusedQuestion}
-                      >
-                        {focusedQuestion}
+                      Regenerating…
+                    </span>
+                  ) : (
+                    ((Boolean(viewState.inlineError) &&
+                      errorVariant !== "warning") ||
+                      isIncompleteTurn) && (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded border border-warning/35 bg-warning/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em] text-warning">
+                        <AlertTriangle className="h-2.5 w-2.5" aria-hidden />
+                        Interrupted
                       </span>
-                    </>
-                  )
+                    )
+                  )}
+                </div>
+                {turnsCount > 0 && onPrevTurn && onNextTurn && (
+                  <TurnStepper
+                    compact
+                    turnsCount={turnsCount}
+                    activeTurnIndex={activeTurnIndex}
+                    canGoPrev={canGoPrevTurn}
+                    canGoNext={canGoNextTurn}
+                    onPrev={onPrevTurn}
+                    onNext={onNextTurn}
+                    isIncomplete={isIncompleteTurn}
+                  />
                 )}
               </div>
-              {turnsCount > 0 && onPrevTurn && onNextTurn && (
-                <TurnStepper
-                  compact
-                  turnsCount={turnsCount}
-                  activeTurnIndex={activeTurnIndex}
-                  canGoPrev={canGoPrevTurn}
-                  canGoNext={canGoNextTurn}
-                  onPrev={onPrevTurn}
-                  onNext={onNextTurn}
-                />
-              )}
+            )}
+            <div className="prose prose-invert prose-sm max-w-none break-words prose-p:my-1.5 prose-ul:my-1.5 prose-ol:my-1.5 prose-pre:my-2 prose-pre:rounded-md prose-headings:my-2 prose-headings:font-semibold prose-code:text-accent-text prose-code:before:content-none prose-code:after:content-none prose-a:text-accent-text">
+              <SafeMarkdown>{completion}</SafeMarkdown>
             </div>
-          )}
-          <div className="prose prose-invert prose-sm max-w-none break-words prose-p:my-1.5 prose-ul:my-1.5 prose-ol:my-1.5 prose-pre:my-2 prose-pre:rounded-md prose-headings:my-2 prose-headings:font-semibold prose-code:text-accent-text prose-code:before:content-none prose-code:after:content-none prose-a:text-accent-text">
-            <SafeMarkdown>{completion}</SafeMarkdown>
           </div>
         </div>
       ) : viewState.kind === "loading" ? (

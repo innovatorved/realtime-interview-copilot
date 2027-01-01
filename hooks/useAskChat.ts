@@ -38,6 +38,8 @@ export interface ChatMessage {
   /** True while this assistant message is still being streamed. Stripped
    *  before persisting and never restored from storage. */
   pending?: boolean;
+  /** True when this assistant message stopped mid-stream due to a non-abort error. */
+  interrupted?: boolean;
 }
 
 interface UseAskChatOptions {
@@ -139,6 +141,7 @@ function loadFromSession(key: string | undefined): ChatMessage[] {
           ? m.images.filter((x: unknown) => typeof x === "string")
           : undefined,
         ts: typeof m.ts === "number" ? m.ts : Date.now(),
+        ...(m.interrupted ? { interrupted: true } : {}),
       }))
       .slice(-MAX_THREAD_MESSAGES);
   } catch {
@@ -180,9 +183,12 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
   const aiSessionIdRef = useRef(
     getOrCreateAiSessionId(aiSessionStorageKey, "ask"),
   );
-  const lastFailedSendRef = useRef<{ text: string; images?: string[] } | null>(
-    null,
-  );
+  const lastFailedSendRef = useRef<{
+    text: string;
+    images?: string[];
+    userMsgId?: string;
+    assistantMsgId?: string;
+  } | null>(null);
   const messagesRef = useRef<ChatMessage[]>(messages);
   messagesRef.current = messages;
   const optsRef = useRef({
@@ -321,8 +327,11 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
     setError(null);
   }, []);
 
-  const send = useCallback(
-    async ({ text, images }: { text: string; images?: string[] }) => {
+  const runSend = useCallback(
+    async (
+      { text, images }: { text: string; images?: string[] },
+      retryTarget?: { userMsgId?: string; assistantMsgId?: string },
+    ) => {
       if (controllerRef.current) return;
       const trimmed = text.trim();
       const imageCount = images?.length ?? 0;
@@ -337,25 +346,55 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
       } = optsRef.current;
       const bg = readBackground ? readBackground() : staticBg;
 
-      const now = Date.now();
-      const userMsg: ChatMessage = {
-        id: generateId(),
-        role: "user",
-        text: trimmed,
-        images: hasImages && images ? [...images] : undefined,
-        ts: now,
-      };
-      const assistantMsg: ChatMessage = {
-        id: generateId(),
-        role: "assistant",
-        text: "",
-        ts: now + 1,
-        pending: true,
-      };
+      const current = messagesRef.current;
+      const tail = current[current.length - 1];
+      const prevTail = current[current.length - 2];
+      const canReusePartialInPlace = Boolean(
+        retryTarget?.assistantMsgId &&
+          tail &&
+          tail.id === retryTarget.assistantMsgId &&
+          tail.role === "assistant" &&
+          tail.text.trim().length > 0 &&
+          prevTail &&
+          prevTail.role === "user" &&
+          (!retryTarget.userMsgId || prevTail.id === retryTarget.userMsgId),
+      );
 
-      const historyForWire = [...messagesRef.current, userMsg];
+      let activeUserMsgId: string;
+      let targetAssistantId: string;
+      let historyForWire: ChatMessage[];
 
-      setMessages((prev) => capThread([...prev, userMsg, assistantMsg]));
+      if (canReusePartialInPlace && tail && prevTail) {
+        activeUserMsgId = prevTail.id;
+        targetAssistantId = tail.id;
+        historyForWire = current.slice(0, current.length - 1);
+        setMessages((prev) =>
+          prev.map((msg) =>
+            msg.id === targetAssistantId ? { ...msg, pending: true } : msg,
+          ),
+        );
+      } else {
+        const now = Date.now();
+        const userMsg: ChatMessage = {
+          id: generateId(),
+          role: "user",
+          text: trimmed,
+          images: hasImages && images ? [...images] : undefined,
+          ts: now,
+        };
+        const assistantMsg: ChatMessage = {
+          id: generateId(),
+          role: "assistant",
+          text: "",
+          ts: now + 1,
+          pending: true,
+        };
+        activeUserMsgId = userMsg.id;
+        targetAssistantId = assistantMsg.id;
+        historyForWire = [...current, userMsg];
+        setMessages((prev) => capThread([...prev, userMsg, assistantMsg]));
+      }
+
       setError(null);
       setCanRegenerate(false);
       setIsLoading(true);
@@ -368,6 +407,9 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
         typeof window !== "undefined" && window.electronAPI
           ? "electron"
           : "web";
+
+      let receivedFirstToken = false;
+      let hasPartialText = canReusePartialInPlace;
 
       try {
         const customAskPrompt = readPrompt(ASK_SYSTEM_PROMPT_KEY);
@@ -392,9 +434,18 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
             );
           },
           onUpdate: (full) => {
+            if (canReusePartialInPlace && !receivedFirstToken) {
+              if (!full.trim()) return;
+              receivedFirstToken = true;
+            }
+            if (full.trim().length > 0) {
+              hasPartialText = true;
+            }
             setMessages((prev) =>
               prev.map((msg) =>
-                msg.id === assistantMsg.id ? { ...msg, text: full } : msg,
+                msg.id === targetAssistantId
+                  ? { ...msg, text: full, interrupted: undefined }
+                  : msg,
               ),
             );
           },
@@ -411,7 +462,9 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
 
         setMessages((prev) =>
           prev.map((msg) =>
-            msg.id === assistantMsg.id ? { ...msg, pending: false } : msg,
+            msg.id === targetAssistantId
+              ? { ...msg, pending: false, interrupted: undefined }
+              : msg,
           ),
         );
         lastFailedSendRef.current = null;
@@ -419,13 +472,13 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
       } catch (err) {
         if (err instanceof Error && err.name === "AbortError") {
           setMessages((prev) => {
-            const placeholder = prev.find((m) => m.id === assistantMsg.id);
+            const placeholder = prev.find((m) => m.id === targetAssistantId);
             if (!placeholder) return prev;
             if (placeholder.text.length === 0) {
-              return prev.filter((m) => m.id !== assistantMsg.id);
+              return prev.filter((m) => m.id !== targetAssistantId);
             }
             return prev.map((m) =>
-              m.id === assistantMsg.id ? { ...m, pending: false } : m,
+              m.id === targetAssistantId ? { ...m, pending: false } : m,
             );
           });
         } else {
@@ -437,9 +490,22 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
           lastFailedSendRef.current = {
             text: trimmed,
             images: hasImages ? images : undefined,
+            userMsgId: activeUserMsgId,
+            assistantMsgId: hasPartialText ? targetAssistantId : undefined,
           };
           setCanRegenerate(true);
-          setMessages((prev) => prev.filter((m) => m.id !== assistantMsg.id));
+          setMessages((prev) => {
+            const placeholder = prev.find((m) => m.id === targetAssistantId);
+            if (!placeholder) return prev;
+            if (placeholder.text.trim().length === 0) {
+              return prev.filter((m) => m.id !== targetAssistantId);
+            }
+            return prev.map((m) =>
+              m.id === targetAssistantId
+                ? { ...m, pending: false, interrupted: true }
+                : m,
+            );
+          });
         }
       } finally {
         if (controllerRef.current === controller) {
@@ -451,11 +517,37 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
     [],
   );
 
+  const send = useCallback(
+    async (opts: { text: string; images?: string[] }) => {
+      await runSend(opts);
+    },
+    [runSend],
+  );
+
   const regenerate = useCallback(async () => {
     const last = lastFailedSendRef.current;
     if (!last || controllerRef.current) return;
     const current = messagesRef.current;
     const tail = current[current.length - 1];
+    const prevTail = current[current.length - 2];
+    const hasPreservedPartial = Boolean(
+      last.assistantMsgId &&
+        tail &&
+        tail.id === last.assistantMsgId &&
+        tail.role === "assistant" &&
+        tail.text.trim().length > 0 &&
+        prevTail &&
+        prevTail.role === "user" &&
+        (!last.userMsgId || prevTail.id === last.userMsgId),
+    );
+    if (hasPreservedPartial) {
+      await runSend(
+        { text: last.text, images: last.images },
+        { userMsgId: last.userMsgId, assistantMsgId: last.assistantMsgId },
+      );
+      return;
+    }
+
     const sameImages =
       (tail?.images?.length ?? 0) === (last.images?.length ?? 0) &&
       (tail?.images ?? []).every((img, idx) => img === last.images?.[idx]);
@@ -464,8 +556,8 @@ export function useAskChat(options: UseAskChatOptions = {}): UseAskChatHandle {
       messagesRef.current = trimmed;
       setMessages(trimmed);
     }
-    await send(last);
-  }, [send]);
+    await runSend({ text: last.text, images: last.images });
+  }, [runSend]);
 
   return useMemo<UseAskChatHandle>(
     () => ({
