@@ -86,4 +86,32 @@ export const DEFAULT_SHORTCUT_SPECS: readonly DefaultShortcutSpec[] = [
     description:
       "Scroll the current answer or Ask AI thread down without clicking the overlay.",
   },
+  {
+    action: "move-window-up",
+    accelerator: "CommandOrControl+Shift+Up",
+    label: "Move Overlay Up",
+    description:
+      "Nudge the overlay window up without stealing focus from your browser.",
+  },
+  {
+    action: "move-window-down",
+    accelerator: "CommandOrControl+Shift+Down",
+    label: "Move Overlay Down",
+    description:
+      "Nudge the overlay window down without stealing focus from your browser.",
+  },
+  {
+    action: "move-window-left",
+    accelerator: "CommandOrControl+Shift+Left",
+    label: "Move Overlay Left",
+    description:
+      "Nudge the overlay window left without stealing focus from your browser.",
+  },
+  {
+    action: "move-window-right",
+    accelerator: "CommandOrControl+Shift+Right",
+    label: "Move Overlay Right",
+    description:
+      "Nudge the overlay window right without stealing focus from your browser.",
+  },
 ];

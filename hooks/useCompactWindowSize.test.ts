@@ -5,8 +5,11 @@ import {
   COMPACT_HEIGHT_ALERT_EXTRA,
   COMPACT_HEIGHT_CONTEXT_EXTRA,
   COMPACT_HEIGHT_IDLE,
+  COMPACT_WINDOW_WIDTH_DEFAULT,
+  COMPACT_WINDOW_WIDTH_PRESETS,
   type CompactLayoutState,
   resolveCompactHeight,
+  resolveCompactWidth,
 } from "./useCompactWindowSize";
 
 const BASE_IDLE: CompactLayoutState = {
@@ -192,5 +195,20 @@ describe("resolveCompactHeight", () => {
     });
 
     assert.equal(askWithTranscript - askOnly, 72);
+  });
+});
+
+describe("resolveCompactWidth", () => {
+  it("accepts all supported compact width presets", () => {
+    assert.deepEqual([...COMPACT_WINDOW_WIDTH_PRESETS], [760, 980, 1180]);
+    for (const preset of COMPACT_WINDOW_WIDTH_PRESETS) {
+      assert.equal(resolveCompactWidth(preset), preset);
+    }
+  });
+
+  it("falls back to the default 980px width for unknown or omitted values", () => {
+    assert.equal(resolveCompactWidth(undefined), COMPACT_WINDOW_WIDTH_DEFAULT);
+    assert.equal(resolveCompactWidth(640), COMPACT_WINDOW_WIDTH_DEFAULT);
+    assert.equal(resolveCompactWidth(Number.NaN), COMPACT_WINDOW_WIDTH_DEFAULT);
   });
 });

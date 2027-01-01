@@ -18,6 +18,7 @@ interface StickToBottom {
 export function useStickToBottom(
   trigger: unknown,
   threshold = 48,
+  minOverflow = 80,
 ): StickToBottom {
   const ref = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
@@ -42,8 +43,8 @@ export function useStickToBottom(
       return;
     }
     stickToBottomRef.current = atBottom;
-    setShowLatest(!atBottom && el.scrollHeight > el.clientHeight + 80);
-  }, [threshold]);
+    setShowLatest(!atBottom && el.scrollHeight > el.clientHeight + minOverflow);
+  }, [minOverflow, threshold]);
 
   const scrollToLatest = useCallback(() => {
     const el = ref.current;

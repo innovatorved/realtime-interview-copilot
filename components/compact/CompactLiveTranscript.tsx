@@ -1,13 +1,14 @@
 "use client";
 
 import { ChevronDown, ChevronUp, Sparkles } from "lucide-react";
-import { useEffect, useMemo, useRef } from "react";
+import { useMemo } from "react";
 import {
   compactTextSurface,
   overlayTextBlock,
   overlayTextShadow,
 } from "@/components/compact/compactTextStyles";
 import { TranscriptionLine } from "@/components/TranscriptionLine";
+import { useStickToBottom } from "@/hooks/useStickToBottom";
 import type { TranscriptionSegment } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -33,8 +34,6 @@ export function CompactLiveTranscript({
   onAnswerLine,
   isAnswerBusy = false,
 }: CompactLiveTranscriptProps) {
-  const scrollRef = useRef<HTMLDivElement>(null);
-
   const visibleSegments = useMemo(
     () => segments.filter((segment) => segment.text.trim().length > 0),
     [segments],
@@ -47,22 +46,23 @@ export function CompactLiveTranscript({
     return visibleSegments;
   }, [visibleSegments]);
 
+  const isTicker = mode === "ticker";
   const lastSegment = renderedSegments[renderedSegments.length - 1];
-  const scrollTrigger = lastSegment
-    ? `${renderedSegments.length}:${lastSegment.id}:${lastSegment.text}:${lastSegment.isFinal}`
-    : "";
+  const scrollTrigger =
+    !collapsed && lastSegment
+      ? `${mode}:${renderedSegments.length}:${lastSegment.id}:${lastSegment.text}:${lastSegment.isFinal}`
+      : "";
 
-  useEffect(() => {
-    if (collapsed) return;
-    const el = scrollRef.current;
-    if (!el || !scrollTrigger) return;
-    el.scrollTop = el.scrollHeight;
-  }, [collapsed, mode, scrollTrigger]);
+  const {
+    ref: scrollRef,
+    showLatest,
+    handleScroll,
+    scrollToLatest,
+  } = useStickToBottom(scrollTrigger, isTicker ? 12 : 48, isTicker ? 16 : 60);
 
   if (renderedSegments.length === 0) return null;
 
   const normalizedFocus = focusedQuestion?.trim() ?? "";
-  const isTicker = mode === "ticker";
 
   if (collapsed) {
     return (
@@ -94,7 +94,7 @@ export function CompactLiveTranscript({
       data-clickable
       aria-label="Live transcript"
       className={cn(
-        "flex flex-col border-t border-border-subtle/40 bg-transparent px-3",
+        "relative flex flex-col border-t border-border-subtle/40 bg-transparent px-3",
         isTicker ? "shrink-0 py-1" : "min-h-0 flex-1 py-1.5",
       )}
     >
@@ -119,6 +119,7 @@ export function CompactLiveTranscript({
       {isTicker ? (
         <div
           ref={scrollRef}
+          onScroll={handleScroll}
           role="log"
           aria-live="polite"
           aria-relevant="additions"
@@ -139,10 +140,10 @@ export function CompactLiveTranscript({
                 key={segment.id}
                 aria-live={!finalized ? "off" : undefined}
                 className={cn(
-                  "group flex h-5 items-center justify-between gap-2 min-w-0 rounded px-1.5 transition-colors",
+                  "group flex min-h-5 items-center justify-between gap-2 min-w-0 rounded px-1.5 py-0.5 transition-colors",
                   overlayTextShadow,
                   isNewest
-                    ? `${compactTextSurface} py-0`
+                    ? compactTextSurface
                     : `${overlayTextBlock} bg-black/10`,
                   isFocused && "bg-accent-muted/35",
                 )}
@@ -163,7 +164,7 @@ export function CompactLiveTranscript({
                   <p
                     title={cleanText}
                     className={cn(
-                      "min-w-0 flex-1 truncate text-[11px] leading-4",
+                      "compact-scaled-transcript-ticker min-w-0 flex-1 truncate",
                       !finalized
                         ? "italic text-text-secondary"
                         : isNewest
@@ -200,11 +201,12 @@ export function CompactLiveTranscript({
       ) : (
         <div
           ref={scrollRef}
+          onScroll={handleScroll}
           role="log"
           aria-live="polite"
           aria-relevant="additions"
           aria-label="Live transcript"
-          className="custom-scrollbar min-h-0 flex-1 space-y-1 overflow-y-auto pt-0.5"
+          className="compact-scaled-transcript-list custom-scrollbar min-h-0 flex-1 space-y-1 overflow-y-auto pt-0.5"
         >
           {renderedSegments.map((segment) => (
             <TranscriptionLine
@@ -218,6 +220,17 @@ export function CompactLiveTranscript({
             />
           ))}
         </div>
+      )}
+
+      {showLatest && (
+        <button
+          type="button"
+          data-clickable
+          onClick={scrollToLatest}
+          className="absolute bottom-1 left-1/2 z-10 -translate-x-1/2 animate-fade-in-scale cursor-pointer rounded-full border border-border-subtle bg-surface-raised/95 px-2.5 py-0.5 text-[10px] font-medium text-text-secondary shadow-sm backdrop-blur-md transition-colors hover:border-accent/50 hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          Latest ↓
+        </button>
       )}
     </section>
   );
